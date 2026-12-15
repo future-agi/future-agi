@@ -5075,6 +5075,11 @@ def _connector_egress_domains(
             endpoint_host = _hostname_from_url(source.get("endpoint"))
             if endpoint_host:
                 domains.add(endpoint_host)
+    elif connector in {"http", "chat_endpoint"}:
+        target_url = _config_value(config, "url", "endpoint_url", "source_target_id")
+        target_host = _hostname_from_url(target_url)
+        if target_host:
+            domains.add(target_host)
     return domains
 
 

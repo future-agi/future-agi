@@ -104,6 +104,8 @@ import RunAnalytics from "./RunAnalytics";
 import ReliabilityHeadline from "./ReliabilityHeadline";
 import RunAgainMenu from "./RunAgainMenu";
 import RunReport from "./RunReport";
+import GraderAgreementPanel from "./calibration/GraderAgreementPanel";
+import { REVIEWABLE_RUN_STATUSES } from "src/api/simulate-environments/runCalibration";
 import RunLogsTab from "./RunLogsTab";
 import OfficialBenchmarkScoreCard from "./OfficialBenchmarkScoreCard";
 import {
@@ -314,6 +316,8 @@ export default function RunDetail({
   const queryClient = useQueryClient();
 
   const executionStatus = identity?.executionStatus ?? null;
+  // A finished run's grader verdicts can be reviewed and calibrated.
+  const reviewable = REVIEWABLE_RUN_STATUSES.has(executionStatus);
   const scoringPending = identity?.scoringPending === true;
   const previous = useRef(null);
   useEffect(() => {
@@ -1323,6 +1327,12 @@ export default function RunDetail({
               onOpenCalls={openCallsWith}
             />
           )}
+          {tab === "analytics" && (
+            <GraderAgreementPanel
+              executionId={executionId}
+              reviewable={reviewable}
+            />
+          )}
 
           {/* Questions asked of this run's saved calls. No licence check
               here: the server's check says why an ask can't run, and the
@@ -1432,6 +1442,7 @@ export default function RunDetail({
 
       <CallDrawer
         task={openTask}
+        reviewable={reviewable}
         trials={trialsOf(callNav.rows, openTask)}
         onPickTrial={(id) => {
           const row = callNav.rows.find((one) => one.id === id);

@@ -81459,6 +81459,331 @@
                 }
             ]
         },
+        "/simulate/api/harness-environments/{environment_id}/suite-schedules/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_list",
+                "description": "Every schedule of the environment's named suites.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SuiteScheduleListResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "post": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_create",
+                "description": "Schedule a named suite daily or weekly, pinned to an environment version.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SuiteScheduleCreate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SuiteSchedule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_read",
+                "description": "Daily or weekly runs of a named suite, their history and regression flags.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SuiteSchedule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "patch": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_partial_update",
+                "description": "Daily or weekly runs of a named suite, their history and regression flags.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/SuiteScheduleUpdate"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SuiteSchedule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_delete",
+                "description": "Daily or weekly runs of a named suite, their history and regression flags.",
+                "parameters": [],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "204": {
+                        "description": "Deleted"
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "schedule_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/history/": {
+            "get": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_history",
+                "description": "Each slot of the schedule, newest first: its run, status, pass rate and regression flag.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SuiteScheduleHistoryResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "schedule_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/pause/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_pause",
+                "description": "Daily or weekly runs of a named suite, their history and regression flags.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SuiteSchedule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "schedule_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/api/harness-environments/{environment_id}/suite-schedules/{schedule_id}/resume/": {
+            "post": {
+                "operationId": "simulate_api_harness-environments_suite_schedules_resume",
+                "description": "Daily or weekly runs of a named suite, their history and regression flags.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/EmptyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/SuiteSchedule"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "environment_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                },
+                {
+                    "name": "schedule_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/api/harness-environments/{id}/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_read",
@@ -89660,6 +89985,221 @@
                     "type": "string"
                 }
             ]
+        },
+        "/simulate/api/harness-releases/publishing/install/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_publishing_install",
+                "description": "Publish a private environment version to the organization, list an environment's\nversions, and install one exact version into the current workspace.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/InstallRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseInstall"
+                        }
+                    },
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseInstall"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/publishing/installs/": {
+            "get": {
+                "operationId": "simulate_api_harness-releases_publishing_installs",
+                "description": "Publish a private environment version to the organization, list an environment's\nversions, and install one exact version into the current workspace.",
+                "parameters": [
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseInstallsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/publishing/publish/": {
+            "post": {
+                "operationId": "simulate_api_harness-releases_publishing_publish",
+                "description": "Publish a private environment version to the organization, list an environment's\nversions, and install one exact version into the current workspace.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/PublishRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseVersion"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
+        },
+        "/simulate/api/harness-releases/publishing/versions/": {
+            "get": {
+                "operationId": "simulate_api_harness-releases_publishing_versions",
+                "description": "Publish a private environment version to the organization, list an environment's\nversions, and install one exact version into the current workspace.",
+                "parameters": [
+                    {
+                        "name": "name",
+                        "in": "query",
+                        "required": true,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/HarnessReleaseVersionsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiTextErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": []
         },
         "/simulate/api/harness-source-reviews/": {
             "post": {
@@ -97966,6 +98506,130 @@
                 }
             ]
         },
+        "/simulate/test-executions/{test_execution_id}/grader-agreement/": {
+            "get": {
+                "operationId": "simulate_test-executions_grader-agreement_list",
+                "description": "Agreement between each grader of a run and the reviewers' verdicts.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunAgreementResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/test-executions/{test_execution_id}/grader-agreement/regrade/": {
+            "post": {
+                "operationId": "simulate_test-executions_grader-agreement_regrade_create",
+                "description": "Only calls with a pass or fail verdict are graded; the agent is not run again.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RunRegradeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunRegradeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
         "/simulate/test-executions/{test_execution_id}/kpis/": {
             "get": {
                 "operationId": "simulate_test-executions_kpis_list",
@@ -98418,6 +99082,181 @@
                 "tags": [
                     "simulate"
                 ]
+            },
+            "parameters": [
+                {
+                    "name": "test_execution_id",
+                    "in": "path",
+                    "required": true,
+                    "type": "string"
+                }
+            ]
+        },
+        "/simulate/test-executions/{test_execution_id}/verdict-overrides/": {
+            "get": {
+                "operationId": "simulate_test-executions_verdict-overrides_list",
+                "description": "Every reviewer verdict on this run, optionally for one grader.",
+                "parameters": [
+                    {
+                        "name": "grader_key",
+                        "in": "query",
+                        "required": false,
+                        "type": "string",
+                        "maxLength": 255,
+                        "minLength": 1
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunVerdictOverrideListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "put": {
+                "operationId": "simulate_test-executions_verdict-overrides_update",
+                "description": "Set your verdict on one grader for one call; setting it again updates it.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RunVerdictOverrideSet"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunVerdictOverride"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
+            },
+            "delete": {
+                "operationId": "simulate_test-executions_verdict-overrides_delete",
+                "description": "Clear your verdict on one grader for one call.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/RunVerdictOverrideClear"
+                        }
+                    }
+                ],
+                "responses": {
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ViewerReadOnlyError"
+                        }
+                    },
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/RunVerdictOverrideClearResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "simulate"
+                ],
+                "x-runtime-request-validation": true,
+                "x-runtime-response-validation": true
             },
             "parameters": [
                 {
@@ -222222,6 +223061,334 @@
                 }
             }
         },
+        "SuiteSchedule": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "environment_id": {
+                    "title": "Environment id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "named_suite_id": {
+                    "title": "Named suite id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "named_suite_name": {
+                    "title": "Named suite name",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "environment_version_number": {
+                    "title": "Environment version number",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "cadence": {
+                    "title": "Cadence",
+                    "type": "string",
+                    "enum": [
+                        "daily",
+                        "weekly"
+                    ],
+                    "readOnly": true
+                },
+                "hour_utc": {
+                    "title": "Hour utc",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "weekday": {
+                    "title": "Weekday",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "regression_threshold_pts": {
+                    "title": "Regression threshold pts",
+                    "type": "integer",
+                    "readOnly": true
+                },
+                "next_run_at": {
+                    "title": "Next run at",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "last_run": {
+                    "title": "Last run",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "created_by_email": {
+                    "title": "Created by email",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                }
+            }
+        },
+        "SuiteScheduleListResponse": {
+            "required": [
+                "schedules"
+            ],
+            "type": "object",
+            "properties": {
+                "schedules": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SuiteSchedule"
+                    }
+                }
+            }
+        },
+        "SuiteScheduleCreate": {
+            "required": [
+                "named_suite_id",
+                "cadence",
+                "hour_utc"
+            ],
+            "type": "object",
+            "properties": {
+                "named_suite_id": {
+                    "title": "Named suite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "cadence": {
+                    "title": "Cadence",
+                    "type": "string",
+                    "enum": [
+                        "daily",
+                        "weekly"
+                    ]
+                },
+                "hour_utc": {
+                    "title": "Hour utc",
+                    "type": "integer",
+                    "maximum": 23,
+                    "minimum": 0
+                },
+                "weekday": {
+                    "title": "Weekday",
+                    "type": "integer",
+                    "maximum": 6,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "default": 1,
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "regression_threshold_pts": {
+                    "title": "Regression threshold pts",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                }
+            }
+        },
+        "SuiteScheduleUpdate": {
+            "type": "object",
+            "properties": {
+                "named_suite_id": {
+                    "title": "Named suite id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "environment_version_id": {
+                    "title": "Environment version id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "cadence": {
+                    "title": "Cadence",
+                    "type": "string",
+                    "enum": [
+                        "daily",
+                        "weekly"
+                    ]
+                },
+                "hour_utc": {
+                    "title": "Hour utc",
+                    "type": "integer",
+                    "maximum": 23,
+                    "minimum": 0
+                },
+                "weekday": {
+                    "title": "Weekday",
+                    "type": "integer",
+                    "maximum": 6,
+                    "minimum": 0,
+                    "x-nullable": true
+                },
+                "trials": {
+                    "title": "Trials",
+                    "type": "integer",
+                    "maximum": 20,
+                    "minimum": 1
+                },
+                "regression_threshold_pts": {
+                    "title": "Regression threshold pts",
+                    "type": "integer",
+                    "maximum": 100,
+                    "minimum": 1
+                },
+                "paused": {
+                    "title": "Paused",
+                    "type": "boolean"
+                }
+            }
+        },
+        "SuiteScheduleRun": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true
+                },
+                "slot_at": {
+                    "title": "Slot at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                },
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "running",
+                        "completed",
+                        "failed",
+                        "cancelled",
+                        "skipped"
+                    ],
+                    "readOnly": true
+                },
+                "pass_rate": {
+                    "title": "Pass rate",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "previous_pass_rate": {
+                    "title": "Previous pass rate",
+                    "type": "integer",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "regression": {
+                    "title": "Regression",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "skip_code": {
+                    "title": "Skip code",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "skip_reason": {
+                    "title": "Skip reason",
+                    "type": "string",
+                    "readOnly": true,
+                    "minLength": 1
+                },
+                "finished_at": {
+                    "title": "Finished at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true,
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "readOnly": true
+                }
+            }
+        },
+        "SuiteScheduleHistoryResponse": {
+            "required": [
+                "schedule",
+                "runs"
+            ],
+            "type": "object",
+            "properties": {
+                "schedule": {
+                    "$ref": "#/definitions/SuiteSchedule"
+                },
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SuiteScheduleRun"
+                    }
+                }
+            }
+        },
         "HarnessEnvironmentRunLink": {
             "required": [
                 "run_test_id",
@@ -245977,6 +247144,11 @@
                     "title": "System",
                     "type": "boolean"
                 },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "minLength": 1
+                },
                 "parent": {
                     "$ref": "#/definitions/HarnessReleaseParent"
                 },
@@ -246631,6 +247803,194 @@
                 "failed": {
                     "title": "Failed",
                     "type": "boolean"
+                }
+            }
+        },
+        "InstallRequest": {
+            "required": [
+                "name",
+                "version"
+            ],
+            "type": "object",
+            "properties": {
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "minimum": 1
+                }
+            }
+        },
+        "HarnessReleaseInstall": {
+            "required": [
+                "id",
+                "release_id",
+                "name",
+                "version",
+                "digest",
+                "workspace_id",
+                "installed_by",
+                "created_at",
+                "can_run",
+                "release"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "release_id": {
+                    "title": "Release id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "workspace_id": {
+                    "title": "Workspace id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "installed_by": {
+                    "title": "Installed by",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "can_run": {
+                    "title": "Can run",
+                    "type": "boolean"
+                },
+                "release": {
+                    "$ref": "#/definitions/HarnessRelease"
+                }
+            }
+        },
+        "HarnessReleaseInstallsResponse": {
+            "required": [
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReleaseInstall"
+                    }
+                }
+            }
+        },
+        "PublishRequest": {
+            "required": [
+                "release_id"
+            ],
+            "type": "object",
+            "properties": {
+                "release_id": {
+                    "title": "Release id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
+        "HarnessReleaseVersion": {
+            "required": [
+                "release_id",
+                "name",
+                "version",
+                "digest",
+                "visibility",
+                "published",
+                "published_at",
+                "published_by",
+                "created_at"
+            ],
+            "type": "object",
+            "properties": {
+                "release_id": {
+                    "title": "Release id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer"
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "visibility": {
+                    "title": "Visibility",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "published": {
+                    "title": "Published",
+                    "type": "boolean"
+                },
+                "published_at": {
+                    "title": "Published at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                },
+                "published_by": {
+                    "title": "Published by",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time",
+                    "x-nullable": true
+                }
+            }
+        },
+        "HarnessReleaseVersionsResponse": {
+            "required": [
+                "results"
+            ],
+            "type": "object",
+            "properties": {
+                "results": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/HarnessReleaseVersion"
+                    }
                 }
             }
         },
@@ -259361,6 +260721,171 @@
                 }
             }
         },
+        "GraderAgreement": {
+            "required": [
+                "grader_key",
+                "name",
+                "eval_config_id",
+                "regradable",
+                "labelled",
+                "labelled_calls",
+                "not_applicable",
+                "unscored",
+                "agreement_rate",
+                "cohens_kappa",
+                "baseline_label",
+                "baseline_rate"
+            ],
+            "type": "object",
+            "properties": {
+                "grader_key": {
+                    "title": "Grader key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "eval_config_id": {
+                    "title": "Eval config id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
+                },
+                "regradable": {
+                    "title": "Regradable",
+                    "type": "boolean"
+                },
+                "labelled": {
+                    "title": "Labelled",
+                    "type": "integer"
+                },
+                "labelled_calls": {
+                    "title": "Labelled calls",
+                    "type": "integer"
+                },
+                "not_applicable": {
+                    "title": "Not applicable",
+                    "type": "integer"
+                },
+                "unscored": {
+                    "title": "Unscored",
+                    "type": "integer"
+                },
+                "agreement_rate": {
+                    "title": "Agreement rate",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "cohens_kappa": {
+                    "title": "Cohens kappa",
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "baseline_label": {
+                    "title": "Baseline label",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "baseline_rate": {
+                    "title": "Baseline rate",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            }
+        },
+        "RunAgreementResponse": {
+            "required": [
+                "test_execution_id",
+                "graders"
+            ],
+            "type": "object",
+            "properties": {
+                "test_execution_id": {
+                    "title": "Test execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "graders": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/GraderAgreement"
+                    }
+                }
+            }
+        },
+        "RunRegradeRequest": {
+            "required": [
+                "grader_key"
+            ],
+            "type": "object",
+            "properties": {
+                "grader_key": {
+                    "title": "Grader key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "template_id": {
+                    "title": "Template id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "config": {
+                    "title": "Config",
+                    "type": "object"
+                },
+                "mapping": {
+                    "title": "Mapping",
+                    "type": "object"
+                },
+                "model": {
+                    "title": "Model",
+                    "type": "string",
+                    "maxLength": 255
+                }
+            }
+        },
+        "RunRegradeResponse": {
+            "required": [
+                "grader_key",
+                "regraded_calls",
+                "failed_calls",
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "grader_key": {
+                    "title": "Grader key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "regraded_calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "failed_calls": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                },
+                "before": {
+                    "$ref": "#/definitions/GraderAgreement"
+                },
+                "after": {
+                    "$ref": "#/definitions/GraderAgreement"
+                }
+            }
+        },
         "RunTestKPIsResponse": {
             "type": "object",
             "properties": {
@@ -259879,6 +261404,152 @@
                     "title": "Total transcripts",
                     "type": "integer",
                     "readOnly": true
+                }
+            }
+        },
+        "RunVerdictOverride": {
+            "required": [
+                "id",
+                "call_execution_id",
+                "grader_key",
+                "verdict",
+                "note",
+                "reviewer_id",
+                "created_at",
+                "updated_at"
+            ],
+            "type": "object",
+            "properties": {
+                "id": {
+                    "title": "Id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "grader_key": {
+                    "title": "Grader key",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string"
+                },
+                "reviewer_id": {
+                    "title": "Reviewer id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "reviewer_name": {
+                    "title": "Reviewer name",
+                    "type": "string",
+                    "readOnly": true
+                },
+                "is_mine": {
+                    "title": "Is mine",
+                    "type": "boolean",
+                    "readOnly": true
+                },
+                "created_at": {
+                    "title": "Created at",
+                    "type": "string",
+                    "format": "date-time"
+                },
+                "updated_at": {
+                    "title": "Updated at",
+                    "type": "string",
+                    "format": "date-time"
+                }
+            }
+        },
+        "RunVerdictOverrideListResponse": {
+            "required": [
+                "overrides"
+            ],
+            "type": "object",
+            "properties": {
+                "overrides": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/RunVerdictOverride"
+                    }
+                }
+            }
+        },
+        "RunVerdictOverrideSet": {
+            "required": [
+                "call_execution_id",
+                "grader_key",
+                "verdict"
+            ],
+            "type": "object",
+            "properties": {
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "grader_key": {
+                    "title": "Grader key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                },
+                "verdict": {
+                    "title": "Verdict",
+                    "type": "string",
+                    "enum": [
+                        "pass",
+                        "fail",
+                        "na"
+                    ]
+                },
+                "note": {
+                    "title": "Note",
+                    "type": "string",
+                    "default": "",
+                    "maxLength": 2000
+                }
+            }
+        },
+        "RunVerdictOverrideClear": {
+            "required": [
+                "call_execution_id",
+                "grader_key"
+            ],
+            "type": "object",
+            "properties": {
+                "call_execution_id": {
+                    "title": "Call execution id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "grader_key": {
+                    "title": "Grader key",
+                    "type": "string",
+                    "maxLength": 255,
+                    "minLength": 1
+                }
+            }
+        },
+        "RunVerdictOverrideClearResponse": {
+            "required": [
+                "cleared"
+            ],
+            "type": "object",
+            "properties": {
+                "cleared": {
+                    "title": "Cleared",
+                    "type": "boolean"
                 }
             }
         },

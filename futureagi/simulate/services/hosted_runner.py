@@ -651,25 +651,48 @@ def _chat_target_credentials(agent_definition):
     if not endpoint_url.startswith(("http://", "https://")):
         return None
 
+    from simulate.services.voice_binding import MARKER
+
     cred_row = None
     latest_version = getattr(agent_definition, "latest_version", None)
+    snapshot = getattr(latest_version, "configuration_snapshot", None) or {}
+    has_voice_stamp = bool(isinstance(snapshot, dict) and snapshot.get(MARKER))
     for candidate in (
         getattr(latest_version, "credentials", None),
         getattr(agent_definition, "credentials_legacy", None),
     ):
         if candidate is None:
             continue
-        cand_provider = str(getattr(candidate, "provider", "") or "").strip().lower()
+        explicit_provider = getattr(candidate, "provider", None)
+        provider_type = getattr(candidate, "provider_type", None)
+        cand_provider = str(explicit_provider or provider_type or "").strip().lower()
         if cand_provider in ("others", ""):
             cred_row = candidate
             break
+        # `_unbound_plan` stores non-voice keys in `ProviderCredentials` with `provider_type="vapi"`
+        # without a voice-binding stamp or voice target fields.
+        if (
+            cand_provider == "vapi"
+            and explicit_provider is None
+            and not has_voice_stamp
+            and not str(getattr(candidate, "assistant_id", "") or "").strip()
+            and not str(getattr(candidate, "agent_name", "") or "").strip()
+            and not str(getattr(candidate, "server_url", "") or "").strip()
+        ):
+            cred_row = candidate
+            break
 
-    api_key = str(getattr(cred_row, "api_key", "") or "").strip() if cred_row else ""
+    raw_key = ""
+    if cred_row is not None:
+        decrypt = getattr(cred_row, "get_api_key", None)
+        raw_key = str(
+            decrypt() if callable(decrypt) else (getattr(cred_row, "api_key", "") or "")
+        ).strip()
     cred_id = getattr(cred_row, "id", None) if cred_row else None
     return SimpleNamespace(
         id=cred_id,
         server_url=endpoint_url,
-        api_key=api_key if cred_id is not None else "",
+        api_key=raw_key if cred_id is not None else "",
     )
 
 

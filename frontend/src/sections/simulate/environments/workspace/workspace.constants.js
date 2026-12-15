@@ -166,6 +166,10 @@ export const WORKSPACE_COPY = {
     "The same run from Python or Node, with this environment and its repeats, and a run's failures for your coding agent.",
   runFromCodeUnsaved:
     "Available once the environment is saved in your workspace.",
+  schedule: "Schedule",
+  scheduleHint:
+    "Runs a named suite every day or week and emails you on a drop.",
+  scheduleUnsaved: "Save the environment to schedule its runs.",
   moreActions: "More actions",
   fork: "Fork environment",
   forkHint:

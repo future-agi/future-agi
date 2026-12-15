@@ -135,6 +135,7 @@ class HarnessReleaseSerializer(serializers.Serializer):
     digest = serializers.CharField()
     name = serializers.CharField()
     system = serializers.BooleanField()
+    visibility = serializers.CharField(required=False)
     parent = HarnessReleaseParentSerializer(allow_null=True)
     provenance = HarnessReleaseProvenanceSerializer(many=True)
     tools = HarnessReleaseToolSerializer(many=True)
