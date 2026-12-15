@@ -1633,49 +1633,135 @@ if __name__ == "__main__":
 
 class LowVolumeNotNullDefaultGateTests(unittest.TestCase):
     def test_add_field_not_null_without_db_default_flagged_on_low_volume_table(self):
-        try:
-            from django.db import migrations, models
-            from django.db.migrations.state import ModelState, ProjectState
-        except ModuleNotFoundError:
-            self.skipTest("django not installed in static deploy test environment")
+        import types
+        from types import SimpleNamespace
+        from unittest.mock import patch
 
-        state = ProjectState()
-        state.add_model(
-            ModelState(
-                app_label="accounts",
-                name="SmallSetting",
-                fields=[("id", models.BigAutoField(primary_key=True))],
-                options={"db_table": "accounts_small_setting"},
-            )
+        not_provided = object()
+
+        class FakeValue:
+            pass
+
+        class FakeAddField:
+            def __init__(self, model_name, name, field):
+                self.model_name = model_name
+                self.name = name
+                self.field = field
+
+            def state_forwards(self, app_label, state):
+                state.models[(app_label, self.model_name.lower())].fields[
+                    self.name
+                ] = self.field
+
+        class FakeField:
+            def __init__(self, *, null=False, db_default=not_provided):
+                self.null = null
+                self.default = not_provided
+                self.db_default = db_default
+                self.db_index = False
+                self.unique = False
+                self.primary_key = False
+                self.remote_field = None
+
+            def db_parameters(self, connection):
+                return {"type": "varchar(32)", "check": None}
+
+        class FakeModelState:
+            def __init__(self, db_table):
+                self.options = {"db_table": db_table}
+                self.fields = {}
+
+        class FakeState:
+            def __init__(self, models_map):
+                self.models = models_map
+
+            def clone(self):
+                cloned = {}
+                for key, ms in self.models.items():
+                    copy = FakeModelState(ms.options["db_table"])
+                    copy.fields = dict(ms.fields)
+                    cloned[key] = copy
+                return FakeState(cloned)
+
+            @property
+            def apps(self):
+                models_map = self.models
+
+                class _Apps:
+                    def get_model(self, app_label, model_name):
+                        ms = models_map[(app_label, model_name.lower())]
+
+                        class _Meta:
+                            def get_field(self, field_name):
+                                return ms.fields[field_name]
+
+                        return SimpleNamespace(_meta=_Meta())
+
+                return _Apps()
+
+        fake_migrations = types.ModuleType("django.db.migrations")
+        for cls_name in (
+            "SeparateDatabaseAndState",
+            "CreateModel",
+            "RunPython",
+            "RunSQL",
+            "AlterField",
+            "AddConstraint",
+            "RemoveConstraint",
+            "RenameField",
+            "RemoveField",
+            "DeleteModel",
+            "RenameModel",
+        ):
+            setattr(fake_migrations, cls_name, type(cls_name, (), {}))
+        FakeAddField.__module__ = "django.db.migrations.operations.fields"
+        fake_migrations.AddField = FakeAddField
+
+        fake_models = types.ModuleType("django.db.models")
+        fake_models.Value = FakeValue
+        fake_models.NOT_PROVIDED = not_provided
+        fake_models.fields = types.ModuleType("django.db.models.fields")
+        fake_models.fields.NOT_PROVIDED = not_provided
+
+        fake_db = types.ModuleType("django.db")
+        fake_db.migrations = fake_migrations
+        fake_db.models = fake_models
+        fake_db.connection = object()
+
+        fake_django = {
+            "django": types.ModuleType("django"),
+            "django.db": fake_db,
+            "django.db.migrations": fake_migrations,
+            "django.db.models": fake_models,
+            "django.db.models.fields": fake_models.fields,
+        }
+
+        state = FakeState(
+            {("accounts", "smallsetting"): FakeModelState("accounts_small_setting")}
         )
         registry = {"schema_version": 1, "tables": []}
 
-        op_missing = migrations.AddField(
-            model_name="smallsetting",
-            name="label",
-            field=models.CharField(max_length=32),
-        )
-        risks_missing = gate.operation_risks(
-            op_missing, "accounts", state, registry, set()
-        )
-        self.assertTrue(
-            any(
-                r["table"] == "postgres:accounts_small_setting"
-                and r["risk_class"] == "not_null"
-                for r in risks_missing
-            ),
-            f"Expected not_null risk on low-volume table, got {risks_missing}",
-        )
+        with patch.dict(sys.modules, fake_django), patch.object(gate, "fk_parents", return_value=[]):
+            op_missing = FakeAddField("smallsetting", "label", FakeField(null=False))
+            risks_missing = gate.operation_risks(
+                op_missing, "accounts", state, registry, set()
+            )
+            self.assertTrue(
+                any(
+                    r["table"] == "postgres:accounts_small_setting"
+                    and r["risk_class"] == "not_null"
+                    for r in risks_missing
+                ),
+                f"Expected not_null risk on low-volume table, got {risks_missing}",
+            )
 
-        op_with_db_default = migrations.AddField(
-            model_name="smallsetting",
-            name="label",
-            field=models.CharField(max_length=32, db_default=""),
-        )
-        risks_ok = gate.operation_risks(
-            op_with_db_default, "accounts", state, registry, set()
-        )
-        self.assertFalse(
-            any(r["risk_class"] == "not_null" for r in risks_ok),
-            f"Unexpected not_null risk when db_default is set: {risks_ok}",
-        )
+            op_with_default = FakeAddField(
+                "smallsetting", "label", FakeField(null=False, db_default="")
+            )
+            risks_ok = gate.operation_risks(
+                op_with_default, "accounts", state, registry, set()
+            )
+            self.assertFalse(
+                any(r["risk_class"] == "not_null" for r in risks_ok),
+                f"Unexpected not_null risk when db_default is set: {risks_ok}",
+            )
