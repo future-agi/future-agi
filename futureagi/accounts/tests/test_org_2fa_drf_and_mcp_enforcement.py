@@ -96,7 +96,8 @@ class TestOrg2FADrfAndMiddlewareEnforcement:
         req_unenrolled.META["HTTP_X_WORKSPACE_ID"] = str(ws.id)
         with pytest.raises(PermissionDenied) as exc_info:
             auth._set_workspace_context(req_unenrolled, unenrolled)
-        assert exc_info.value.get_codes() == "2fa_required"
+        assert exc_info.value.detail["code"] == "2fa_required"
+        assert exc_info.value.get_codes()["code"] == "2fa_required"
 
     def test_exempt_enrollment_paths_remain_accessible_after_grace(self):
         org, ws, _enrolled, unenrolled = _make_2fa_org_and_members(grace_expired=True)
@@ -148,15 +149,17 @@ class TestOrg2FAMcpAndFalconExecutorEnforcement:
         executor = DjangoAPIExecutor()
         tool = GeneratedTool(
             name="list_datasets",
-            group="datasets",
             description="List datasets",
-            method="GET",
-            path_template="/model-hub/develops/get-datasets-names/",
-            path_params=(),
-            query_params=(),
-            body_params=(),
+            group="datasets",
             input_schema={"type": "object", "properties": {}},
             annotations={"readOnlyHint": True},
+            request={
+                "method": "GET",
+                "path": "/model-hub/develops/get-datasets-names/",
+                "parameters": {"path": [], "query": [], "body": []},
+            },
+            response={},
+            source={},
         )
         ctx = MCPRequestContext(
             user=unenrolled,
@@ -180,10 +183,10 @@ class TestOrg2FAMcpAndFalconExecutorEnforcement:
             ),
             pytest.raises(APIExecutionError) as exc_info,
         ):
-            executor._execute_sync(tool, {}, ctx)
+            executor.execute_sync(tool, {}, ctx)
 
         assert exc_info.value.status_code == 403
-        assert exc_info.value.data["error"]["code"] == "2fa_required"
+        assert exc_info.value.data["code"] == "2fa_required"
         mock_view.assert_not_called()
 
     def test_enforce_org_2fa_helper_allows_enrolled_member_after_grace(self):

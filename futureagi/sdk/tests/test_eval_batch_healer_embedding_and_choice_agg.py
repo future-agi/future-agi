@@ -19,7 +19,7 @@ from model_hub.management.commands.heal_stranded_evaluations import (
     heal_stranded_evaluations,
 )
 from model_hub.models.evaluation import Evaluation, StatusChoices
-from model_hub.views.develop_dataset import DevelopDatasetViewSet
+from model_hub.views.develop_dataset import AddVectorDBColumnView
 from sdk.utils.async_evaluations import (
     EVAL_BATCH_MAX_CONCURRENT,
     _handle_batched_async_eval,
@@ -159,7 +159,7 @@ class TestHealStrandedEvaluations:
 
 class TestVectorDbEmbeddingConfigGuard:
     def test_query_vector_db_rejects_non_hub_model_and_non_object_config(self):
-        view = DevelopDatasetViewSet()
+        view = AddVectorDBColumnView()
         for bad_cfg in (
             {"embedding_config": {"type": "huggingface", "model": "/srv/model"}},
             {"embedding_config": "not-a-dict"},

@@ -33,7 +33,7 @@ from tracer.views.feed._permissions import (
     resolve_requested_project_ids,
 )
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
-from tracer.views.project_version import ProjectVersionViewSet
+from tracer.views.project_version import ProjectVersionView
 
 pytest_plugins = ["tfc.tests.no_workspace_layout"]
 
@@ -540,7 +540,7 @@ class TestVoiceListFeedInsightsInstantEvalMonitorAndVersions:
         def _version_ids(user, org, ws):
             req = request_for(user, org, ws)
             req.query_params = {}
-            view = ProjectVersionViewSet()
+            view = ProjectVersionView()
             view.request = req
             view.kwargs = {}
             set_workspace_context(workspace=ws, organization=org, user=user)
