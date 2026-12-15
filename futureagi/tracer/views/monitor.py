@@ -331,6 +331,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             # Server-side failure: 5xx, not a 400 that reads as a client bug.
             logger.error(f"Failed to get monitor details: {e}", exc_info=True)
@@ -393,6 +395,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(
                 {"message": f"{deleted_count} User Alerts deleted successfully"}
             )
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Error occurred while deleting User Alerts: {str(e)}"
@@ -468,6 +472,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
+        except (Http404, UserAlertMonitor.DoesNotExist):
+            return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
         except ValidationError as exc:
             detail = (
                 exc.message_dict
@@ -1242,3 +1248,6 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
             )
         except Exception as e:
             return self._gm.bad_request(f"Error resolving logs: {str(e)}")
+
+
+UserAlertMonitorView.preview_graph._read_query_post = True

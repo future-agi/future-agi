@@ -244,6 +244,38 @@ def _is_destination_key(key):
     return name in _DESTINATION_NAMES or name.endswith(_DESTINATION_SUFFIXES)
 
 
+DESTINATION_FINGERPRINT_KEY = "_dest_fp"
+
+
+def destination_fingerprint(cfg):
+    """Return a deterministic SHA-256 hex digest of all destination keys in ``cfg``."""
+    import hashlib
+    import json
+
+    dest_items = (
+        {key: cfg.get(key) for key in sorted(cfg) if _is_destination_key(key)}
+        if isinstance(cfg, dict)
+        else {}
+    )
+    payload = json.dumps(dest_items, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def destination_fingerprint_matches(cfg, check_secrets):
+    """Whether ``cfg`` matches the destination fingerprint stored with ``check_secrets``.
+
+    Legacy encrypted entries written before fingerprinting have no ``_dest_fp``
+    key and defer to ``same_destination``; entries carrying ``_dest_fp`` must
+    match ``destination_fingerprint(cfg)`` exactly.
+    """
+    if not isinstance(check_secrets, dict):
+        return False
+    stored_fp = check_secrets.get(DESTINATION_FINGERPRINT_KEY)
+    if stored_fp is None:
+        return True
+    return isinstance(stored_fp, str) and stored_fp == destination_fingerprint(cfg)
+
+
 def same_destination(cfg, stored):
     """Whether every destination key has the same value in both configs."""
     if not isinstance(stored, dict):

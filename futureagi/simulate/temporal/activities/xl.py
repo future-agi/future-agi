@@ -1601,9 +1601,11 @@ async def _inject_client_tool_calls(call: CallExecution, client_raw_data: dict) 
 
     from simulate.models.test_execution import CallTranscript
 
-    artifact = client_raw_data.get("artifact", {})
-    messages = artifact.get("messages", [])
-    if not messages:
+    artifact = client_raw_data.get("artifact")
+    if not isinstance(artifact, dict):
+        return
+    messages = artifact.get("messages") or []
+    if not isinstance(messages, list) or not messages:
         return
 
     transcript_records = []

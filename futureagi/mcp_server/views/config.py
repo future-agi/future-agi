@@ -19,6 +19,7 @@ from mcp_server.serializers.contracts import (
     MCPToolGroupsResponseSerializer,
 )
 from mcp_server.serializers.tool_config import MCPToolGroupConfigUpdateSerializer
+from mcp_server.usage_helpers import get_or_create_connection
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
 
@@ -53,20 +54,12 @@ class MCPConfigView(APIView):
                 status=403,
             )
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
-                user=user,
-                workspace=workspace,
-                deleted=False,
-            )
-        except MCPConnection.DoesNotExist:
-            connection = MCPConnection(
-                user=user,
-                organization=organization,
-                workspace=workspace,
-            )
-            connection.save()
-            MCPToolGroupConfig(connection=connection).save()
+        connection = get_or_create_connection(
+            user,
+            organization,
+            workspace,
+            connection_mode="remote",
+        )
 
         serializer = MCPConnectionSerializer(connection)
         result = serializer.data
@@ -94,13 +87,17 @@ class MCPConfigView(APIView):
                 status=403,
             )
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
+        connection = (
+            MCPConnection.no_workspace_objects.filter(
                 user=user,
+                organization=organization,
                 workspace=workspace,
                 deleted=False,
             )
-        except MCPConnection.DoesNotExist:
+            .order_by("created_at", "pk")
+            .first()
+        )
+        if connection is None:
             return Response(
                 build_error_envelope("No MCP connection found", status_code=404),
                 status=404,
@@ -131,14 +128,28 @@ class MCPToolGroupsView(APIView):
     )
     def get(self, request):
         user = request.user
+        organization = request.organization
         workspace = request.workspace
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
+        if not organization:
+            return Response(
+                build_error_envelope("No organization context", status_code=403),
+                status=403,
+            )
+
+        connection = (
+            MCPConnection.no_workspace_objects.filter(
                 user=user,
+                organization=organization,
                 workspace=workspace,
                 deleted=False,
             )
+            .order_by("created_at", "pk")
+            .first()
+        )
+        try:
+            if connection is None:
+                raise MCPConnection.DoesNotExist
             config = connection.tool_config
         except (MCPConnection.DoesNotExist, MCPToolGroupConfig.DoesNotExist):
             return Response(
@@ -184,23 +195,13 @@ class MCPToolGroupsView(APIView):
                 status=403,
             )
 
-        try:
-            connection = MCPConnection.no_workspace_objects.get(
-                user=user,
-                workspace=workspace,
-                deleted=False,
-            )
-        except MCPConnection.DoesNotExist:
-            connection = MCPConnection(
-                user=user,
-                organization=organization,
-                workspace=workspace,
-            )
-            connection.save()
-
-        config, _ = MCPToolGroupConfig.no_workspace_objects.get_or_create(
-            connection=connection,
+        connection = get_or_create_connection(
+            user,
+            organization,
+            workspace,
+            connection_mode="remote",
         )
+        config = MCPToolGroupConfig.no_workspace_objects.get(connection=connection)
 
         if "enabled_groups" in request.validated_data:
             config.enabled_groups = request.validated_data["enabled_groups"]
