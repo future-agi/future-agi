@@ -21,6 +21,7 @@ from accounts.authentication import generate_encrypted_message
 from accounts.models.auth_token import AuthToken, AuthTokenOrigin, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
+from accounts.services.token_service import record_last_login
 from tfc.settings.settings import get_assertion_url, get_entity_id, get_name_id_format
 
 if TYPE_CHECKING:
@@ -543,6 +544,7 @@ def issue_token(
             origin_idp=idp,
             origin_idp_generation=idp.security_generation,
         )
+        record_last_login(user, at=now)
         SamlLoginAttempt.objects.filter(id=attempt.id).update(
             state=SamlLoginAttempt.State.CONSUMED,
             finished_at=now,
