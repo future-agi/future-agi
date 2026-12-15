@@ -245,9 +245,12 @@ def test_bulk_contains_policy_with_two_queries(organization):
     # The startup bulk pull uses the same builder and returns the key policy.
     from rest_framework.test import APIClient
 
-    with patch("agentcc.permissions.AGENTCC_ADMIN_TOKEN", "synthetic-admin-token"):
+    with patch(
+        "agentcc.permissions.AGENTCC_ADMIN_TOKEN",
+        "0123456789abcdef0123456789abcdef",
+    ):
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION="Bearer synthetic-admin-token")
+        client.credentials(HTTP_AUTHORIZATION="Bearer 0123456789abcdef0123456789abcdef")
         response = client.get("/agentcc/org-configs/bulk/")
     assert response.status_code == 200, response.json()
     assert response.json()["result"][str(organization.id)]["guardrails"][
