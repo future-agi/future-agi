@@ -215,7 +215,7 @@ def _get_prompt_template_for_metrics(
     return get_object_or_404(queryset)
 
 
-def _get_eval_configs_for_prompt(prompt_template):
+def _get_eval_configs_for_prompt(prompt_template, *, http_request=None):
     """Get eval configs associated with a prompt template's spans."""
     visible_config_ids = (
         completed_prompt_eval_logs(
@@ -236,7 +236,7 @@ def _get_eval_configs_for_prompt(prompt_template):
     )
     return _bounded_prompt_metric_configs(
         CustomEvalConfig.objects.filter(
-            request_workspace_filter(field_name="project__workspace"),
+            request_workspace_filter(http_request, field_name="project__workspace"),
             project__organization_id=prompt_template.organization_id,
             project__deleted=False,
             eval_template__deleted=False,
@@ -281,10 +281,17 @@ def fetch_prompt_metrics(
             http_request=http_request,
         )
 
-        eval_configs = _get_eval_configs_for_prompt(prompt_template)
+        eval_configs = _get_eval_configs_for_prompt(
+            prompt_template, http_request=http_request
+        )
 
         results, total_count = fetch_prompt_metrics_query_sql_cte(
-            prompt_template, eval_configs, filters, page_number, page_size
+            prompt_template,
+            eval_configs,
+            filters,
+            page_number,
+            page_size,
+            http_request=http_request,
         )
         deadline.remaining_ms(floor_ms=1)
         column_config = get_default_prompt_metrics_config()
@@ -421,7 +428,9 @@ def fetch_prompt_metrics_span_view(
         http_request=http_request,
     )
 
-    eval_configs = _get_eval_configs_for_prompt(prompt_template)
+    eval_configs = _get_eval_configs_for_prompt(
+        prompt_template, http_request=http_request
+    )
 
     try:
         results, total_count = fetch_prompt_metrics_span_query(
@@ -431,6 +440,7 @@ def fetch_prompt_metrics_span_view(
             search_term,
             page_number=page_number,
             page_size=page_size,
+            http_request=http_request,
         )
     except PromptMetricsQueryLimitExceeded as exc:
         raise PromptMetricsReadLimitExceeded(str(exc)) from exc
