@@ -1666,7 +1666,7 @@ def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None
             logger.debug("Invalid project identifier in storage object key.")
     if parts[0] == "audio":
         try:
-            from model_hub.models import Dataset
+            from model_hub.models.develop_dataset import Dataset
 
             if Dataset.objects.filter(id=parts[1], organization_id=org_str).exists():
                 return

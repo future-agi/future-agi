@@ -7286,7 +7286,7 @@ def perform_conversion(column_id, new_data_type):
             new_data_type,
             column.dataset_id,
             allow_partial_failure=True,  # Keep original values for failed cells
-            organization_id=dataset.organization_id,
+            organization_id=dataset.organization_id if dataset is not None else None,
         )
         converter.convert(cells)
 
