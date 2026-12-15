@@ -373,3 +373,35 @@ def test_stale_workspace_denial_does_not_drop_replacement(consumer):
         assert consumer.current_subscription == consumer._uuid_group_name(target)
 
     asyncio.run(run())
+
+
+@pytest.mark.django_db(transaction=True)
+def test_other_org_template_subscribe_matches_unknown_uuid_reply(
+    consumer, user, organization
+):
+    from accounts.models import Organization
+    from model_hub.models.run_prompt import PromptTemplate
+    from sockets.template_scope import template_workspace_access
+
+    other_org = Organization.objects.create(name="Other Org Scope Test")
+    other_template = PromptTemplate.no_workspace_objects.create(
+        name="Other org template", organization=other_org
+    )
+    unknown_id = uuid4()
+
+    can_subscribe = async_to_sync(template_workspace_access)
+    assert can_subscribe(user.pk, organization.pk, other_template.pk) is None
+    assert can_subscribe(user.pk, organization.pk, unknown_id) is None
+
+    consumer.user = user
+    consumer.organization_id = str(organization.pk)
+
+    async_to_sync(consumer.handle_subscribe)({"uuid": str(other_template.pk)})
+    other_reply = dict(consumer.send_json.await_args.args[0])
+    consumer.send_json.reset_mock()
+
+    async_to_sync(consumer.handle_subscribe)({"uuid": str(unknown_id)})
+    unknown_reply = dict(consumer.send_json.await_args.args[0])
+
+    assert other_reply["type"] == unknown_reply["type"]
+    assert other_reply.get("message") == unknown_reply.get("message")

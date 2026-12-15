@@ -1564,6 +1564,29 @@ def test_model_hub_ai_writer_and_custom_model_endpoints_have_response_contracts(
         assert _response_ref(_operation(path, method)) == definition_name
 
 
+def test_eval_template_detail_choices_match_live_swagger():
+    from django.urls import path
+    from drf_yasg import openapi
+    from drf_yasg.generators import OpenAPISchemaGenerator
+
+    from model_hub.views.separate_evals import EvalTemplateDetailView
+
+    schema = OpenAPISchemaGenerator(
+        info=openapi.Info(title="Eval templates", default_version="v1"),
+        patterns=[
+            path(
+                "templates/<uuid:template_id>/detail/", EvalTemplateDetailView.as_view()
+            )
+        ],
+    ).get_schema(public=True)
+    name = "EvalTemplateDetailResponseResult"
+    choices = schema.definitions[name]["properties"]["choices"]
+    assert choices == _swagger()["definitions"][name]["properties"]["choices"]
+    assert "type" not in choices  # A top-level object type would still exclude lists.
+    assert choices["x-nullable"] is True
+    assert {branch["type"] for branch in choices["x-anyOf"]} == {"array", "object"}
+
+
 def test_model_list_live_swagger_documents_page_query_parameter():
     from django.urls import path
     from drf_yasg import openapi

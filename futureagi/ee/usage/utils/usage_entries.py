@@ -1632,6 +1632,10 @@ def log_and_deduct_cost_for_resource_request(
                     request_status, detail = check_if_row_limit_reached(
                         organization, config.get("total_rows")
                     )
+                    if not request_status and detail.get("unverified"):
+                        # Limit check failed transiently: refuse with 503 without
+                        # logging a resource-limit hit or sending an upgrade alert.
+                        return None
                 case APICallTypeChoices.KNOWLEDGE_BASE.value:
                     request_status, detail = check_if_kb_creation_is_allowed(
                         organization
@@ -2335,10 +2339,7 @@ def check_if_row_limit_reached(organization, row_count):
         logger.exception(
             f"Error checking total number of rows per dataset allowed: {str(e)}"
         )
-        detail = {}
-        detail["resource_name"] = ResourceTypeChoices.ROWS.value
-        detail["limit"] = 0
-        return False, detail
+        return False, {"unverified": True}
 
 
 # This function is used for OBSERVE Projects

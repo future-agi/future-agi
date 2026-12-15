@@ -36,6 +36,7 @@ import {
   useBuildPreflight,
   useRetryVersion,
 } from "src/api/agents/agentDetail";
+import { useFoundCheck } from "src/api/agents/agentConnect";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import {
@@ -104,6 +105,9 @@ const scenarioCountOf = (text) => {
     : null;
 };
 
+const readingNote = (v) =>
+  v.checkStep === "reading" ? "being read" : "being checked";
+
 const isPendingStatus = (status) =>
   status === "pending" || status === "in_progress";
 
@@ -123,7 +127,14 @@ const checkToneOf = (status) => {
   return { label: "Failed", color: "status.danger.fg" };
 };
 
-function PreflightCard({ preflight, warned, isRefreshing, onRerun, fixOf }) {
+function PreflightCard({
+  preflight,
+  warned,
+  isRefreshing,
+  onRerun,
+  fixOf,
+  confirmReady,
+}) {
   if (preflight.isLoading) {
     return (
       <Stack
@@ -221,6 +232,13 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun, fixOf }) {
     isPendingStatus(c.status),
   ).length;
   const onlyPending = !ok && failedCount === 0 && pendingCount > 0;
+  const needsConfirmation =
+    onlyPending &&
+    inProgressCount === 0 &&
+    confirmReady &&
+    visibleChecks.every(
+      (c) => !isPendingStatus(c.status) || c.name === "found_check",
+    );
   const checkNoun = `check${visibleChecks.length === 1 ? "" : "s"}`;
   const headerIcon =
     ok && !warned
@@ -242,9 +260,11 @@ function PreflightCard({ preflight, warned, isRefreshing, onRerun, fixOf }) {
       ? `Needs attention: ${failedCount} of ${visibleChecks.length} ${checkNoun} failed`
       : inProgressCount > 0
         ? `Checks in progress: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
-        : pendingCount > 0
-          ? `Pending: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
-          : "Needs attention"
+        : needsConfirmation
+          ? "Needs your confirmation"
+          : pendingCount > 0
+            ? `Pending: ${pendingCount} of ${visibleChecks.length} ${checkNoun} pending`
+            : "Needs attention"
     : warned
       ? "Ready with warnings"
       : "Ready to build";
@@ -350,6 +370,7 @@ PreflightCard.propTypes = {
   isRefreshing: PropTypes.bool,
   onRerun: PropTypes.func,
   fixOf: PropTypes.func,
+  confirmReady: PropTypes.bool,
 };
 
 /**
@@ -408,6 +429,10 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   );
   const versions = useMemo(
     () => allVersions.filter(readyToBuild),
+    [allVersions],
+  );
+  const pendingVersions = useMemo(
+    () => allVersions.filter((v) => v.check === "pending"),
     [allVersions],
   );
   const newestPending = useMemo(() => {
@@ -535,6 +560,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
   }, []);
   const [versionMenuOpen, setVersionMenuOpen] = useState(false);
   const retry = useRetryVersion(agent.id);
+  const foundCheck = useFoundCheck(agent.id);
   const { enqueueSnackbar } = useSnackbar();
   const nextVersion = newVersionAction(resolvedAgent);
   const fixCtx = {
@@ -590,6 +616,28 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
           to: CONNECTED_AGENTS_PATH,
           onClick: onClose,
         });
+      case FIX.CONFIRM:
+        return (
+          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+            <LoadingButton
+              size="small"
+              variant="outlined"
+              color="inherit"
+              loading={foundCheck.isPending}
+              disabled={building}
+              data-testid="build-env-found-check-confirm"
+              onClick={() =>
+                foundCheck.mutate(undefined, {
+                  onError: (e) =>
+                    enqueueSnackbar(errorMessage(e), { variant: "error" }),
+                })
+              }
+            >
+              {label}
+            </LoadingButton>
+            {fixAction({ action: FIX.DEFINITION })}
+          </Stack>
+        );
       case FIX.DEFINITION:
         return fixButton(label, {
           component: RouterLink,
@@ -600,9 +648,23 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
         return null;
     }
   };
+  const confirmReady =
+    canEdit &&
+    (preflight.data?.checks ?? []).some(
+      (check) =>
+        check.name === "found_check" &&
+        check.status === "pending" &&
+        checkFix(check, fixCtx).action === FIX.CONFIRM,
+    );
   const fixOf = (check) => {
     const fix = checkFix(check, fixCtx);
     if (EDIT_FIXES.has(fix.action) && !canEdit) {
+      if (fix.action === FIX.CONFIRM) {
+        return {
+          text: `${sentence(fix.text)} Ask an editor to fix this.`,
+          action: fixAction({ action: FIX.DEFINITION }),
+        };
+      }
       return {
         text: `${sentence(fix.text)} Ask an editor to fix this.`,
         action: null,
@@ -675,7 +737,9 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                           ? preflightInProgress
                             ? "Wait for the checks to finish first"
                             : preflightPending
-                              ? "Complete the pending checks first"
+                              ? confirmReady
+                                ? "Confirm what we found first"
+                                : "Complete the pending checks first"
                               : "Fix what the preflight found first"
                           : agentStillChecking
                             ? "Wait for the checks to finish first"
@@ -813,6 +877,12 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 }
                 SelectProps={{
                   displayEmpty: true,
+                  renderValue: chosen
+                    ? undefined
+                    : () =>
+                        pendingVersions[0]
+                          ? `${pendingVersions[0].label} ${readingNote(pendingVersions[0])}`
+                          : "No ready version yet",
                   open: versionMenuOpen,
                   onOpen: () => setVersionMenuOpen(true),
                   onClose: () => setVersionMenuOpen(false),
@@ -820,11 +890,6 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                 inputProps={{ "data-testid": "build-env-version" }}
                 InputProps={{ sx: { typography: "s2" } }}
               >
-                {options.length === 0 && (
-                  <MenuItem value="" disabled>
-                    No ready version yet
-                  </MenuItem>
-                )}
                 {options.map((v) => (
                   <MenuItem key={v.id} value={v.id} sx={{ typography: "s2" }}>
                     <Box
@@ -843,6 +908,30 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
                     )}
                   </MenuItem>
                 ))}
+                {pendingVersions
+                  .filter((v) => !options.some((o) => o.id === v.id))
+                  .map((v) => (
+                    <MenuItem
+                      key={`pending-${v.id}`}
+                      value={`pending-${v.id}`}
+                      disabled
+                      data-testid="build-env-version-pending"
+                      sx={{ typography: "s2" }}
+                    >
+                      <Box
+                        component="span"
+                        sx={{ fontFamily: MONO, fontWeight: 600 }}
+                      >
+                        {v.label}
+                      </Box>
+                      <Box
+                        component="span"
+                        sx={{ color: "text.subtitle", ml: 1 }}
+                      >
+                        {readingNote(v)}
+                      </Box>
+                    </MenuItem>
+                  ))}
                 {list.hasNextPage && (
                   <MenuItem
                     value={LOAD_OLDER}
@@ -918,6 +1007,7 @@ export default function BuildEnvironmentDialog({ agent, open, onClose }) {
               list.refetch?.();
             }}
             fixOf={fixOf}
+            confirmReady={confirmReady}
           />
 
           {!isPhone && !waitingForDetail && projectStateKnown && (
