@@ -38,7 +38,7 @@ NATIVE_DEV_COMMIT = "8ddeb72ab0fa8d2f46dc38c212252f9ebb0d35ca"
 ORACLE_GLOBAL_MAP_REGION = " ".join(
     f"eu_survivor_map AS ({survivor_map_subquery('end_user_id_remap')}),".split()
 )
-# TH-10979: that page now seeds the map with every id it can probe it with, the
+# Seeded survivor map: that page now seeds the map with every id it can probe it with, the
 # scoped curated rows and the users of the replayed span versions (the same
 # PREWHERE as latest_candidate_spans, plus the null filter), whitespace-normal.
 SEED_CTE_REGION = (
@@ -189,7 +189,7 @@ def test_native_entry_point_is_dev_oracle_without_a_pin():
         offset=0,
     )
     # Sharing the curated SQL is a whitespace-only change to the native reader.
-    # TH-10979 changed exactly two regions since the oracle: the global
+    # The seeded-map optimization changed exactly two regions since the oracle: the global
     # survivor map of this unseeded, witness-free page became the seed CTE plus
     # the seeded map, and its SETTINGS gained the FINAL pin. Swap those two
     # regions and pin everything else byte for byte.

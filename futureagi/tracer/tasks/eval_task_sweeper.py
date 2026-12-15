@@ -57,7 +57,9 @@ from django.conf import settings
 from tfc.logging import capture_exception_with_context
 from tfc.temporal.drop_in import temporal_activity
 from tracer.selectors.eval_tasks.stranded import (
-    find_stranded_task_candidates,
+    find_stranded_task_candidates as find_stranded_task_candidates,
+)
+from tracer.selectors.eval_tasks.stranded import (
     find_stranded_tasks,
     sweepable_statuses,
 )
@@ -185,6 +187,7 @@ def sweep_stale_recalculations():
 
 __all__ = [
     "RecoveryInterrupted",
+    "find_stranded_task_candidates",
     "find_stranded_tasks",
     "recover_task",
     "sweep_stale_recalculations",

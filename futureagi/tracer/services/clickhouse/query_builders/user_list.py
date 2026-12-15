@@ -192,7 +192,7 @@ _SEEDED_PAGE_READ_SETTINGS = (
     "SETTINGS optimize_aggregation_in_order = 0, "
     "optimize_distinct_in_order = 0, optimize_read_in_order = 0"
 )
-# The page that seeds its survivor map (TH-10979) filters ``end_user_id_remap
+# The page that seeds its survivor map filters ``end_user_id_remap
 # FINAL`` on the non-key ``new_id``, which is exact only after the FINAL merge.
 # ClickHouse 25.3 defaults to this value; the statement states it in its own
 # SETTINGS clause. Its readers also send it as query settings: the Users

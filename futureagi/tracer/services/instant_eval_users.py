@@ -72,7 +72,7 @@ COUNT_CACHE_TTL = 600
 _LATER = ThreadPoolExecutor(max_workers=2, thread_name_prefix="instant-eval-users")
 # Sent with every statement ``_read`` sends. The Users list's candidate page
 # filters ``end_user_id_remap FINAL`` on the non-key ``new_id``, which is exact
-# only after the FINAL merge (TH-10979). That statement states the pin in its
+# only after the FINAL merge. That statement states the pin in its
 # own SETTINGS clause, but a run reads it wrapped in ``FROM (...)`` (hash-order
 # pages, the count, the pick), so the pin is also sent as this read's settings.
 # On a server profile locked at ``readonly=1`` the client sends no query

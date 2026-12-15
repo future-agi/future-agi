@@ -1,4 +1,4 @@
-"""Live ClickHouse checks of the seeded survivor map (TH-10979).
+"""Live ClickHouse checks of the seeded survivor map.
 
 The Users candidate page builds its end-user survivor map only from the remap
 groups its seed touches. For every seeded id that map must return exactly the

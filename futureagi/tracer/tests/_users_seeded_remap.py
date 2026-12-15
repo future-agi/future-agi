@@ -1,6 +1,6 @@
-"""Revert TH-10979's seeded survivor map out of a Users candidate statement.
+"""Revert the seeded survivor map out of a Users candidate statement.
 
-TH-10979 changed the unseeded, witness-free candidate page in two places: the
+The seeded-map optimization changed the unseeded, witness-free candidate page in two places: the
 global ``end_user_id_remap`` survivor map became the ``eu_remap_seed`` CTE plus
 the seeded map, and the statement's SETTINGS clause gained
 ``optimize_move_to_prewhere_if_final = 0``. ``base_ref_sql`` removes exactly
@@ -49,7 +49,7 @@ def seed_cte_bounds(sql):
 
 
 def base_ref_sql(sql):
-    """The statement before TH-10979: no seed CTE, global map, no pin."""
+    """The statement before the seeded-map optimization: no seed CTE, global map, no pin."""
 
     assert sql.count("eu_remap_seed AS (") == 1
     start, _, closing = seed_cte_bounds(sql)

@@ -53,7 +53,7 @@ SERVICE = "tracer.services.users_list_manager.V2AnalyticsQueryService"
 # pin adds a source-winner GenAI operation bit and descendant summary proof,
 # excluding explicitly nonadditive retry siblings from its collision veto.
 # Tenant, window, latest-live replay and cursor ordering are unchanged.
-# TH-10979 then seeded the page's survivor map (the eu_remap_seed CTE plus the
+# The seeded-map optimization then seeded the page's survivor map (the eu_remap_seed CTE plus the
 # seeded map) and pinned optimize_move_to_prewhere_if_final = 0 on it. This
 # digest stays the dev 4334051f statement: the test hashes the head statement
 # with exactly those edits reverted (``_users_seeded_remap.base_ref_sql``).
@@ -3688,7 +3688,7 @@ def test_seeded_and_unfiltered_candidate_statements_are_byte_identical_to_the_pi
     sql, _ = builder.build_dimension_candidate_query(
         limit=26, window_start=WINDOW_START, window_end=WINDOW_END
     )
-    # TH-10979 changed exactly its two edits (seed CTE plus seeded map, and
+    # The seeded-map optimization changed exactly its two edits (seed CTE plus seeded map, and
     # the FINAL pin) since the pin: revert them byte for byte and the rest of
     # the statement still hashes to the reviewed digest.
     assert "eu_remap_seed AS (" in sql

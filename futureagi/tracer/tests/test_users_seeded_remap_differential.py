@@ -1,6 +1,6 @@
 """Seeded Users survivor map against the base statement, on the native engine.
 
-TH-10979 changed the unseeded, witness-free candidate page: the global
+The seeded-map optimization changed the unseeded, witness-free candidate page: the global
 ``end_user_id_remap`` survivor map became ``eu_remap_seed`` plus the seeded
 map, and the statement states ``optimize_move_to_prewhere_if_final = 0``. The
 "before" statement is never a monkeypatched helper (which would still render

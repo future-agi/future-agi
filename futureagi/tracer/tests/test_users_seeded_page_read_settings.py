@@ -28,7 +28,7 @@ ORGANIZATION = str(UUID(int=32))
 START = datetime(2026, 8, 1, tzinfo=UTC)
 END = START + timedelta(days=3)
 REQUIRED = "use_skip_indexes_if_final = 0, optimize_use_projections = 1"
-# The unseeded page seeds its survivor map (TH-10979) and states the pin that
+# The unseeded page seeds its survivor map and states the pin that
 # keeps that map's non-key remap filters after the FINAL merge.
 REMAP_PIN = "optimize_move_to_prewhere_if_final = 0"
 OPT_OUT = (

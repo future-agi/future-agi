@@ -238,7 +238,7 @@ def test_alias_expansion_is_finite_without_another_order_or_population_scan():
     assert params["dimension_candidate_ids"] == (USER,)
 
 
-# TH-10979: the unseeded, witness-free candidate page (B1, label-witness first
+# Seeded survivor map: the unseeded, witness-free candidate page (B1, label-witness first
 # pages and refills) seeds its survivor map instead of building it globally.
 HOUR_LOWER = (
     "AND toStartOfHour(start_time) >= toStartOfHour( "
