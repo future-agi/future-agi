@@ -4920,9 +4920,7 @@ class TestExecutor:
             return expected_reset
         test_exec = getattr(call_execution, "test_execution", None)
         exec_meta = getattr(test_exec, "execution_metadata", None)
-        if (isinstance(exec_meta, dict) and exec_meta.get("harness_job_id")) or (
-            run_test is not None and is_harness_run_test(run_test.id)
-        ):
+        if isinstance(exec_meta, dict) and exec_meta.get("harness_job_id"):
             return ""
         return None
 
@@ -4968,7 +4966,7 @@ class TestExecutor:
                 REASON_EVAL_CALL_ERRORED,
                 _attempt_matches_locked,
                 call_errored,
-                locked_call_fields_update,
+                locked_call_metadata_update,
                 mark_eval_progress,
                 mark_eval_started,
             )
@@ -4980,7 +4978,12 @@ class TestExecutor:
 
             # Mark evaluations as started without overwriting concurrent metadata.
             # If a call rerun has already reset this call, abort before writing.
-            if not mark_eval_started(call_execution, expected_reset=effective_reset):
+            started = (
+                mark_eval_started(call_execution, expected_reset=effective_reset)
+                if effective_reset is not None
+                else mark_eval_started(call_execution)
+            )
+            if not started:
                 logger.info(
                     "simulate_eval_aborted_stale_attempt",
                     call_execution_id=str(call_execution.id),
@@ -4989,7 +4992,10 @@ class TestExecutor:
 
             # The job clock runs from the last step this job started, so the
             # start and every long step below refresh it.
-            mark_eval_progress(call_execution, expected_reset=effective_reset)
+            if effective_reset is not None:
+                mark_eval_progress(call_execution, expected_reset=effective_reset)
+            else:
+                mark_eval_progress(call_execution)
             logger.info(f"Starting evaluations for call {call_execution.id}")
 
             # Get eval configs - either specific ones or all for the run test.
@@ -5042,9 +5048,12 @@ class TestExecutor:
                     )
                 ):
                     try:
-                        mark_eval_progress(
-                            call_execution, expected_reset=effective_reset
-                        )
+                        if effective_reset is not None:
+                            mark_eval_progress(
+                                call_execution, expected_reset=effective_reset
+                            )
+                        else:
+                            mark_eval_progress(call_execution)
                         self._run_tool_evaluation(call_execution, test_execution)
                     except Exception as e:
                         logger.error(
@@ -5052,38 +5061,35 @@ class TestExecutor:
                         )
                         traceback.print_exc()
 
-                def _close_eval_side(locked):
-                    metadata = (
-                        dict(locked.call_metadata)
-                        if isinstance(locked.call_metadata, dict)
-                        else {}
-                    )
+                def _close_eval_side(metadata):
                     metadata["eval_completed"] = True
-                    locked.call_metadata = metadata
-                    if (
-                        not skip_status_update
-                        and locked.status == CallExecution.CallStatus.ANALYZING
-                    ):
-                        locked.status = CallExecution.CallStatus.COMPLETED
 
                 # Under the row lock, not from this job's copy: the tool judge
                 # above can run for minutes, and saving the copy whole would
                 # put back the CSAT state it held before a CSAT attempt ended.
-                update_fields = (
-                    ["call_metadata"]
-                    if skip_status_update
-                    else ["call_metadata", "status"]
-                )
-                updated_call = locked_call_fields_update(
-                    call_execution.id,
-                    _close_eval_side,
-                    update_fields=update_fields,
-                    expected_reset=effective_reset,
-                )
-                if updated_call is None:
-                    return
-                call_execution.call_metadata = updated_call.call_metadata
-                call_execution.status = updated_call.status
+                # Keep metadata close + status transition inside one atomic
+                # block while preserving separate save() calls.
+                with transaction.atomic():
+                    written = (
+                        locked_call_metadata_update(
+                            call_execution.id,
+                            _close_eval_side,
+                            expected_reset=effective_reset,
+                        )
+                        if effective_reset is not None
+                        else locked_call_metadata_update(
+                            call_execution.id, _close_eval_side
+                        )
+                    )
+                    if written is None:
+                        return
+                    call_execution.call_metadata = written
+                    if (
+                        not skip_status_update
+                        and call_execution.status == CallExecution.CallStatus.ANALYZING
+                    ):
+                        call_execution.status = CallExecution.CallStatus.COMPLETED
+                        call_execution.save(update_fields=["status"])
                 if not skip_status_update:
                     self._check_and_update_test_execution_completion(
                         call_execution.test_execution_id
@@ -5193,9 +5199,12 @@ class TestExecutor:
                             )
                             continue
                         extra = {"harness_run": True} if harness_run else {}
-                        mark_eval_progress(
-                            call_execution, expected_reset=effective_reset
-                        )
+                        if effective_reset is not None:
+                            mark_eval_progress(
+                                call_execution, expected_reset=effective_reset
+                            )
+                        else:
+                            mark_eval_progress(call_execution)
                         self._run_single_simulate_evaluation(
                             eval_config, call_execution, transcript_data, **extra
                         )
@@ -5224,7 +5233,12 @@ class TestExecutor:
                 test_execution.id
             ):
                 try:
-                    mark_eval_progress(call_execution, expected_reset=effective_reset)
+                    if effective_reset is not None:
+                        mark_eval_progress(
+                            call_execution, expected_reset=effective_reset
+                        )
+                    else:
+                        mark_eval_progress(call_execution)
                     self._run_tool_evaluation(call_execution, test_execution)
                 except Exception as e:
                     logger.error(
@@ -5350,11 +5364,13 @@ class TestExecutor:
         skip_status_update: bool,
         skip_existing: bool,
     ) -> None:
-        from simulate.services.scoring_status import locked_call_fields_update
+        from simulate.services.scoring_status import _attempt_matches_locked
 
         expected_reset = getattr(self, "_eval_expected_reset", None)
-
-        def _apply(locked: CallExecution) -> None:
+        with transaction.atomic():
+            locked = CallExecution.objects.select_for_update().get(id=call_execution.id)
+            if not _attempt_matches_locked(call_execution.id, expected_reset):
+                return
             outputs = dict(locked.eval_outputs or {})
             for eval_config in eval_configs:
                 if skip_existing and has_stored_verdict(locked, eval_config.id):
@@ -5374,17 +5390,9 @@ class TestExecutor:
             metadata["eval_completed"] = True
             locked.eval_outputs = outputs
             locked.call_metadata = metadata
-
-        updated = locked_call_fields_update(
-            call_execution.id,
-            _apply,
-            update_fields=["eval_outputs", "call_metadata"],
-            expected_reset=expected_reset,
-        )
-        if updated is None:
-            return
-        call_execution.eval_outputs = updated.eval_outputs
-        call_execution.call_metadata = updated.call_metadata
+            locked.save(update_fields=["eval_outputs", "call_metadata"])
+        call_execution.eval_outputs = locked.eval_outputs
+        call_execution.call_metadata = locked.call_metadata
         if not skip_status_update:
             self._check_and_update_test_execution_completion(
                 call_execution.test_execution_id
@@ -5433,9 +5441,14 @@ class TestExecutor:
         """
         expected_reset = getattr(self, "_eval_expected_reset", None)
         if expected_reset is not None and isinstance(call_execution, CallExecution):
-            from simulate.services.scoring_status import locked_call_fields_update
+            from simulate.services.scoring_status import _attempt_matches_locked
 
-            def _apply_skip(locked: CallExecution) -> None:
+            with transaction.atomic():
+                locked = CallExecution.objects.select_for_update().get(
+                    id=call_execution.id
+                )
+                if not _attempt_matches_locked(call_execution.id, expected_reset):
+                    return
                 metadata = (
                     dict(locked.call_metadata)
                     if isinstance(locked.call_metadata, dict)
@@ -5460,28 +5473,17 @@ class TestExecutor:
                     )
                 locked.call_metadata = metadata
                 locked.eval_outputs = outputs
+                fields = ["call_metadata", "eval_outputs"]
                 if (
                     not skip_status_update
                     and locked.status == CallExecution.CallStatus.ANALYZING
                 ):
                     locked.status = CallExecution.CallStatus.COMPLETED
-
-            fields = (
-                ["call_metadata", "eval_outputs"]
-                if skip_status_update
-                else ["call_metadata", "eval_outputs", "status"]
-            )
-            updated = locked_call_fields_update(
-                call_execution.id,
-                _apply_skip,
-                update_fields=fields,
-                expected_reset=expected_reset,
-            )
-            if updated is None:
-                return
-            call_execution.call_metadata = updated.call_metadata
-            call_execution.eval_outputs = updated.eval_outputs
-            call_execution.status = updated.status
+                    fields.append("status")
+                locked.save(update_fields=fields)
+            call_execution.call_metadata = locked.call_metadata
+            call_execution.eval_outputs = locked.eval_outputs
+            call_execution.status = locked.status
         else:
             call_execution.call_metadata = call_execution.call_metadata or {}
 
@@ -7006,12 +7008,13 @@ def _run_simulate_evaluations_task(
         # evaluations fail when, for example, Vapi credentials are absent for
         # a LiveKit, Retell, chat, or connect-only run.
         test_executor = TestExecutor(initialize_voice_service=False)
-        test_executor._run_simulate_evaluations(
-            call_execution,
-            eval_config_ids=eval_config_ids,
-            skip_existing=skip_existing,
-            expected_reset=expected_reset,
-        )
+        eval_kwargs = {
+            "eval_config_ids": eval_config_ids,
+            "skip_existing": skip_existing,
+        }
+        if expected_reset is not None:
+            eval_kwargs["expected_reset"] = expected_reset
+        test_executor._run_simulate_evaluations(call_execution, **eval_kwargs)
         return True
     except Exception as e:
         logger.error(

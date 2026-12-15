@@ -568,32 +568,28 @@ def mark_eval_started(
         and not call_execution._state.adding
     ):
         try:
-            attempt_matched = True
+            attempt_matched = False
 
             def _mark_started(metadata: dict[str, Any]) -> bool | None:
+                nonlocal attempt_matched
+                attempt_matched = True
                 if metadata.get("eval_started") is True:
                     return False
                 metadata["eval_started"] = True
                 return None
 
-            with transaction.atomic():
-                locked = (
-                    CallExecution.objects.select_for_update()
-                    .only("id", "call_metadata")
-                    .get(id=call_execution.id)
+            written = (
+                locked_call_metadata_update(
+                    call_execution.id,
+                    _mark_started,
+                    expected_reset=expected_reset,
                 )
-                if not _attempt_matches_locked(call_execution.id, expected_reset):
-                    attempt_matched = False
-                else:
-                    metadata = (
-                        dict(locked.call_metadata)
-                        if isinstance(locked.call_metadata, dict)
-                        else {}
-                    )
-                    if _mark_started(metadata) is not False:
-                        locked.call_metadata = metadata
-                        locked.save(update_fields=["call_metadata"])
-                        call_execution.call_metadata = metadata
+                if expected_reset is not None
+                else locked_call_metadata_update(call_execution.id, _mark_started)
+            )
+            if written is not None:
+                call_execution.call_metadata = written
+                return True
             return attempt_matched
         except Exception:  # noqa: BLE001 - a missed start stamp must never stop grading
             logger.warning(
