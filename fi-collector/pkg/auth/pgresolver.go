@@ -935,8 +935,10 @@ const piiReadChunk = 1000
 // piiEffectiveQuery reads the effective PII redaction setting of each project
 // id in $1. It is on when either holds:
 //   - name-wide: a live project with the same organization, the same
-//     workspace (NULL matching NULL) and the same name, of any trace_type,
-//     has the flag on; the row itself is one of them while it is live.
+//     workspace (NULL matching NULL, plus the organization's active default
+//     workspace when the project has no workspace) and the same name, of any
+//     trace_type, has the flag on; the row itself is one of them while it is
+//     live.
 //   - hidden simulation project (simulation_agent_id set): a live source
 //     project of its agent has the flag on, or a live project with that
 //     source's organization, workspace (NULL matching NULL) and name has it
@@ -982,7 +984,19 @@ const piiEffectiveQuery = `
 		EXISTS (
 		  SELECT 1 FROM tracer_project
 		  WHERE organization_id = p.organization_id
-		    AND workspace_id IS NOT DISTINCT FROM p.workspace_id
+		    AND (
+		      workspace_id IS NOT DISTINCT FROM p.workspace_id
+		      OR (
+		        p.workspace_id IS NULL
+		        AND workspace_id IN (
+		          SELECT w.id FROM accounts_workspace w
+		          WHERE w.organization_id = p.organization_id
+		            AND w.is_default = true
+		            AND w.is_active = true
+		            AND w.deleted = false
+		        )
+		      )
+		    )
 		    AND name = p.name AND deleted = false
 		    AND (
 		CASE
@@ -1018,7 +1032,19 @@ const piiEffectiveQuery = `
 		    AND EXISTS (
 		      SELECT 1 FROM tracer_project
 		      WHERE organization_id = s.organization_id
-		        AND workspace_id IS NOT DISTINCT FROM s.workspace_id
+		        AND (
+		          workspace_id IS NOT DISTINCT FROM s.workspace_id
+		          OR (
+		            s.workspace_id IS NULL
+		            AND workspace_id IN (
+		              SELECT w.id FROM accounts_workspace w
+		              WHERE w.organization_id = s.organization_id
+		                AND w.is_default = true
+		                AND w.is_active = true
+		                AND w.deleted = false
+		            )
+		          )
+		        )
 		        AND name = s.name AND deleted = false
 		        AND (
 		CASE
@@ -1054,7 +1080,19 @@ const piiNameWideQuery = `
 		EXISTS (
 		  SELECT 1 FROM tracer_project
 		  WHERE organization_id = p.organization_id
-		    AND workspace_id IS NOT DISTINCT FROM p.workspace_id
+		    AND (
+		      workspace_id IS NOT DISTINCT FROM p.workspace_id
+		      OR (
+		        p.workspace_id IS NULL
+		        AND workspace_id IN (
+		          SELECT w.id FROM accounts_workspace w
+		          WHERE w.organization_id = p.organization_id
+		            AND w.is_default = true
+		            AND w.is_active = true
+		            AND w.deleted = false
+		        )
+		      )
+		    )
 		    AND name = p.name AND deleted = false
 		    AND (` + projectPIIRedactionExpr + `)
 		)
