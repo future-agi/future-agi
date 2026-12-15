@@ -13,7 +13,10 @@ from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSetupError,
+    MediaNotAccessibleError,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -61,15 +64,26 @@ PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 # reply, so it is never recorded or logged; the log names the error class.
 EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
 
+try:
+    from ee.evals.llm.agent_evaluator.evaluator import ManagedGatewayRequiredError
+except ImportError:
+    ManagedGatewayRequiredError = None  # type: ignore[assignment,misc]
+
 # Setup errors whose text is always the backend's own and says what to change
 # (the views show it as it is), so a failed run records that text.
-_SETUP_ERRORS = (
+_SETUP_ERRORS: tuple[type[BaseException], ...] = (
     EvalConfigError,
     CodeEvalSetupError,
     UnavailableModelError,
     MissingProviderKeyError,
     ProviderKeyRejectedError,
     ServingUnavailableError,
+    MediaNotAccessibleError,
+    *(
+        (ManagedGatewayRequiredError,)
+        if ManagedGatewayRequiredError is not None
+        else ()
+    ),
 )
 
 # The agent evaluator refuses a mapping that lacks a required input with a

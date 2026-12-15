@@ -301,7 +301,7 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         latency_ms=latency_ms,
     )
     org_id = getattr(session, "organization_id", None)
-    if org_id:
+    if org_id and status != "rate_limited":
         try:
             from uuid import NAMESPACE_URL, uuid5
 
