@@ -3552,7 +3552,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
     from simulate.models import AgentDefinition
     from simulate.services.harness_agent_versions import (
         _connector_agent_type,
-        environment_owned,
+        connected_agent,
     )
     from simulate.services.voice_binding import workspace_scope_q
 
@@ -3571,7 +3571,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
         .only("id", "agent_type")
         .first()
     )
-    if definition is None or environment_owned(definition_id):
+    if definition is None or not connected_agent(definition_id):
         return False
     connector = str((payload.get("agent") or {}).get("connector") or "auto").lower()
     return connector == "auto" or definition.agent_type == _connector_agent_type(

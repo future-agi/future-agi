@@ -121,6 +121,11 @@ services:
       # Never fall back to running eval code inside the API process when the
       # executor is down: that process holds every secret and /data.
       CODE_EXECUTOR_LOCAL_FALLBACK: "false"
+      # Bearer token the executor requires on every run. Empty: bin/start
+      # makes one for this start (the API and the built-in sandbox both run
+      # in this container). The nsjail executor (COMPOSE_PROFILES=sandbox)
+      # needs this same value from .env; ./bin/install writes one.
+      CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
       # Read by bin/start to pick the executor; passed through so a
       # shell-exported value works as well as the one in .env.
       COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}
@@ -508,6 +513,9 @@ services:
     image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
     profiles: ["sandbox"]
     privileged: true
+    environment:
+      # The app sends it; without it in .env this executor refuses every run.
+      CODE_EXECUTOR_API_TOKEN: ${CODE_EXECUTOR_API_TOKEN:-}
     networks:
       default:
         aliases: [code-executor-nsjail]

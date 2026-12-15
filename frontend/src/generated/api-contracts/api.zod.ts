@@ -13523,9 +13523,11 @@ export const FalconAiMemoryListResponse = zod.object({
  */
 export const falconAiMemoryCreateBodyKeyMax = 200;
 
+export const falconAiMemoryCreateBodyValueMax = 4000;
+
 export const FalconAiMemoryCreateBody = zod.object({
   key: zod.string().min(1).max(falconAiMemoryCreateBodyKeyMax),
-  value: zod.string().min(1),
+  value: zod.string().min(1).max(falconAiMemoryCreateBodyValueMax),
 });
 
 export const falconAiMemoryCreateResponseResultKeyMax = 200;
