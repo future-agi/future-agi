@@ -1,4 +1,4 @@
-"""Regression tests for routable-peer admission budgets, audio read failure propagation, and org-scoped storage reads."""
+"""Regression tests for routable-peer budgets and org-scoped audio storage reads."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from agentic_eval.core.llm.llm import LLM
 from tfc.utils.storage import _verify_own_storage_key_owner
 
 
-def test_peer_budget_applies_for_routable_direct_client_and_skips_private_when_proxy_unset():
+def test_peer_budget_routable_direct_client_and_private_skip():
     with patch.object(
         auth_security_rate, "trusted_proxies_configured", return_value=False
     ):
@@ -81,3 +81,9 @@ def test_verify_own_storage_key_owner_enforces_organization_scope():
         _verify_own_storage_key_owner(f"tempaudio/{org_b}/clip.mp3", org_a)
     with pytest.raises(PermissionError):
         _verify_own_storage_key_owner("unscoped.mp3", org_a)
+    with pytest.raises(PermissionError):
+        _verify_own_storage_key_owner(f"tempaudio/{org_a}/../{org_b}/clip.mp3", org_a)
+    with pytest.raises(PermissionError):
+        _verify_own_storage_key_owner(f"tempaudio/{org_a}/./clip.mp3", org_a)
+    with pytest.raises(PermissionError):
+        _verify_own_storage_key_owner(f"tempaudio\\{org_a}\\clip.mp3", org_a)

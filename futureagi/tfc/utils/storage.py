@@ -1635,6 +1635,8 @@ def audio_bytes_from_url_or_base64(
 def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None:
     """Refuse reading an own-bucket object key unless it resolves to ``organization_id``."""
     parts = [part for part in object_key.strip("/").split("/") if part]
+    if "\\" in object_key or any(part in (".", "..") for part in parts):
+        raise PermissionError("Storage object key contains invalid path segments.")
     org_str = str(organization_id)
     if len(parts) < 2:
         raise PermissionError("Storage object key does not identify an organization.")
@@ -1648,8 +1650,8 @@ def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None
                 id=parts[1], organization_id=org_str
             ).exists():
                 return
-        except Exception:
-            pass
+        except (ValueError, TypeError):
+            logger.debug("Invalid project identifier in storage object key.")
     raise PermissionError(
         "Storage object does not belong to the caller's organization."
     )
