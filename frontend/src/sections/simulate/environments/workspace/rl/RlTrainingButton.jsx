@@ -3,6 +3,7 @@ import { Box, Button } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { useRlAccess } from "src/api/rl-training/rlAccess";
 import { RL_COPY } from "./rl.constants";
+import { accessPollMs } from "./rlPolling";
 import useOpenRlSetup from "./useOpenRlSetup";
 
 // The header's way into the RL training drawer; a green dot while a trainer session is running.
@@ -10,10 +11,7 @@ export default function RlTrainingButton({ envId }) {
   const openRlSetup = useOpenRlSetup();
   // re-check every 30s while a run is live so the dot clears, as the prototype does
   const access = useRlAccess(envId, {
-    refetchInterval: (query) =>
-      query.state.data?.sessions?.some((s) => s.status === "running")
-        ? 30000
-        : false,
+    refetchInterval: (query) => accessPollMs(query.state.data),
   });
   const live = Boolean(
     access.data?.sessions.some((session) => session.status === "running"),

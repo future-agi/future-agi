@@ -9,6 +9,7 @@ import {
   within,
 } from "src/utils/test-utils";
 
+import type { RlAccess } from "src/api/rl-training/rlAccess";
 import { paths } from "src/routes/paths";
 
 import { UI_ONLY_FEATURES } from "../../../uiOnlyFeatures";
@@ -47,45 +48,34 @@ vi.mock("src/api/simulate-environments/runPolicy", () => ({
   useSimulationRunPolicy: () => ({ data: policyState.data }),
 }));
 const rlAccessState = vi.hoisted(() => ({
+  // useRlAccess's mapped shape (accessFromApi).
   data: {
-    environment_id: "6f1c2a90-env",
+    environmentId: "6f1c2a90-env",
     locked: true,
     lock: {
+      id: "lock-1",
       label: "v1",
-      train_tasks: 12,
-      test_tasks: 8,
-      servable_train_tasks: 12,
-      unserved_count: 0,
-      served_to_trainers: true,
-      env_name: "refunds_desk_v1",
-      model_env_name: "Refunds desk",
-      base_url: "https://api.futureagi.com/simulate/api/rl/v1",
+      trainTasks: 12,
+      testTasks: 8,
+      servedToTrainers: true,
+      envName: "refunds_desk_v1",
+      modelEnvName: "Refunds desk",
+      baseUrl: "https://api.futureagi.com/simulate/api/rl/v1",
     },
     sessions: [],
-  } as {
-    environment_id: string;
-    locked: boolean;
-    lock: {
-      label?: string | null;
-      train_tasks: number;
-      test_tasks: number;
-      servable_train_tasks: number;
-      unserved_count: number;
-      served_to_trainers: boolean;
-      env_name: string | null;
-      model_env_name: string | null;
-      base_url: string;
-    } | null;
-    sessions: unknown[];
-  },
+  } as unknown as RlAccess,
   mintMock: vi.fn(),
+}));
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => ({ data: rlAccessState.data, isLoading: false }),
 }));
 vi.mock("src/api/simulate-environments/rlAccess", async (importOriginal) => {
   const actual =
-    await importOriginal<typeof import("src/api/simulate-environments/rlAccess")>();
+    await importOriginal<
+      typeof import("src/api/simulate-environments/rlAccess")
+    >();
   return {
     ...actual,
-    useRlAccess: () => ({ data: rlAccessState.data, isLoading: false }),
     mintRlTrainerKey: (...args: Parameters<typeof actual.mintRlTrainerKey>) =>
       rlAccessState.mintMock(...args),
   };
@@ -514,10 +504,14 @@ describe("Run from code", () => {
       name: /Mint RL trainer key/i,
     });
     await user.click(mint);
-    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(rlAccessState.mintMock).toHaveBeenCalledTimes(1),
+    );
     await waitFor(() => expect(mint).toBeEnabled());
     await user.click(mint);
-    await waitFor(() => expect(rlAccessState.mintMock).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(rlAccessState.mintMock).toHaveBeenCalledTimes(2),
+    );
 
     const [first, second] = rlAccessState.mintMock.mock.calls.map(
       ([params]) => (params as { keyName: string }).keyName,
@@ -560,11 +554,11 @@ describe("Run from code", () => {
     expect(snippet).toContain("X-Deployment");
     expect(snippet).toContain("X-Session-ID");
     expect(snippet).toContain("/tasks");
-    expect(snippet).toContain("\"split\": \"train\"");
+    expect(snippet).toContain('"split": "train"');
     expect(snippet).toContain("/create");
     expect(snippet).toContain("/task_tools");
     expect(snippet).toContain("/call");
-    expect(snippet).toContain("end_event[\"output\"][\"reward\"]");
+    expect(snippet).toContain('end_event["output"]["reward"]');
     expect(snippet).toContain("/delete");
     expect(snippet).toContain("/delete_session");
     expect(snippet).not.toContain("/environments/");

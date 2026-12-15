@@ -25,7 +25,6 @@ import {
   RL_TABLE_SX,
 } from "../rl.constants";
 import { RlTabEmpty, RlTabError, RlTableSkeleton } from "./RlTabStates";
-import useShownData from "./useShownData";
 
 const COPY = RL_RUN_VIEW_COPY.scenarios;
 
@@ -104,7 +103,7 @@ export default function RlScenariosTab({ envId, runId }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(PART_ROWS_PER_PAGE);
   const query = useRunScenarios(envId, runId, { page, pageSize });
-  const data = useShownData(query);
+  const data = query.data;
   const rows = data?.results;
   const paged = data?.count > RL_MIN_PAGE_SIZE;
 
@@ -184,7 +183,7 @@ export default function RlScenariosTab({ envId, runId }) {
           page={page - 1}
           pageSize={pageSize}
           total={data.count}
-          disabled={query.data === undefined}
+          disabled={query.isPlaceholderData}
           onPageChange={(next) => setPage(next + 1)}
           onPageSizeChange={(size) => {
             setPageSize(size);

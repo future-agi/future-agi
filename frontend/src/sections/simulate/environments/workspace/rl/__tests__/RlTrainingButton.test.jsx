@@ -9,6 +9,7 @@ vi.mock("src/api/rl-training/rlAccess", () => ({
 }));
 
 const { default: RlTrainingButton } = await import("../RlTrainingButton");
+const { accessPollMs } = await import("../rlPolling");
 
 const Search = () => <output>{useLocation().search}</output>;
 const renderButton = () =>
@@ -31,6 +32,11 @@ describe("RlTrainingButton", () => {
     };
     renderButton();
     expect(screen.getByLabelText("Training run live")).toBeInTheDocument();
+  });
+
+  it("re-checks every 30s only while a session is live", () => {
+    expect(accessPollMs({ sessions: [{ status: "running" }] })).toBe(30000);
+    expect(accessPollMs({ sessions: [{ status: "complete" }] })).toBe(false);
   });
 
   it("opens the drawer by setting rlSetup and keeps the tab", async () => {

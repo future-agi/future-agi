@@ -12,6 +12,7 @@ import {
   Typography,
 } from "@mui/material";
 import DataTablePagination from "src/components/data-table/DataTablePagination";
+import { useInView } from "src/hooks/use-in-view";
 import { useEarlierLocks } from "src/api/rl-training/support";
 import { useTrainingRuns } from "src/api/rl-training/trainingRuns";
 import RlHelpDrawer, { RlLoadError } from "./RlHelpDrawer";
@@ -66,16 +67,11 @@ const DASH = (
 );
 
 // One earlier lock's runs, runs/?lock=<id>, read-only.
-function LockRuns({ envId, lockId, open }) {
+function LockRuns({ envId, lockId, enabled }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(RL_PAGE_SIZE);
-  // Read while the drawer is open; what loaded stays through its close.
-  const runs = useTrainingRuns(envId, {
-    lockId,
-    page,
-    pageSize,
-    enabled: open,
-  });
+  // What loaded stays through the drawer's close.
+  const runs = useTrainingRuns(envId, { lockId, page, pageSize, enabled });
   const data = runs.data;
 
   // A quiet line the height of the no-runs one, as the list's earlier-locks line fails.
@@ -193,6 +189,36 @@ function LockRuns({ envId, lockId, open }) {
 LockRuns.propTypes = {
   envId: PropTypes.string.isRequired,
   lockId: PropTypes.string.isRequired,
+  enabled: PropTypes.bool.isRequired,
+};
+
+// locks/ is unbounded, so a lock reads its runs only once its section scrolls into view;
+// until then it keeps the runs skeleton.
+function EarlierLock({ envId, lock, open }) {
+  const [ref, inView] = useInView({ triggerOnce: true });
+  return (
+    <Box ref={ref}>
+      <Typography
+        sx={{
+          typography: "s1",
+          fontWeight: "fontWeightSemiBold",
+          overflowWrap: "anywhere",
+        }}
+      >
+        {`${lock.label} · ${lockDays(lock)}`}
+      </Typography>
+      <Box sx={{ mt: 0.5 }}>
+        <LockRuns envId={envId} lockId={lock.id} enabled={open && inView} />
+      </Box>
+    </Box>
+  );
+}
+EarlierLock.propTypes = {
+  envId: PropTypes.string.isRequired,
+  lock: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    label: PropTypes.string,
+  }).isRequired,
   open: PropTypes.bool.isRequired,
 };
 
@@ -231,20 +257,7 @@ export default function RlEarlierLocksDrawer({ envId, open, onClose }) {
     body = (
       <Stack spacing={3}>
         {earlier.map((lock) => (
-          <Box key={lock.id}>
-            <Typography
-              sx={{
-                typography: "s1",
-                fontWeight: "fontWeightSemiBold",
-                overflowWrap: "anywhere",
-              }}
-            >
-              {`${lock.label} · ${lockDays(lock)}`}
-            </Typography>
-            <Box sx={{ mt: 0.5 }}>
-              <LockRuns envId={envId} lockId={lock.id} open={open} />
-            </Box>
-          </Box>
+          <EarlierLock key={lock.id} envId={envId} lock={lock} open={open} />
         ))}
       </Stack>
     );

@@ -13,16 +13,15 @@ const { default: axios } = await import("src/utils/axios");
 const { attemptFromApi, attemptsFromApi, useAttemptLog, useRunAttempts } =
   await import("../runDetail");
 
+// One client a test, so a rerender keeps its cache.
+let client;
 const wrapper = ({ children }) => (
-  <QueryClientProvider
-    client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-  >
-    {children}
-  </QueryClientProvider>
+  <QueryClientProvider client={client}>{children}</QueryClientProvider>
 );
 wrapper.propTypes = { children: PropTypes.node };
 
 beforeEach(() => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   axios.get.mockReset().mockResolvedValue({ data: { count: 0, results: [] } });
 });
 
@@ -37,6 +36,19 @@ describe("run detail reads", () => {
         { params: { run: "tr_1", page: 1, page_size: 50, result: "failed" } },
       ),
     );
+  });
+
+  it("keeps a run's page on screen while the next loads, never another run's", async () => {
+    const { result, rerender } = renderHook(
+      ({ run, page }) => useRunAttempts("env-1", run, { page }),
+      { wrapper, initialProps: { run: "tr_1", page: 1 } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    axios.get.mockReturnValue(new Promise(() => {}));
+    rerender({ run: "tr_1", page: 2 });
+    expect(result.current.isPlaceholderData).toBe(true);
+    rerender({ run: "tr_2", page: 2 });
+    expect(result.current.data).toBeUndefined();
   });
 
   it('reads an attempt\'s unpriced credits, null or "0", as not priced', () => {

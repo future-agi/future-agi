@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import { apiPath } from "src/api/contracts/api-surface";
 import axiosInstance, { endpoints } from "src/utils/axios";
 
@@ -20,6 +19,9 @@ export interface RlAccessResponse {
   locked: boolean;
   lock: RlAccessLock | null;
   sessions: unknown[];
+  // Sent by newer backends; missing or null means available.
+  rl_available?: boolean | null;
+  reason?: string | null;
 }
 
 export interface MintedRlTrainerKey {
@@ -76,17 +78,4 @@ export async function mintRlTrainerKey(params: {
     key_name: result.key_name ?? params.keyName,
     type: result.type ?? "rl_trainer",
   };
-}
-
-export function useRlAccess(
-  environmentId: string,
-  options?: { enabled?: boolean },
-) {
-  return useQuery({
-    queryKey: ["simulate", "rl-access", environmentId],
-    queryFn: () => getRlAccess(environmentId),
-    enabled: Boolean(environmentId) && (options?.enabled ?? true),
-    retry: false,
-    meta: { errorHandled: true },
-  });
 }

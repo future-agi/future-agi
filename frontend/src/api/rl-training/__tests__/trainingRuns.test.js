@@ -1,5 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { compareFromApi, runDetailFromApi, runsFromApi } from "../trainingRuns";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
+import { renderHook, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+vi.mock("src/utils/axios", async (importOriginal) => ({
+  ...(await importOriginal()),
+  default: { get: vi.fn() },
+}));
+
+const { default: axios } = await import("src/utils/axios");
+const { compareFromApi, runDetailFromApi, runsFromApi, useTrainingRuns } =
+  await import("../trainingRuns");
 
 describe("training runs adapters", () => {
   it("keeps the untagged bucket as a row, and unpriced credits and a missing held-out null", () => {
@@ -131,5 +142,23 @@ describe("training runs adapters", () => {
       name: "S1",
       rates: [null, 0.9],
     });
+  });
+
+  it("keeps a page on screen while the next loads, never another lock's runs", async () => {
+    axios.get.mockResolvedValue({ data: { count: 12, results: [] } });
+    const client = new QueryClient();
+    const wrapper = ({ children }) =>
+      createElement(QueryClientProvider, { client }, children);
+    const { result, rerender } = renderHook(
+      ({ lockId, page }) =>
+        useTrainingRuns("env-1", { lockId, page, keepPage: true }),
+      { wrapper, initialProps: { lockId: "lock-1", page: 1 } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    axios.get.mockReturnValue(new Promise(() => {}));
+    rerender({ lockId: "lock-1", page: 2 });
+    expect(result.current.isPlaceholderData).toBe(true);
+    rerender({ lockId: "lock-2", page: 2 });
+    expect(result.current.data).toBeUndefined();
   });
 });
