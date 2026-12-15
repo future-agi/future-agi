@@ -26700,6 +26700,7 @@ export type AgentVersionCheckFailureApi = {
   files?: string[];
   calls?: number;
   limit?: number;
+  provider_failure?: "provider_busy" | "provider_refused";
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {
@@ -26782,6 +26783,7 @@ export interface AgentVersionListResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   source?: AgentVersionSourceApi | null;
   readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
@@ -26964,6 +26966,7 @@ export interface AgentVersionResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -27137,6 +27140,7 @@ export interface AgentVersionDetailResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];

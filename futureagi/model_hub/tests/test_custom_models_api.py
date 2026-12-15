@@ -19,7 +19,7 @@ from unittest.mock import patch
 import pytest
 import requests
 from rest_framework import status
-from rest_framework.test import APIClient, APITestCase
+from rest_framework.test import APITestCase
 from structlog.testing import capture_logs
 
 from accounts.models.organization import Organization
@@ -141,8 +141,11 @@ class CustomModelsAPITestCase(APITestCase):
 
     def setUp(self):
         """Set up for each test method."""
-        self.client = APIClient()
+        from conftest import WorkspaceAwareAPIClient
+
+        self.client = WorkspaceAwareAPIClient()
         self.client.force_authenticate(user=self.user)
+        self.client.set_workspace(self.workspace)
         self._model_volume_patcher = patch(
             "model_hub.views.custom_model.get_model_volume", return_value=(0, 0)
         )
@@ -1271,6 +1274,7 @@ class TestCustomModelsDetailsView(CustomModelsAPITestCase):
             user_model_id="other-ws-model",
             workspace=self.same_org_other_workspace,
         )
+        self.client.set_workspace(self.same_org_other_workspace)
         set_workspace_context(
             workspace=self.same_org_other_workspace,
             organization=self.organization,
@@ -1769,6 +1773,7 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
             user_model_id="other-ws-model",
             workspace=self.same_org_other_workspace,
         )
+        self.client.set_workspace(self.same_org_other_workspace)
         set_workspace_context(
             workspace=self.same_org_other_workspace,
             organization=self.organization,

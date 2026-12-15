@@ -1077,6 +1077,7 @@ class EvaluationRunner:
         feedback_ids: list[str] | None = None
         organization_id = self.organization_id
         workspace_id = None
+        dataset = None
         if self.optimize is not None:
             from model_hub.utils.optimization_scope import optimization_feedback_ids
 

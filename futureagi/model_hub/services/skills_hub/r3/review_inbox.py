@@ -89,7 +89,7 @@ def list_review_inbox(
                 if inner.code != "resource_not_found":
                     raise
                 continue
-            renewal_required = request.status != "released"
+            renewal_required = request.status in {"pending", "approved"}
         # A rule or pointer move invalidates the reviewed revision even when the
         # pointer later returns to its old value. Keep the recorded decision;
         # expose the pause through the existing flag, without a new DB read.

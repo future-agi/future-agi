@@ -223,7 +223,7 @@ def test_authoring_cannot_be_ready_without_registered_durable_snapshot(user, wor
     ],
 )
 def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
-    user, workspace, saved_budget, effective_budget
+    user, workspace, auth_client, saved_budget, effective_budget
 ):
     environment_payload = _v1_payload(scenario_count=2)
     environment_payload["artifacts"]["max_artifact_bytes"] = saved_budget
@@ -357,8 +357,7 @@ def test_selected_run_creates_independent_scenario_trials_and_preserves_history(
         )
     assert first.test_execution.calls.filter(deleted=False).count() == 6
     assert second.test_execution.calls.filter(deleted=False).count() == 1
-    client = APIClient()
-    client.force_authenticate(user=user)
+    client = auth_client
     detail = client.get(
         f"/simulate/api/harness-environments/{environment.id}/",
         HTTP_X_WORKSPACE_ID=str(workspace.id),
