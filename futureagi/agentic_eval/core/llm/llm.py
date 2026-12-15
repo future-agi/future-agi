@@ -613,6 +613,15 @@ class LLM:
             raise TimeoutError(
                 "bounded tool completion is unavailable for managed transport"
             )
+        if isinstance(payload, dict) and "messages" in payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
+            )
+
+            payload = {
+                **payload,
+                "messages": sanitize_judge_messages(payload["messages"]),
+            }
         managed_response = self._try_managed_ai_completion(payload, tools=tools)
         if managed_response is not None:
             return managed_response
@@ -729,6 +738,15 @@ class LLM:
         self, payload: dict, tools: list | None = None
     ) -> Any | None:
         """Async version: attempt completion via Agentcc gateway."""
+        if isinstance(payload, dict) and "messages" in payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
+            )
+
+            payload = {
+                **payload,
+                "messages": sanitize_judge_messages(payload["messages"]),
+            }
         managed_response = await self._try_managed_ai_completion_async(
             payload, tools=tools
         )
@@ -1626,8 +1644,10 @@ class LLM:
         if threshold and _max_tokens > threshold:
             _max_tokens = threshold
 
+        from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
+
         payload = {
-            "messages": messages,
+            "messages": sanitize_judge_messages(messages),
             "temperature": self.temperature,
             "max_tokens": _max_tokens,
             "model": _model,

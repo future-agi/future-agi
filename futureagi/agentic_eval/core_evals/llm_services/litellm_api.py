@@ -4,6 +4,7 @@ from retrying import retry
 import structlog
 
 logger = structlog.get_logger(__name__)
+from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
 from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
 
 
@@ -32,7 +33,10 @@ class LitellmService(AbstractLlmService):
         """
         try:
             response = litellm.completion(
-                api_key=self._api_key, model=model, messages=messages, **kwargs
+                api_key=self._api_key,
+                model=model,
+                messages=sanitize_judge_messages(messages),
+                **kwargs,
             )
             return response.choices[0].message.content
         except Exception as e:
