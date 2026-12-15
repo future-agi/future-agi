@@ -139,6 +139,8 @@ describe("RL help drawers", () => {
       .filter(([, options]) => options.enabled)
       .map(([, options]) => options.lockId);
     expect(new Set(asked)).toEqual(new Set(["v1"]));
+    // Pending runs hold the no-runs line's shape, not a table, so an empty lock never shrinks.
     expect(screen.getAllByTestId("rl-lock-runs-skeleton")).toHaveLength(3);
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 });
