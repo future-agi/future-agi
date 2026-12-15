@@ -152598,14 +152598,14 @@ export const TracerOmegaDeploymentsObserveCreateResponse = zod.object({
     .boolean()
     .default(tracerOmegaDeploymentsObserveCreateResponseStatusDefault),
   result: zod.object({
-    projectId: zod.string().uuid(),
+    projectId: zod.guid(),
     projectName: zod
       .string()
       .min(1)
       .max(tracerOmegaDeploymentsObserveCreateResponseResultProjectNameMax),
     alerts: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         kind: zod.enum(["errors_spike", "daily_tokens"]),
         name: zod.string().min(1),
         metricType: zod.string().min(1),
