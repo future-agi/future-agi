@@ -6590,7 +6590,7 @@ def _persist_composite_evaluation(
                 "summary": outcome.summary,
                 **(
                     {"jury": outcome.jury_report}
-                    if outcome.jury_report is not None
+                    if getattr(outcome, "jury_report", None) is not None
                     else {}
                 ),
             },
@@ -10512,7 +10512,7 @@ class TestEvaluationTemplateAPIView(APIView):
         except EvaluationDenied as denial:
             logger.warning("evaluation_template_test_denied", code=denial.code)
             return denial.response(self._gm)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - request boundary; sanitized log
             from model_hub.utils.jev_templates import jev_error_response
 
             jev_error = jev_error_response(exc)

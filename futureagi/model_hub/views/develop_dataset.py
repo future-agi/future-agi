@@ -4680,15 +4680,6 @@ class GetRowDataView(APIView):
                         dataset.id,
                         error_messages,
                     )
-                if search:
-                    deadline.before_query()
-                    rows, _search_results = GetDatasetTableView()._apply_search(
-                        cells.filter(column_id__in=columns_map),
-                        rows,
-                        search,
-                        dataset.id,
-                        error_messages,
-                    )
                 if sort_configs:
                     rows = GetDatasetTableView()._apply_sorting(
                         cells, rows, sort_configs, error_messages, columns_map

@@ -131,6 +131,10 @@ def test_async_evaluation_activity_hides_marker_in_row_result_and_logs(monkeypat
         lambda **_kw: SimpleNamespace(update=lambda **_u: 1),
     )
     monkeypatch.setattr(
+        "tfc.temporal.evaluations.activities.close_old_connections",
+        lambda: None,
+    )
+    monkeypatch.setattr(
         sdk_evals,
         "_run_eval",
         MagicMock(side_effect=StandaloneEvaluationError(_marked_error())),
@@ -550,6 +554,13 @@ def test_eval_runner_cell_upsert_sanitizes_logs(monkeypatch):
     )
     monkeypatch.setattr(
         eval_runner.Cell.objects,
+        "filter",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            only=lambda *_fields: SimpleNamespace(first=lambda: None)
+        ),
+    )
+    monkeypatch.setattr(
+        eval_runner.Cell.objects,
         "update_or_create",
         MagicMock(side_effect=_marked_error()),
     )
@@ -573,6 +584,8 @@ def test_eval_runner_cell_upsert_sanitizes_logs(monkeypatch):
 
 def test_user_evaluation_task_handlers_sanitize_logs(monkeypatch):
     from model_hub.tasks import user_evaluation
+
+    monkeypatch.setattr(user_evaluation, "close_old_connections", lambda: None)
 
     metric = SimpleNamespace(
         id=uuid.uuid4(),

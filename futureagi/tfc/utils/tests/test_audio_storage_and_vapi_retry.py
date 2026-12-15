@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -253,7 +254,7 @@ def test_update_cell_value_view_passes_verified_dataset_org_for_null_dataset_cel
         patch("model_hub.views.develop_dataset.Row.objects.filter"),
         patch("model_hub.views.develop_dataset.Dataset.objects.filter"),
     ):
-        response = view.post.__wrapped__(view, request, str(dataset_id))
+        response = inspect.unwrap(view.post)(view, request, str(dataset_id))
 
     assert response.status_code == 200
     assert mock_upload.call_args.kwargs["org_id"] == org_id

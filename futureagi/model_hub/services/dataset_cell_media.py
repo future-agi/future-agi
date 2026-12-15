@@ -91,7 +91,11 @@ def store_audio(
     org_id=None,
 ):
     key = f"audio/{dataset_id}/{uuid.uuid4()}"
-    upload_kwargs = {"bucket_name": BUCKET, "object_key": key, "duration_seconds": duration_seconds}
+    upload_kwargs = {
+        "bucket_name": BUCKET,
+        "object_key": key,
+        "duration_seconds": duration_seconds,
+    }
     if org_id is not None:
         upload_kwargs["org_id"] = org_id
     url, _duration = (upload or upload_audio_to_s3_duration)(
