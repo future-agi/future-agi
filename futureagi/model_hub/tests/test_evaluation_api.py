@@ -3514,6 +3514,28 @@ class TestMissingMappingAndColumnCompletionStatus:
         )
         assert item["status"] == StatusType.FAILED.value
 
+        # The run itself finished, so the metric is COMPLETED; the grid header
+        # must still say Failed and how many cells errored (OME-2650 item 4).
+        metric.refresh_from_db()
+        assert metric.status == StatusType.COMPLETED.value
+
+        def grid_eval_column(**params):
+            r_grid = auth_client.get(
+                f"/model-hub/develops/{dataset.id}/get-dataset-table/", params
+            )
+            assert r_grid.status_code == status.HTTP_200_OK
+            return next(
+                c
+                for c in r_grid.data["result"]["column_config"]
+                if c["id"] == str(eval_col.id)
+            )
+
+        for params in ({}, {"column_config_only": "true"}):
+            grid_col = grid_eval_column(**params)
+            assert grid_col["status"] == StatusType.FAILED.value
+            assert grid_col["metadata"]["error_count"] == 1
+            assert grid_col["metadata"]["cell_count"] == 1
+
         # Now add a second passing row while leaving first cell ERROR -> PartialCompleted
         row2 = Row.objects.create(dataset=dataset, order=1)
         Cell.objects.create(dataset=dataset, row=row2, column=in_col, value="world")
@@ -3552,6 +3574,105 @@ class TestMissingMappingAndColumnCompletionStatus:
             e for e in r_list2.data["result"]["evals"] if str(e["id"]) == str(metric.id)
         )
         assert item2["status"] == StatusType.PARTIAL_COMPLETED.value
+
+        for params in ({}, {"column_config_only": "true"}):
+            grid_col = grid_eval_column(**params)
+            assert grid_col["status"] == StatusType.PARTIAL_COMPLETED.value
+            assert grid_col["metadata"]["error_count"] == 1
+            assert grid_col["metadata"]["cell_count"] == 2
+
+    @pytest.mark.parametrize(
+        ("metric_status", "column_status", "expected"),
+        [
+            (
+                StatusType.COMPLETED.value,
+                StatusType.FAILED.value,
+                StatusType.FAILED.value,
+            ),
+            (
+                StatusType.COMPLETED.value,
+                StatusType.PARTIAL_COMPLETED.value,
+                StatusType.PARTIAL_COMPLETED.value,
+            ),
+            (
+                StatusType.COMPLETED.value,
+                StatusType.COMPLETED.value,
+                StatusType.COMPLETED.value,
+            ),
+            # A re-run in progress keeps showing as running, even though the
+            # column still holds the previous run's FAILED.
+            (
+                StatusType.RUNNING.value,
+                StatusType.FAILED.value,
+                StatusType.RUNNING.value,
+            ),
+            (
+                StatusType.FAILED.value,
+                StatusType.PARTIAL_COMPLETED.value,
+                StatusType.FAILED.value,
+            ),
+        ],
+    )
+    def test_grid_eval_column_status_prefers_errored_column_once_completed(
+        self, metric_status, column_status, expected
+    ):
+        from model_hub.views.develop_dataset import grid_eval_column_status
+
+        assert grid_eval_column_status(metric_status, column_status) == expected
+
+    def test_grid_header_running_rerun_of_failed_column_sends_no_error_count(
+        self, auth_client, organization, workspace, dataset, row
+    ):
+        tpl = EvalTemplate.objects.create(
+            name="grid-rerun-status-tpl",
+            organization=organization,
+            workspace=workspace,
+            eval_type="agent",
+            config={"required_keys": ["output"]},
+        )
+        metric = UserEvalMetric.objects.create(
+            name="Rerun Eval",
+            dataset=dataset,
+            organization=organization,
+            workspace=workspace,
+            template=tpl,
+            config={"mapping": {}},
+            status=StatusType.RUNNING.value,
+        )
+        eval_col = Column.objects.create(
+            name="Rerun Eval",
+            dataset=dataset,
+            source=SourceChoices.EVALUATION.value,
+            source_id=str(metric.id),
+            data_type=DataTypeChoices.TEXT.value,
+            status=StatusType.FAILED.value,
+        )
+        Cell.objects.create(
+            dataset=dataset, row=row, column=eval_col, status=CellStatus.ERROR.value
+        )
+
+        def grid_col():
+            r_grid = auth_client.get(
+                f"/model-hub/develops/{dataset.id}/get-dataset-table/"
+            )
+            assert r_grid.status_code == status.HTTP_200_OK
+            return next(
+                c
+                for c in r_grid.data["result"]["column_config"]
+                if c["id"] == str(eval_col.id)
+            )
+
+        running = grid_col()
+        assert running["status"] == StatusType.RUNNING.value
+        assert "error_count" not in running["metadata"]
+
+        UserEvalMetric.objects.filter(id=metric.id).update(
+            status=StatusType.COMPLETED.value
+        )
+        done = grid_col()
+        assert done["status"] == StatusType.FAILED.value
+        assert done["metadata"]["error_count"] == 1
+        assert done["metadata"]["cell_count"] == 1
 
     def test_answer_similarity_visibility_and_comparator_preservation(
         self, auth_client, organization, workspace, dataset, row

@@ -70,8 +70,8 @@ from tfc.utils.api_serializers import (
 )
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixinWithUserOrg,
-    for_request_organization,
     no_workspace_q,
+    reads_every_workspace_of,
     workspace_q,
 )
 from tfc.utils.error_codes import get_error_message
@@ -120,10 +120,15 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
             .order_by("-created_at")
         )
 
-        queryset = for_request_organization(queryset, self.request)
+        org = getattr(self.request, "organization", None)
+        if org is None or not hasattr(self.request, "workspace"):
+            return queryset.none()
+        queryset = queryset.filter(organization=org)
 
         workspace = getattr(self.request, "workspace", None)
         if workspace:
+            if workspace.organization_id != org.pk:
+                return queryset.none()
             if getattr(workspace, "is_default", False):
                 queryset = queryset.filter(
                     Q(workspace=workspace)
@@ -135,6 +140,8 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
                 )
             else:
                 queryset = queryset.filter(workspace=workspace)
+        elif not reads_every_workspace_of(self.request, org):
+            return queryset.none()
 
         query_serializer = AnnotationTaskListQuerySerializer(
             data=self.request.query_params
@@ -171,18 +178,18 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         and neither means no rows (``for_request_organization``).
         """
         request = getattr(self, "request", None)
-        if request is None:
+        org = getattr(request, "organization", None)
+        if request is None or org is None or not hasattr(request, "workspace"):
             return queryset.none()
-        queryset = for_request_organization(queryset, request)
+        queryset = queryset.filter(organization=org)
         workspace = getattr(request, "workspace", None)
         if workspace:
-            org = getattr(request, "organization", None)
-            if org is not None and workspace.organization_id != org.pk:
+            if workspace.organization_id != org.pk:
                 return queryset.none()
             return queryset.filter(
                 workspace_q(workspace, "workspace", AnnotationsLabels)
             )
-        if not self._no_workspace_read_allowed(request):
+        if not reads_every_workspace_of(request, org):
             return queryset.none()
         return queryset
 

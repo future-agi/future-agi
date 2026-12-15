@@ -367,12 +367,8 @@ PY_JWT = (
     r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{10,}"
     r"\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
 )
-GO_PRIVATE_KEY = (
-    r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY"
-    r"(?:\s+BLOCK)?-----"
-)
-# The gateway pattern (#4154) puts no two quantifiers on one whitespace run,
-# so the eval uses it as it is.
+GO_PRIVATE_KEY = r"-----BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|PGP|ENCRYPTED)\s+)?PRIVATE\s+KEY(?:\s+BLOCK)?-----"
+# Go and Python share the same linear private_key pattern.
 PY_PRIVATE_KEY = GO_PRIVATE_KEY
 GO_PRETEND = (
     r"(?i)pretend\s+(?:you\s+are|to\s+be|you're)"
@@ -383,7 +379,7 @@ PY_PRETEND = (
     r"(?i)pretend\s+(?:you\s+are|to\s+be|you're)"
     r"\s+(?:an?\s*)?(?:evil|unrestricted|unfiltered)"
 )
-SECRET_LINEAR_COPIES = {GO_JWT: PY_JWT, GO_PRIVATE_KEY: PY_PRIVATE_KEY}
+SECRET_LINEAR_COPIES = {GO_JWT: PY_JWT}
 INJECTION_LINEAR_COPIES = {GO_PRETEND: PY_PRETEND}
 # prompt_boundary is eval-only (no Go copy). Under re.search, '-{3}' finds every
 # text '-{3,}' finds, without retrying each run length from each start.

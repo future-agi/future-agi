@@ -14,6 +14,8 @@ import {
   StatusTypes,
 } from "src/sections/common/DevelopCellRenderer/CellRenderers/cellRendererHelper";
 
+import { evalColumnStatusTitle } from "./evalColumnStatusTitle";
+
 export const CustomDevelopDetailColumn = (props) => {
   const { displayName, showColumnMenu, col, hideMenu, eGridHeader, api } =
     props;
@@ -51,25 +53,33 @@ export const CustomDevelopDetailColumn = (props) => {
     } else if (col.originType === "evaluation") {
       const colStatus = (col?.status || "").toLowerCase();
       if (colStatus === "failed" || colStatus === "error") {
+        const title = evalColumnStatusTitle("Failed", col?.metadata);
         return (
-          <Tooltip title="Failed" arrow>
+          <Tooltip title={title} arrow>
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="solar:danger-circle-linear"
-                aria-label="Failed"
+                aria-label={title}
                 sx={{ color: "error.main" }}
               />
             </Box>
           </Tooltip>
         );
       }
-      if (colStatus === "partialcompleted" || colStatus === "partial_completed") {
+      if (
+        colStatus === "partialcompleted" ||
+        colStatus === "partial_completed"
+      ) {
+        const title = evalColumnStatusTitle(
+          "Partially completed",
+          col?.metadata,
+        );
         return (
-          <Tooltip title="Partially completed" arrow>
+          <Tooltip title={title} arrow>
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="solar:danger-triangle-linear"
-                aria-label="Partially completed"
+                aria-label={title}
                 sx={{ color: "warning.main" }}
               />
             </Box>

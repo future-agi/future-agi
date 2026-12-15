@@ -449,8 +449,10 @@ VIEWS = Path(__file__).resolve().parents[1] / "views"
 # Where a view reaches the Insights tables, and why each is safe: a lookup
 # pair, a read of a report already found through a pair, or a write.
 READERS = {
-    ("insights.py", "InsightConfig", "observe_config"),
-    ("insights.py", "InsightRun", "observe_report"),
+    # The request's readable-workspace base querysets. Only the lookup pair,
+    # observe_config and observe_report, reads them (checked below).
+    ("insights.py", "InsightConfig", "_configs"),
+    ("insights.py", "InsightRun", "_runs"),
     # Observe's project list and its launch by config id read this one, which
     # carries ``test_execution__isnull=True`` (checked below).
     ("insights.py", "InsightConfig", "observe_project_configs"),
@@ -493,6 +495,32 @@ def test_no_view_reaches_the_insights_tables_except_through_the_lookups():
     for path in sorted(VIEWS.glob("*.py")):
         sites |= _table_sites(path)
     assert sites == READERS
+
+
+def test_only_the_lookup_pair_reads_the_workspace_base_querysets():
+    """``_configs`` and ``_runs`` scope by workspace but keep a run's rows;
+    only observe_config and observe_report call them, adding the filter."""
+    callers = set()
+    for path in sorted(VIEWS.glob("*.py")):
+
+        def walk(node, stack, path=path):
+            for child in ast.iter_child_nodes(node):
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    walk(child, [*stack, child.name])
+                    continue
+                if (
+                    isinstance(child, ast.Call)
+                    and isinstance(child.func, ast.Name)
+                    and child.func.id in ("_configs", "_runs")
+                ):
+                    callers.add((path.name, child.func.id, ".".join(stack)))
+                walk(child, stack)
+
+        walk(ast.parse(path.read_text()), [])
+    assert callers == {
+        ("insights.py", "_configs", "observe_config"),
+        ("insights.py", "_runs", "observe_report"),
+    }
 
 
 def test_observes_two_project_keyed_reads_leave_a_runs_rows_out():
