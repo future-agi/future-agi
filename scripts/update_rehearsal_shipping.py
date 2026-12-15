@@ -45,6 +45,9 @@ from scripts.update_rehearsal_test_execution_reference import (
     TEST_EXECUTION_REFERENCE_MODELS, seed_test_execution_reference,
     CALL_EXECUTION_REFERENCE_MODELS, seed_call_execution_reference,
 )
+from scripts.update_rehearsal_model_hub_cell_reference import (
+    MODEL_HUB_CELL_REFERENCE_MODELS, seed_model_hub_cell_reference,
+)
 
 REHEARSAL_CONTRACT = 'standalone-disposable-rehearsal-v1'
 # Explicit incompleteness, not an admission flag. Do not flip this constant to
@@ -1494,6 +1497,11 @@ class ShippingRehearsal:
                 self.seed_test_execution_reference(rows)
                 return self.seed_call_execution_reference(rows)
             raise p.ManualRelease('high_volume_reference_unavailable')
+        if key in MODEL_HUB_CELL_REFERENCE_MODELS or entry.get('table') in MODEL_HUB_CELL_REFERENCE_MODELS.values():
+            if (entry.get('database')=='postgres' and key in MODEL_HUB_CELL_REFERENCE_MODELS
+                    and entry.get('table')==MODEL_HUB_CELL_REFERENCE_MODELS[key]):
+                return self.seed_model_hub_cell_reference(rows)
+            raise p.ManualRelease('high_volume_reference_unavailable')
         if entry['database']!='postgres' or key not in APPEND_ONLY_MODELS:
             # A6 needs product-specific distributions for each registered table.
             # Never create a generic all-default row or silently skip a table.
@@ -1520,6 +1528,9 @@ class ShippingRehearsal:
 
     def seed_call_execution_reference(self, rows):
         return seed_call_execution_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
+
+    def seed_model_hub_cell_reference(self, rows):
+        return seed_model_hub_cell_reference(self, rows, prefix=DJANGO_PREFIX, producer=producer())
 
     def seed_error_feed_reference_family(self, rows):
         """Build the whole graph once; later callbacks can only re-verify it.

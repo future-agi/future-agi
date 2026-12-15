@@ -28,6 +28,12 @@ from agentcc.contracts.gateway_admin import (
 from agentcc.contracts.gateway_admin import AlertRuleConfig as GatewayAlertRuleConfig
 from agentcc.contracts.gateway_admin import GatewayAdminContractModel
 from agentcc.contracts.gateway_admin import (
+    GuardrailCheck as GatewayGuardrailCheck,
+)
+from agentcc.contracts.gateway_admin import (
+    GuardrailConfig as GatewayGuardrailConfig,
+)
+from agentcc.contracts.gateway_admin import (
     KeyGuardrailPolicy as GatewayKeyGuardrailPolicy,
 )
 from agentcc.contracts.gateway_admin import OrgConfig as GatewayOrgConfig
@@ -186,6 +192,10 @@ _PROVIDER_SETTING_FIELDS = _PROVIDER_INPUT_FIELDS - frozenset(
 _ALERT_RULE_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayAlertRuleConfig))
 _ALERT_CHANNEL_INPUT_FIELDS = frozenset(
     _contract_input_fields(GatewayAlertChannelConfig)
+)
+_GUARDRAIL_CHECK_INPUT_FIELDS = frozenset(_contract_input_fields(GatewayGuardrailCheck))
+_GUARDRAIL_CONFIG_INPUT_FIELDS = frozenset(
+    _contract_input_fields(GatewayGuardrailConfig)
 )
 
 # Keys the Monitoring UI stores on alert rules/channels to drive its own
@@ -588,15 +598,22 @@ def _transform_guardrails(
         for name, cfg in raw_checks.items():
             registry_name = _registry_name(name)
             mapped_spellings.setdefault(registry_name, []).append(name)
-            # Strip internal metadata keys before forwarding to gateway
-            clean_cfg = (
-                {k: v for k, v in cfg.items() if not k.startswith("_")}
-                if isinstance(cfg, dict)
-                else cfg
-            )
-            top_provider = (
-                clean_cfg.pop("provider", None) if isinstance(clean_cfg, dict) else None
-            )
+            # Forward only contract-accepted fields (Settings > Org Config may
+            # also store editor keys such as _originalName, mode, threshold,
+            # stage/phase, or top-level provider alongside config).
+            clean_cfg = cfg
+            top_provider = None
+            if isinstance(cfg, dict):
+                clean_cfg = {
+                    k: v for k, v in cfg.items() if k in _GUARDRAIL_CHECK_INPUT_FIELDS
+                }
+                if (
+                    "threshold" in cfg
+                    and "confidence_threshold" not in clean_cfg
+                    and "confidenceThreshold" not in clean_cfg
+                ):
+                    clean_cfg["confidence_threshold"] = cfg["threshold"]
+                top_provider = cfg.get("provider")
             inner = clean_cfg.get("config") if isinstance(clean_cfg, dict) else None
             if isinstance(clean_cfg, dict):
                 if isinstance(top_provider, str) and top_provider.strip():
@@ -618,7 +635,14 @@ def _transform_guardrails(
         )
         if org_id:
             _inject_fi_credentials(mapped, org_id)
-        return {**guardrails_data, "checks": mapped}
+        return {
+            **{
+                k: v
+                for k, v in guardrails_data.items()
+                if k in _GUARDRAIL_CONFIG_INPUT_FIELDS
+            },
+            "checks": mapped,
+        }
 
     # A populated rules array takes precedence over an empty checks placeholder.
     # Even an empty rules array must be projected to the gateway's checks map.

@@ -1,5 +1,6 @@
 """Shared helpers for MCP usage tracking (used by both transport.py and mcp_app.py)."""
 
+import hashlib
 import json
 import uuid
 
@@ -192,6 +193,14 @@ class _UUIDEncoder(json.JSONEncoder):
 
 REDACTED = "[Filtered]"
 
+# The tool-argument check in the executor starts its error text with this.
+ARGUMENT_ERROR_PREFIX = "Invalid tool arguments: "
+# Tools whose ``files`` argument carries whole file texts.
+FILE_TEXT_TOOLS = frozenset({"publish_skill"})
+# Argument names such a tool does not define are never stored, only counted
+# under this key: a name can itself be text or a key.
+FILTERED_NAMES_KEY = "[Filtered names]"
+
 
 def _param_name(key: object) -> str:
     return str(key).lower().replace("-", "_")
@@ -277,6 +286,165 @@ def _sanitize_params(params):
     return redact_params(json.loads(json.dumps(params, cls=_UUIDEncoder)))
 
 
+def _file_text_tool_keys(tool_name: str) -> frozenset[str]:
+    """The tool's own non-file argument names, from its input schema."""
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return frozenset()
+    properties = tool.input_schema.get("properties") or {}
+    return frozenset(name for name in properties if name != "files")
+
+
+def _schema_accepts(tool_name: str, key: str, value: object) -> bool:
+    """Whether a value is valid for the tool's own schema of that argument."""
+    from jsonschema import Draft7Validator
+    from jsonschema.exceptions import SchemaError
+    from referencing.exceptions import Unresolvable
+
+    from mcp_server.generated_registry import registry
+
+    tool = registry.get(tool_name)
+    if tool is None:
+        return False
+    schema = tool.input_schema
+    prop = (schema.get("properties") or {}).get(key)
+    if not isinstance(prop, dict):
+        return False
+    single = {
+        "type": "object",
+        "properties": {key: prop},
+        "definitions": schema.get("definitions", {}),
+    }
+    try:
+        Draft7Validator.check_schema(single)
+        valid = Draft7Validator(single).is_valid({key: value})
+    except (SchemaError, Unresolvable):
+        return False
+    if not valid:
+        return False
+    return prop.get("format") != "uuid" or _is_uuid_string(value)
+
+
+def _without_secrets(text: str) -> str:
+    """The text with each match of the skills checker's secret patterns redacted."""
+    from model_hub.services.skills_hub.checks import _redact
+
+    return _redact(text)
+
+
+def _file_summary(item: object) -> object:
+    """A file argument reduced to its path, size and sha256."""
+    from model_hub.services.skills_hub.checks import path_is_valid
+
+    if not isinstance(item, dict):
+        return REDACTED
+    path = item.get("path")
+    if isinstance(path, str) and path_is_valid(path):
+        path = _without_secrets(path)
+    else:
+        path = REDACTED
+    summary: dict[str, object] = {"path": path}
+    content = item.get("content")
+    if isinstance(content, str):
+        data = content.encode("utf-8", "surrogatepass")
+        summary["size_bytes"] = len(data)
+        summary["sha256"] = hashlib.sha256(data).hexdigest()
+    elif isinstance(item.get("size_bytes"), int) and isinstance(
+        item.get("sha256"), str
+    ):
+        summary["size_bytes"] = item["size_bytes"]
+        summary["sha256"] = item["sha256"]
+    return summary
+
+
+def _file_summaries(files: object) -> object:
+    """A summary of each file, capped at the skills publish file limit."""
+    from model_hub.services.skills_hub.limits import MAX_FILES
+
+    if not isinstance(files, list):
+        return REDACTED
+    summaries = [_file_summary(item) for item in files[:MAX_FILES]]
+    if len(files) > MAX_FILES:
+        summaries.append(REDACTED)
+    return summaries
+
+
+def _keep_file_digests_only(tool_name: str, params: object) -> object:
+    """Drop file contents from publish_skill audit parameters (idempotent on digests)."""
+    if tool_name not in FILE_TEXT_TOOLS:
+        return params
+    if not isinstance(params, dict):
+        return params if not params else REDACTED
+    allowed = _file_text_tool_keys(tool_name)
+    kept: dict[object, object] = {}
+    filtered_names = 0
+    for key, value in params.items():
+        if key == "files":
+            kept[key] = _file_summaries(value)
+        elif key in allowed:
+            kept[key] = value if _schema_accepts(tool_name, key, value) else REDACTED
+        elif (
+            key == FILTERED_NAMES_KEY
+            and isinstance(value, int)
+            and not isinstance(value, bool)
+        ):
+            filtered_names += value
+        else:
+            filtered_names += 1
+    if filtered_names:
+        kept[FILTERED_NAMES_KEY] = filtered_names
+    return kept
+
+
+def scrub_publish_skill_usage_records(
+    *, using: str = "default", batch_size: int = 500
+) -> int:
+    """Idempotently scrub raw file contents/invalid-arg leaks from legacy publish_skill MCPUsageRecords."""
+    from django.db import transaction
+
+    scrubbed = 0
+    last_id: uuid.UUID | None = None
+    while True:
+        qs = MCPUsageRecord._base_manager.using(using).filter(
+            tool_name__in=FILE_TEXT_TOOLS,
+        )
+        if last_id is not None:
+            qs = qs.filter(id__gt=last_id)
+        batch = list(qs.order_by("id")[:batch_size])
+        if not batch:
+            break
+        last_id = batch[-1].id
+        to_update = []
+        for row in batch:
+            sanitized = _keep_file_digests_only(
+                row.tool_name, _sanitize_params(row.request_params)
+            )
+            err = row.error_message
+            if (
+                err
+                and row.tool_name in FILE_TEXT_TOOLS
+                and err.startswith(ARGUMENT_ERROR_PREFIX)
+            ):
+                err = "Tool call failed; invalid arguments omitted from audit log."
+            if sanitized != row.request_params or err != row.error_message:
+                row.request_params = sanitized
+                row.error_message = err
+                to_update.append(row)
+        if to_update:
+            with transaction.atomic(using=using):
+                MCPUsageRecord._base_manager.using(using).bulk_update(
+                    to_update,
+                    ["request_params", "error_message"],
+                    batch_size=batch_size,
+                )
+            scrubbed += len(to_update)
+        if len(batch) < batch_size:
+            break
+    return scrubbed
+
+
 def record_usage(session, tool_name, tool_group, params, status, error_msg, latency_ms):
     """Record a tool call in MCPUsageRecord."""
     sanitized = _sanitize_params(params)
@@ -288,6 +456,13 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         error_msg = (
             "Tool call failed; credential-bearing details omitted from audit log."
         )
+    elif (
+        error_msg
+        and tool_name in FILE_TEXT_TOOLS
+        and error_msg.startswith(ARGUMENT_ERROR_PREFIX)
+    ):
+        # Argument validation quotes the offending value, here a file's text.
+        error_msg = "Tool call failed; invalid arguments omitted from audit log."
     record = MCPUsageRecord.objects.create(
         session=session,
         organization=session.organization,
@@ -295,7 +470,7 @@ def record_usage(session, tool_name, tool_group, params, status, error_msg, late
         user=session.user,
         tool_name=tool_name,
         tool_group=tool_group,
-        request_params=sanitized,
+        request_params=_keep_file_digests_only(tool_name, sanitized),
         response_status=status,
         error_message=error_msg,
         latency_ms=latency_ms,

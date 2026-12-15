@@ -175,8 +175,16 @@ class ExternalEvalConfig(BaseModel):
                     )
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        if isinstance(self.credentials, dict) and self.credentials:
+        update_fields = kwargs.get("update_fields")
+        if update_fields is None or any(
+            field in update_fields for field in ("platform", "credentials")
+        ):
+            self.full_clean()
+        if (
+            (update_fields is None or "credentials" in update_fields)
+            and isinstance(self.credentials, dict)
+            and self.credentials
+        ):
             self.credentials = self.encrypt_credentials(self.credentials)
         super().save(*args, **kwargs)
 
