@@ -324,8 +324,8 @@ def _max_attempts(activity_name: str) -> int:
 
     max_retries = _ACTIVITY_REGISTRY.get(activity_name, {}).get("max_retries")
     if max_retries is None:
-        return DEFAULT_RETRY_POLICY.maximum_attempts
-    return max(1, max_retries + 1)
+        return int(DEFAULT_RETRY_POLICY.maximum_attempts)
+    return max(1, int(max_retries) + 1)
 
 
 def _cancel_reason(activity_module) -> str:
