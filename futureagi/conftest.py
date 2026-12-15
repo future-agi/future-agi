@@ -1028,14 +1028,7 @@ def _initial_with_workspace(view_self, request, *args, **view_kwargs):
             workspace=workspace,
             organization=workspace.organization,
         )
-    result = _original_apiview_initial(view_self, request, *args, **view_kwargs)
-    if workspace:
-        set_workspace_context(
-            workspace=workspace,
-            organization=workspace.organization,
-            user=getattr(request, "user", None),
-        )
-    return result
+    return _original_apiview_initial(view_self, request, *args, **view_kwargs)
 
 
 class WorkspaceAwareAPIClient(APIClient):
