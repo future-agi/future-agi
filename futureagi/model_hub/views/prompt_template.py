@@ -1475,6 +1475,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             # Get UI data if provided
             prompt_config = request.data.get("prompt_config", [])
+            if not isinstance(prompt_config, list) or not prompt_config:
+                return self._gm.bad_request(
+                    "prompt_config is required and must be a non-empty list."
+                )
             prompt_name = request.data.get("name", "")
             is_draft = request.data.get("is_draft", True)
             variable_names = request.data.get("variable_names", {})

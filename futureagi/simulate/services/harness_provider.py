@@ -7563,8 +7563,18 @@ class HostedHarnessProvider:
         }
         try:
             with transaction.atomic():
+                from simulate.services.harness_usage import (
+                    admit_harness_call_run,
+                    lock_org_usage_admission,
+                    require_harness_authoring,
+                )
+
+                lock_org_usage_admission(str(organization.id))
                 job = (
-                    HostedHarnessJob.no_workspace_objects.select_for_update()
+                    HostedHarnessJob.no_workspace_objects.select_for_update(
+                        of=("self",)
+                    )
+                    .select_related("environment")
                     .filter(id=str(pk), organization=organization, workspace=workspace)
                     .first()
                 )
@@ -7589,7 +7599,6 @@ class HostedHarnessProvider:
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
                     )
-                from simulate.services.harness_usage import require_harness_authoring
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
                 require_harness_authoring(str(organization.id))
@@ -7598,6 +7607,12 @@ class HostedHarnessProvider:
                         request, job, count, guidance, client_request_id
                     )
                 # The rerun below would be refused; refuse before the request is saved.
+                admit_harness_call_run(
+                    job.environment or job,
+                    as_harness_error=False,
+                    exclude_job_id=job.id,
+                    lock_already_held=True,
+                )
                 _refuse_paused_run(
                     job.environment or job,
                     rerun_of=job if job.environment_id is not None else None,

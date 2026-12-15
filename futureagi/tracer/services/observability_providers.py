@@ -37,15 +37,20 @@ RETELL_MAX_ATTEMPTS = 3
 RETELL_HYDRATION_WORKERS = 4
 RETELL_RETRY_AFTER_CAP_SECONDS = 30
 
+VAPI_MAX_ATTEMPTS = 3
+VAPI_RETRY_AFTER_CAP_SECONDS = 30
+
 # Module-level so it stays patchable.
 _sleep = time.sleep
 
 
-def _retell_retry_after_seconds(response: requests.Response) -> float | None:
+def _retry_after_seconds(
+    response: requests.Response, *, cap_seconds: float
+) -> float | None:
     """Parse a 429's ``Retry-After`` header (seconds only), capped at
-    RETELL_RETRY_AFTER_CAP_SECONDS. Returns None when absent, malformed, negative,
-    or non-finite (``nan`` or ``inf``; an HTTP-date string is also non-numeric and
-    treated as absent — date parsing is intentionally not implemented)."""
+    ``cap_seconds``. Returns None when absent, malformed, negative, or
+    non-finite (``nan`` or ``inf``; an HTTP-date string is also non-numeric
+    and treated as absent — date parsing is intentionally not implemented)."""
     raw = response.headers.get("Retry-After")
     if raw is None:
         return None
@@ -55,7 +60,19 @@ def _retell_retry_after_seconds(response: requests.Response) -> float | None:
         return None
     if not math.isfinite(seconds) or seconds < 0:
         return None
-    return min(seconds, RETELL_RETRY_AFTER_CAP_SECONDS)
+    return min(seconds, cap_seconds)
+
+
+def _retell_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a 429's ``Retry-After`` header (seconds only), capped at
+    RETELL_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=RETELL_RETRY_AFTER_CAP_SECONDS)
+
+
+def _vapi_retry_after_seconds(response: requests.Response) -> float | None:
+    """Parse a Vapi 429's ``Retry-After`` header (seconds only), capped at
+    VAPI_RETRY_AFTER_CAP_SECONDS."""
+    return _retry_after_seconds(response, cap_seconds=VAPI_RETRY_AFTER_CAP_SECONDS)
 
 
 def _retell_page_digest(items: list[Any]) -> str | None:
@@ -542,6 +559,36 @@ class ObservabilityService:
             raise NotImplementedError(f"Provider {provider.provider} not implemented.")
 
     @staticmethod
+    def _vapi_get(
+        url: str,
+        *,
+        headers: dict[str, str],
+        params: dict[str, Any],
+        timeout: int = 120,
+    ) -> requests.Response:
+        """GET a Vapi call-log page, honouring ``Retry-After`` on 429 responses."""
+        attempt = 0
+        while True:
+            attempt += 1
+            response = requests.get(
+                url,
+                headers=headers,
+                params=params,
+                timeout=timeout,
+            )
+            if response.status_code == 429 and attempt < VAPI_MAX_ATTEMPTS:
+                retry_after = _vapi_retry_after_seconds(response)
+                delay = (
+                    retry_after
+                    if retry_after is not None
+                    else (1 if attempt == 1 else 2)
+                )
+                _sleep(delay)
+                continue
+            response.raise_for_status()
+            return response
+
+    @staticmethod
     def _fetch_vapi_logs(
         provider: ObservabilityProvider,
         configuration: VapiConfiguration,
@@ -569,13 +616,12 @@ class ObservabilityService:
             if end_time:
                 params["updatedAtLe"] = end_time.isoformat()
 
-            response = requests.get(
+            response = ObservabilityService._vapi_get(
                 ObservabilityRoutes.VAPI_CALL_URL.value,
                 headers=headers,
                 params=params,
                 timeout=120,
             )
-            response.raise_for_status()
             batch = response.json()
             all_logs.extend(batch)
 

@@ -49,6 +49,17 @@ from tracer.models.observability_provider import ProviderChoices
 
 logger = structlog.get_logger(__name__)
 
+_TEST_EXECUTION_CREATE_ERROR = "Failed to create test execution record."
+_TEST_EXECUTION_FAILED_ERROR = "Failed to execute test."
+_SCENARIO_EXECUTION_FAILED_ERROR = "Scenario execution failed."
+_CALL_EXECUTION_CREATE_ERROR = "Failed to create call execution record."
+_CALL_EXECUTION_FAILED_ERROR = "Call execution failed."
+_TEST_STATUS_RETRIEVAL_ERROR = "Error retrieving test status."
+_TEST_CANCEL_FAILED_ERROR = "Failed to cancel test."
+_CALL_BALANCE_CHECK_ERROR = "Error checking balance."
+_CALL_PREREQUISITES_ERROR = "Error validating prerequisites."
+_OUTBOUND_PREREQUISITES_ERROR = "Error validating outbound prerequisites."
+
 # The billing consumer de-duplicates usage events on event_id (stored as a
 # UUID); uuid5 keeps a text call's charge id stable across repeated charging.
 _TEXT_CALL_EVENT_NAMESPACE = UUID("8f3b2c1e-6a4d-4c7b-9e2f-1d5a7b3c9e60")
@@ -810,9 +821,13 @@ class TestExecutor:
                             )
                         except Exception as save_error:
                             logger.error(
-                                f"Error marking call as failed: {str(save_error)}"
+                                "call_mark_failed_error",
+                                call_id=str(call.id),
+                                error_type=type(save_error).__name__,
+                                exception_traceback=sanitized_exception_traceback(
+                                    save_error
+                                ),
                             )
-                            traceback.print_exc()
                 if call.status in [
                     CallExecution.CallStatus.ANALYZING,
                     CallExecution.CallStatus.COMPLETED,
@@ -1036,10 +1051,15 @@ class TestExecutor:
                     execution_metadata=exec_meta,
                 )
             except Exception as e:
-                logger.error(f"Error creating TestExecution record: {str(e)}")
+                logger.error(
+                    "test_execution_create_failed",
+                    run_test_id=str(run_test_id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
                 return {
                     "success": False,
-                    "error": f"Failed to create test execution record: {str(e)}",
+                    "error": _TEST_EXECUTION_CREATE_ERROR,
                     "run_test_id": run_test_id,
                 }
 
@@ -1097,8 +1117,12 @@ class TestExecutor:
                         )
 
                 except Exception as e:
-                    traceback.print_exc()
-                    logger.error(f"Error parsing scenario {scenario_id}: {str(e)}")
+                    logger.error(
+                        "scenario_parse_failed",
+                        scenario_id=str(scenario_id),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
 
             # # Shuffle and limit to max 5 calls
             # random.shuffle(all_calls_with_scenario)
@@ -1130,8 +1154,12 @@ class TestExecutor:
                     test_execution["scenarios"].append(scenario_result)
                     total_calls += scenario_result.get("total_calls", 0)
                 except Exception as e:
-                    traceback.print_exc()
-                    logger.error(f"Error executing scenario {scenario_id}: {str(e)}")
+                    logger.error(
+                        "scenario_execution_failed",
+                        scenario_id=str(scenario_id),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
+                    )
                     scenario_obj = scenario_objects.get(scenario_id, {})
                     scenario_name = (
                         getattr(scenario_obj, "name", "Unknown")
@@ -1142,7 +1170,7 @@ class TestExecutor:
                         "scenario_id": str(scenario_id),
                         "scenario_name": scenario_name,
                         "status": "failed",
-                        "error": str(e),
+                        "error": _SCENARIO_EXECUTION_FAILED_ERROR,
                         "total_calls": 0,
                         "completed_calls": 0,
                         "failed_calls": 0,
@@ -1156,8 +1184,12 @@ class TestExecutor:
                 test_execution_record.total_calls = total_calls
                 test_execution_record.save()
             except Exception as e:
-                traceback.print_exc()
-                logger.error(f"Error updating TestExecution record: {str(e)}")
+                logger.error(
+                    "test_execution_update_failed",
+                    execution_id=str(test_execution_record.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
             test_execution["total_calls"] = total_calls
 
@@ -1189,11 +1221,15 @@ class TestExecutor:
                 "run_test_id": run_test_id,
             }
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error executing test {run_test_id}: {str(e)}")
+            logger.error(
+                "test_execution_failed",
+                run_test_id=str(run_test_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "success": False,
-                "error": f"Failed to execute test: {str(e)}",
+                "error": _TEST_EXECUTION_FAILED_ERROR,
                 "run_test_id": run_test_id,
             }
 
@@ -1225,8 +1261,12 @@ class TestExecutor:
             return True
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error validating test readiness: {str(e)}")
+            logger.error(
+                "test_readiness_validation_failed",
+                run_test_id=str(getattr(run_test, "id", "")),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return False
 
     def _execute_scenario_with_calls(
@@ -1288,13 +1328,17 @@ class TestExecutor:
             return scenario_result
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error executing scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "scenario_with_calls_execution_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "scenario_id": str(scenario.id),
                 "scenario_name": scenario.name,
                 "status": "failed",
-                "error": str(e),
+                "error": _SCENARIO_EXECUTION_FAILED_ERROR,
                 "total_calls": len(calls_to_make) if "calls_to_make" in locals() else 0,
                 "completed_calls": 0,
                 "failed_calls": (
@@ -1313,7 +1357,12 @@ class TestExecutor:
             return [str(row.id) for row in rows]
 
         except Exception as e:
-            logger.error(f"Error parsing dataset scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "dataset_scenario_parse_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return []
 
     def _get_row_data_and_generate_prompt(
@@ -1359,7 +1408,12 @@ class TestExecutor:
             }
 
         except Exception as e:
-            logger.error(f"Error getting row data for row {row_id}: {str(e)}")
+            logger.error(
+                "row_data_prompt_generation_failed",
+                row_id=str(row_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "row_data": {},
                 "dynamic_prompt": base_prompt,
@@ -2361,7 +2415,11 @@ class TestExecutor:
             return dynamic_prompt
 
         except Exception as e:
-            logger.error(f"Error generating dynamic prompt: {str(e)}")
+            logger.error(
+                "dynamic_prompt_generation_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return prompt_template  # Return original template if substitution fails
 
     def _parse_script_scenario(self, scenario: Scenarios) -> list[dict[str, Any]]:
@@ -2407,8 +2465,12 @@ class TestExecutor:
                             calls.append(call_data)
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error parsing script scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "script_scenario_parse_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             calls = []
 
         return calls
@@ -2443,8 +2505,12 @@ class TestExecutor:
                 calls = []
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error parsing graph scenario {scenario.id}: {str(e)}")
+            logger.error(
+                "graph_scenario_parse_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             calls = []
 
         return calls
@@ -2470,8 +2536,11 @@ class TestExecutor:
                     calls.append(call_data)
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error converting graph to calls: {str(e)}")
+            logger.error(
+                "graph_to_calls_conversion_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
         return calls
 
@@ -2525,8 +2594,12 @@ class TestExecutor:
             return False, 0, 0, result.reason or "Usage limit exceeded"
 
         except Exception as e:
-            logger.error(f"Error checking call balance: {str(e)}")
-            return False, 0, 0, f"Error checking balance: {str(e)}"
+            logger.error(
+                "call_balance_check_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return False, 0, 0, _CALL_BALANCE_CHECK_ERROR
 
     def _validate_call_prerequisites(
         self, run_test: RunTest, scenario: Scenarios, call_data: dict[str, Any]
@@ -2583,8 +2656,12 @@ class TestExecutor:
             return True, ""
 
         except Exception as e:
-            logger.error(f"Error validating call prerequisites: {str(e)}")
-            return False, f"Error validating prerequisites: {str(e)}"
+            logger.error(
+                "call_prerequisites_validation_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return False, _CALL_PREREQUISITES_ERROR
 
     def _validate_outbound_call_prerequisites(
         self, run_test: RunTest
@@ -2635,8 +2712,12 @@ class TestExecutor:
             return True, None
 
         except Exception as e:
-            logger.error(f"Error validating outbound call prerequisites: {str(e)}")
-            return False, f"Error validating outbound prerequisites: {str(e)}"
+            logger.error(
+                "outbound_call_prerequisites_validation_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
+            return False, _OUTBOUND_PREREQUISITES_ERROR
 
     def _execute_call(
         self,
@@ -2863,8 +2944,12 @@ class TestExecutor:
                     agent_version=selected_version,
                 )
             except Exception as e:
-                traceback.print_exc()
-                logger.error(f"Error creating CallExecution record: {str(e)}")
+                logger.error(
+                    "call_execution_create_failed",
+                    scenario_id=str(scenario.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
                 return {
                     "phone_number": call_execution_phone_number,
                     "metadata": call_data.get("metadata", {}),
@@ -2874,7 +2959,7 @@ class TestExecutor:
                     "end_time": None,
                     "duration": None,
                     "success": False,
-                    "error": f"Failed to create call execution record: {str(e)}",
+                    "error": _CALL_EXECUTION_CREATE_ERROR,
                 }
 
             # For TEXT simulations (prompt-based), skip Vapi call creation
@@ -3130,13 +3215,16 @@ class TestExecutor:
                 # This is then picked up in test_monitor's create_call_execution temporal activity. It is scheduled to run every minute.
 
             except Exception as e:
-                logger.error(f"Failed to create call: {str(e)}")
-                traceback.print_exc()
+                logger.error(
+                    "call_queue_create_failed",
+                    call_execution_id=str(call_execution.id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
 
                 # Update call execution status to failed
                 call_execution.status = CallExecution.CallStatus.FAILED
-                error_msg = f"{str(e)}"
-                call_execution.ended_reason = error_msg[:10000]
+                call_execution.ended_reason = _CALL_EXECUTION_FAILED_ERROR
                 call_execution.ended_at = timezone.now()
                 call_execution.save()
 
@@ -3149,7 +3237,7 @@ class TestExecutor:
                     "end_time": None,
                     "duration": None,
                     "success": False,
-                    "error": f"{str(e)}",
+                    "error": _CALL_EXECUTION_FAILED_ERROR,
                 }
 
             # Step 8: Update CallExecution record
@@ -3164,8 +3252,12 @@ class TestExecutor:
 
             return call_result
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error executing call: {str(e)}")
+            logger.error(
+                "call_execution_failed",
+                scenario_id=str(scenario.id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
 
             # Initialize call_result if it doesn't exist
             if "call_result" not in locals():
@@ -3183,11 +3275,11 @@ class TestExecutor:
                     "end_time": None,
                     "duration": None,
                     "success": False,
-                    "error": str(e),
+                    "error": _CALL_EXECUTION_FAILED_ERROR,
                 }
             else:
                 call_result["status"] = "failed"
-                call_result["error"] = str(e)
+                call_result["error"] = _CALL_EXECUTION_FAILED_ERROR
                 call_result["success"] = False
 
             return call_result
@@ -3255,11 +3347,16 @@ class TestExecutor:
                         "error": "Test execution not found in database",
                     }
             except Exception as e:
-                logger.error(f"Error getting test status from database: {str(e)}")
+                logger.error(
+                    "test_status_retrieval_failed",
+                    run_test_id=str(run_test_id),
+                    error_type=type(e).__name__,
+                    exception_traceback=sanitized_exception_traceback(e),
+                )
                 return {
                     "run_test_id": run_test_id,
                     "status": "error",
-                    "error": f"Error retrieving test status: {str(e)}",
+                    "error": _TEST_STATUS_RETRIEVAL_ERROR,
                 }
 
     def get_all_active_tests(self) -> dict[str, dict[str, Any]]:
@@ -3404,9 +3501,11 @@ class TestExecutor:
 
                 except Exception as e:
                     logger.error(
-                        f"Error cancelling call execution {call_execution.id}: {str(e)}"
+                        "call_execution_cancel_failed",
+                        call_execution_id=str(call_execution.id),
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
                     )
-                    traceback.print_exc()
                     failed_cancellations += 1
 
             return {
@@ -3420,11 +3519,16 @@ class TestExecutor:
             }
 
         except Exception as e:
-            traceback.print_exc()
-            logger.error(f"Error cancelling test: {str(e)}")
+            logger.error(
+                "test_cancel_failed",
+                run_test_id=str(run_test_id),
+                test_execution_id=str(test_execution_id),
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             return {
                 "success": False,
-                "error": f"Failed to cancel test: {str(e)}",
+                "error": _TEST_CANCEL_FAILED_ERROR,
                 "run_test_id": run_test_id,
                 "test_execution_id": test_execution_id,
             }
@@ -4567,6 +4671,16 @@ class TestExecutor:
                                 id=call_execution.id
                             )
                         )
+                        expected_reset = getattr(self, "_eval_expected_reset", None)
+                        if expected_reset is not None:
+                            from simulate.services.scoring_status import (
+                                _attempt_matches_locked,
+                            )
+
+                            if not _attempt_matches_locked(
+                                call_execution_locked.id, expected_reset
+                            ):
+                                return
 
                         # Double-check eval_completed is not already True (another task might have set it)
                         if not call_execution_locked.call_metadata.get(
@@ -4633,6 +4747,9 @@ class TestExecutor:
                         f"falling back to regular update: {str(e)}"
                     )
                     # Refresh and check one more time before updating
+                    expected_reset = getattr(self, "_eval_expected_reset", None)
+                    if expected_reset is not None:
+                        return
                     call_execution.refresh_from_db()
                     if not call_execution.call_metadata.get("eval_completed", False):
                         # Quick check if still all completed
@@ -4902,12 +5019,30 @@ class TestExecutor:
                 hook="notify",
             )
 
+    def _resolve_eval_expected_reset(
+        self, call_execution, run_test, expected_reset: str | None
+    ) -> str | None:
+        """Resolve the attempt reset token for this evaluation run.
+
+        - Explicit ``expected_reset`` is enforced as-is.
+        - Tokenless messages for hosted/harness calls count as the first attempt (``""``).
+        - Tokenless messages for SDK/non-hosted calls remain unrestricted (``None``).
+        """
+        if expected_reset is not None:
+            return expected_reset
+        test_exec = getattr(call_execution, "test_execution", None)
+        exec_meta = getattr(test_exec, "execution_metadata", None)
+        if isinstance(exec_meta, dict) and exec_meta.get("harness_job_id"):
+            return ""
+        return None
+
     def _run_simulate_evaluations(
         self,
         call_execution,
         eval_config_ids=None,
         skip_existing=False,
         skip_status_update=False,
+        expected_reset=None,
     ):
         """
         Run evaluations from SimulateEvalConfig for a completed call execution
@@ -4930,6 +5065,7 @@ class TestExecutor:
         ``_mark_processing_skipped_for_eval_rerun``) still perform whole-column
         saves.
         """
+        prev_expected_reset = getattr(self, "_eval_expected_reset", None)
         try:
             close_old_connections()
             # Get the test execution and run test
@@ -4940,18 +5076,38 @@ class TestExecutor:
 
             from simulate.services.scoring_status import (
                 REASON_EVAL_CALL_ERRORED,
+                _attempt_matches_locked,
                 call_errored,
                 locked_call_metadata_update,
                 mark_eval_progress,
                 mark_eval_started,
             )
 
-            # Mark evaluations as started without overwriting concurrent metadata
-            mark_eval_started(call_execution)
+            effective_reset = self._resolve_eval_expected_reset(
+                call_execution, run_test, expected_reset
+            )
+            self._eval_expected_reset = effective_reset
+
+            # Mark evaluations as started without overwriting concurrent metadata.
+            # If a call rerun has already reset this call, abort before writing.
+            started = (
+                mark_eval_started(call_execution, expected_reset=effective_reset)
+                if effective_reset is not None
+                else mark_eval_started(call_execution)
+            )
+            if not started:
+                logger.info(
+                    "simulate_eval_aborted_stale_attempt",
+                    call_execution_id=str(call_execution.id),
+                )
+                return
 
             # The job clock runs from the last step this job started, so the
             # start and every long step below refresh it.
-            mark_eval_progress(call_execution)
+            if effective_reset is not None:
+                mark_eval_progress(call_execution, expected_reset=effective_reset)
+            else:
+                mark_eval_progress(call_execution)
             logger.info(f"Starting evaluations for call {call_execution.id}")
 
             # Get eval configs - either specific ones or all for the run test.
@@ -5004,7 +5160,12 @@ class TestExecutor:
                     )
                 ):
                     try:
-                        mark_eval_progress(call_execution)
+                        if effective_reset is not None:
+                            mark_eval_progress(
+                                call_execution, expected_reset=effective_reset
+                            )
+                        else:
+                            mark_eval_progress(call_execution)
                         self._run_tool_evaluation(call_execution, test_execution)
                     except Exception as e:
                         logger.error(
@@ -5018,10 +5179,23 @@ class TestExecutor:
                 # Under the row lock, not from this job's copy: the tool judge
                 # above can run for minutes, and saving the copy whole would
                 # put back the CSAT state it held before a CSAT attempt ended.
+                # Keep metadata close + status transition inside one atomic
+                # block while preserving separate save() calls.
                 with transaction.atomic():
-                    call_execution.call_metadata = locked_call_metadata_update(
-                        call_execution.id, _close_eval_side
+                    written = (
+                        locked_call_metadata_update(
+                            call_execution.id,
+                            _close_eval_side,
+                            expected_reset=effective_reset,
+                        )
+                        if effective_reset is not None
+                        else locked_call_metadata_update(
+                            call_execution.id, _close_eval_side
+                        )
                     )
+                    if written is None:
+                        return
+                    call_execution.call_metadata = written
                     if (
                         not skip_status_update
                         and call_execution.status == CallExecution.CallStatus.ANALYZING
@@ -5090,6 +5264,14 @@ class TestExecutor:
 
             # Run each evaluation
             for eval_config in eval_configs:
+                if effective_reset is not None and not _attempt_matches_locked(
+                    call_execution.id, effective_reset
+                ):
+                    logger.info(
+                        "simulate_eval_stopped_after_reset",
+                        call_execution_id=str(call_execution.id),
+                    )
+                    return
                 try:
                     if (
                         isinstance(call_execution, CallExecution)
@@ -5129,7 +5311,12 @@ class TestExecutor:
                             )
                             continue
                         extra = {"harness_run": True} if harness_run else {}
-                        mark_eval_progress(call_execution)
+                        if effective_reset is not None:
+                            mark_eval_progress(
+                                call_execution, expected_reset=effective_reset
+                            )
+                        else:
+                            mark_eval_progress(call_execution)
                         self._run_single_simulate_evaluation(
                             eval_config, call_execution, transcript_data, **extra
                         )
@@ -5147,13 +5334,23 @@ class TestExecutor:
                         exception_traceback=sanitized_exception_traceback(e),
                     )
 
+            if effective_reset is not None and not _attempt_matches_locked(
+                call_execution.id, effective_reset
+            ):
+                return
+
             # Run tool evaluation before marking as completed (only if enabled). Nobody
             # reads the tool-call judge on a fix's check run, so it is not paid for there.
             if test_execution.run_test.enable_tool_evaluation and not is_fix_check_run(
                 test_execution.id
             ):
                 try:
-                    mark_eval_progress(call_execution)
+                    if effective_reset is not None:
+                        mark_eval_progress(
+                            call_execution, expected_reset=effective_reset
+                        )
+                    else:
+                        mark_eval_progress(call_execution)
                     self._run_tool_evaluation(call_execution, test_execution)
                 except Exception as e:
                     logger.error(
@@ -5190,6 +5387,8 @@ class TestExecutor:
                 error_type=type(e).__name__,
                 exception_traceback=sanitized_exception_traceback(e),
             )
+        finally:
+            self._eval_expected_reset = prev_expected_reset
 
     def _drop_placeholders_of_removed_evals(
         self, call_execution, eval_config_ids, eval_configs
@@ -5277,29 +5476,35 @@ class TestExecutor:
         skip_status_update: bool,
         skip_existing: bool,
     ) -> None:
-        from simulate.services.scoring_status import locked_call_metadata_update
+        from simulate.services.scoring_status import _attempt_matches_locked
 
-        outputs = dict(call_execution.eval_outputs or {})
-        for eval_config in eval_configs:
-            if skip_existing and has_stored_verdict(call_execution, eval_config.id):
-                continue
-            store_eval_row(
-                outputs,
-                str(eval_config.id),
-                build_skipped_eval_output_payload(
-                    eval_name=eval_config.name, reason=reason
-                ),
-            )
-
-        def _close_eval_side(metadata):
-            metadata["eval_completed"] = True
-
+        expected_reset = getattr(self, "_eval_expected_reset", None)
         with transaction.atomic():
-            call_execution.eval_outputs = outputs
-            call_execution.save(update_fields=["eval_outputs"])
-            call_execution.call_metadata = locked_call_metadata_update(
-                call_execution.id, _close_eval_side
+            locked = CallExecution.objects.select_for_update().get(id=call_execution.id)
+            if not _attempt_matches_locked(call_execution.id, expected_reset):
+                return
+            outputs = dict(locked.eval_outputs or {})
+            for eval_config in eval_configs:
+                if skip_existing and has_stored_verdict(locked, eval_config.id):
+                    continue
+                store_eval_row(
+                    outputs,
+                    str(eval_config.id),
+                    build_skipped_eval_output_payload(
+                        eval_name=eval_config.name, reason=reason
+                    ),
+                )
+            metadata = (
+                dict(locked.call_metadata)
+                if isinstance(locked.call_metadata, dict)
+                else {}
             )
+            metadata["eval_completed"] = True
+            locked.eval_outputs = outputs
+            locked.call_metadata = metadata
+            locked.save(update_fields=["eval_outputs", "call_metadata"])
+        call_execution.eval_outputs = locked.eval_outputs
+        call_execution.call_metadata = locked.call_metadata
         if not skip_status_update:
             self._check_and_update_test_execution_completion(
                 call_execution.test_execution_id
@@ -5320,6 +5525,7 @@ class TestExecutor:
                     "Only rerunning the call refreshes it."
                 ),
             ),
+            expected_reset=getattr(self, "_eval_expected_reset", None),
         )
 
     def _mark_processing_skipped_for_eval_rerun(
@@ -5345,44 +5551,90 @@ class TestExecutor:
         written either way; only the per-config ``eval_outputs`` rows are
         sealed.
         """
-        call_execution.call_metadata = call_execution.call_metadata or {}
+        expected_reset = getattr(self, "_eval_expected_reset", None)
+        if expected_reset is not None and isinstance(call_execution, CallExecution):
+            from simulate.services.scoring_status import _attempt_matches_locked
 
-        call_execution.call_metadata = set_processing_skip_metadata(
-            call_execution.call_metadata,
-            skipped=True,
-            reason=reason,
-        )
-        call_execution.call_metadata["eval_started"] = True
-        call_execution.call_metadata["eval_completed"] = True
-
-        if not call_execution.eval_outputs:
-            call_execution.eval_outputs = {}
-
-        for eval_config in eval_configs:
-            if skip_existing and has_stored_verdict(call_execution, eval_config.id):
-                logger.info(
-                    f"Keeping the stored verdict for {eval_config.id} on call "
-                    f"{call_execution.id} - skipped payload not written"
+            with transaction.atomic():
+                locked = CallExecution.objects.select_for_update().get(
+                    id=call_execution.id
                 )
-                continue
-            store_eval_row(
-                call_execution.eval_outputs,
-                str(eval_config.id),
-                build_skipped_eval_output_payload(
-                    eval_name=eval_config.name,
-                    reason=reason,
-                ),
+                if not _attempt_matches_locked(call_execution.id, expected_reset):
+                    return
+                metadata = (
+                    dict(locked.call_metadata)
+                    if isinstance(locked.call_metadata, dict)
+                    else {}
+                )
+                metadata = set_processing_skip_metadata(
+                    metadata, skipped=True, reason=reason
+                )
+                metadata["eval_started"] = True
+                metadata["eval_completed"] = True
+                outputs = dict(locked.eval_outputs or {})
+                for eval_config in eval_configs:
+                    if skip_existing and has_stored_verdict(locked, eval_config.id):
+                        continue
+                    store_eval_row(
+                        outputs,
+                        str(eval_config.id),
+                        build_skipped_eval_output_payload(
+                            eval_name=eval_config.name,
+                            reason=reason,
+                        ),
+                    )
+                locked.call_metadata = metadata
+                locked.eval_outputs = outputs
+                fields = ["call_metadata", "eval_outputs"]
+                if (
+                    not skip_status_update
+                    and locked.status == CallExecution.CallStatus.ANALYZING
+                ):
+                    locked.status = CallExecution.CallStatus.COMPLETED
+                    fields.append("status")
+                locked.save(update_fields=fields)
+            call_execution.call_metadata = locked.call_metadata
+            call_execution.eval_outputs = locked.eval_outputs
+            call_execution.status = locked.status
+        else:
+            call_execution.call_metadata = call_execution.call_metadata or {}
+
+            call_execution.call_metadata = set_processing_skip_metadata(
+                call_execution.call_metadata,
+                skipped=True,
+                reason=reason,
             )
+            call_execution.call_metadata["eval_started"] = True
+            call_execution.call_metadata["eval_completed"] = True
 
-        update_fields = ["call_metadata", "eval_outputs"]
-        if (
-            not skip_status_update
-            and call_execution.status == CallExecution.CallStatus.ANALYZING
-        ):
-            call_execution.status = CallExecution.CallStatus.COMPLETED
-            update_fields.append("status")
+            if not call_execution.eval_outputs:
+                call_execution.eval_outputs = {}
 
-        call_execution.save(update_fields=update_fields)
+            for eval_config in eval_configs:
+                if skip_existing and has_stored_verdict(call_execution, eval_config.id):
+                    logger.info(
+                        f"Keeping the stored verdict for {eval_config.id} on call "
+                        f"{call_execution.id} - skipped payload not written"
+                    )
+                    continue
+                store_eval_row(
+                    call_execution.eval_outputs,
+                    str(eval_config.id),
+                    build_skipped_eval_output_payload(
+                        eval_name=eval_config.name,
+                        reason=reason,
+                    ),
+                )
+
+            update_fields = ["call_metadata", "eval_outputs"]
+            if (
+                not skip_status_update
+                and call_execution.status == CallExecution.CallStatus.ANALYZING
+            ):
+                call_execution.status = CallExecution.CallStatus.COMPLETED
+                update_fields.append("status")
+
+            call_execution.save(update_fields=update_fields)
 
         if not skip_status_update:
             self._check_and_update_test_execution_completion(
@@ -6078,6 +6330,7 @@ class TestExecutor:
                 )
 
             # Store evaluation result
+            expected_reset = getattr(self, "_eval_expected_reset", None)
             if eval_result:
                 from simulate.services.scoring_status import locked_store_eval_row
 
@@ -6086,7 +6339,7 @@ class TestExecutor:
                 eval_reason = eval_result.get("reason", "")
 
                 # Store the evaluation result with eval_config.id as key
-                locked_store_eval_row(
+                stored_row = locked_store_eval_row(
                     call_execution,
                     str(eval_config.id),
                     {
@@ -6096,7 +6349,10 @@ class TestExecutor:
                         "name": eval_config.name,
                         "status": StatusType.COMPLETED.value,
                     },
+                    expected_reset=expected_reset,
                 )
+                if not stored_row and expected_reset is not None:
+                    return
 
                 from model_hub.services.error_localizer_service import (
                     error_localizer_enabled,
@@ -6146,6 +6402,7 @@ class TestExecutor:
                         "output_type": derive_kpi_output_type(eval_template),
                         "status": StatusType.FAILED.value,
                     },
+                    expected_reset=expected_reset,
                 )
                 logger.warning(
                     "simulate_eval_no_result",
@@ -6154,11 +6411,21 @@ class TestExecutor:
                 )
 
         except EvaluationDenied as denial:
-            record_evaluation_denial(call_execution, eval_config, denial)
+            record_evaluation_denial(
+                call_execution,
+                eval_config,
+                denial,
+                expected_reset=getattr(self, "_eval_expected_reset", None),
+            )
             raise
         except MissingEvalInputError as missing:
             # An empty input on this call: not graded, and not an error.
-            record_missing_eval_input(call_execution, eval_config, missing)
+            record_missing_eval_input(
+                call_execution,
+                eval_config,
+                missing,
+                expected_reset=getattr(self, "_eval_expected_reset", None),
+            )
             logger.info(
                 "simulate_eval_input_missing",
                 call_execution_id=str(call_execution.id),
@@ -6184,7 +6451,15 @@ class TestExecutor:
                 "output_type": derive_kpi_output_type(eval_config.eval_template),
                 "status": StatusType.FAILED.value,
             }
-            locked_store_eval_row(call_execution, str(eval_config.id), error_result)
+            expected_reset = getattr(self, "_eval_expected_reset", None)
+            stored_err = locked_store_eval_row(
+                call_execution,
+                str(eval_config.id),
+                error_result,
+                expected_reset=expected_reset,
+            )
+            if not stored_err and expected_reset is not None:
+                return
 
             eval_config.status = StatusType.FAILED.value
             eval_config.save(update_fields=["status", "updated_at"])
@@ -6777,7 +7052,26 @@ class TestExecutor:
                         }
 
             # Save all results in tool_outputs
-            call_execution.save(update_fields=["tool_outputs"])
+            expected_reset = getattr(self, "_eval_expected_reset", None)
+            if expected_reset is not None and isinstance(call_execution, CallExecution):
+                from simulate.services.scoring_status import locked_call_fields_update
+
+                new_tool_outputs = dict(call_execution.tool_outputs or {})
+
+                def _save_tools(locked: CallExecution) -> None:
+                    locked.tool_outputs = new_tool_outputs
+
+                updated_tools = locked_call_fields_update(
+                    call_execution.id,
+                    _save_tools,
+                    update_fields=["tool_outputs"],
+                    expected_reset=expected_reset,
+                )
+                if updated_tools is None:
+                    return
+                call_execution.tool_outputs = updated_tools.tool_outputs
+            else:
+                call_execution.save(update_fields=["tool_outputs"])
             logger.info(
                 f"Successfully completed tool evaluation for call {call_execution.id} - evaluated {len(tool_calls_data)} tool call(s)"
             )
@@ -6797,7 +7091,10 @@ class TestExecutor:
     queue="tasks_xl",
 )
 def _run_simulate_evaluations_task(
-    call_execution_id, eval_config_ids=None, skip_existing=False
+    call_execution_id,
+    eval_config_ids=None,
+    skip_existing=False,
+    expected_reset=None,
 ):
     """
     Temporal activity to run simulate evaluations for a call execution.
@@ -6806,6 +7103,7 @@ def _run_simulate_evaluations_task(
         call_execution_id: CallExecution ID to run evaluations on
         eval_config_ids: Optional list of specific eval config IDs to run. If None, runs all configs for the run_test
         skip_existing: If True, skip evaluations that already exist for this call execution
+        expected_reset: Optional call attempt reset token; when supplied, writes are declined if a rerun reset occurred
     """
     try:
         close_old_connections()
@@ -6822,8 +7120,14 @@ def _run_simulate_evaluations_task(
         # evaluations fail when, for example, Vapi credentials are absent for
         # a LiveKit, Retell, chat, or connect-only run.
         test_executor = TestExecutor(initialize_voice_service=False)
+        extra_kwargs = (
+            {"expected_reset": expected_reset} if expected_reset is not None else {}
+        )
         test_executor._run_simulate_evaluations(
-            call_execution, eval_config_ids=eval_config_ids, skip_existing=skip_existing
+            call_execution,
+            eval_config_ids=eval_config_ids,
+            skip_existing=skip_existing,
+            **extra_kwargs,
         )
         return True
     except Exception as e:
