@@ -2,7 +2,7 @@
 
 A **refusal** is FA declining to do something on purpose: a policy, setup, trust, limit, auth or input check said no. A **failure** is something that broke (a crash, a timeout, a provider 5xx). A refusal is never counted as an error: it has its own outcome, `refused`.
 
-The frontend reads refusals in the shape below and handles every code in the table. Today only the gateway sends one (`GATEWAY_BUDGET_EXHAUSTED`). A platform route that does not send the `error` object keeps its legacy body, and the frontend shows it as before.
+The frontend reads refusals in the shape below and has a fixed sentence for every platform code in the table. Today only the gateway sends a refusal: `GATEWAY_BUDGET_EXHAUSTED`, in the gateway's own OpenAI-compatible body to API clients (see its row), not in this shape. A platform route that does not send the `error` object keeps its legacy body, and the frontend shows it as before.
 
 ## The HTTP shape
 

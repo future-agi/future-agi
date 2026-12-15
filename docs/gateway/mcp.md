@@ -153,10 +153,10 @@ mcp:
   `org_id` they answer 400 `missing_org_id`, and for an organization the
   gateway has no config for, 404 `org_not_found`. To read the config file's
   servers this way, set `mcp.static.org_id` and name that organization.
-- **Turn it off.** With `mcp.enabled: false`, `/mcp` answers 404, the
-  platform's MCP admin API reports `gateway_mcp_disabled`, and the console
-  shows "MCP is turned off on this gateway" on MCP tools and "Connectors
-  aren't turned on" on Connectors.
+- **Turn it off.** With `mcp.enabled: false`, `/mcp` answers 404. When the
+  platform reports MCP off for the deployment (reason `gateway_mcp_disabled`),
+  the console shows "MCP is turned off on this gateway" on MCP tools and
+  "Connectors aren't turned on" on Connectors.
 
 ## Independent deployment sub-features
 
@@ -171,9 +171,10 @@ enable another feature.
 | `AGENTCC_MCP_CLIENT_OAUTH_ENABLED`   | `client_oauth_enabled`   | Gateway client OAuth authorize, DCR, token, consent, revoke, JWKS and authorization-server/protected-resource metadata                                                       |
 | `AGENTCC_MCP_K2_APPS_ENABLED`        | `k2_apps_enabled`        | Google/Microsoft K2 OAuth apps and Arcade, including their catalogue entries and runtime endpoints                                                                           |
 
-Use the same values for the gateway and `agentcc-connectors`. The
-Helm chart passes `mcpFeatures.k2Apps` to `agentcc-connectors` as
-`AGENTCC_MCP_K2_APPS_ENABLED`; set the other gates in each service's environment.
+The gateway reads all three. `agentcc-connectors` reads only the K2 gate, so give
+it the gateway's `AGENTCC_MCP_K2_APPS_ENABLED` value; the Helm chart passes
+`mcpFeatures.k2Apps` to it as that variable. Set the other two gates in the
+gateway's environment.
 A present empty or malformed env value is OFF. A restart is required.
 Configuration and stored credentials are retained; turning a feature OFF is not a
 credential deletion or a revocation at a vendor.
