@@ -2,6 +2,7 @@ import traceback
 from math import ceil
 
 import structlog
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
@@ -116,6 +117,7 @@ class GetKeysView(APIView):
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
         RefusesSupportSession,
+        RequiresIndependentAuth,
     ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
@@ -132,15 +134,23 @@ class GetKeysView(APIView):
             track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
 
         try:
-            apiKeys = OrgApiKey.no_workspace_objects.filter(
-                organization=user_organization, type="system", enabled=True
-            )
-            if not apiKeys.exists():
-                org_api_key = OrgApiKey.no_workspace_objects.create(
-                    organization=user_organization, type="system"
-                )
-            else:
-                org_api_key = apiKeys.first()
+            org_api_key = OrgApiKey.no_workspace_objects.filter(
+                organization=user_organization, type="system", deleted=False
+            ).first()
+            if org_api_key is None:
+                try:
+                    with transaction.atomic():
+                        org_api_key = OrgApiKey.no_workspace_objects.create(
+                            organization=user_organization, type="system"
+                        )
+                except IntegrityError:
+                    org_api_key = OrgApiKey.no_workspace_objects.filter(
+                        organization=user_organization, type="system", deleted=False
+                    ).first()
+                    if org_api_key is None:
+                        raise
+            if not org_api_key.enabled:
+                return self._gm.forbidden_response("System API key is disabled.")
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})

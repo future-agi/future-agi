@@ -1476,3 +1476,199 @@ describe("path-segment token URL normalization", () => {
     ]);
   });
 });
+
+describe("URL reduction follow-ups", () => {
+  it("strips userinfo from JSON-escaped @ in event.message and percent-wrapped API params", () => {
+    const jsonEvent = scrubSamlTelemetryEvent({
+      message:
+        'Request failed for {"url":"https://alice:pw\\u0040app.invalid/v1/items"}',
+    });
+    expect(jsonEvent.message).toBe(
+      'Request failed for {"url":"https://app.invalid/v1/items"}',
+    );
+    expect(jsonEvent.message).not.toContain("alice");
+    expect(jsonEvent.message).not.toContain("pw");
+
+    const usernameOnly = scrubSamlTelemetryEvent({
+      message: '{"url":"https://alice\\u0040app.invalid/v1/items"}',
+    });
+    expect(usernameOnly.message).toBe('{"url":"https://app.invalid/v1/items"}');
+
+    const wrappedOnce = scrubProtocolUrl(
+      "https://api.invalid/v1/proxy?target=https%3A%2F%2Falice%3Apw%40app.invalid%2Fv1&mode=fast",
+    );
+    expect(wrappedOnce).toBe(
+      "https://api.invalid/v1/proxy?target=https%3A%2F%2Fapp.invalid%2Fv1&mode=fast",
+    );
+    expect(wrappedOnce).not.toContain("alice");
+
+    const wrappedTwice = scrubProtocolUrl(
+      "https://api.invalid/v1/proxy?target=https%253A%252F%252Falice%2540app.invalid%252Fv1&mode=fast",
+    );
+    expect(wrappedTwice).toBe(
+      "https://api.invalid/v1/proxy?target=https%253A%252F%252Fapp.invalid%252Fv1&mode=fast",
+    );
+
+    // Ordinary email addresses without a URL scheme remain intact.
+    expect(scrubProtocolUrl("Contact alice@app.invalid")).toBe(
+      "Contact alice@app.invalid",
+    );
+  });
+
+  it("removes sig= and #k= leftovers in unencoded and \\u-escaped nested URLs", () => {
+    const unencodedSig =
+      "https://app.invalid/view?url=https://files.invalid/doc.pdf?sig=secret-sig-1&keep=1";
+    const span = scrubSamlSpan({
+      data: { "http.url": unencodedSig },
+      attributes: {
+        "url.full":
+          "https://app.invalid/view?url=https://files.invalid/doc.pdf#k=secret-key-1",
+      },
+    });
+    expect(span.data["http.url"]).not.toContain("secret-sig-1");
+    expect(span.data["http.url"]).toContain("keep=1");
+    expect(span.data["http.url"]).toContain("files.invalid");
+    expect(span.attributes["url.full"]).not.toContain("secret-key-1");
+    expect(span.attributes["url.full"]).toContain("files.invalid");
+
+    const unicodeEscaped = scrubSamlTelemetryEvent({
+      request: {
+        url: "https://app.invalid/view?url=https://files.invalid/doc.pdf\\u003fsig\\u003dsecret-sig-2\\u0026page\\u003d2\\u0023k\\u003dsecret-key-2",
+      },
+      breadcrumbs: [
+        {
+          category: "navigation",
+          data: {
+            from: "https://app.invalid/view?url=https://files.invalid/a.pdf#k=secret-key-3",
+            to: "https://app.invalid/view?url=https://files.invalid/b.pdf?sig=secret-sig-3&tab=2",
+          },
+        },
+      ],
+    });
+    expect(unicodeEscaped.request.url).not.toContain("secret-sig-2");
+    expect(unicodeEscaped.request.url).not.toContain("secret-key-2");
+    expect(unicodeEscaped.request.url).toContain("page");
+    expect(unicodeEscaped.breadcrumbs[0].data.from).not.toContain(
+      "secret-key-3",
+    );
+    expect(unicodeEscaped.breadcrumbs[0].data.to).not.toContain("secret-sig-3");
+    expect(unicodeEscaped.breadcrumbs[0].data.to).toContain("tab=2");
+  });
+
+  it("empties dataset= values in API http.url, url.full, and span description", () => {
+    const apiUrl =
+      "https://api.invalid/model-hub/annotations/?dataset=private-customer-ds&page=2";
+    const span = scrubSamlSpan({
+      description: `GET ${apiUrl}`,
+      data: {
+        "http.url": apiUrl,
+        "http.query": "dataset=private-customer-ds&page=2",
+      },
+      attributes: { "url.full": apiUrl },
+    });
+    expect(span.description).toBe(
+      "GET https://api.invalid/model-hub/annotations/?dataset=&page=2",
+    );
+    expect(span.data["http.url"]).toBe(
+      "https://api.invalid/model-hub/annotations/?dataset=&page=2",
+    );
+    expect(span.data["http.query"]).toBe("dataset=&page=2");
+    expect(span.attributes["url.full"]).toBe(
+      "https://api.invalid/model-hub/annotations/?dataset=&page=2",
+    );
+  });
+
+  it("applies full URL reduction to exception frame filename and abs_path", () => {
+    const event = scrubSamlTelemetryEvent({
+      exception: {
+        values: [
+          {
+            type: "Error",
+            value: "Chunk failed",
+            stacktrace: {
+              frames: [
+                {
+                  filename:
+                    "https://alice:pw@app.invalid/auth/jwt/verify/uid-1/tok-1/chunk.js?sig=secret-sig&dataset=ds-secret#k=secret-key",
+                  abs_path:
+                    "https://app.invalid/shared/secret-share/bundle.js?search=Jane&keep=1",
+                },
+                {
+                  filename: "https://app.invalid/assets/index.js",
+                  abs_path: "app:///src/App.jsx",
+                },
+              ],
+            },
+          },
+        ],
+      },
+    });
+    const [first, second] = event.exception.values[0].stacktrace.frames;
+    expect(first.filename).toBe(
+      "https://app.invalid/auth/jwt/verify/[redacted]/[redacted]/chunk.js?dataset=",
+    );
+    expect(first.abs_path).toBe(
+      "https://app.invalid/shared/[redacted]/bundle.js?search=&keep=1",
+    );
+    expect(second).toEqual({
+      filename: "https://app.invalid/assets/index.js",
+      abs_path: "app:///src/App.jsx",
+    });
+  });
+
+  it("reduces Location headers on requests, response contexts, and span attributes", () => {
+    const event = scrubSamlTelemetryEvent({
+      request: {
+        url: "https://app.invalid/dashboard",
+        headers: {
+          Location:
+            "https://app.invalid/auth/jwt/login?sso_token=secret-sso&next=home",
+        },
+      },
+      contexts: {
+        response: {
+          headers: {
+            location:
+              "https://files.invalid/export.csv?sig=secret-sig&page=1#k=secret-key",
+          },
+        },
+      },
+      spans: [
+        {
+          data: {
+            "http.response.header.location":
+              "https://api.invalid/model-hub/annotations/?dataset=ds-1&tab=2",
+          },
+        },
+      ],
+    });
+    expect(event.request.headers.Location).toBe(
+      "https://app.invalid/auth/jwt/login?next=home",
+    );
+    expect(event.contexts.response.headers.location).toBe(
+      "https://files.invalid/export.csv?page=1",
+    );
+    expect(event.spans[0].data["http.response.header.location"]).toBe(
+      "https://api.invalid/model-hub/annotations/?dataset=&tab=2",
+    );
+  });
+
+  it("narrows encoded URL reduction in query and fragment attributes instead of dropping the whole attribute", () => {
+    const span = scrubSamlSpan({
+      data: {
+        "http.url": "https://app.invalid/view?tab=1",
+        "http.query":
+          "tab=1&next=https%3A%2F%2Ffiles.invalid%2Fdoc%3Fsig%3Dsecret-sig%26page%3D2",
+        "http.fragment":
+          "#section=top&next=https%3A%2F%2Ffiles.invalid%2Fdoc%3Fsig%3Dsecret-sig%26page%3D2&k=secret-key",
+      },
+    });
+    expect(span.data["http.query"]).not.toContain("secret-sig");
+    expect(span.data["http.query"]).toContain("tab=1");
+    expect(span.data["http.query"]).toContain("page%3D2");
+    expect(span.data["http.fragment"]).not.toContain("secret-sig");
+    expect(span.data["http.fragment"]).not.toContain("secret-key");
+    expect(span.data["http.fragment"]).toContain("section=top");
+    expect(span.data["http.fragment"]).toContain("page%3D2");
+  });
+});

@@ -245,8 +245,13 @@ def _scoped_eval_metric_queryset(request, dataset, organization=None):
     )
 
 
-def _scoped_eval_template(organization, template_id):
-    """Return the eval template if it is built-in or owned by the organization."""
+def _scoped_eval_template(organization, template_id, *, request=None):
+    """Return the eval template if it is built-in or readable by the caller."""
+    if request is not None:
+        return EvalTemplate.no_workspace_objects.filter(
+            _readable_eval_template_filter(request, organization, field_prefix=""),
+            id=template_id,
+        ).first()
     return EvalTemplate.no_workspace_objects.filter(
         Q(organization=organization)
         | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
@@ -3558,7 +3563,7 @@ class AddExperimentEvalView(APIView):
                 return self._gm.not_found("Experiment not found")
 
             template_id = validated_data.get("template_id")
-            template = _scoped_eval_template(organization, template_id)
+            template = _scoped_eval_template(organization, template_id, request=request)
             if template is None:
                 return self._gm.not_found("Eval template not found")
 
@@ -4218,7 +4223,9 @@ class ExperimentsTableV2View(APIView):
             # the experiment, its snapshot or its configs are written.
             try:
                 _check_eval_entries_before_write(
-                    data.get("user_eval_metrics", []), organization
+                    data.get("user_eval_metrics", []),
+                    organization,
+                    request=request,
                 )
             except _EvalTemplateOutOfScope:
                 return self._gm.not_found("Eval template not found")
@@ -4505,7 +4512,10 @@ class ExperimentsTableV2View(APIView):
                     for metric in experiment.user_eval_template_ids.all()
                 }
                 _check_eval_entries_before_write(
-                    data["user_eval_metrics"], organization, stored_metrics
+                    data["user_eval_metrics"],
+                    organization,
+                    stored_metrics,
+                    request=request,
                 )
             # New or changed prompt and agent refs are checked here too, before
             # the column change and the config writes below.
@@ -4909,6 +4919,8 @@ def _check_eval_entries_before_write(
     eval_entries: list[dict[str, Any]],
     organization: Any,
     stored_by_id: dict[str, Any] | None = None,
+    *,
+    request: Any = None,
 ) -> dict[str, EvalTemplate]:
     """Check every eval entry before any experiment or eval metric write.
 
@@ -4935,7 +4947,9 @@ def _check_eval_entries_before_write(
         template_key = str(entry["template_id"])
         if template_key in templates:
             continue
-        template = _scoped_eval_template(organization, entry["template_id"])
+        template = _scoped_eval_template(
+            organization, entry["template_id"], request=request
+        )
         if template is None:
             raise _EvalTemplateOutOfScope("Eval template not found")
         templates[template_key] = template

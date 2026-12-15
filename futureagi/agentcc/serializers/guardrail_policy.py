@@ -13,7 +13,13 @@ from agentcc.guardrail_config_validation import (
     guardrails_remediation_error,
     remediation_error,
 )
-from agentcc.guardrail_settings import ambiguous_check_names, same_destination
+from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
+    ambiguous_check_names,
+    destination_fingerprint,
+    destination_fingerprint_matches,
+    same_destination,
+)
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
@@ -69,6 +75,7 @@ def _extract_secrets(checks):
                 check_secrets[key] = check[key]
                 check[key] = ENCRYPTED_SENTINEL
         if check_secrets:
+            check_secrets[DESTINATION_FINGERPRINT_KEY] = destination_fingerprint(cfg)
             secrets[name] = check_secrets
     return sanitized, secrets
 
@@ -605,11 +612,20 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                     continue
                 if not same_destination(cfg, saved.get(name)):
                     continue
+                if name in existing_secrets and not destination_fingerprint_matches(
+                    cfg, existing_secrets[name]
+                ):
+                    continue
                 for key, value in cfg.items():
                     if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:
                         preserve.setdefault(name, set()).add(key)
 
             sanitized, new_secrets = _extract_secrets(checks)
+            by_name_cfg = {
+                check.get("name"): check.get("config")
+                for check in checks
+                if isinstance(check, dict) and check.get("name")
+            }
 
             for name, keys in preserve.items():
                 for key in keys:
@@ -617,6 +633,13 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                         new_secrets.setdefault(name, {})[key] = existing_secrets[name][
                             key
                         ]
+                if (
+                    name in new_secrets
+                    and DESTINATION_FINGERPRINT_KEY not in new_secrets[name]
+                ):
+                    new_secrets[name][DESTINATION_FINGERPRINT_KEY] = (
+                        destination_fingerprint(by_name_cfg.get(name))
+                    )
 
             validated_data["checks"] = sanitized
             instance.encrypted_check_configs = (

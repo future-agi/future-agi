@@ -351,6 +351,31 @@ def _run_composite_eval(
     }
 
 
+def _claim_standalone_eval_charge(evaluation_id: str | None) -> bool:
+    """Atomically claim the per-evaluation charge marker; return False if already charged."""
+    if not evaluation_id:
+        return True
+    from django.db import transaction
+
+    from model_hub.models.evaluation import Evaluation
+
+    with transaction.atomic():
+        row = (
+            Evaluation.no_workspace_objects.select_for_update()
+            .filter(id=evaluation_id)
+            .first()
+        )
+        if row is None:
+            return True
+        meta = dict(row.metadata) if isinstance(row.metadata, dict) else {}
+        if meta.get("_charged") is True:
+            return False
+        meta["_charged"] = True
+        row.metadata = meta
+        row.save(update_fields=["metadata"])
+        return True
+
+
 def _run_eval(
     eval_template,
     inputs,
@@ -360,6 +385,7 @@ def _run_eval(
     eval_config=None,
     *,
     organization=None,
+    evaluation_id: str | None = None,
 ):
     logger.info(
         f"Standalone Eval | Start: user: {user.id}, template: {eval_template.name}"
@@ -456,16 +482,21 @@ def _run_eval(
     )
 
     # --- Cost tracking (caller-side, before engine call) ---
-    api_call_log_row = _log_and_deduct_cost_for_standalone_eval(
-        user,
-        eval_template,
-        futureagi_eval,
-        gt_inputs,
-        model=model,
-        kb_id=kb_id,
-        workspace=workspace,
-        runtime_config=_engine_runtime_config,
-        organization=organization,
+    should_charge = _claim_standalone_eval_charge(evaluation_id)
+    api_call_log_row = (
+        _log_and_deduct_cost_for_standalone_eval(
+            user,
+            eval_template,
+            futureagi_eval,
+            gt_inputs,
+            model=model,
+            kb_id=kb_id,
+            workspace=workspace,
+            runtime_config=_engine_runtime_config,
+            organization=organization,
+        )
+        if should_charge
+        else None
     )
 
     # --- Run eval via unified engine ---
@@ -581,7 +612,7 @@ def _run_eval(
         billing_config = None
         if BillingConfig is not None:
             billing_config = BillingConfig.get()
-        if billing_config is not None:
+        if billing_config is not None and should_charge:
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
             llm_cost = eval_cost.get("total_cost", 0)
@@ -627,25 +658,26 @@ def _run_eval(
                     model=model,
                     model_used=getattr(result, "model_used", None),
                 )
-                emit(
-                    UsageEvent(
-                        org_id=str(organization.id),
-                        event_type=event_type,
-                        amount=1,
-                        properties={
-                            "source": "standalone_v2",
-                            "source_id": str(eval_template.id),
-                            "unit": "check" if is_code_check else "run",
-                            "count_is_runs": True,
-                            "legacy_credits": str(credits),
-                            "raw_cost_usd": str(actual_cost),
-                            "log_id": str(api_call_log_row.log_id)
-                            if api_call_log_row
-                            else None,
-                            **token_usage_properties(token_usage),
-                        },
-                    )
-                )
+                usage_event_kwargs: dict[str, Any] = {
+                    "org_id": str(organization.id),
+                    "event_type": event_type,
+                    "amount": 1,
+                    "properties": {
+                        "source": "standalone_v2",
+                        "source_id": str(eval_template.id),
+                        "unit": "check" if is_code_check else "run",
+                        "count_is_runs": True,
+                        "legacy_credits": str(credits),
+                        "raw_cost_usd": str(actual_cost),
+                        "log_id": str(api_call_log_row.log_id)
+                        if api_call_log_row
+                        else None,
+                        **token_usage_properties(token_usage),
+                    },
+                }
+                if evaluation_id:
+                    usage_event_kwargs["event_id"] = f"standalone-eval:{evaluation_id}"
+                emit(UsageEvent(**usage_event_kwargs))
 
     except Exception:
         pass  # Metering failure must not break the action
