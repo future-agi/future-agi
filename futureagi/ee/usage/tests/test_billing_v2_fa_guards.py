@@ -583,6 +583,13 @@ def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+    # The watermark claim is a conditional UPDATE on the call row, covered by
+    # the simulate billing tests; here it is granted so only the unit is read.
+    monkeypatch.setattr(
+        test_executor,
+        "advance_text_call_billed_watermark",
+        lambda call_execution, total_tokens: (0, int(total_tokens)),
+    )
     ok = test_executor.emit_text_call_usage(
         SimpleNamespace(id=uuid4()),
         org_id=uuid4(),

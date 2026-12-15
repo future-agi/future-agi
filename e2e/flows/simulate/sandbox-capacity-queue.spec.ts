@@ -3,7 +3,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 import { seedSandboxCapacityQueueJourney } from '../../lib/simulate-seed';
 
 const UI_READY = 60_000;
-const NAV_ENVIRONMENT = 'Environment';
+const NAV_ENVIRONMENT = 'Environments';
 const ENV_SEARCH = 'Search by environment name, repository or exact ID';
 const RUNS_TAB = /^Runs\b/;
 const BACK_BUTTON = 'Back';
@@ -59,7 +59,7 @@ test(
       steps: [
         'seed an environment with two hosted runs waiting in the org capacity queue',
         'verify the calls and executions APIs serve capacity_queue positions 1 and 2',
-        'sign in on the sign-in page and navigate via sidebar Environment -> search -> environment -> Runs tab',
+        'sign in on the sign-in page and navigate via sidebar Environments -> search -> environment -> Runs tab',
         'verify both waiting runs display Waiting for capacity · 1st/2nd in line in the Runs tab',
         'open Run 2 from the Runs tab and verify the status chip, org capacity notice, and Stop button',
         'return to the Runs tab, open Run 1, and click Stop simulation then Stop run',

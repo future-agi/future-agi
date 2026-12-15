@@ -122,8 +122,9 @@ On a fresh install (no volumes of this Compose project yet) `./bin/install`
 fills every key below that is empty or still a `CHANGEME-` placeholder with a
 random value and writes it to `.env`. It keeps configured values. On an
 existing install it fills only `INTEGRATION_ENCRYPTION_KEY`,
-`AGENTCC_WEBHOOK_SECRET`, `SQL_WORKBENCH_CH_PASSWORD` and, on Standalone,
-`REDIS_PASSWORD`. It warns about the rest if they are unset.
+`AGENTCC_WEBHOOK_SECRET`, `CODE_EXECUTOR_API_TOKEN`,
+`SQL_WORKBENCH_CH_PASSWORD` and, on Standalone, `REDIS_PASSWORD`. It warns
+about the rest if they are unset.
 `--wipe-volumes` and `./bin/uninstall --wipe-data` make the next install fresh
 again, and a value already in `.env` is kept even then.
 
@@ -185,6 +186,12 @@ what breaks.
     default = { S = "a random one on every start", D = "empty, and the app refuses the gateway's request logs, so the gateway's logs and analytics stay empty" }
     setups = ["S", "D", "H"]
     text = "Shared secret the LLM gateway sends its request logs to the app with. Both read it on start, so it can change at any time. Helm: `secrets.agentccWebhookSecret` when set, else the key of that name in `secrets.existingSecret` when that is set, else generated."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_API_TOKEN"]
+    default = { S = "a random one on every start for the built-in sandbox; with the `sandbox` profile empty, and the nsjail sandbox refuses every code eval", D = "empty, and `code-executor` refuses every code eval (`CODE_EXECUTOR_API_TOKEN is not set on the code executor`)" }
+    setups = ["S", "D", "H"]
+    text = "Bearer token `code-executor` requires on every run; the backend and the workers send it. Set the same value for all of them: both read it on start, so it can change at any time. An install updated with `./bin/update` keeps working only once it is set: run `./bin/install` again, or add it to `.env` (`deploy/.env.production` for a production install) and run `docker compose up -d`. Helm: generated in the chart's Secret, or the key of that name in `secrets.existingSecret` when that is set (optional: without it the pods start and code evals are refused)."
 
     [[part.section.row]]
     keys = ["GATEWAY_POOL_MASTER_KEY"]

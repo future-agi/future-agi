@@ -3430,7 +3430,6 @@ class TestWorkEmailGate:
     @pytest.mark.parametrize(
         ("domain", "expected_name"),
         [
-            ("\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM", ""),
             ("provider.example.invalid", ""),
             ("inbox.mailinator.com", ""),
             ("example.com", ""),
@@ -3448,6 +3447,22 @@ class TestWorkEmailGate:
         assert is_work_email(address) is bool(expected_name)
         user = first_signup(_first_signup_payload(address))
         assert user.organization.name == expected_name
+
+    @pytest.mark.usefixtures("listed_example_provider")
+    def test_a_domain_folding_to_a_free_provider_is_refused(
+        self, db, no_outbound_email, monkeypatch
+    ):
+        """A fullwidth spelling of a free provider is not a work address, and
+        sign-up refuses the domain outright instead of storing its fold."""
+        from accounts.models import User
+        from accounts.utils import first_signup, is_work_email
+
+        monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+        address = "member@\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM"
+        assert is_work_email(address) is False
+        with pytest.raises(ValueError, match="folding"):
+            first_signup(_first_signup_payload(address))
+        assert not User.objects.filter(email__iexact="member@icloud.com").exists()
 
     @pytest.mark.parametrize(
         "dot",
