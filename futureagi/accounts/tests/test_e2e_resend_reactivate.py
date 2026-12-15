@@ -739,12 +739,12 @@ class TestMemberReactivation:
             },
         )
 
-        # Deactivate org + all workspace memberships directly
-        org_mem.is_active = False
-        org_mem.save(update_fields=["is_active"])
-        WorkspaceMembership.all_objects.filter(
-            user=member, workspace__organization=org
-        ).update(is_active=False)
+        # Deactivate org + all workspace memberships via the real remove endpoint
+        # so removal timestamps match for removal-scoped reactivation.
+        resp = owner_client.delete(
+            MEMBER_REMOVE_URL, {"user_id": str(member.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
 
         # Verify all workspace memberships deactivated
         ws_mems = WorkspaceMembership.all_objects.filter(
