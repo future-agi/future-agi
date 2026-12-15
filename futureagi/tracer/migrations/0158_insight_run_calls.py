@@ -59,7 +59,7 @@ def _check(name):
 class Migration(migrations.Migration):
     dependencies = [
         ("simulate", "0140_simulate_ask_and_eval_result"),
-        ("tracer", "0152_traceinvestigationfinding_omega_rca"),
+        ("tracer", "0157_errorfeedalertrule_db_defaults"),
     ]
 
     operations = [

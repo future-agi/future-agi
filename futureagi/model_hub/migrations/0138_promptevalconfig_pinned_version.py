@@ -5,7 +5,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("model_hub", "0137_row_source_trace_id_row_source_span_id"),
+        ("model_hub", "0134_provider_key_auth_email_claim"),
     ]
 
     operations = [
