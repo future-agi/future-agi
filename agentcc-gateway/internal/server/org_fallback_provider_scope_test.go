@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/futureagi/agentcc-gateway/internal/auth"
@@ -14,11 +12,6 @@ import (
 )
 
 func TestOrgFallbackRetriesAllowedProviderOnSameModelBeforeNextModel(t *testing.T) {
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(upstream.Close)
-
 	cfg := config.DefaultConfig()
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{
@@ -40,14 +33,14 @@ func TestOrgFallbackRetriesAllowedProviderOnSameModelBeforeNextModel(t *testing.
 			"prov-a": {
 				Enabled:   true,
 				APIKey:    "key-a",
-				BaseURL:   upstream.URL,
+				BaseURL:   "https://api.openai.com/v1",
 				APIFormat: "openai",
 				Models:    []string{"fb-model-1"},
 			},
 			"prov-b": {
 				Enabled:   true,
 				APIKey:    "key-b",
-				BaseURL:   upstream.URL,
+				BaseURL:   "https://api.openai.com/v1",
 				APIFormat: "openai",
 				Models:    []string{"fb-model-1", "fb-model-2"},
 			},
