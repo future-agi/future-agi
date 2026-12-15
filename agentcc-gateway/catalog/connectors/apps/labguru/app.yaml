@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "labguru"
+version: "1.0.0"
+name: "Labguru"
+description: "Document laboratory experiments, protocols, biobank cell lines, and freezer boxes in Labguru."
+vendor:
+  name: "Biodata Labguru"
+  domains:
+    - "labguru.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biotech"
+  - "eln"
+  - "biobank"
+tags:
+  - "labguru"
+  - "experiments"
+  - "cell-lines"
+  - "biorepository"
+docsUrl: "https://help.labguru.com/en/articles/2246041"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.labguru.com/en/articles/2246041"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

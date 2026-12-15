@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "redfin-market-mcp"
+version: "1.0.0"
+name: "Redfin Housing Data MCP"
+description: "Explore weekly US residential housing inventory, median sale prices, and DOM via Redfin MCP."
+vendor:
+  name: "Redfin"
+  domains:
+    - "redfin.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "real-estate"
+  - "housing-market"
+  - "mcp"
+tags:
+  - "redfin"
+  - "home-prices"
+  - "inventory"
+  - "mcp"
+docsUrl: "https://www.redfin.com/news/data-center/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.redfin.com/news/data-center/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

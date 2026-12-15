@@ -1,8 +1,10 @@
 import { useCallback, useRef, useState } from "react";
 import { enqueueSnackbar } from "notistack";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { hasBlockingPreflightCheck } from "src/api/simulate-environments/preflightChecks";
 import { useRuntimePreflight } from "src/api/simulate-environments/useRuntimePreflight";
 import { prepareSourceForBuild } from "src/sections/simulate/environments/hooks/prepareSourceForBuild";
+import { keyGate } from "src/sections/simulate/environments/panels/keyGate";
 
 export default function useConnectPreflight() {
   const preflight = useRuntimePreflight();
@@ -49,11 +51,17 @@ export default function useConnectPreflight() {
           ? "done"
           : "idle";
 
+  const ready =
+    preflight.data?.ready_to_submit === true &&
+    !hasBlockingPreflightCheck(preflight.data);
+  const keys = status === "done" ? keyGate(preflight.data) : null;
+
   return {
     status,
     result: preflight.data,
     error: preflight.error,
-    ready: preflight.data?.ready_to_submit === true,
+    ready,
+    keys,
     run,
     reset,
   };

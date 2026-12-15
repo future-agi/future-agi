@@ -7,6 +7,11 @@ import { useSharedIssue } from "./sharedIssueContext";
 export function useIssueTraceDetail(traceId, options) {
   const shared = useSharedIssue();
   const own = useGetTraceDetail(shared ? null : traceId, options);
-  const viaShare = useSharedIssueTrace(shared?.token, shared ? traceId : null);
+  const sharedClusterId = options?.clusterId || shared?.issue?.row?.cluster_id;
+  const viaShare = useSharedIssueTrace(
+    shared?.token,
+    shared ? traceId : null,
+    ...(sharedClusterId ? [{ clusterId: sharedClusterId }] : []),
+  );
   return shared ? viaShare : own;
 }

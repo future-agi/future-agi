@@ -1,0 +1,631 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.kubecost.com/apis/apis-overview",
+    "sha256": "87ba3ecf6682fb98b8cdcf7480bbc6cd5af6568cdbd3acfeff24a151b76f7ad8"
+  },
+  "tools": [
+    {
+      "name": "list_kcost_allocations",
+      "title": "List Kubecost kcost allocations",
+      "description": "Retrieve a paginated list of kcost allocations from Kubecost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/allocation"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aggregate": {
+            "type": "string",
+            "description": "namespace, controller, or label"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kcost allocations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kcost_allocation",
+      "title": "Get Kubecost kcost allocation",
+      "description": "Fetch full details for one Kubecost kcost allocation by window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/allocation/{window}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aggregate": {
+            "type": "string",
+            "description": "namespace, controller, or label"
+          },
+          "window": {
+            "type": "string",
+            "description": "Kubecost kcost allocation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kcost_assets",
+      "title": "List Kubecost kcost assets",
+      "description": "Retrieve a paginated list of kcost assets from Kubecost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/assets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aggregate": {
+            "type": "string",
+            "description": "cluster, type, or provider"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kcost assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kcost_asset",
+      "title": "Get Kubecost kcost asset",
+      "description": "Fetch full details for one Kubecost kcost asset by window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/assets/{window}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "aggregate": {
+            "type": "string",
+            "description": "cluster, type, or provider"
+          },
+          "window": {
+            "type": "string",
+            "description": "Kubecost kcost asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kcost_budgets",
+      "title": "List Kubecost kcost budgets",
+      "description": "Retrieve a paginated list of kcost budgets from Kubecost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kcost budgets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kcost_budget",
+      "title": "Get Kubecost kcost budget",
+      "description": "Fetch full details for one Kubecost kcost budget by budget_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budget_id": {
+            "type": "string",
+            "description": "Kubecost kcost budget identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kcost_budget",
+      "title": "Create Kubecost kcost budget",
+      "description": "Create a new kcost budget record in Kubecost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/model/budgets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Kubernetes cost budget name"
+          },
+          "kind": {
+            "type": "string",
+            "description": "soft or hard"
+          },
+          "spendLimit": {
+            "type": "number",
+            "description": "Monthly USD ceiling"
+          },
+          "values": {
+            "type": "object",
+            "description": "Namespace/cluster scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "name",
+          "kind",
+          "spendLimit",
+          "values"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kcost_budget",
+      "title": "Update Kubecost kcost budget",
+      "description": "Update fields on an existing Kubecost kcost budget.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/model/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budget_id": {
+            "type": "string",
+            "description": "Kubecost kcost budget identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Kubernetes cost budget name"
+          },
+          "kind": {
+            "type": "string",
+            "description": "soft or hard"
+          },
+          "spendLimit": {
+            "type": "number",
+            "description": "Monthly USD ceiling"
+          },
+          "values": {
+            "type": "object",
+            "description": "Namespace/cluster scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kcost_budget",
+      "title": "Delete Kubecost kcost budget",
+      "description": "Permanently delete a kcost budget from Kubecost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/model/budgets/{budget_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "budget_id": {
+            "type": "string",
+            "description": "Kubecost kcost budget identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "budget_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kcost_reports",
+      "title": "List Kubecost kcost reports",
+      "description": "Retrieve a paginated list of kcost reports from Kubecost.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/savedReports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kcost reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kcost_report",
+      "title": "Get Kubecost kcost report",
+      "description": "Fetch full details for one Kubecost kcost report by report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/savedReports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Kubecost kcost report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kcost_report",
+      "title": "Create Kubecost kcost report",
+      "description": "Create a new kcost report record in Kubecost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/model/savedReports"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Saved allocation report title"
+          },
+          "window": {
+            "type": "string",
+            "description": "7d or 30d"
+          },
+          "aggregateBy": {
+            "type": "string",
+            "description": "Grouping dimension"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "title",
+          "window",
+          "aggregateBy"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kcost_report",
+      "title": "Delete Kubecost kcost report",
+      "description": "Permanently delete a kcost report from Kubecost.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/model/savedReports/{report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "description": "Kubecost kcost report identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_kcost_rightsizing",
+      "title": "Fetch Kubecost container rightsizing",
+      "description": "Retrieve CPU and RAM request/limit rightsizing savings recommendations.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/savings/requestSizingV2"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "string",
+            "description": "Lookback window e.g. 7d"
+          },
+          "targetCPUUtilization": {
+            "type": "number",
+            "description": "Target CPU ratio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_kcost_abandoned",
+      "title": "Find abandoned Kubernetes workloads",
+      "description": "Identify idle pods, unattached PVs, and orphaned load balancers.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/savings/abandonedWorkloads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "string",
+            "description": "Lookback window e.g. 7d"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_kcost_cloud_costs",
+      "title": "Query Kubecost out-of-cluster spend",
+      "description": "Retrieve aggregated AWS/GCP/Azure cloud bill line items alongside K8s.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/cloudCost"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "string",
+            "description": "Time window e.g. 30d"
+          },
+          "aggregate": {
+            "type": "string",
+            "description": "service or account"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_kcost_efficiency",
+      "title": "Fetch cluster cost efficiency score",
+      "description": "Compute CPU/RAM utilization vs provisioned node spend across clusters.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/model/allocation/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "window": {
+            "type": "string",
+            "description": "Time window e.g. 24h"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kubecost.com",
+        "required": [
+          "window"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

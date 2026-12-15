@@ -22,8 +22,8 @@ type Config struct {
 	PGPoolRead  int           `yaml:"pg_pool_read"`
 	PGPoolWrite int           `yaml:"pg_pool_write"`
 	// PIIMaxAge is the longest a project's PII redaction setting is served
-	// after it was read from the primary; an older reading is not fresh, and
-	// callers redact. 0 → 30s.
+	// as fresh after it was read from the primary; an older reading is stale
+	// and is read again. 0 → 30s.
 	PIIMaxAge time.Duration `yaml:"pii_max_age"`
 	// UsageEvents controls billing events on the usage:events Redis stream
 	// (USAGE_EVENTS_ENABLED). Unset means on, as before this setting existed.

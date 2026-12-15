@@ -200,6 +200,58 @@ def test_litellm_logger_errors_are_breadcrumbs_and_our_captures_stay_issues(
     ]
 
 
+def test_posthog_dropped_batch_is_a_breadcrumb_not_an_issue(transport, monkeypatch):
+    # Drive the SDK's own consumer so every record it logs for a dropped batch
+    # (its "error uploading" record and backoff's give-up) is covered, not a
+    # hand-made copy. The client's on_error callback reports it as a warning.
+    from queue import Queue
+
+    from posthog import consumer as posthog_consumer
+
+    from analytics.posthog_util import _log_upload_failure
+
+    def failing_batch_post(*args, **kwargs):
+        raise ConnectionError("synthetic upload failure")
+
+    monkeypatch.setattr(posthog_consumer, "batch_post", failing_batch_post)
+    queue = Queue()
+    queue.put({"event": "synthetic_event", "distinct_id": "synthetic-user"})
+    sdk_consumer = posthog_consumer.Consumer(
+        queue,
+        "synthetic-key",
+        flush_at=1,
+        retries=0,
+        on_error=_log_upload_failure,
+    )
+    assert sdk_consumer.upload() is False
+    assert transport.events == []
+
+    posthog = logging.getLogger("posthog")
+    posthog.error("[FEATURE FLAGS] Error loading feature flags: synthetic")
+    [event] = transport.events
+    assert event["logger"] == "posthog"
+
+    # Another library's backoff give-up is still an issue.
+    logging.getLogger("backoff").error(
+        "Giving up %s(...) after %d tries (%s)",
+        "fetch_other",
+        1,
+        "ValueError: synthetic",
+    )
+    assert [event["logger"] for event in transport.events] == ["posthog", "backoff"]
+
+    # Every record, dropped or not, stays context for the next genuine event.
+    # Breadcrumb text is scrubbed at send, so count by category and level.
+    sentry_sdk.capture_message("after posthog upload failure")
+    crumbs = transport.events[-1]["breadcrumbs"]["values"]
+    posthog_crumbs = [
+        crumb
+        for crumb in crumbs
+        if crumb.get("category") == "posthog" and crumb.get("level") == "error"
+    ]
+    assert len(posthog_crumbs) == 2
+
+
 def test_unexpected_litellm_error_is_an_issue(transport):
     logging.getLogger("LiteLLM").error("Unexpected response parser failure")
     [event] = transport.events

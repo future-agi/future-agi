@@ -1,0 +1,175 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.bamboohr.com/reference/get-employee",
+    "sha256": "ce838adc7d3496678b5e1b99948674869abb25347599496dd4e90743bdf9be44"
+  },
+  "tools": [
+    {
+      "name": "get_employee_directory",
+      "title": "Get BambooHR employee directory",
+      "description": "Retrieve the company employee directory in BambooHR.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gateway.php/{companyDomain}/v1/employees/directory"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "companyDomain": {
+            "type": "string",
+            "description": "BambooHR company subdomain"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "companyDomain"
+        ],
+        "x-origin": "https://api.bamboohr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_employee",
+      "title": "Get BambooHR employee profile",
+      "description": "Retrieve specified HR fields for a BambooHR employee ID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gateway.php/{companyDomain}/v1/employees/{id}/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "companyDomain": {
+            "type": "string",
+            "description": "Company subdomain"
+          },
+          "id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "fields": {
+            "type": "string",
+            "description": "Comma-separated field names"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "companyDomain",
+          "id",
+          "fields"
+        ],
+        "x-origin": "https://api.bamboohr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_employee",
+      "title": "Create BambooHR employee",
+      "description": "Add a new employee record in BambooHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/gateway.php/{companyDomain}/v1/employees/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "companyDomain": {
+            "type": "string",
+            "description": "Company subdomain"
+          },
+          "firstName": {
+            "type": "string",
+            "description": "First name"
+          },
+          "lastName": {
+            "type": "string",
+            "description": "Last name"
+          },
+          "workEmail": {
+            "type": "string",
+            "description": "Work email"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "companyDomain",
+          "firstName",
+          "lastName"
+        ],
+        "x-origin": "https://api.bamboohr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_time_off_requests",
+      "title": "List BambooHR PTO requests",
+      "description": "List employee time-off requests within a date window.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/gateway.php/{companyDomain}/v1/time_off/requests/"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "companyDomain": {
+            "type": "string",
+            "description": "Company subdomain"
+          },
+          "start": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          },
+          "end": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "companyDomain",
+          "start",
+          "end"
+        ],
+        "x-origin": "https://api.bamboohr.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

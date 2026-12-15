@@ -405,6 +405,10 @@ def validated_request(
                     context=context,
                 )
                 if not is_valid:
+                    request._pre_auth_validation_error = True
+                    raw_req = getattr(request, "_request", None)
+                    if raw_req is not None:
+                        raw_req._pre_auth_validation_error = True
                     if validation_error_response is not None:
                         return validation_error_response(errors)
                     return gm.bad_request(errors)
@@ -425,6 +429,10 @@ def validated_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        request._pre_auth_validation_error = True
+                        raw_req = getattr(request, "_request", None)
+                        if raw_req is not None:
+                            raw_req._pre_auth_validation_error = True
                         if validation_error_response is not None:
                             return validation_error_response(errors)
                         return gm.bad_request(errors)
@@ -567,6 +575,10 @@ def validated_api_request(
                     context=context,
                 )
                 if not is_valid:
+                    request._pre_auth_validation_error = True
+                    raw_req = getattr(request, "_request", None)
+                    if raw_req is not None:
+                        raw_req._pre_auth_validation_error = True
                     if validation_error_response is not None:
                         return validation_error_response(errors)
                     return gm.bad_request(errors)
@@ -587,6 +599,10 @@ def validated_api_request(
                 )
                 if not is_valid:
                     if strict_request_validation:
+                        request._pre_auth_validation_error = True
+                        raw_req = getattr(request, "_request", None)
+                        if raw_req is not None:
+                            raw_req._pre_auth_validation_error = True
                         if validation_error_response is not None:
                             return validation_error_response(errors)
                         return gm.bad_request(errors)

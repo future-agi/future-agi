@@ -65,7 +65,10 @@ class AWSMarketplaceService:
 
             return (customer_identifier, customer_aws_account_id, product_code)
         except Exception as e:
-            logger.error(f"Failed to resolve customer token: {str(e)}")
+            # The error type only: AWS error text can repeat the request.
+            logger.warning(
+                "aws_marketplace_resolve_customer_failed", error_type=type(e).__name__
+            )
             raise
 
     def get_customer_entitlements(
@@ -89,9 +92,11 @@ class AWSMarketplaceService:
 
             entitlements = response.get("Entitlements", [])
             return entitlements
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
             logger.error(
-                f"Failed to get entitlements for customer {customer_identifier}: {str(e)}"
+                "aws_marketplace_get_entitlements_failed",
+                customer_identifier=customer_identifier,
+                error_type=type(e).__name__,
             )
             return []
 
@@ -117,6 +122,10 @@ class AWSMarketplaceService:
 
             success = len(unprocessed) == 0
             return success
-        except Exception as e:
-            logger.error(f"Failed to send usage records: {str(e)}")
+        except Exception as e:  # noqa: BLE001 - fixed fields only, never log error text
+            logger.error(
+                "aws_marketplace_batch_meter_usage_failed",
+                product_code=product_code,
+                error_type=type(e).__name__,
+            )
             return False

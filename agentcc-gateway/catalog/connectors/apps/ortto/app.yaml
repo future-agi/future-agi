@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ortto"
+version: "1.0.0"
+name: "Ortto"
+description: "Customer journey and marketing CDP unifying audience segments, activities, and email/SMS flows."
+vendor:
+  name: "Ortto"
+  domains:
+    - "ortto.com"
+    - "ap3api.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "marketing-automation"
+  - "cdp"
+  - "journeys"
+tags:
+  - "cdp"
+  - "journeys"
+  - "audiences"
+  - "activities"
+docsUrl: "https://help.ortto.com/developer/latest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.ortto.com/developer/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

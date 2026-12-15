@@ -2,8 +2,10 @@
 
 These tests execute validators/assertion wiring, not Docker or qualification.
 """
+import ast
 import copy
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
+import inspect
 import io
 import json
 import tempfile
@@ -23,6 +25,7 @@ def driver_fixture():
     fixture = SyntheticExecutor()
     driver = object.__new__(q.QualificationRehearsal)
     cases = p.ExecutedCases()
+    driver.executed_cases = cases
     driver.sink = SimpleNamespace(check=cases.check, reference=[])
     driver.row, driver.target = fixture.row, fixture.target
     driver.row.release.manifest_sha256 = p.manifest_hash(driver.row.release.manifest)
@@ -131,6 +134,70 @@ class QualificationAssertionTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(p.RehearsalError):
                 driver.assert_reference_inventory()
 
+    def test_primary_snapshot_remeasures_after_all_fixtures(self):
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            (directory/'proof.json').write_text('{}')
+            for change in ('append', 'bytes_only', 'unchanged'):
+                with self.subTest(change=change):
+                    self.check_primary_snapshot(change, directory)
+
+    def test_primary_snapshot_requires_the_measured_reference_scope(self):
+        driver, _ = driver_fixture()
+        driver._primary_sealed = False
+        driver.observe_source = lambda: None
+        driver.measure_reference_table = mock.Mock()
+        with self.assertRaisesRegex(p.RehearsalError, 'pre-start reference scope not measured'):
+            driver.take_snapshot()
+        driver.measure_reference_table.assert_not_called()
+
+    def check_primary_snapshot(self, change, directory):
+        driver, _ = driver_fixture()
+        driver.reference_registry = [dict(database='postgres', table=name) for name in ('first', 'second')]
+        live, reads, events = {}, [], []
+
+        def seed(entry, rows):
+            name = entry['table']
+            live[name] = dict(engine=entry['database'], table='public.' + name, rows=rows, bytes=8 * rows)
+            if name == 'second':
+                if change == 'append':
+                    live['first']['rows'] += 1
+                elif change == 'bytes_only':
+                    live['first']['bytes'] += 8
+
+        def measure(entry):
+            events.append(entry['table'])
+            row = live[entry['table']].copy()
+            reads.append(row)
+            return row
+
+        driver.measure_reference_table = measure
+        driver.sink.reference = p.seed_reference_tables(driver.reference_registry, seed, measure)
+        driver._primary_sealed = False
+        driver.target_version = driver.target['version']
+        driver.observe_source = lambda: events.append('observe')
+        driver.locks = nullcontext
+        driver.store = mock.Mock()
+        driver.store.read_state.return_value.failed_target_latch = None
+        driver.store.reserve_attempt.side_effect = lambda *_: events.append('reserve')
+        driver.ledger.directory = directory
+        driver.capture_snapshot = lambda: (driver._primary_snapshot, driver.corpus['source_snapshot_members'])
+        driver.transfer_roles = lambda *_: nullcontext()
+        expected = ['first', 'second', 'observe', 'first', 'second']
+        with mock.patch.object(q.SnapshotMilestone, 'take_snapshot', side_effect=lambda *_: events.append('backup')), \
+             mock.patch.object(p.VolumeRoleTransfers, 'finish', return_value={}):
+            if change == 'append':
+                with self.assertRaisesRegex(p.RehearsalError, 'reference tables changed before backup'):
+                    driver.take_snapshot()
+                self.assertEqual(events, expected)
+                return
+            driver.take_snapshot()
+            self.assertEqual(events, expected + ['reserve', 'backup'])
+            tables = driver.corpus['large_volume_reference']['tables']
+            self.assertEqual(tables, reads[2:])
+            for saved, fresh in zip(tables, reads[2:]):
+                self.assertIs(saved, fresh)
+
     def test_restore_callbacks_return_none_and_reobserve_source_readiness(self):
         for suite in ('failure_restore', 'interruption_restore'):
             driver, cases = driver_fixture()
@@ -181,12 +248,18 @@ class QualificationAssertionTests(unittest.TestCase):
         self.assertEqual(cases.failed, ('failure_restore', 'shipping_restore'))
         driver.verify_restored_source.assert_not_called()
 
-    def interruption_driver(self, temp):
+    def interruption_driver(self, temp, *, reused=None):
         driver, cases = driver_fixture()
         driver.evidence_root = Path(temp)
         def interrupted():
-            (driver.output/'interruption-summary.json').write_text(json.dumps(
-                {'boundaries': [{'killed_pid': 101, 'recovery_pid': 202}]}))
+            rows = [
+                dict(boundary=b, outcome='restored', killed_pid=101,
+                     recovery_pid=101 if b == reused else 202)
+                for b in q.INTERRUPTION_BOUNDARIES
+            ]
+            (driver.output / 'interruption-summary.json').write_text(
+                json.dumps({'boundaries': rows})
+            )
         driver.interruption_restore = mock.Mock(side_effect=interrupted)
         held = {'locked': False}
         @contextmanager
@@ -198,6 +271,25 @@ class QualificationAssertionTests(unittest.TestCase):
                 held['locked'] = False
         driver.locks = locks
         return driver, cases, held
+
+    def test_interruption_check_records_boundary_even_before_recovery(self):
+        driver, cases = driver_fixture()
+        driver.deadline = 0
+        driver.policy = SimpleNamespace(required_cold_budget_seconds=60)
+        with tempfile.TemporaryDirectory() as temp:
+            driver.evidence_root = Path(temp)
+            with self.assertRaisesRegex(p.RehearsalError, 'budget_insufficient'):
+                driver.interruption_suite()
+        with self.assertRaisesRegex(p.ManualRelease, 'suite_failed') as outer:
+            cases.complete()
+        failure = p.failure_diagnostics(outer.exception, driver)
+        self.assertEqual(failure['interruption_boundary'], 'backup_sealed')
+        self.assertEqual(failure['failed_assertion'], [
+            'interruption_restore', 'updater_process_terminated',
+        ])
+        self.assertEqual(
+            failure['failed_assertion_detail'], 'interruption_job_budget_insufficient'
+        )
 
     def test_interruption_suite_verifies_the_restored_source_once_under_the_locks(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -224,32 +316,370 @@ class QualificationAssertionTests(unittest.TestCase):
         with self.assertRaisesRegex(p.ManualRelease, 'suite_failed'):
             cases.complete()
 
-    def test_real_absence_oracle_returns_true_and_void_callback_checks_it(self):
+    @staticmethod
+    def absence_witnesses(remaining):
         from scripts.update_rehearsal_shipping import ProductWitnesses
-        for remaining in (None, 'relational', 'span', 'object', 'temporal', 'spool'):
+
+        relations = ('project', 'workspace', 'organization', 'user')
+        rows = [{'id': 'private-span'}] if 'collector span' in remaining else []
+        spool = mock.Mock(return_value='shared-file spool' not in remaining)
+        io_driver = SimpleNamespace(
+            deadline=float('inf'), _diagnostic_data={},
+            app_python=mock.Mock(side_effect=[
+                {kind: kind in remaining for kind in relations},
+                {'absent': 'stored object' not in remaining},
+                {'absent': 'Temporal workflow' not in remaining},
+            ]),
+            clickhouse=mock.Mock(return_value=rows),
+            spool_witness=SimpleNamespace(assert_absent=spool),
+        )
+        witnesses = ProductWitnesses(io_driver)
+        witnesses.namespaces['target'] = dict(
+            account={'email': 'private-user@example.invalid'},
+            headers={'X-Organization-Id': 'private-o', 'X-Workspace-Id': 'private-w'},
+            namespace='private-target',
+            trace_id='private-trace',
+            span_id='private-span',
+            object=dict(bucket='private-b', key='private-key', body='private-body'),
+            workflow={'run_id': 'private-run'},
+        )
+        return witnesses
+
+    def test_absence_diagnostics_name_only_surviving_kinds_in_order(self):
+        all_kinds = (
+            'user', 'organization', 'workspace', 'project', 'collector span',
+            'stored object', 'Temporal workflow', 'shared-file spool',
+        )
+        scenarios = [(), ('collector span', 'stored object'), all_kinds]
+        scenarios.extend((kind,) for kind in all_kinds)
+        suite = 'failure_restore'
+        prefix = 'target-only witnesses present after restore: '
+        for remaining in scenarios:
             driver, cases = driver_fixture()
-            io_driver = SimpleNamespace(
-                app_python=mock.Mock(side_effect=[
-                    dict(user=remaining=='relational',organization=False,workspace=False,project=False),
-                    {'absent':remaining!='object'}, {'absent':remaining!='temporal'}]),
-                clickhouse=mock.Mock(return_value=[{'id':'target-span'}] if remaining=='span' else []),
-                spool_witness=SimpleNamespace(assert_absent=mock.Mock(return_value=remaining!='spool')))
-            driver.witnesses = ProductWitnesses(io_driver)
-            driver.witnesses.namespaces['target'] = dict(account={'email':'unit@example.invalid'},
-                headers={'X-Organization-Id':'unit-org','X-Workspace-Id':'unit-workspace'},
-                namespace='unit-target', trace_id='unit-trace',span_id='unit-span',object={},workflow={'run_id':'unit-run'})
-            with self.subTest(remaining=remaining), mock.patch.object(ProductHarness, 'migration_inventory',
-                                                                    return_value=driver._source_migrations):
-                if remaining is None:
-                    driver.restore_assertions('failure_restore')
-                    self.assert_suite(cases, 'failure_restore', ('failure_after_migration',))
-                    self.assertEqual(io_driver.app_python.call_count, 3)
-                    io_driver.spool_witness.assert_absent.assert_called_once_with('target')
+            driver.witnesses = self.absence_witnesses(remaining)
+            io_driver = driver.witnesses.d
+            session = SimpleNamespace(executed_cases=cases)
+            migrations = mock.patch.object(
+                ProductHarness, 'migration_inventory',
+                return_value=driver._source_migrations,
+            )
+            with self.subTest(remaining=remaining), migrations, \
+                    tempfile.TemporaryDirectory() as temp:
+                failure = None
+                if remaining:
+                    detail = prefix + ', '.join(remaining)
+                    with self.assertRaises(p.RehearsalError) as observed:
+                        driver.restore_assertions(suite)
+                    self.assertEqual(str(observed.exception), detail)
+                    with self.assertRaises(p.ManualRelease) as outer:
+                        cases.complete()
+                    failure = p.failure_diagnostics(outer.exception, session)
+                    self.assertEqual(failure['reason'], 'suite_failed')
+                    self.assertEqual(
+                        failure['failed_assertion'], [suite, 'candidate_only_absent']
+                    )
+                    self.assertEqual(failure['failed_assertion_detail'], detail)
+                    self.assertNotIn('interruption_boundary', failure)
+                    self.assertNotIn('candidate_only_absent', cases.cases[suite])
                 else:
-                    with self.assertRaises(p.RehearsalError):
-                        driver.restore_assertions('failure_restore')
-                    self.assertEqual(cases.failed, ('failure_restore', 'candidate_only_absent'))
-                    self.assertNotIn('candidate_only_absent', cases.cases['failure_restore'])
+                    driver.restore_assertions(suite)
+                    self.assert_suite(cases, suite, ('failure_after_migration',))
+                    self.assertIsNone(cases.failed_assertion_detail)
+                p.retain_diagnostics(Path(temp), session, failure=failure)
+                exported = (Path(temp) / 'diagnostics.json').read_text()
+                self.assertNotIn('private-', exported)
+                if remaining:
+                    self.assertEqual(json.loads(exported)['failure'], failure)
+                else:
+                    self.assertNotIn('failed_assertion_detail', exported)
+                self.assertEqual(io_driver.app_python.call_count, 3)
+                io_driver.clickhouse.assert_called_once()
+                io_driver.spool_witness.assert_absent.assert_called_once_with('target')
+
+    def test_interruption_details_identify_the_state_under_test(self):
+        for reused, boundary, assertion, detail in (
+            ('env_selected', 'env_selected', 'fresh_recovery_process',
+             'recovery reused killed process'),
+            (None, 'extract_intent', 'candidate_only_absent',
+             'target-only witnesses present after restore: stored object'),
+        ):
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temp:
+                driver, cases, _ = self.interruption_driver(temp, reused=reused)
+                driver.witnesses = self.absence_witnesses(('stored object',))
+                with mock.patch.object(
+                    ProductHarness, 'migration_inventory',
+                    return_value=driver._source_migrations,
+                ), self.assertRaises(p.RehearsalError):
+                    driver.interruption_suite()
+                with self.assertRaises(p.ManualRelease) as outer:
+                    cases.complete()
+                failure = p.failure_diagnostics(outer.exception, driver)
+                self.assertEqual(failure['failed_assertion'], [
+                    'interruption_restore', assertion,
+                ])
+                self.assertEqual(failure['interruption_boundary'], boundary)
+                self.assertEqual(failure['failed_assertion_detail'], detail)
+                self.assertNotIn('private-', json.dumps(failure))
+
+    def test_probe_errors_preserve_first_error_and_confirmed_survivors(self):
+        present = dict(user=True, organization=False, workspace=False, project=False)
+        error = RuntimeError('private-read-error')
+        for responses, stores in (
+            ([present, error, {'absent': True}], ['object_store']),
+            ([present, {'absent': True}, error], ['temporal']),
+            ([present, error, OSError('private')], ['object_store', 'temporal']),
+        ):
+            with self.subTest(stores=stores):
+                witnesses = self.absence_witnesses(('shared-file spool',))
+                witnesses.d.app_python.side_effect = responses
+                with self.assertRaises(RuntimeError) as caught:
+                    witnesses.assert_absent('target')
+                self.assertIs(caught.exception, error)
+                self.assertEqual(witnesses.d._diagnostic_data['witness_absence'], {
+                    'failed_probes': stores, 'survivors': ['user', 'shared-file spool'],
+                })
+
+    def test_no_more_probes_start_after_the_read_budget_expires(self):
+        witnesses = self.absence_witnesses(('user',))
+        error = OSError('private-service')
+
+        def expire(*args, **kwargs):
+            witnesses.d.deadline = 0
+            raise error
+
+        witnesses.d.clickhouse.side_effect = expire
+        with self.assertRaises(OSError) as caught:
+            witnesses.assert_absent('target')
+        self.assertIs(caught.exception, error)
+        self.assertEqual(witnesses.d.app_python.call_count, 1)
+        witnesses.d.spool_witness.assert_absent.assert_not_called()
+        self.assertEqual(witnesses.d._diagnostic_data['witness_absence'], {
+            'failed_probes': ['clickhouse'], 'survivors': ['user'],
+        })
+
+    def test_failed_object_read_exports_only_operation_status_and_witness_kinds(self):
+        from scripts.update_rehearsal_shipping import ShippingRehearsal
+
+        witnesses = self.absence_witnesses(())
+        driver = object.__new__(ShippingRehearsal)
+        driver.clickhouse = witnesses.d.clickhouse
+        driver.spool_witness = witnesses.d.spool_witness
+        witnesses.d = driver
+        driver.deadline = float('inf')
+        driver.root = p.ROOT
+        driver.cleanup_verified = False
+        driver._diagnostic_data = dict(
+            product_operations=[], product_logs={}, resources=[], collection_errors=[]
+        )
+        driver.project = 'unit-project'
+        driver.installation = SimpleNamespace(
+            docker=['docker'], subprocess_env=dict,
+            containers=lambda: [dict(id='app-id', service='app')],
+        )
+        obj = witnesses.namespaces['target']['object']
+        error = 'connection failed: http://service/' + obj['bucket'] + '/' + obj['key']
+        driver.runner = mock.Mock(side_effect=[
+            SimpleNamespace(returncode=0, stdout=json.dumps(dict(
+                user=True, organization=False, workspace=False, project=False,
+            ))),
+            SimpleNamespace(returncode=1, stderr=error.encode(), stdout=b''),
+            SimpleNamespace(returncode=0, stdout=b'{"absent":false}'),
+        ])
+        session = object.__new__(p.QualificationSession)
+        session.executor, session.binding = driver, None
+        session.shipping_executor_available = False
+        session.executed_cases = cases = p.ExecutedCases()
+        driver._secret_values = {obj['bucket'], obj['key']}
+
+        def inspection(service):
+            labels = {
+                "com.docker.compose.project": driver.project,
+                "com.docker.compose.service": service,
+            }
+            record = {
+                "Id": service + "-id",
+                "Config": {"Labels": labels},
+                "State": {},
+                "RestartCount": 0,
+            }
+            return SimpleNamespace(stdout=json.dumps([record]))
+
+        user_id = 'sentinel-signup-user-id'
+        name = 'target-only-signup-name'
+        email = name + '@example.test'
+        request = json.dumps(dict(
+            event='signup_request',
+            payload=dict(full_name=name, company_name=name, email=email),
+        ))
+        login = json.dumps(dict(event='signup_auto_login', user_id=user_id, email=email))
+        pending_id = 'unregistered-witness-user-id'
+        failed_login = json.dumps(
+            dict(event='login_infrastructure_unavailable', user_id=pending_id)
+        )
+        account_event = json.dumps(
+            {
+                "event": "request_failed",
+                "user_id": pending_id,
+                "detail": "signup_request",
+            }
+        )
+        object_path = obj['bucket'] + '/' + obj['key']
+        console_login = (
+            "2026-01-01T00:00:00Z 2026-01-01T00:00:00Z [info     ] "
+            "\x1b[1msignup_auto_login\x1b[0m user_id=" + user_id
+        )
+        sentinel = "runner-only-plain-stderr"
+        stderr = "\n".join(
+            (
+                "2026-01-01T00:00:00.000000000Z " + request,
+                login,
+                failed_login,
+                account_event,
+                object_path,
+                sentinel,
+            )
+        )
+        with mock.patch('deploy.update.docker_host.bounded_installation') as bounded:
+            bounded.return_value.containers.return_value = [
+                {"id": "postgres-id"},
+                {"id": "app-id"},
+            ]
+            docker_run = bounded.return_value.docker_run
+            docker_run.side_effect = [
+                inspection("postgres"),
+                SimpleNamespace(returncode=1, stdout=login, stderr=sentinel),
+                inspection("app"),
+                SimpleNamespace(
+                    returncode=0,
+                    stdout="\n".join((sentinel, login, console_login)),
+                    stderr=stderr,
+                ),
+                SimpleNamespace(stdout='{"ID":"app-id"}'),
+            ]
+            with self.assertRaisesRegex(p.RehearsalError, 'product witness operation'):
+                cases.check('failure_restore', 'candidate_only_absent',
+                            lambda: witnesses.assert_absent('target'))
+            bounded.return_value.containers.assert_called_once_with()
+            docker_run.assert_any_call(
+                "logs",
+                "--timestamps",
+                "--tail",
+                "60",
+                "postgres-id",
+                check=False,
+            )
+        with self.assertRaises(p.ManualRelease) as outer:
+            cases.complete()
+        failure = p.failure_diagnostics(outer.exception, session)
+        with tempfile.TemporaryDirectory() as temp:
+            p.retain_diagnostics(Path(temp), session, failure=failure)
+            raw = (Path(temp) / 'diagnostics.json').read_text()
+        self.assertNotIn('private-', raw)
+        self.assertNotIn('connection failed', raw)
+        self.assertNotIn(user_id, raw)
+        self.assertNotIn(pending_id, raw)
+        self.assertNotIn(email, raw)
+        self.assertNotIn(name, raw)
+        self.assertNotIn(sentinel, raw)
+        product = json.loads(raw)["product"]["product"]
+        streams = product["product_logs"]["app"]
+        self.assertEqual(
+            streams["stdout"],
+            {"events": {"signup_auto_login": 2}, "dropped_lines": 1},
+        )
+        self.assertEqual(
+            streams["stderr"],
+            {
+                "events": {
+                    "signup_request": 1,
+                    "signup_auto_login": 1,
+                    "login_infrastructure_unavailable": 1,
+                },
+                "dropped_lines": 3,
+            },
+        )
+        self.assertEqual(product["collection_errors"], [{"kind": "log_read_failed"}])
+        self.assertEqual(
+            product["product_logs"]["postgres"],
+            {
+                "stdout": {"events": {"signup_auto_login": 1}, "dropped_lines": 0},
+                "stderr": {"events": {}, "dropped_lines": 1},
+            },
+        )
+        self.assertEqual(product["resources"][-1]["stats"], [{"ID": "app-id"}])
+        (operation,) = product['product_operations']
+        self.assertEqual(operation['operation'], 'object_store_absence')
+        self.assertEqual(operation['exit_code'], 1)
+        self.assertEqual(operation['stderr_class'], 'other')
+        self.assertNotIn('stderr', operation)
+        self.assertEqual(product['witness_absence'], {
+            'failed_probes': ['object_store'],
+            'survivors': ['user', 'Temporal workflow'],
+        })
+
+    def test_failed_log_read_of_a_running_app_keeps_the_bootstrap_status(self):
+        from scripts.update_rehearsal_shipping import ShippingRehearsal
+
+        driver = object.__new__(ShippingRehearsal)
+        driver._diagnostic_data = dict(
+            product_operations=[], product_logs={}, resources=[], collection_errors=[]
+        )
+        driver.project = 'unit-project'
+        driver.installation = object()
+        labels = {
+            "com.docker.compose.project": driver.project,
+            "com.docker.compose.service": "app",
+        }
+        record = {
+            "Id": "app-id",
+            "Config": {"Labels": labels},
+            "State": {"Running": True, "Status": "running"},
+            "RestartCount": 0,
+        }
+        with mock.patch('deploy.update.docker_host.bounded_installation') as bounded:
+            bounded.return_value.containers.return_value = [{"id": "app-id"}]
+            bounded.return_value.docker_run.side_effect = [
+                SimpleNamespace(stdout=json.dumps([record])),
+                SimpleNamespace(returncode=1, stdout='', stderr=''),
+                SimpleNamespace(
+                    returncode=0, stdout='{"phase":"postgres_schema_bootstrap"}'
+                ),
+                SimpleNamespace(stdout=''),
+            ]
+            driver._collect_diagnostics()
+        data = driver._diagnostic_data
+        self.assertEqual(data['collection_errors'], [{"kind": "log_read_failed"}])
+        self.assertEqual(
+            data['resources'][-1]['bootstrap'], {'phase': 'postgres_schema_bootstrap'}
+        )
+
+    def test_spool_presence_and_unavailable_observations_are_distinct(self):
+        from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
+
+        for location in ('spool', 'index'):
+            with self.subTest(location=location):
+                witnesses = self.absence_witnesses(('user',))
+                witnesses.d.spool_witness.assert_absent.side_effect = (
+                    ObservedSpoolWitnessError(
+                        'target-only observed-catalog record remains in ' + location
+                    )
+                )
+                with self.assertRaises(p.RehearsalError) as caught:
+                    witnesses.assert_absent('target')
+                self.assertEqual(
+                    str(caught.exception),
+                    'target-only witnesses present after restore: '
+                    'user, shared-file spool',
+                )
+
+        witnesses = self.absence_witnesses(('user',))
+        error = ObservedSpoolWitnessError('observed-catalog index read failed')
+        witnesses.d.spool_witness.assert_absent.side_effect = error
+        with self.assertRaises(ObservedSpoolWitnessError) as caught:
+            witnesses.assert_absent('target')
+        self.assertIs(caught.exception, error)
+
+    def test_restore_callback_requires_positive_absence_confirmation(self):
         for verdict in (False, None, 1, {'absent':True}):
             driver, cases = driver_fixture()
             driver.witnesses.assert_absent.return_value = verdict
@@ -342,6 +772,61 @@ class TargetApplicationMappingTests(unittest.TestCase):
             driver.app_python.return_value = {'active_app_mapping_sha256':'e'*64}
             with self.assertRaisesRegex(p.RehearsalError, 'fixed host contract'):
                 driver.target_ready(object(), {})
+
+
+def method_body(cls, name):
+    """Statements of cls.name, parsed from its module's source; nothing is executed.
+
+    The whole module is parsed because a method's own source can hold string
+    lines at column 0, which no dedent can make a valid parse on its own.
+    """
+    tree = ast.parse(inspect.getsource(inspect.getmodule(cls)))
+    (definition,) = [node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == cls.__name__]
+    (method,) = [node for node in definition.body if isinstance(node, ast.FunctionDef) and node.name == name]
+    return method.body
+
+
+def self_call(statement, name):
+    """True for an expression statement `self.<name>()` with no arguments."""
+    return (isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call)
+            and isinstance(statement.value.func, ast.Attribute) and statement.value.func.attr == name
+            and isinstance(statement.value.func.value, ast.Name) and statement.value.func.value.id == 'self'
+            and not statement.value.args and not statement.value.keywords)
+
+
+class RestoredSourceVerifyRecapturesBindingTests(unittest.TestCase):
+    """restore_assertions relies on source_ready's verify re-capturing self.binding
+    before same_volume_objects reads it. The restore_assertions tests mock the
+    verify, so pin the real chain here: the base verify ends with observe_source,
+    the qualification verify runs the base verify, and the qualification
+    observe_source assigns self.binding from capture_binding."""
+
+    def test_base_verify_ends_with_observe_source_then_returns(self):
+        from scripts import update_rehearsal_milestone as m
+        body = method_body(m.RestoreMilestone, 'verify_restored_source')
+        self.assertIsInstance(body[-1], ast.Return)
+        self.assertTrue(self_call(body[-2], 'observe_source'), ast.dump(body[-2]))
+
+    def test_qualification_verify_runs_the_base_verify_first(self):
+        self.assertTrue(issubclass(q.QualificationRehearsal, q.RestoreMilestone))
+        first = method_body(q.QualificationRehearsal, 'verify_restored_source')[0]
+        self.assertIsInstance(first, ast.Assign)
+        call = first.value
+        self.assertIsInstance(call, ast.Call)
+        self.assertEqual(call.func.attr, 'verify_restored_source')
+        self.assertIsInstance(call.func.value, ast.Call)
+        self.assertEqual(call.func.value.func.id, 'super')
+
+    def test_qualification_observe_source_recaptures_the_binding(self):
+        assigned = [node for node in ast.walk(ast.Module(
+                        body=method_body(q.QualificationRehearsal, 'observe_source'), type_ignores=[]))
+                    if isinstance(node, ast.Assign) and any(
+                        isinstance(target, ast.Attribute) and target.attr == 'binding'
+                        and isinstance(target.value, ast.Name) and target.value.id == 'self'
+                        for target in node.targets)]
+        self.assertTrue(assigned, 'observe_source no longer assigns self.binding')
+        self.assertTrue(all(isinstance(node.value, ast.Call) and getattr(node.value.func, 'id', None) == 'capture_binding'
+                            for node in assigned), [ast.dump(node.value) for node in assigned])
 
 
 if __name__ == '__main__':

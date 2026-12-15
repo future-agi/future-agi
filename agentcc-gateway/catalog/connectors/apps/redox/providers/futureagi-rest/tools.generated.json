@@ -1,0 +1,639 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.redoxengine.com/",
+    "sha256": "02c17d0092f24235b1736c206e964617e8b6b9226b949bc068f1b7ac6aaff9e9"
+  },
+  "tools": [
+    {
+      "name": "list_adt_admissions",
+      "title": "List Redox adt admissions",
+      "description": "Retrieve a paginated list of adt admissions from Redox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Encounter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum adt admissions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_adt_admission",
+      "title": "Get Redox adt admission",
+      "description": "Fetch full details for one Redox adt admission by admission_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Encounter/{admission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admission_id": {
+            "type": "string",
+            "description": "Redox adt admission identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "admission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_adt_admission",
+      "title": "Create Redox adt admission",
+      "description": "Create a new adt admission record in Redox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Encounter"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_mrn": {
+            "type": "string",
+            "description": "Hospital medical record number"
+          },
+          "admit_source": {
+            "type": "string",
+            "description": "ED or referral source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "patient_mrn",
+          "admit_source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_adt_admission",
+      "title": "Update Redox adt admission",
+      "description": "Update fields on an existing Redox adt admission.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Encounter/{admission_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "admission_id": {
+            "type": "string",
+            "description": "Redox adt admission identifier"
+          },
+          "patient_mrn": {
+            "type": "string",
+            "description": "Hospital medical record number"
+          },
+          "admit_source": {
+            "type": "string",
+            "description": "ED or referral source"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "admission_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_clinical_summaries",
+      "title": "List Redox clinical summaries",
+      "description": "Retrieve a paginated list of clinical summaries from Redox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Composition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum clinical summaries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_clinical_summary",
+      "title": "Get Redox clinical summary",
+      "description": "Fetch full details for one Redox clinical summary by summary_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Composition/{summary_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "summary_id": {
+            "type": "string",
+            "description": "Redox clinical summary identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "summary_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_clinical_summaries",
+      "title": "Search Redox clinical summaries",
+      "description": "Search and filter Redox clinical summaries by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Composition/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for clinical summaries"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_clinical_summary",
+      "title": "Create Redox clinical summary",
+      "description": "Create a new clinical summary record in Redox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Composition"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "patient_mrn": {
+            "type": "string",
+            "description": "Patient MRN"
+          },
+          "cda_section": {
+            "type": "string",
+            "description": "Summary section filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "patient_mrn"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hl7_subscriptions",
+      "title": "List Redox hl7 subscriptions",
+      "description": "Retrieve a paginated list of hl7 subscriptions from Redox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hl7 subscriptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hl7_subscription",
+      "title": "Get Redox hl7 subscription",
+      "description": "Fetch full details for one Redox hl7 subscription by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Subscription/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Redox hl7 subscription identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hl7_subscription",
+      "title": "Create Redox hl7 subscription",
+      "description": "Create a new hl7 subscription record in Redox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "criteria": {
+            "type": "string",
+            "description": "FHIR or HL7 event criteria"
+          },
+          "endpoint_url": {
+            "type": "string",
+            "description": "Webhook destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "criteria",
+          "endpoint_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hl7_subscription",
+      "title": "Update Redox hl7 subscription",
+      "description": "Update fields on an existing Redox hl7 subscription.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Subscription/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Redox hl7 subscription identifier"
+          },
+          "criteria": {
+            "type": "string",
+            "description": "FHIR or HL7 event criteria"
+          },
+          "endpoint_url": {
+            "type": "string",
+            "description": "Webhook destination URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hl7_subscription",
+      "title": "Delete Redox hl7 subscription",
+      "description": "Permanently delete a hl7 subscription from Redox.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/Subscription/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Redox hl7 subscription identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_imaging_studies",
+      "title": "List Redox imaging studies",
+      "description": "Retrieve a paginated list of imaging studies from Redox.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/ImagingStudy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum imaging studies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_imaging_study",
+      "title": "Get Redox imaging study",
+      "description": "Fetch full details for one Redox imaging study by study_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/ImagingStudy/{study_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "study_id": {
+            "type": "string",
+            "description": "Redox imaging study identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "study_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_imaging_studies",
+      "title": "Search Redox imaging studies",
+      "description": "Search and filter Redox imaging studies by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/ImagingStudy/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for imaging studies"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dispatch_redox_event",
+      "title": "Send Redox clinical data model",
+      "description": "Transmit an outbound normalized clinical JSON event to a partner EHR.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/endpoint"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_model": {
+            "type": "string",
+            "description": "Redox data model name such as Notes"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "Event action such as New"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Normalized clinical payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "data_model",
+          "event_type",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_redox_source",
+      "title": "Check Redox EHR connection health",
+      "description": "Inspect queue depth and TLS handshake status for a health system source.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/fhir/R4/redox-fhir-sandbox/Development/sources/{source_id}/health"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "description": "Redox source UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.redoxengine.com",
+        "required": [
+          "source_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

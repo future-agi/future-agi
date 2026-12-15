@@ -3,6 +3,15 @@ import { intervalToDuration } from "date-fns";
 import axios, { endpoints } from "src/utils/axios";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
 
+import {
+  adoptRefreshCookie,
+  clearRefreshCredential,
+  getLegacyRefreshToken,
+  hasRefreshCredential,
+  TOKEN_TRANSPORT_COOKIE,
+  TOKEN_TRANSPORT_HEADER,
+} from "./refresh-credential";
+
 // ----------------------------------------------------------------------
 
 function jwtDecode(token) {
@@ -45,6 +54,8 @@ export const setSession = (accessToken, organizationId) => {
     // On login, the provider will overwrite this with its sessionStorage value.
     if (organizationId)
       axios.defaults.headers.common["X-Organization-Id"] = organizationId;
+    else if (organizationId === null)
+      delete axios.defaults.headers.common["X-Organization-Id"];
     // NOTE: X-Workspace-Id is now managed by WorkspaceProvider via sessionStorage.
     // Do NOT set it here — this prevents cross-tab leakage.
   } else {
@@ -65,44 +76,48 @@ export const getRememberMe = () => {
   return JSON.parse(localStorage.getItem("rememberMe"));
 };
 
-export const setRefreshToken = (value) => {
-  localStorage.setItem("refreshToken", value);
-};
+export {
+  adoptRefreshCookie,
+  clearRefreshCredential,
+  dropSosRefreshToken,
+  getLegacyRefreshToken,
+  hasRefreshCredential,
+  isSosMode,
+} from "./refresh-credential";
 
 export const getAccessToken = () => {
   return localStorage.getItem("accessToken");
 };
 
-export const getRefreshToken = () => {
-  return localStorage.getItem("refreshToken");
-};
-
 export const clearTokens = () => {
   localStorage.removeItem("accessToken");
-  localStorage.removeItem("refreshToken");
+  clearRefreshCredential();
   localStorage.removeItem("rememberMe");
   localStorage.removeItem("sosMode");
 };
 
 export const refreshTokenRequest = async () => {
-  const refreshToken = getRefreshToken();
+  if (!hasRefreshCredential()) throw new Error("No refresh token");
+  const legacyRefreshToken = getLegacyRefreshToken();
   const recaptchaToken = await getRecaptchaToken("refresh");
 
-  if (!refreshToken) throw new Error("No refresh token");
-
-  return axios.post(
+  const response = await axios.post(
     endpoints.auth.refreshToken,
     {
-      refresh: refreshToken,
+      ...(legacyRefreshToken ? { refresh: legacyRefreshToken } : {}),
       recaptcha_response: recaptchaToken,
     },
     {
+      withCredentials: true,
       headers: {
         "Content-Type": "application/json",
         Authorization: "",
+        [TOKEN_TRANSPORT_HEADER]: TOKEN_TRANSPORT_COOKIE,
       },
     },
   );
+  adoptRefreshCookie();
+  return response;
 };
 
 let isRefreshing = false;

@@ -89,7 +89,9 @@ describe("Error Feed tabs on a shared issue", () => {
   it("loads trace evidence through the share token", () => {
     inShared(<TraceGraphView traceId="trace-1" mode="graph" />);
 
-    expect(useSharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1");
+    expect(useSharedIssueTrace).toHaveBeenCalledWith("tok", "trace-1", {
+      clusterId: "E-1",
+    });
     for (const [traceId] of useGetTraceDetail.mock.calls) {
       expect(traceId).toBeFalsy();
     }

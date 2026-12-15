@@ -1,0 +1,71 @@
+# Monte Carlo's hosted MCP server. Pages read (saved 2026-11-21):
+#   https://docs.getmontecarlo.com/docs/mcp-server
+#     sha256 01470351da4dd8ea0cc6125d63c4ee91b6b3b1cbdffd17ad255bb4b768f04933  (2026-11-21)
+#   https://mcp.getmontecarlo.com/.well-known/oauth-protected-resource/mcp
+#     sha256 f245edf099dda9267b46a10c8cd51a7d3b4d433a932c501676f80c84fd8c8e48  (2026-11-21)
+#   https://auth.getmontecarlo.com/.well-known/oauth-authorization-server
+#     sha256 1ee5f8e69bacf9b07a8809ef44bc5598d0de56e8c5c28e5012bd65b20a4c6a9d  (2026-11-21)
+# The docs name OAuth 2.1 with Dynamic Client Registration as the path for
+# agents; the authorization server advertises a registration endpoint, PKCE
+# S256 and public-client token auth. EE reads a pre-registered client from its
+# environment and cannot register one, so it gets none.
+schema: "connector-manifest/v1#provider"
+app: monte-carlo
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.getmontecarlo.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://auth.getmontecarlo.com/oauth2/authorize
+    tokenUrl: https://auth.getmontecarlo.com/oauth2/token
+    scopes: [offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    registration: [dcr]
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://docs.getmontecarlo.com/docs/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://docs.getmontecarlo.com/docs/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://auth.getmontecarlo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.authorizeUrl
+    url: https://auth.getmontecarlo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.tokenUrl
+    url: https://auth.getmontecarlo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.pkce
+    url: https://auth.getmontecarlo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.clientAuth
+    url: https://auth.getmontecarlo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://auth.getmontecarlo.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.registration
+    url: https://docs.getmontecarlo.com/docs/mcp-server
+    fetchedAt: 2026-11-21
+  - fact: auth.oauth2.scopes
+    url: https://mcp.getmontecarlo.com/.well-known/oauth-protected-resource/mcp
+    fetchedAt: 2026-11-21
+x-omega: { ee: exclude }

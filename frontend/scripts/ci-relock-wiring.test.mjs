@@ -112,10 +112,9 @@ test("the new steps follow the install, before any lint, test or type check", ()
   for (const name of [
     "Design system lint (changed lines)",
     "Design system opt-outs",
-    "Test Vitest shard planner and verifier",
+    "Test the Vitest shard check",
     "Test contract code generation",
     "Type check (advisory)",
-    "Run all tests",
   ]) {
     const index = steps.findIndex((step) => step.name === name);
     assert.ok(index > uploadIndex, `${name} must come after the upload`);

@@ -315,6 +315,56 @@ describe("PlatformConnectFlow", () => {
     expect(body).not.toHaveProperty("description");
   });
 
+  it.each(["livekit", "phone"])(
+    "won't connect a %s agent whose prompt is blank or past the limit",
+    (platform) => {
+      renderFlow(platform);
+      type("Agent name", "Returns line");
+      if (platform === "livekit") {
+        type("LiveKit agent name", "returns-agent");
+        typeSecret("LiveKit API key", "key");
+        type("LiveKit URL", "wss://acme.livekit.cloud");
+        typeSecret("LiveKit API secret", "secret");
+      } else {
+        fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+          target: { value: "4155551234" },
+        });
+      }
+
+      type("System prompt", "   ");
+      expect(connect()).toBeDisabled();
+      expect(screen.getByText("Add the system prompt")).toBeInTheDocument();
+
+      type("System prompt", "p".repeat(65537));
+      expect(connect()).toBeDisabled();
+      expect(
+        screen.getAllByText("The prompt can be at most 65,536 characters")
+          .length,
+      ).toBeGreaterThan(0);
+
+      type("System prompt", "p".repeat(65536));
+      expect(connect()).toBeEnabled();
+    },
+  );
+
+  it("counts the prompt in characters, as the server does", () => {
+    // Each emoji is one character but two UTF-16 units.
+    renderFlow("phone");
+    type("Agent name", "Returns line");
+    fireEvent.change(screen.getByPlaceholderText(/Number to call/), {
+      target: { value: "4155551234" },
+    });
+
+    type("System prompt", "😀".repeat(65536));
+    expect(connect()).toBeEnabled();
+    expect(
+      screen.queryByText("The prompt can be at most 65,536 characters"),
+    ).toBeNull();
+
+    type("System prompt", "😀".repeat(65537));
+    expect(connect()).toBeDisabled();
+  });
+
   it("needs a name, a number and the system prompt for a phone agent", async () => {
     mockPost.mockResolvedValue({ data: { agent: { id: "agent-8" } } });
     renderFlow("phone");
@@ -456,6 +506,56 @@ describe("PlatformConnectFlow", () => {
 
     type("LiveKit URL", "https://acme.livekit.cloud");
     expect(connect()).toBeEnabled();
+  });
+
+  it("connects a self-hosted chat endpoint without requiring Retell or an API key", async () => {
+    const onConnected = vi.fn();
+    mockPost.mockResolvedValue({
+      data: {
+        exists: false,
+        agent: {
+          id: "chat-ep-1",
+          agent_name: "Local Chat Bot",
+          agent_type: "text",
+        },
+      },
+    });
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PlatformConnectFlow
+          platform="chat_endpoint"
+          modality="text"
+          onConnected={onConnected}
+        />
+      </QueryClientProvider>,
+    );
+
+    type("Agent name", "Local Chat Bot");
+    type("Endpoint URL", "ftp://invalid.local");
+    type("System prompt", "You answer billing questions.");
+    expect(connect()).toBeDisabled();
+    expect(
+      screen.getAllByText(/Use an http:\/\/ or https:\/\/ endpoint URL/).length,
+    ).toBeGreaterThan(0);
+
+    type("Endpoint URL", "http://127.0.0.1:8080/v1/chat/completions");
+    type("Model name (optional)", "qwen-2.5");
+    expect(connect()).toBeEnabled();
+    fireEvent.click(connect());
+
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    const [, body] = mockPost.mock.calls[0];
+    expect(body.agent_type).toBe("text");
+    expect(body.provider).toBe("others");
+    expect(body.websocket_url).toBe(
+      "http://127.0.0.1:8080/v1/chat/completions",
+    );
+    expect(body.model).toBe("qwen-2.5");
+    expect(body.description).toBe("You answer billing questions.");
+    expect(body.api_key).toBeUndefined();
+    expect(onConnected).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "chat-ep-1", modality: "text" }),
+    );
   });
 
   it("won't let a viewer connect", () => {

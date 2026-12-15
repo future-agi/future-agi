@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "myob-business"
+version: "1.0.0"
+name: "MYOB Business"
+description: "Australian and New Zealand accounting platform managing GST invoices, bills, payroll, and ledgers."
+vendor:
+  name: "MYOB"
+  domains:
+    - "myob.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "accounting"
+  - "apac"
+  - "smb"
+tags:
+  - "myob"
+  - "australia"
+  - "gst"
+  - "stp"
+  - "erp"
+docsUrl: "https://developer.myob.com/api/myob-business-api/v2/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.myob.com/api/myob-business-api/v2/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

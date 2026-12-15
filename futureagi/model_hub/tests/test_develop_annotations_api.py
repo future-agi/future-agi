@@ -23,6 +23,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from accounts.models import Organization, User
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace
 from model_hub.models import AIModel, AnnotationTask
 from model_hub.models.choices import (
@@ -33,7 +34,10 @@ from model_hub.models.choices import (
 )
 from model_hub.models.develop_annotations import Annotations, AnnotationsLabels
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from tfc.middleware.workspace_context import set_workspace_context
+from tfc.middleware.workspace_context import (
+    restored_workspace_context,
+    set_workspace_context,
+)
 
 
 @pytest.fixture
@@ -53,7 +57,6 @@ def user(db, organization):
 
 @pytest.fixture
 def workspace(db, organization, user):
-    from accounts.models.organization_membership import OrganizationMembership
     from accounts.models.workspace import WorkspaceMembership
     from tfc.constants.levels import Level
     from tfc.constants.roles import OrganizationRoles
@@ -244,6 +247,59 @@ class TestAnnotationsLabelsViewSet:
         data = response.json()
         assert "results" in data
         assert len(data["results"]) >= 1
+
+    @pytest.mark.parametrize("mode", ["archived", "include_archived"])
+    def test_archived_label_lists_require_a_resolved_organization(
+        self, api_client, annotation_label, other_organization, mode
+    ):
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        def archived_label(organization):
+            return AnnotationsLabels.all_objects.create(
+                name="Archived rating",
+                type=annotation_label.type,
+                settings=annotation_label.settings,
+                organization=organization,
+                deleted=True,
+            )
+
+        archived = archived_label(annotation_label.organization)
+        archived_label(other_organization)
+        expected = {str(archived.pk)}
+        if mode == "include_archived":
+            expected.add(str(annotation_label.pk))
+
+        url = "/model-hub/annotations-labels/"
+        with restored_workspace_context(workspace=None, organization=None):
+            reader = User.objects.create_user(email="reader@example.test")
+        assert reader.organization_id is None
+        api_client.force_authenticate(user=reader)
+        response = api_client.get(url, {mode: "true"})
+        assert response.status_code == 200
+        assert response.json()["results"] == []
+
+        OrganizationMembership.no_workspace_objects.create(
+            user=reader,
+            organization=annotation_label.organization,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+        )
+        from unittest.mock import patch as _patch
+
+        from model_hub.views.develop_annotations import AnnotationsLabelsViewSet
+
+        orig_initial = AnnotationsLabelsViewSet.initial
+
+        def _bind_org_no_ws(view_self, request, *args, **kwargs):
+            request.organization = annotation_label.organization
+            request.workspace = None
+            return orig_initial(view_self, request, *args, **kwargs)
+
+        with _patch.object(AnnotationsLabelsViewSet, "initial", _bind_org_no_ws):
+            response = api_client.get(url, {mode: "true"})
+        assert response.status_code == 200
+        assert {row["id"] for row in response.json()["results"]} == expected
 
     def test_list_annotation_labels_rejects_legacy_query_aliases(self, auth_client):
         """Label list accepts canonical snake_case query params only."""
@@ -716,6 +772,18 @@ class TestAnnotationsViewSetActions:
         assert detail_payload["id"] == str(task.id)
         assert detail_payload["task_name"] == task.task_name
         assert detail_payload["ai_model"]["id"] == str(task.ai_model_id)
+
+    def test_annotation_tasks_without_an_organization_list_no_rows(
+        self, api_client, organization, workspace, user
+    ):
+        task = _create_annotation_task(organization, workspace, user, name="Review")
+        reader = User.objects.create_user(email="reviewer@example.test")
+        api_client.force_authenticate(user=reader)
+        url = "/model-hub/annotation-tasks/"
+        response = api_client.get(url, {"predictive_journey": str(task.ai_model_id)})
+        assert response.status_code == 200
+        assert response.json()["results"] == []
+        assert api_client.get(f"{url}{task.pk}/").status_code == 404
 
     def test_annotation_tasks_reject_same_org_other_workspace_task(
         self, api_client, organization, workspace, user
@@ -1747,7 +1815,11 @@ class TestAnnotationSummaryView:
             f"/model-hub/dataset/{fake_dataset_id}/annotation-summary/"
         )
         # Should handle gracefully
-        assert response.status_code in [status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST]
+        assert response.status_code in [
+            status.HTTP_200_OK,
+            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_404_NOT_FOUND,
+        ]
 
 
 # ==================== Organization Isolation Tests ====================
