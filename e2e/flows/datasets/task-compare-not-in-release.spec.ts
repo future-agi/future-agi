@@ -9,10 +9,10 @@ const UI_READY = 60_000;
 
 type Envelope<T> = { result: T };
 
-test('DATA-E2E-006: side-by-side route renders Not available in this release and returns cleanly to the dataset', {
+test('DATA-E2E-007: side-by-side route renders Not available in this release and returns cleanly to the dataset', {
   tag: ['@flow'],
   annotation: flowAnnotation({
-    id: 'DATA-E2E-006',
+    id: 'DATA-E2E-007',
     area: 'datasets',
     userGoal: 'A user who opens a dataset side-by-side compare deep link on a build without task-compare reads sees the Not available in this release state and navigates safely back to the dataset page.',
     steps: [
