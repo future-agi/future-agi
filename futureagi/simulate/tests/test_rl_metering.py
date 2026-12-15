@@ -249,7 +249,7 @@ def test_a_platform_failure_is_not_charged(
     lock, charges, django_capture_on_commit_callbacks
 ):
     """Only a server-observed platform failure waives billing. A platform failure_domain
-    in the sandbox's record cannot cancel the charge; the domain is dropped."""
+    in the sandbox's record cannot cancel the charge; the failure is the agent's."""
     from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
 
     domain = sorted(PLATFORM_FAILURE_DOMAINS)[0]

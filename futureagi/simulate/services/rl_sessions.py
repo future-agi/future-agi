@@ -4111,7 +4111,7 @@ def _emit_episode_usage(
             session_id=str(session.id),
             claimed_failure_domain=valid.get("failure_domain"),
         )
-        valid["failure_domain"] = None
+        valid["failure_domain"] = "agent"
     # Never allow sandbox code to forge customer-funded billing when platform
     # gateway calls or a server-minted ephemeral gateway key were used.
     if (gateway_observed or gateway_usage.key_id) and valid.get(
