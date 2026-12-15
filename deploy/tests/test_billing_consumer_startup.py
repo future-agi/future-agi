@@ -22,8 +22,7 @@ def test_standalone_supervisord_wires_billing_consumer_program():
     cfg = parser[section]
     assert "ee.usage.services.consumer_startup" in cfg["command"]
     assert "/opt/futureagi/bin/after-bootstrap" in cfg["command"]
-    # Every program runs as the container's user (uid 10001); no section sets user=.
-    assert "user" not in cfg
+    assert cfg["user"] == "appuser"
     assert cfg["directory"] == "/app/backend"
     assert int(cfg["priority"]) > int(parser["program:api"]["priority"])
     assert cfg["exitcodes"] == "0"

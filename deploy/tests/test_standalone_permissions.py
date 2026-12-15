@@ -10,54 +10,47 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class StandalonePermissionsTests(unittest.TestCase):
-    def test_dockerfile_runs_everything_as_one_service_user(self):
-        # A non-root supervisord cannot switch uids (OME-1910): one user,
-        # uid and gid 10001, runs every program; no `objects` user.
+    def test_dockerfile_adds_appuser_to_objects_group(self):
         dockerfile = (ROOT / "deploy" / "standalone" / "Dockerfile").read_text(
             encoding="utf-8"
         )
-        self.assertIn("groupadd --system --gid 10001 futureagi", dockerfile)
-        self.assertIn("useradd --system --uid 10001 --gid futureagi", dockerfile)
-        self.assertNotIn("usermod -aG objects", dockerfile)
-        self.assertNotIn("--uid 18061", dockerfile)
-        self.assertEqual(
-            re.findall(r"^USER\s+(\S+)\s*$", dockerfile, re.MULTILINE)[-1], "10001:10001"
-        )
+        self.assertIn("usermod -aG objects appuser", dockerfile)
 
-    def test_start_script_hands_data_over_incrementally_and_drops_root(self):
+    def test_start_script_preserves_data_traverse_and_incremental_objects_chown(self):
         start_script = (ROOT / "deploy" / "standalone" / "bin" / "start").read_text(
             encoding="utf-8"
         )
-        # Only what is not the service user's yet: a restart only walks /data.
+        self.assertIn("chmod 710 /data", start_script)
+        self.assertIn("chmod 711 /data", start_script)
         self.assertIn(
-            'find "$dir" \\( ! -user "$uid" -o ! -group "$gid" \\) -exec chown -h "$uid:$gid" {} +',
+            "find /data/objects \\( ! -user objects -o ! -group objects \\) -exec chown objects:objects {} +",
             start_script,
         )
-        self.assertIn('hand_over_data /data "$STANDALONE_UID" "$STANDALONE_GID"', start_script)
-        self.assertIn("exec setpriv --reuid=", start_script)
-        self.assertNotIn("chown root:objects", start_script)
-        self.assertNotIn("appuser", start_script)
+        self.assertIn("cannot set ownership of /data to root:objects", start_script)
+        self.assertIn("touch /app/backend/tfc/logs/wsgi.log", start_script)
+        self.assertIn("chown -R appuser:appuser /app/backend/tfc/logs", start_script)
         self.assertIn("AGENTCC_CONFIG_FILE", start_script)
         self.assertIn("STANDALONE_VERTEX_CREDENTIALS", start_script)
 
-    def test_supervisord_programs_never_inherit_root_home(self):
+    def test_supervisord_appuser_programs_never_inherit_root_home(self):
         conf = (ROOT / "deploy" / "standalone" / "supervisord.conf").read_text(
             encoding="utf-8"
         )
-        self.assertIsNone(re.search(r"^user=", conf, flags=re.MULTILINE))
         for program, expected_home in (
             ("temporal", 'HOME="/nonexistent"'),
             ("redis", 'HOME="/nonexistent"'),
             ("collector", 'HOME="/nonexistent"'),
             ("gateway", 'HOME="/nonexistent"'),
-            ("api", 'HOME="/home/futureagi"'),
-            ("billing_consumer", 'HOME="/home/futureagi"'),
+            ("api", 'HOME="/home/appuser"'),
+            ("billing_consumer", 'HOME="/home/appuser"'),
         ):
             match = re.search(
                 rf"\[program:{program}\](.*?)(?:\n\[|\Z)", conf, flags=re.DOTALL
             )
             self.assertIsNotNone(match, f"[program:{program}] section missing")
-            self.assertIn(expected_home, match.group(1), program)
+            section = match.group(1)
+            self.assertIn("user=appuser", section, program)
+            self.assertIn(expected_home, section, program)
 
     def test_bootstrap_hands_off_wsgi_log_to_appuser_before_ready_marker(self):
         bootstrap = (ROOT / "deploy" / "standalone" / "bin" / "bootstrap.py").read_text(

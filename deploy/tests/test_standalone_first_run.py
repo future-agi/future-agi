@@ -557,10 +557,8 @@ class NginxStartingPageTest(unittest.TestCase):
         self.assertEqual(str(bootstrap.UI_READY), "/run/futureagi/ready")
         self.assertEqual(str(bootstrap.STATUS_FILE), "/run/futureagi/status.json")
         start = (STANDALONE / "bin" / "start").read_text()
-        # The image creates it for uid 10001, which can empty it but cannot
-        # create entries in /run.
-        self.assertIn("find /run/futureagi -mindepth 1 -delete", start)
-        self.assertIn("chmod 0755 /run/futureagi", start)
+        self.assertIn("rm -rf /run/futureagi", start)
+        self.assertIn("install -d -m 0755 /run/futureagi", start)
         self.assertIn("export FI_BOOT_STARTED_AT", start)
 
     def test_the_page_is_self_contained(self):
@@ -714,20 +712,17 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
             self.assertNotIn("--workers 1", api["command"])
             self.assertEqual(
                 api["environment"],
-                'FI_EMBEDDED_TEMPORAL_WORKER="false",HOME="/home/futureagi"',
+                'FI_EMBEDDED_TEMPORAL_WORKER="false",HOME="/home/appuser"',
             )
-            # The default (non-root) config has no in-container sandbox.
-            self.assertNotIn("program:sandbox", generated.sections())
+            # Only [program:api] changes; [program:sandbox] keeps --workers 1.
+            self.assertIn("--workers 1 ", generated["program:sandbox"]["command"])
 
             worker = generated["program:worker"]
             self.assertEqual(
                 worker["command"],
                 "/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker",
             )
-            # Like every program, the worker runs as the container's user
-            # and inherits its HOME.
-            self.assertNotIn("user", worker)
-            self.assertNotIn("environment", worker)
+            self.assertEqual(worker["environment"], 'HOME="/home/appuser"')
             self.assertEqual(worker["directory"], "/app/backend")
             self.assertEqual(worker["priority"], "35")
             self.assertEqual(worker["autostart"], "true")

@@ -712,10 +712,7 @@ CHECKS = (
         "absent": {
             "detail": "Custom code evaluations are off; every other eval works",
             "fix": {
-                STANDALONE: (
-                    "Optional. Custom code evals run in the nsjail sandbox: set "
-                    "COMPOSE_PROFILES=sandbox in .env and run docker compose up -d."
-                ),
+                STANDALONE: "Optional. `CODE_EXECUTOR_URL` is empty; remove it from `.env` to use the built-in sandbox.",
                 DISTRIBUTED: "Optional. `CODE_EXECUTOR_URL` is empty; point it at the code-executor service to turn it on.",
                 HELM: (
                     "Optional. Turn it on with `codeExecutor.enabled=true` (the nodes must "

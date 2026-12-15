@@ -53,18 +53,6 @@ def _programs() -> dict[str, dict[str, str]]:
     }
 
 
-def _root_mode_sandbox_conf() -> str:
-    """The [program:sandbox] bin/start appends in the legacy root mode
-    (write_root_supervisor_conf); the baked config runs as uid 10001 and has
-    no in-container sandbox."""
-    start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
-    begin = start.index(
-        "cat >> \"$dst\" <<'EOF'\n", start.index("write_root_supervisor_conf()")
-    )
-    body = start[start.index("\n", begin) + 1 :]
-    return body[: body.index("\nEOF\n")]
-
-
 def test_standalone_compose_is_three_containers_plus_two_profiles() -> None:
     services = _compose(STANDALONE_COMPOSE)["services"]
     assert set(services) == {
@@ -244,15 +232,12 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
     for target in targets:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
-    # Every program runs as the container's user (uid 10001); only the legacy
-    # root mode's sandbox switches to a uid of its own.
-    assert "user" not in gateway
-    root_mode = configparser.RawConfigParser()
-    root_mode.read_string(_root_mode_sandbox_conf())
-    assert "user" not in root_mode["program:sandbox"]
+    assert gateway["user"] == "appuser"
+    sandbox = _programs()["sandbox"]
+    assert "user" not in sandbox
     assert (
         "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
-        in root_mode["program:sandbox"]["command"]
+        in sandbox["command"]
     )
     assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
@@ -260,17 +245,21 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
         in gateway["environment"]
     )
     dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
-    # The service user's alone (every program runs as it); in the legacy root
-    # mode the sandbox's own uid cannot enter it either.
-    assert f"install -d -m 0700 -o futureagi -g futureagi {SECRETS_DIR}" in dockerfile
+    assert f"install -d -m 0700 -o root -g root {SECRETS_DIR}" in dockerfile
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert "chmod 700 /data " in start
-    assert f"\nSTANDALONE_SECRETS_DIR={SECRETS_DIR}\n" in start
-    assert "AGENTCC_CONFIG_FILE=$(secret_path agentcc.yaml)" in start
-    assert "STANDALONE_VERTEX_CREDENTIALS=$(secret_path vertex.json)" in start
-    # Host-private mounts are copied for the service uid by the root step.
-    assert 'stage_secret agentcc.yaml "$STANDALONE_UID" "$STANDALONE_GID"' in start
-    assert 'stage_secret vertex.json "$STANDALONE_UID" "$STANDALONE_GID"' in start
+    assert f"AGENTCC_CONFIG_FILE={SECRETS_DIR}/agentcc.yaml" in start
+    assert f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert "install -d -m 0750 -o root -g appuser /run/futureagi/secrets" in start
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/agentcc.yaml "
+        "/run/futureagi/secrets/agentcc.yaml" in start
+    )
+    assert (
+        f"install -m 0640 -o root -g appuser {SECRETS_DIR}/vertex.json "
+        "/run/futureagi/secrets/vertex.json" in start
+    )
 
 
 def _image_healthcheck() -> str:
@@ -381,6 +370,7 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         "billing_consumer",
         "collector",
         "gateway",
+        "sandbox",
         "web",
     }
     api = programs["api"]
@@ -395,17 +385,13 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert "--db-filename /data/temporal/" in programs["temporal"]["command"]
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
-    root_mode = configparser.RawConfigParser()
-    root_mode.read_string(_root_mode_sandbox_conf())
-    sandbox = dict(root_mode.items("program:sandbox"))
-    # Started as root so `env -i` clears the environment before setpriv
-    # drops to the sandbox uid.
+    sandbox = programs["sandbox"]
     assert "user" not in sandbox
-    assert sandbox["command"].startswith("/usr/bin/env -i ")
     assert (
         "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
         in sandbox["command"]
     )
+    assert sandbox["command"].startswith("/usr/bin/env -i ")
     # No user site-packages an eval could plant code in for the server.
     assert "PYTHONNOUSERSITE=1" in sandbox["command"]
     # The only setting of the container's that the server's scrubbed
@@ -425,7 +411,7 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     assert programs["bootstrap"]["autorestart"] == "unexpected"
     # The API stops first: its worker drains while everything it calls
     # (datastores, gateway, sandbox, collector) is still up.
-    for name, program in {**programs, "sandbox": sandbox}.items():
+    for name, program in programs.items():
         if name != "api":
             assert int(program.get("priority", 999)) < int(api["priority"]), name
 
@@ -520,15 +506,11 @@ def test_start_hands_the_sandbox_its_token_in_a_private_file() -> None:
     write = start.index("> /run/futureagi/code-executor-token")
     # After the directory is made afresh, after the token is settled, before
     # supervisord starts the sandbox; owner-only, owned by its user.
-    assert start.index("find /run/futureagi -mindepth 1 -delete") < write
+    assert start.index("install -d -m 0755 /run/futureagi") < write
     assert start.index('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then') < write
     assert write < start.index("exec supervisord")
     assert "umask 077" in start[start.rindex("(", 0, write) : write]
-    chown = start.index("chown sandbox:sandbox /run/futureagi/code-executor-token")
-    # Only the legacy root mode has the in-container sandbox; uid 10001
-    # could not hand the file to the sandbox uid (set -e would stop the boot).
-    guard = start.rindex('if [ "$RUN_AS_ROOT" = "true" ]; then', 0, write)
-    assert "\nfi\n" not in start[guard:chown]
+    assert "chown sandbox:sandbox /run/futureagi/code-executor-token" in start
 
 
 def test_code_evals_share_one_executor_token() -> None:
@@ -560,9 +542,11 @@ def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     assert not [line for line in directives if "/tmp" in line]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
     assert f"> {SECRETS_DIR}/redis.conf" in start
-    # Redis runs as the container's user, which owns the config: private to it.
-    assert "requirepass" in start and "umask 077" in start
-    assert "chgrp" not in start
+    # Redis runs as appuser: the config is service-group readable, never world.
+    assert "requirepass" in start and "umask 037" in start
+    assert f"install -d -m 0750 -o root -g appuser {SECRETS_DIR}" in start
+    assert f"chgrp appuser {SECRETS_DIR}/redis.conf" in start
+    assert f"chmod 0640 {SECRETS_DIR}/redis.conf" in start
 
 
 def test_a_fatal_program_stops_the_container() -> None:
@@ -701,11 +685,7 @@ def test_start_exports_every_value_supervisor_interpolates() -> None:
     """supervisord does not start when an %(ENV_X)s it reads is unset."""
     settings = [
         line
-        for line in (
-            (STANDALONE / "supervisord.conf").read_text()
-            + "\n"
-            + _root_mode_sandbox_conf()
-        ).splitlines()
+        for line in (STANDALONE / "supervisord.conf").read_text().splitlines()
         if not line.startswith(";")
     ]
     start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
@@ -839,115 +819,108 @@ def test_start_keeps_a_collector_without_direct_mode_running(
     assert out == expected
 
 
-def _start_helpers(
-    script: str, tmp_path: Path, env: dict[str, str] | None = None
-) -> str:
-    """Runs `script` after sourcing bin/start (its helpers only: the script
-    returns before its main part when sourced), with the secrets dir in
-    tmp_path."""
-    import subprocess
-
-    runner = tmp_path / "run.sh"
-    runner.write_text(
-        f'set -euo pipefail\nsource "{STANDALONE / "bin" / "start"}"\n'
-        f'STANDALONE_SECRETS_DIR="{tmp_path / "secrets"}"\n{script}\n',
-        encoding="utf-8",
-    )
-    result = subprocess.run(
-        ["bash", str(runner)],
-        env={"PATH": os.environ["PATH"], **(env or {})},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    return result.stdout
-
-
 @pytest.mark.parametrize("key_mounted", [True, False])
-@pytest.mark.parametrize("staged", [False, True])
-def test_start_points_google_credentials_at_the_key_it_can_read(
-    tmp_path, key_mounted, staged
+def test_start_points_google_credentials_at_the_mounted_key(
+    tmp_path, key_mounted
 ) -> None:
     """.env's GOOGLE_APPLICATION_CREDENTIALS is the key's path on the host;
-    docker-compose.yml mounts the file at SECRETS_DIR/vertex.json (/dev/null
-    without a key). A copy the root step staged for uid 10001 wins."""
-    secrets = tmp_path / "secrets"
-    secrets.mkdir()
-    (secrets / "agentcc.yaml").write_text("providers: {}\n", encoding="utf-8")
-    (secrets / "vertex.json").write_text(
-        '{"type": "service_account"}' if key_mounted else "", encoding="utf-8"
-    )
-    if staged:
-        (secrets / "vertex.staged.json").write_text(
-            '{"type": "service_account"}', encoding="utf-8"
+    docker-compose.yml mounts the file at SECRETS_DIR/vertex.json."""
+    key = tmp_path / "vertex.json"
+    staged_dir = tmp_path / "run-secrets"
+    staged_dir.mkdir()
+    # Without a key, compose mounts /dev/null there.
+    key.write_text('{"type": "service_account"}' if key_mounted else "")
+    section = (
+        _start_section(
+            f"STANDALONE_VERTEX_CREDENTIALS={SECRETS_DIR}/vertex.json",
+            "\nfi\nexport STANDALONE_VERTEX_CREDENTIALS\n",
         )
-    section = _start_section(
-        "AGENTCC_CONFIG_FILE=$(secret_path agentcc.yaml)",
-        "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
+        .replace(f"{SECRETS_DIR}/vertex.json", str(key))
+        .replace("/run/futureagi/secrets", str(staged_dir))
     )
-    out = _start_helpers(
-        "RUN_AS_ROOT=false\n"
-        + section
-        + 'printf "%s|%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" '
-        '"$STANDALONE_VERTEX_CREDENTIALS" "$AGENTCC_CONFIG_FILE"',
-        tmp_path,
+    out = _run_start_section(
+        section,
         {"GOOGLE_APPLICATION_CREDENTIALS": "/Users/me/sa.json"},
+        'printf "%s|%s" "${GOOGLE_APPLICATION_CREDENTIALS-<unset>}" "$STANDALONE_VERTEX_CREDENTIALS"',
     )
-    gac, svc, agentcc = out.split("|")
-    key = secrets / ("vertex.staged.json" if staged else "vertex.json")
-    assert svc == str(key)
-    assert gac == (str(key) if key_mounted or staged else "<unset>")
-    assert agentcc == str(secrets / "agentcc.yaml")
+    gac, svc = out.split("|", 1)
+    staged_key = staged_dir / "vertex.json"
+    expected_key = str(staged_key if staged_key.exists() else key)
+    assert svc == expected_key
+    assert gac == (expected_key if key_mounted else "<unset>")
 
 
-@pytest.mark.parametrize("readable", [True, False])
-def test_the_root_step_copies_a_host_private_secret_for_the_service_uid(
-    tmp_path, readable
+@pytest.mark.parametrize("readable_by_appuser", [False, True])
+def test_start_stages_unreadable_gateway_secrets_for_appuser(
+    tmp_path, readable_by_appuser
 ) -> None:
-    """A bind-mounted key the service uid cannot read (mode 0600 for its host
-    owner) is copied for it, mode 0600, before the drop; a readable one is
-    used in place, and an old copy goes."""
-    secrets = tmp_path / "secrets"
-    secrets.mkdir()
-    (secrets / "vertex.json").write_text(
-        '{"type": "service_account"}', encoding="utf-8"
-    )
-    (secrets / "vertex.staged.json").write_text("stale", encoding="utf-8")
+    """When host permissions block appuser from reading bind-mounted secrets,
+    bin/start stages 0640 root:appuser copies under /run/futureagi/secrets."""
+    secrets_dir = tmp_path / "etc-secrets"
+    secrets_dir.mkdir()
+    agentcc = secrets_dir / "agentcc.yaml"
+    vertex = secrets_dir / "vertex.json"
+    agentcc.write_text("providers: {}\n", encoding="utf-8")
+    vertex.write_text('{"type": "service_account"}\n', encoding="utf-8")
+    staged_dir = tmp_path / "run-secrets"
+
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    calls = tmp_path / "calls.log"
-    # setpriv runs `test -r` as uid 10001; install copies with its owner and mode.
-    (bin_dir / "setpriv").write_text(
-        f'#!/bin/sh\nprintf "setpriv %s\\n" "$*" >> "{calls}"\nexit {0 if readable else 1}\n',
-        encoding="utf-8",
+    install_log = tmp_path / "install.log"
+    (bin_dir / "id").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    (bin_dir / "su").write_text(
+        f"#!/bin/sh\nexit {0 if readable_by_appuser else 1}\n", encoding="utf-8"
     )
     (bin_dir / "install").write_text(
-        f'#!/bin/sh\nprintf "install %s\\n" "$*" >> "{calls}"\n'
-        'src=""; while [ "$#" -gt 1 ]; do src="$1"; shift; done; cp "$src" "$1"\n',
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$*" >> "{install_log}"\n'
+        'if [ "$1" = "-d" ]; then\n'
+        "  shift\n"
+        '  while [ "$#" -gt 1 ]; do shift; done\n'
+        '  mkdir -p "$1"\n'
+        "else\n"
+        '  src=""\n'
+        '  while [ "$#" -gt 1 ]; do src="$1"; shift; done\n'
+        '  cp "$src" "$1"\n'
+        "fi\n",
         encoding="utf-8",
     )
-    for tool in ("setpriv", "install"):
+    for tool in ("id", "su", "install"):
         (bin_dir / tool).chmod(0o755)
-    _start_helpers(
-        "stage_secret vertex.json 10001 10001",
-        tmp_path,
-        {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
-    )
-    log = calls.read_text(encoding="utf-8").splitlines()
-    assert (
-        f"setpriv --reuid=10001 --regid=10001 --clear-groups test -r {secrets}/vertex.json"
-        in log
-    )
-    staged = secrets / "vertex.staged.json"
-    if readable:
-        assert not staged.exists()
-        assert not [line for line in log if line.startswith("install ")]
-    else:
-        assert staged.read_text(encoding="utf-8") == '{"type": "service_account"}'
-        assert (
-            f"install -m 0600 -o 10001 -g 10001 {secrets}/vertex.json {staged}" in log
+
+    section = (
+        _start_section(
+            "install -d -m 0750 -o root -g appuser /run/futureagi/secrets",
+            "\nexport STANDALONE_VERTEX_CREDENTIALS\n",
         )
+        .replace(SECRETS_DIR, str(secrets_dir))
+        .replace("/run/futureagi/secrets", str(staged_dir))
+    )
+    out = _run_start_section(
+        section,
+        {"PATH": f"{bin_dir}:{os.environ['PATH']}"},
+        'printf "%s|%s|%s" "$AGENTCC_CONFIG_FILE" "$STANDALONE_VERTEX_CREDENTIALS" "$GOOGLE_APPLICATION_CREDENTIALS"',
+    )
+    agentcc_env, vertex_env, gac_env = out.split("|")
+    calls = install_log.read_text(encoding="utf-8").splitlines()
+    assert f"-d -m 0750 -o root -g appuser {staged_dir}" in calls
+    if readable_by_appuser:
+        assert agentcc_env == str(agentcc)
+        assert vertex_env == str(vertex)
+        assert gac_env == str(vertex)
+        assert len(calls) == 1
+    else:
+        staged_agentcc = staged_dir / "agentcc.yaml"
+        staged_vertex = staged_dir / "vertex.json"
+        assert agentcc_env == str(staged_agentcc)
+        assert vertex_env == str(staged_vertex)
+        assert gac_env == str(staged_vertex)
+        assert staged_agentcc.read_text(encoding="utf-8") == "providers: {}\n"
+        assert (
+            staged_vertex.read_text(encoding="utf-8") == '{"type": "service_account"}\n'
+        )
+        assert f"-m 0640 -o root -g appuser {agentcc} {staged_agentcc}" in calls
+        assert f"-m 0640 -o root -g appuser {vertex} {staged_vertex}" in calls
 
 
 @pytest.mark.parametrize(

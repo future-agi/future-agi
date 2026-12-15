@@ -345,10 +345,9 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
         "mkdir -p /usr/share/nginx/html && echo ok > /usr/share/nginx/html/index.html\n"
         "nginx\n"
         "sleep 1\n"
-        # The frontend entrypoint's default listener (nginx runs as uid 101).
-        "wget -qO- http://127.0.0.1:8080/ | grep -qx ok\n"
+        "wget -qO- http://127.0.0.1/ | grep -qx ok\n"
         "echo ROOT_OK\n"
-        "if wget -qO- http://127.0.0.1:8080/omega/api/healthz; then exit 3; fi\n"
+        "if wget -qO- http://127.0.0.1/omega/api/healthz; then exit 3; fi\n"
         "echo OMEGA_FAILS_OPEN\n"
     )
 
@@ -421,8 +420,8 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
                 "sh /src/docker-entrypoint.sh true\n"
                 "nginx\n"
                 "for i in 1 2 3 4 5 6 7 8 9 10; do "
-                "wget -qO- 'http://127.0.0.1:8080/omega/api/healthz?a=1' && break; sleep 1; done\n"
-                "wget -qO- 'http://127.0.0.1:8080/omega/console/assets/x.js?v=2'\n"
+                "wget -qO- 'http://127.0.0.1/omega/api/healthz?a=1' && break; sleep 1; done\n"
+                "wget -qO- 'http://127.0.0.1/omega/console/assets/x.js?v=2'\n"
             )
             cmd = [
                 "docker",
@@ -463,7 +462,7 @@ class OmegaUpstreamUnresolvableTests(unittest.TestCase):
             Path(tmp, "fn.sh").write_text(_start_fn_source(), encoding="utf-8")
             Path(tmp, "server.conf").write_text(
                 "server {\n"
-                "    listen 8080;\n"
+                "    listen 80;\n"
                 "    include /etc/nginx/security-headers.conf;\n"
                 "    include /run/futureagi/omega-routes*.conf;\n"
                 "    location / { root /usr/share/nginx/html; }\n"

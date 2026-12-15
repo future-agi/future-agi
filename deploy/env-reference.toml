@@ -2481,9 +2481,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_HTTP_PORT"]
-    default = "`8080`"
+    default = "`80`; Helm: `8080` when native HTTPS is enabled"
     setups = ["D", "H"]
-    text = "Dashboard HTTP port in the container. nginx runs as uid 101, so pick a port above 1023 where the runtime does not let unprivileged users bind lower ones."
+    text = "Dashboard HTTP port in the container. Helm's unprivileged nginx configuration listens on 8080."
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_ENABLED"]
@@ -2493,7 +2493,7 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["FRONTEND_TLS_PORT"]
-    default = "`8443`; Helm: `frontend.tls.port` (8443 by default)"
+    default = "`443`; Helm: `frontend.tls.port` (8443 by default)"
     setups = ["D", "H"]
     text = "Dashboard HTTPS container port. Helm exposes it on `frontend.tls.servicePort` (443 by default)."
 
@@ -2631,9 +2631,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_URL"]
-    default = "`sandbox` profile: the nsjail container; without it empty (custom code evals off)"
+    default = "`http://code-executor:8060` (the app's built-in sandbox; `sandbox` profile: the nsjail container)"
     setups = ["S"]
-    text = "Where code evals run. The app container runs as uid 10001 and never runs eval code itself: set `COMPOSE_PROFILES=sandbox` for the nsjail executor, or point this at your own. The built-in sandbox (`http://code-executor:8060`, Python only) is left only in the legacy root mode (`FI_STANDALONE_RUN_AS_ROOT=true`)."
+    text = "Where code evals run. The built-in sandbox runs Python only; JavaScript evals need the `sandbox` profile. Point it at your own executor only if you run one."
 
     [[part.section.row]]
     keys = ["CODE_EXECUTOR_EGRESS_PORTS"]
