@@ -452,7 +452,7 @@ function ResponsePane({
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, flexShrink: 0 }}>
           {winnerBadge && (
-            <Chip size="small" color="success" label={winnerBadge} />
+            <Chip size="small" variant="outlined" color="success" label={winnerBadge} />
           )}
           {run?.streaming && (
             <Chip

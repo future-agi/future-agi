@@ -4,6 +4,7 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
+import { GATEWAY_MONO } from "../utils/fonts";
 
 const STRATEGY_LABELS = {
   cache_sticky_balanced: "Cache-sticky balanced",
@@ -91,7 +92,7 @@ export default function ConnectedAccountTestResult({ result }) {
           wordBreak: "break-word",
           maxHeight: 220,
           overflowY: "auto",
-          fontFamily: "inherit",
+          fontFamily: GATEWAY_MONO,
         }}
       >
         {result.reply ||

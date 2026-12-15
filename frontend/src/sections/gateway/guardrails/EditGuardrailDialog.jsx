@@ -152,6 +152,7 @@ const EditGuardrailDialog = ({ open, onClose, guardrail, gatewayId }) => {
         <Button onClick={onClose}>Cancel</Button>
         <Button
           variant="contained"
+          color="primary"
           onClick={handleSave}
           disabled={updateGuardrail.isPending || thresholdInvalid}
         >
