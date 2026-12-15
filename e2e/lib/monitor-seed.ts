@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { runDocker } from './docker-command';
 import { resolveBackendContainer } from './simulate-seed';
 
 /**
@@ -26,8 +26,9 @@ print(json.dumps({"updated": updated}))
 
 /** Sets the monitor's project to NULL; returns the number of rows updated. */
 export function unlinkMonitorProject(opts: { monitorId: string; organizationId: string }): number {
-  const stdout = execFileSync('docker', ['exec', '-e', `SEED_ARGS=${JSON.stringify(opts)}`,
-    resolveBackendContainer(), 'sh', '-c', `cd /app/backend && PYTHONPATH=/app/backend python -c '${UNLINK}'`,
-  ], { encoding: 'utf-8' });
+  const container = resolveBackendContainer();
+  const stdout = runDocker(`Unlink monitor project in ${container}`, ['exec', '-e', `SEED_ARGS=${JSON.stringify(opts)}`,
+    container, 'sh', '-c', `cd /app/backend && PYTHONPATH=/app/backend python -c '${UNLINK}'`,
+  ]);
   return (JSON.parse(stdout.trim().split('\n').pop() ?? '') as { updated: number }).updated;
 }
