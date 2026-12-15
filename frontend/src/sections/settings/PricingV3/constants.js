@@ -59,6 +59,47 @@ export const ADDON_ICONS = {
   enterprise: "solar:buildings-linear",
 };
 
+// ── Add-on purchase availability ────────────────────────────────────────
+
+// Every key the billing API and the Plans page use for the Dedicated Warm Pool.
+export const WARM_POOL_ADDON_KEYS = Object.freeze([
+  "sandbox_burst",
+  "dedicated_warm_pool",
+  "concurrency_burst_pack",
+  "warm_pools",
+]);
+
+export const WARM_POOL_UNAVAILABLE_REASON =
+  "Dedicated Warm Pool reservations are temporarily unavailable. Elastic burst concurrency is included on your plan ($0 slot fee).";
+
+export const ADDON_UNAVAILABLE_REASON =
+  "This add-on is temporarily unavailable.";
+
+export function isWarmPoolAddonKey(key) {
+  return WARM_POOL_ADDON_KEYS.includes(key);
+}
+
+/**
+ * Whether the billing API currently sells this add-on.
+ *
+ * The Dedicated Warm Pool fails closed: buying it must reserve warm capacity
+ * for the org, so it can be bought only when the API sends
+ * features.purchase_enabled === true. Other add-ons stay purchasable unless
+ * the API sends purchase_enabled: false.
+ */
+export function isAddonPurchaseEnabled(addon) {
+  const features = addon?.features || {};
+  const flag = features.purchase_enabled ?? features.purchaseEnabled;
+  if (isWarmPoolAddonKey(addon?.key)) return flag === true;
+  return flag !== false;
+}
+
+export function addonUnavailableReason(key) {
+  return isWarmPoolAddonKey(key)
+    ? WARM_POOL_UNAVAILABLE_REASON
+    : ADDON_UNAVAILABLE_REASON;
+}
+
 // ── Add-on Descriptions (incremental value over previous tier) ──────────
 
 export const ADDON_DESCRIPTIONS = {

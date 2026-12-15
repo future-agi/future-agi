@@ -166,6 +166,8 @@ class FalconLLMClient:
 
         # Gateway cost from agentcc.metadata SSE event (accumulated across iterations)
         self._gateway_cost = 0.0
+        self._simple_input_tokens = 0
+        self._simple_output_tokens = 0
         # None preserves chat retries. Evaluations share one recovery budget
         # across transport retries and the final structured-answer attempt.
         self.retry_budget: int | None = None
@@ -996,6 +998,16 @@ class FalconLLMClient:
                     "temperature": temperature,
                 },
             )
+            if isinstance(response, dict):
+                usage = response.get("usage")
+                if isinstance(usage, dict):
+                    self._simple_input_tokens += int(usage.get("prompt_tokens") or 0)
+                    self._simple_output_tokens += int(
+                        usage.get("completion_tokens") or 0
+                    )
+                cost = response.get("_agentcc_cost")
+                if isinstance(cost, (int, float)) and cost > 0:
+                    self._gateway_cost += float(cost)
             return response_content(response)
 
         model = model or self.model

@@ -142,8 +142,36 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         ALK_ONGOING_AT_KEY,
         ALK_REPORTED_DURATION_KEY,
         "max_call_duration_in_minutes",
+        # Backend-owned simulation routing, session, harness, and billing-guard keys.
+        "simulation_assistant_id",
+        "simulation_phone_id",
+        "harness_outcome_status",
+        "chat_session_id",
+        "voice_cost_charged_attempt",
     }
 )
+
+_RESERVED_CALL_METADATA_PREFIXES = ("harness_",)
+
+# The harness reports the checks it ran on the result it sends: these keys are
+# the result caller's, read and normalized by _apply_harness_evaluation_outputs,
+# even though they share the backend-owned prefix.
+_RESULT_CALLER_HARNESS_KEYS = frozenset({"harness_evaluations"})
+
+
+def is_reserved_call_metadata_key(key: str) -> bool:
+    """Return True if ``key`` is backend-owned and must not be set by callers."""
+    return key in _RESERVED_CALL_METADATA_KEYS or any(
+        key.startswith(prefix) for prefix in _RESERVED_CALL_METADATA_PREFIXES
+    )
+
+
+def _is_reserved_result_metadata_key(key: str) -> bool:
+    """Like is_reserved_call_metadata_key, for the metadata of an SDK call result."""
+    if key in _RESULT_CALLER_HARNESS_KEYS:
+        return False
+    return is_reserved_call_metadata_key(key)
+
 
 _STATUS_MAP = {
     "completed": CallExecution.CallStatus.COMPLETED,
@@ -2235,7 +2263,7 @@ def _apply_payload(
         incoming = {
             k: v
             for k, v in payload["call_metadata"].items()
-            if k not in _RESERVED_CALL_METADATA_KEYS
+            if not _is_reserved_result_metadata_key(k)
         }
         merged = call_execution.call_metadata or {}
         merged.update(incoming)
@@ -2697,7 +2725,7 @@ def _deduct_alk_sim_cost_once(call_execution: CallExecution) -> None:
     from simulate.services.test_executor import TestExecutor
 
     try:
-        TestExecutor._deduct_call_cost(call_execution)
+        TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
     except Exception:
         logger.exception(
             "alk_sim_cost_deduct_failed", call_execution_id=str(call_execution.id)

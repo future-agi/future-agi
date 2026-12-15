@@ -9,10 +9,14 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from accounts.models.organization import Organization
-from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
-from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    Workspace,
+    WorkspaceMembership,
+    seat_admits_workspace_admin,
+)
 from tfc.constants.levels import Level
 from tfc.permissions.utils import can_invite_at_level, get_org_membership
 
@@ -186,6 +190,7 @@ def update_member_role(
             lock_invites=org_level is not None,
             lock_seats=bool(workspace_access)
             or workspace_access_provided
+            or (org_level is not None and org_level < Level.ADMIN)
             or (ws_level is not None and workspace_id is not None),
         )
         if not locked_state.active_by_id.get(actor.pk):
@@ -246,14 +251,7 @@ def update_member_role(
 
 
 def _has_pending_invite(organization: Organization, target_user_id: UUID) -> bool:
-    target_user = User.objects.filter(id=target_user_id).first()
-    if not target_user:
-        return False
-    return OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=target_user.email,
-        status=InviteStatus.PENDING,
-    ).exists()
+    return bool(_pending_invites(organization, target_user_id).exists())
 
 
 def _validate_workspace_access_in_org(
@@ -283,11 +281,7 @@ def _pending_invites(organization: Organization, target_user_id: UUID):
     target_user = User.objects.filter(id=target_user_id).first()
     if not target_user:
         return OrganizationInvite.objects.none()
-    return OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=target_user.email,
-        status=InviteStatus.PENDING,
-    )
+    return OrganizationInvite.pending_for(target_user).filter(organization=organization)
 
 
 def _validate_workspace_in_org(workspace_id: UUID, organization: Organization) -> None:
@@ -366,15 +360,8 @@ def _check_sub_admin_level_change(
         return
 
     if org_level is not None:
-        target_user = User.objects.filter(id=target_user_id).first()
-        invite_levels = (
-            OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).values_list("level", flat=True)
-            if target_user
-            else []
+        invite_levels = _pending_invites(organization, target_user_id).values_list(
+            "level", flat=True
         )
         level_changes = target_membership.level_or_legacy != org_level or any(
             level != org_level for level in invite_levels
@@ -566,6 +553,7 @@ def _apply_org_level_change(
             actor_level=actor_level,
             target_user_id=target_user_id,
             target_membership=target_membership,
+            old_level=old_level,
             new_level=new_level,
             workspace_access=workspace_access,
             workspace_access_provided=workspace_access_provided,
@@ -582,10 +570,8 @@ def _apply_org_level_change(
 
     target_user = User.objects.filter(id=target_user_id).first()
     if target_user:
-        pending_invites = OrganizationInvite.objects.filter(
-            organization=organization,
-            target_email__iexact=target_user.email,
-            status=InviteStatus.PENDING,
+        pending_invites = OrganizationInvite.pending_for(target_user).filter(
+            organization=organization
         )
         # Only the invites locked above; one created since keeps the level
         # and access its creator wrote.
@@ -727,6 +713,7 @@ def _apply_workspace_access(
     actor_level: int,
     target_user_id: UUID,
     target_membership: OrganizationMembership,
+    old_level: int,
     new_level: int,
     workspace_access: list[dict],
     workspace_access_provided: bool,
@@ -736,10 +723,12 @@ def _apply_workspace_access(
     default_ws_level = (
         Level.WORKSPACE_MEMBER if new_level >= Level.MEMBER else Level.WORKSPACE_VIEWER
     )
+    explicit_ws_ids: set = set()
     for ws_entry in workspace_access:
         ws_id = ws_entry.get("workspace_id")
         ws_level = ws_entry.get("level", default_ws_level)
         if ws_id:
+            explicit_ws_ids.add(ws_id)
             _apply_ws_level_change(
                 actor=actor,
                 actor_level=actor_level,
@@ -749,6 +738,33 @@ def _apply_workspace_access(
             )
 
     if not workspace_access_provided:
+        if old_level >= Level.ADMIN and new_level < Level.ADMIN:
+            exclude_ids = set(explicit_ws_ids)
+            if also_keep_ws_id is not None:
+                exclude_ids.add(also_keep_ws_id)
+            candidate_seats = WorkspaceMembership._base_manager.filter(
+                user_id=target_user_id,
+                workspace__organization=organization,
+                is_active=True,
+                deleted=False,
+            )
+            if exclude_ids:
+                candidate_seats = candidate_seats.exclude(workspace_id__in=exclude_ids)
+            seat_pks_to_lower = [
+                seat.pk
+                for seat in candidate_seats.only("pk", "level", "role")
+                if seat.level_or_legacy > default_ws_level
+            ]
+            if seat_pks_to_lower:
+                lowered = WorkspaceMembership._base_manager.filter(
+                    pk__in=seat_pks_to_lower
+                ).update(
+                    level=default_ws_level,
+                    role=Level.to_ws_role(default_ws_level),
+                    updated_at=timezone.now(),
+                )
+                if lowered:
+                    changes["lowered_workspaces"] = lowered
         return
 
     desired_ws_ids: set = {
@@ -826,11 +842,7 @@ def _revocable_workspace_ids(
         workspace__organization=organization,
         is_active=True,
     ).only("workspace_id", "level", "role")
-    return {
-        m.workspace_id
-        for m in memberships
-        if m.level_or_legacy >= Level.WORKSPACE_ADMIN
-    }
+    return {m.workspace_id for m in memberships if seat_admits_workspace_admin(m)}
 
 
 def _apply_ws_level_change(
