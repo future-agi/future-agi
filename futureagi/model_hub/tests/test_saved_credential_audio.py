@@ -9,7 +9,6 @@ to LiteLLM.
 """
 
 import re
-import socket
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -48,18 +47,6 @@ SERVICE_ACCOUNT = {
     "private_key": "synthetic-private-key",
     "client_email": "synthetic@synthetic-project.iam.gserviceaccount.com",
 }
-
-
-@pytest.fixture(autouse=True)
-def _stub_synthetic_endpoint_dns(monkeypatch):
-    real_getaddrinfo = socket.getaddrinfo
-
-    def fake_getaddrinfo(host, port, *args, **kwargs):
-        if host == "llm.example.test":
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
-        return real_getaddrinfo(host, port, *args, **kwargs)
-
-    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 def _matches(message):

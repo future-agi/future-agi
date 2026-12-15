@@ -7600,7 +7600,6 @@ class HostedHarnessProvider:
                         status_code=409,
                     )
                 from simulate.services.harness_environment import scenario_count
-                from simulate.services.harness_usage import require_harness_authoring
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
                 require_harness_authoring(str(organization.id))

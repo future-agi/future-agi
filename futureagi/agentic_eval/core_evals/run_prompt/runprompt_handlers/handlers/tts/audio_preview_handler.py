@@ -37,10 +37,6 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.payload_builder import (
     PayloadBuilder,
 )
-from model_hub.utils.litellm_client_guard import (
-    async_guarded_litellm_client,
-    guarded_litellm_client,
-)
 
 logger = structlog.get_logger(__name__)
 
@@ -324,15 +320,8 @@ class AudioPreviewHandler(BaseModelHandler):
 
             # Execute completion with drop_params=True
             completion_response = None
-            with (
-                litellm_try_except(),
-                guarded_litellm_client(
-                    payload, provider=self.context.provider
-                ) as client_kwargs,
-            ):
-                completion_response = litellm.completion(
-                    **payload, drop_params=True, **client_kwargs
-                )
+            with litellm_try_except():
+                completion_response = litellm.completion(**payload, drop_params=True)
 
             # Validate response is not None
             self._validate_response_not_empty(
@@ -415,26 +404,15 @@ class AudioPreviewHandler(BaseModelHandler):
             completion_response = None
             if self._is_gemini_model():
                 # Gemini TTS only supports sync litellm.completion (acompletion not supported)
-                def _guarded_sync_completion() -> Any:
-                    with guarded_litellm_client(
-                        payload, provider=self.context.provider
-                    ) as client_kwargs:
-                        return litellm.completion(
-                            **payload, drop_params=True, **client_kwargs
-                        )
-
                 with litellm_try_except():
                     completion_response = await sync_to_async(
-                        _guarded_sync_completion, thread_sensitive=False
-                    )()
+                        litellm.completion, thread_sensitive=False
+                    )(**payload, drop_params=True)
             else:
                 with litellm_try_except():
-                    async with async_guarded_litellm_client(
-                        payload, provider=self.context.provider
-                    ) as client_kwargs:
-                        completion_response = await litellm.acompletion(
-                            **payload, drop_params=True, **client_kwargs
-                        )
+                    completion_response = await litellm.acompletion(
+                        **payload, drop_params=True
+                    )
 
             # Validate response is not None
             self._validate_response_not_empty(

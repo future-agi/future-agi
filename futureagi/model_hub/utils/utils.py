@@ -22,11 +22,10 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.choices import DataTypeChoices
 from model_hub.models.conversations import Message, Node
 from model_hub.models.metric import Metric
-from model_hub.services.custom_endpoint import CustomEndpointError, post_custom_endpoint
+from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
-    MODEL_VALIDATION_FAILED,
     VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
@@ -38,7 +37,6 @@ from model_hub.utils.custom_model_credentials import (
     vertex_sign_in_failed,
     vertex_token_exchange_error,
 )
-from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from sockets.targets import relay_delivery
 from tfc.settings.settings import (
     HUGGINGFACE_API_TOKEN,
@@ -375,8 +373,7 @@ def _validated_completion(provider, **kwargs):
     # Last check on what LiteLLM receives before the validation call, which
     # always carries the credentials being saved.
     check_litellm_payload_credentials(kwargs, provider, org_credential=True)
-    with guarded_litellm_client(kwargs, provider=provider) as client_kwargs:
-        return litellm.completion(**kwargs, **client_kwargs)
+    return litellm.completion(**kwargs)
 
 
 def validate_model_working(model_name, api_key, provider):
@@ -387,7 +384,7 @@ def validate_model_working(model_name, api_key, provider):
     # from the environment.
     credential_error = custom_model_credential_error(provider, api_key)
     if credential_error:
-        return CustomModelCredentialError(credential_error)
+        return Exception(credential_error)
     msg = [
         {"role": "system", "content": "Be a helpful Assistant."},
         {"role": "user", "content": "What is the weather like today?"},
@@ -404,7 +401,7 @@ def validate_model_working(model_name, api_key, provider):
             # at run time; a blank one is no key, and the AWS keys are used.
             bedrock_keys = bedrock_api_keys(api_key)
             if len(bedrock_keys) > 1:
-                return CustomModelCredentialError(BEDROCK_API_KEYS_CONFLICT)
+                return Exception(BEDROCK_API_KEYS_CONFLICT)
             if bedrock_keys:
                 api_key = {
                     "key": bedrock_keys[0],
@@ -483,7 +480,7 @@ def validate_model_working(model_name, api_key, provider):
                     config = api_key["config_json"]
                     url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
-                        raise CustomEndpointError("Please provide the API Base.")
+                        raise Exception("Please provide the API Base.")
                     response = post_custom_endpoint(
                         url=url,
                         headers=config.get("headers", {}),
@@ -497,7 +494,7 @@ def validate_model_working(model_name, api_key, provider):
                         reason = HTTPStatus(response.status_code).phrase
                         # Credentials can be embedded in the URL path as well
                         # as its query, so never repeat the configured URL.
-                        raise CustomEndpointError(
+                        raise Exception(
                             f"Custom model endpoint answered {response.status_code} "
                             f"{reason}. API Base URL must be the full "
                             "chat-completions URL, such as "
@@ -506,19 +503,10 @@ def validate_model_working(model_name, api_key, provider):
                         )
                     response.raise_for_status()
                     return response.text
-                except CustomEndpointError as e:
-                    return e
                 except Exception as e:
-                    logger.warning(
-                        "custom_model_endpoint_validation_failed",
-                        provider=provider,
-                        error_type=type(e).__name__,
-                    )
-                    return Exception(MODEL_VALIDATION_FAILED)
+                    return Exception(e)
             return response.choices[0].message.content
 
-    except CustomModelCredentialError as e:
-        return e
     except Exception as e:
         token_exchange_error = vertex_token_exchange_error(e)
         if token_exchange_error:
@@ -528,8 +516,7 @@ def validate_model_working(model_name, api_key, provider):
         # only validates user-supplied model credentials and always returns the
         # error to the caller as an Exception (-> clean 400), so log at WARNING
         # to keep it out of Sentry (event_level=ERROR) while preserving a
-        # breadcrumb. Never log or return raw upstream error text: it may carry
-        # credentials or internal response bodies. See CORE-BACKEND-119X.
+        # breadcrumb. See CORE-BACKEND-119X.
         if vertex_sign_in_failed(e):
             # A fixed message; Google's token endpoint reply is not shown.
             logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
@@ -537,12 +524,17 @@ def validate_model_working(model_name, api_key, provider):
         if isinstance(e, CustomModelCredentialError):
             # Our own fixed message (e.g. an invalid saved Vertex AI location).
             return Exception(str(e))
-        logger.warning(
-            "custom_model_validation_failed",
-            provider=provider,
-            error_type=type(e).__name__,
-        )
-        return Exception(MODEL_VALIDATION_FAILED)
+        logger.warning(f"An error occurred: {str(e)}")
+        status = False
+        try:
+            error_message = str(e).split("litellm.")[1].split("Traceback")[0]
+            status = True
+            return Exception(error_message)
+        except Exception as e:
+            if status:
+                return Exception(error_message)
+            else:
+                return Exception(str(e))
 
 
 async def send_message_to_channel_async(

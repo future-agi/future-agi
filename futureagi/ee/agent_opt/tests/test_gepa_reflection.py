@@ -1,7 +1,6 @@
 """Unit tests for GEPAOptimizer reflection LM key plumbing."""
 
 import re
-import socket
 
 import litellm
 import pytest
@@ -17,18 +16,6 @@ class FakeResponse:
     def __init__(self, content):
         message = type("M", (), {"content": content})()
         self.choices = [type("C", (), {"message": message})()]
-
-
-@pytest.fixture(autouse=True)
-def _stub_synthetic_endpoint_dns(monkeypatch):
-    real_getaddrinfo = socket.getaddrinfo
-
-    def fake_getaddrinfo(host, port, *args, **kwargs):
-        if host == "llm.example.test":
-            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
-        return real_getaddrinfo(host, port, *args, **kwargs)
-
-    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
 
 
 @pytest.fixture
