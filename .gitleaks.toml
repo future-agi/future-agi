@@ -40,6 +40,10 @@ regexes = [
     '''glpat-ABCDEFGHIJKLMNOPQRST''',     # literal test input for secret-detection guardrail
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
+    # SHA-256 pins of the public all-MiniLM-L6-v2 ONNX model and tokenizer files,
+    # checked on load (futureagi/ee/agenthub/topics/embed.py LOCAL_FILES).
+    '''6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452''',
+    '''be50c3628f2bf5bb5e3a7f17b1f74611b2561a3a27eeab05e5aa30f411572037''',
 ]
 
 [[rules]]
