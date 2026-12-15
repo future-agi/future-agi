@@ -1946,7 +1946,10 @@ def test_the_tool_switch_does_not_regrade_a_harness_result_column(
     )
     # [] -- not None -- is what stops the dispatch from widening to "every
     # config on the run test".
-    task.apply_async.assert_called_once_with(args=(str(call.id), []))
+    task.apply_async.assert_called_once_with(
+        args=(str(call.id), []),
+        kwargs={"expected_reset": ""},
+    )
 
     # The harness's own verdict on that column is untouched: the mocked task
     # never ran, so nothing re-graded or overwrote it.
