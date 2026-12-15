@@ -12,6 +12,30 @@ from simulate.serializers.requests.scenarios import ScenarioCreateRequestSeriali
 
 
 def _persona(persona_type, organization=None, workspace=None, **extra):
+    if persona_type == Persona.PersonaType.SYSTEM:
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            get_current_organization,
+            get_current_workspace,
+            set_workspace_context,
+        )
+
+        saved_workspace = get_current_workspace()
+        saved_organization = get_current_organization()
+        clear_workspace_context()
+        try:
+            return Persona.no_workspace_objects.create(
+                persona_type=persona_type,
+                organization=None,
+                workspace=None,
+                name="Scope Persona",
+                description="Synthetic persona",
+                **extra,
+            )
+        finally:
+            set_workspace_context(
+                workspace=saved_workspace, organization=saved_organization
+            )
     return Persona.no_workspace_objects.create(
         persona_type=persona_type,
         organization=organization,
