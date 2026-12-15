@@ -1334,6 +1334,46 @@ def test_v1_content_filter_in_a_compacted_scope_refuses(state, column, op, value
         assert caught.value.code == "kill_switch"
 
 
+def _system_filter(column, op, value):
+    return {
+        "column_id": column,
+        "filter_config": {
+            "col_type": "SYSTEM_METRIC",
+            "filter_type": "text",
+            "filter_op": op,
+            "filter_value": value,
+        },
+    }
+
+
+@pytest.mark.parametrize("state", [READY, KILLED])
+@pytest.mark.parametrize("column", ["input", "output"])
+def test_system_metric_content_filter_in_a_compacted_scope_refuses(state, column):
+    """The input/output system-metric filter compares the stored column, a
+    preview on a compacted side, under either compiler: it refuses while the
+    store is readable instead of matching the preview."""
+    for translate, ready_code in (
+        (_translate, "logical_system_metric_content_unsupported"),
+        (_translate_v1, "logical_v1_content_filter_unsupported"),
+    ):
+        with pytest.raises(TrajectoryHydrationUnavailable) as caught:
+            translate(state, _system_filter(column, "contains", "abc"))
+        if state is READY:
+            assert caught.value.code == ready_code
+            assert not caught.value.retryable
+        else:
+            assert caught.value.code == "kill_switch"
+
+
+@pytest.mark.parametrize("column", ["input", "output"])
+def test_system_metric_content_filter_keeps_the_dev_sql_when_not_ready(column):
+    where, _params = _translate(NOT_READY, _system_filter(column, "contains", "abc"))
+    assert where.startswith(f"(positionCaseInsensitive({column}, ")
+    for op in ("is_null", "is_not_null"):
+        ready = _translate(READY, _system_filter(column, op, None))
+        assert ready == _translate(NOT_READY, _system_filter(column, op, None))
+
+
 @pytest.mark.parametrize("column", ["input", "output"])
 @pytest.mark.parametrize("op", ["is_null", "is_not_null"])
 def test_v1_emptiness_filters_stay_on_the_stored_column(column, op):

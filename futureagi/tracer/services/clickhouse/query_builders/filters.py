@@ -3441,6 +3441,9 @@ class ClickHouseFilterBuilder:
                 case_insensitive=True,
             )
         elif col_id in ("input", "output"):
+            # Trajectory store: this compiler has no logical rewrite for the
+            # stored columns, so it refuses as for a column filter.
+            self._refuse_preview_content_filter(col_id, filter_op)
             # Trace/span input and output columns may store either a plain
             # string (lighthouse-birch) or a JSON-encoded string
             # ("lighthouse-birch"). Normalize JSON string scalars to match

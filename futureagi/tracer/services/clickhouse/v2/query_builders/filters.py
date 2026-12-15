@@ -536,6 +536,28 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
             project_sql=self._project_scope_predicate(),
         )
 
+    def _refuse_system_metric_content_filter(self, filter_op: str | None) -> None:
+        """The input/output system-metric filter compares the stored column,
+        which holds a preview on a compacted side, and has no logical rewrite
+        yet: while the store is readable it refuses (503) in a scope that can
+        hold compacted rows, like the session message aggregates. NOT_READY
+        keeps the dev SQL. Emptiness predicates stay exact."""
+        if filter_op in self._CONTENT_EMPTINESS_OPS:
+            return
+        from tracer.services.clickhouse.v2 import trajectory_sql
+
+        state = trajectory_sql.trajectory_read_state()
+        if state is trajectory_sql.TrajectoryReadState.NOT_READY:
+            return
+        if trajectory_sql.require_logical_reads_for(self.project_ids, state):
+            from tracer.services.clickhouse.v2.trajectory_hydration import (
+                TrajectoryHydrationUnavailable,
+            )
+
+            raise TrajectoryHydrationUnavailable(
+                "logical_system_metric_content_unsupported"
+            )
+
     # Environment and release read the stored column when it holds a value and
     # otherwise the OTEL attributes (ENVIRONMENT_READ_SQL / RELEASE_READ_SQL):
     # rows stored with the 028 constants keep matching after 039.
@@ -554,6 +576,8 @@ class ClickHouseFilterBuilderV2(ClickHouseFilterBuilder):
         filter_op: str | None,
         filter_value: Any,
     ) -> str | None:
+        if col_id in ("input", "output"):
+            self._refuse_system_metric_content_filter(filter_op)
         if col_id in ("environment", "release"):
             expr = (
                 self._environment_expr()

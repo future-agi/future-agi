@@ -93,9 +93,7 @@ def test_instant_eval_row_excerpt_unavailable_keeps_a_database_default():
     migration = MigrationLoader(connection).graph.nodes[
         ("tracer", "0158_instantevalrow_excerpt_unavailable")
     ]
-    assert migration.dependencies == [
-        ("tracer", "0157_errorfeedalertrule_db_defaults")
-    ]
+    assert migration.dependencies == [("tracer", "0157_errorfeedalertrule_db_defaults")]
     (operation,) = migration.operations
     assert (operation.model_name, operation.name) == (
         "instantevalrow",
