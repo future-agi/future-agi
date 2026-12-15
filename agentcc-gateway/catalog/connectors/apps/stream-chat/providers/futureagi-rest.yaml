@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "stream-chat"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/stream-chat/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Stream API key"
+      help: "API credential from your Stream developer settings."
+      helpUrl: "https://getstream.io/chat/docs/rest/"
+  verify:
+    tool: "list_stream_channels"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://getstream.io/chat/docs/rest/"
+    format: "openapi-3"
+    sha256: "44d1e7617e327d404f0239358e23edf04be6a6b75dd6e865705a354bc91faef8"
+    licence: "Vendor API specification at getstream.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://getstream.io/chat/docs/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

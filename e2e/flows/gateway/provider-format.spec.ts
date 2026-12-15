@@ -1,3 +1,4 @@
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "../../lib/fixtures";
 import { flowAnnotation } from "../../lib/flow-meta";
 
@@ -9,6 +10,29 @@ const CONFIG_PATH = "/agentcc/gateways/default/config/";
 // must fail for this reserved domain; manual IDs keep the flow fully synthetic.
 const SYNTHETIC_UPSTREAM = "https://provider-format.invalid";
 const UI_READY = 60_000;
+
+/* Pick an option from an MUI Select. A click that lands while the listbox is
+ * still settling can be swallowed: the listbox stays open with the old option
+ * selected and the dialog behind it is aria-hidden, so its fields "vanish".
+ * Retry open-and-pick as a unit until the listbox has closed. */
+async function pick(
+  page: Page,
+  opener: Locator,
+  option: string,
+): Promise<void> {
+  const listbox = page.getByRole("listbox");
+  // Connected presets append "Already connected" inside their MenuItem.
+  const optionPattern = new RegExp(
+    `^${option.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s*Already connected)?$`,
+  );
+  await expect(async () => {
+    if (!(await listbox.isVisible())) await opener.click({ timeout: 5_000 });
+    await page
+      .getByRole("option", { name: optionPattern })
+      .click({ timeout: 2_000 });
+    await expect(listbox).toBeHidden({ timeout: 2_000 });
+  }).toPass({ timeout: UI_READY });
+}
 
 interface GatewayConfig {
   result: {
@@ -38,8 +62,9 @@ test(
     }),
   },
   async ({ page, actor }, testInfo) => {
-    // Three 300s provider sequences plus 60s for the reverse/Custom transitions.
-    test.setTimeout(960_000);
+    // Three 300s provider sequences, then the reverse/Custom tail: three picks
+    // and format checks (UI_READY each) plus the explicit format choice.
+    test.setTimeout(1_320_000);
     const suffix = `${testInfo.workerIndex}-${Date.now().toString(36)}`;
     await testInfo.attach("provider-format-organization", {
       body: JSON.stringify({ organizationId: actor.organizationId, suffix }),
@@ -47,36 +72,52 @@ test(
     });
     await page.goto(PROVIDERS_ROUTE);
     const dialog = page.getByRole("dialog");
-    const format = dialog.getByRole("combobox", { name: /^API Format/ });
+    const format = dialog.getByRole("combobox", { name: /^API format/ });
+    const openAdvanced = async () => {
+      const toggle = dialog.getByRole("button", {
+        name: "Advanced connection settings",
+      });
+      if ((await toggle.getAttribute("aria-expanded")) !== "true") {
+        await toggle.click();
+      }
+    };
 
-    for (const [label, name] of [
-      ["Anthropic", "anthropic"],
-      ["Google (Gemini)", "google"],
-      ["Azure OpenAI", "azure"],
+    for (const [label, name, formatLabel] of [
+      ["Anthropic", "anthropic", "Anthropic"],
+      ["Google (Gemini)", "google", "Google"],
+      ["Azure OpenAI", "azure", "Azure"],
     ]) {
       await test.step(
         `save and reopen ${name}`,
         async () => {
           const model = `e2e-format-${name}-${suffix}`;
           await page
-            .getByRole("button", { name: "Add Provider", exact: true })
+            .getByRole("button", { name: "Add provider key", exact: true })
+            .first()
             .click();
-          await dialog.getByRole("combobox", { name: /^Provider/ }).click();
-          await page.getByRole("option", { name: label, exact: true }).click();
-          await expect(format).toHaveText(name, { timeout: UI_READY });
-          await expect(format).toBeDisabled({ timeout: UI_READY });
+          await pick(
+            page,
+            dialog.getByRole("combobox", { name: /^Provider/ }),
+            label,
+          );
+          await openAdvanced();
+          await expect(format).toHaveText(formatLabel, { timeout: UI_READY });
+          // Only single-format presets (Azure) lock API format; Anthropic and Google offer compatible alternatives.
+          if (name === "azure") {
+            await expect(format).toBeDisabled({ timeout: UI_READY });
+          } else {
+            await expect(format).toBeEnabled({ timeout: UI_READY });
+          }
           await dialog.getByLabel(/^Base URL/).fill(SYNTHETIC_UPSTREAM);
           await dialog
-            .getByLabel(/^API Key/)
+            .getByLabel(/^API key/)
             .fill(`synthetic-format-${suffix}`);
-          // Free-solo model input is also available after a failed native listing.
-          const models = dialog.getByPlaceholder(
-            /Fetching models|Select models|type manually|Azure deployment names/,
-          );
+          // Free-solo model input (AddProviderDialog.jsx label="Model ID").
+          const models = dialog.getByLabel("Model ID");
           await models.fill(model);
           await models.press("Enter");
           const save = dialog.getByRole("button", {
-            name: "Add Provider",
+            name: "Add provider",
             exact: true,
           });
           await expect(save).toBeEnabled({ timeout: UI_READY });
@@ -102,40 +143,46 @@ test(
             contentType: "application/json",
           });
 
-          const card = page
-            .locator("div")
-            .filter({ hasText: model })
-            .filter({ has: page.getByTitle("Edit provider") })
-            .last();
-          await card.getByTitle("Edit provider").click();
-          await expect(format).toHaveText(name, { timeout: UI_READY });
+          await page
+            .getByRole("button", { name: `Edit provider ${name}`, exact: true })
+            .click();
+          await openAdvanced();
+          await expect(format).toHaveText(formatLabel, { timeout: UI_READY });
           await dialog
             .getByRole("button", { name: "Cancel", exact: true })
             .click();
+          await expect(dialog).toBeHidden({ timeout: UI_READY });
         },
         { timeout: 300_000 },
       );
     }
 
     await page
-      .getByRole("button", { name: "Add Provider", exact: true })
+      .getByRole("button", { name: "Add provider key", exact: true })
+      .first()
       .click();
     for (const [label, expected] of [
-      ["Anthropic", "anthropic"],
-      ["OpenAI", "openai"],
-      ["Custom / Self-hosted", "openai"],
+      ["Anthropic", "Anthropic"],
+      ["OpenAI", "OpenAI"],
+      ["Custom / Self-hosted", "OpenAI"],
     ]) {
-      await dialog.getByRole("combobox", { name: /^Provider/ }).click();
-      await page.getByRole("option", { name: label, exact: true }).click();
+      await pick(
+        page,
+        dialog.getByRole("combobox", { name: /^Provider/ }),
+        label,
+      );
+      // Switching presets resets Advanced connection settings to collapsed.
+      await openAdvanced();
       await expect(format).toHaveText(expected, { timeout: UI_READY });
     }
     await format.click();
     await expect(page.getByRole("option")).toHaveText(
-      ["openai", "anthropic", "google"],
+      ["OpenAI", "Anthropic", "Google"],
       { timeout: UI_READY },
     );
-    await page.getByRole("option", { name: "anthropic", exact: true }).click();
-    await expect(format).toHaveText("anthropic", { timeout: UI_READY });
+    await page.getByRole("option", { name: "Anthropic", exact: true }).click();
+    await expect(page.getByRole("listbox")).toBeHidden({ timeout: UI_READY });
+    await expect(format).toHaveText("Anthropic", { timeout: UI_READY });
     await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
   },
 );

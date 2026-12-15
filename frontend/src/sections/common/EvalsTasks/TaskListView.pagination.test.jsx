@@ -78,7 +78,10 @@ vi.mock("src/components/data-table", () => ({
         Sort by name
       </button>
       {data.length > 0 && (
-        <button type="button" onClick={() => onRowSelectionChange({ 0: true })}>
+        <button
+          type="button"
+          onClick={() => onRowSelectionChange({ [data[0].id]: true })}
+        >
           Select first row
         </button>
       )}
@@ -352,7 +355,9 @@ describe("TaskListView server pagination", () => {
       expect(screen.getByTestId("task-page")).toHaveTextContent("0"),
     );
     expect(await screen.findByText("Task zero")).toBeInTheDocument();
-    expect(screen.getByTestId("task-total")).toHaveTextContent("25");
+    await waitFor(() =>
+      expect(screen.getByTestId("task-total")).toHaveTextContent("25"),
+    );
     expect(axiosPostMock).toHaveBeenCalledWith("/delete-tasks", {
       eval_task_ids: ["task-final"],
     });

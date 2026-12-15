@@ -1,8 +1,10 @@
 """How a connected agent fits a ready environment, an adaptation's design awaiting approval, and
 one asked to run its measurable cases."""
 
+import json
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 from rest_framework.test import APIClient
@@ -40,6 +42,7 @@ from simulate.services.hosted_sandbox import (
     SandboxNotFoundError,
     SandboxProviderError,
 )
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_conversation import BASE, _headers, _payload
 from tfc.utils.evaluation_denials import EvaluationDenied
 
@@ -167,7 +170,7 @@ INSTRUCTIONS = (
 def _model_says(monkeypatch, answer):
     """The model answers `answer`, or raises it when it is an exception."""
 
-    def ask(task, material):
+    def ask(task, material, **_options):
         if isinstance(answer, Exception):
             raise answer
         return answer
@@ -199,24 +202,35 @@ def fitted(monkeypatch):
             (
                 "verify-then-cancel",
                 "Verify, then cancel",
-                (frozenset({"verify_order_owner", "cancel_order"}),),
+                (
+                    harness_fit._SolutionRoute(
+                        frozenset({"verify_order_owner", "cancel_order"})
+                    ),
+                ),
             ),
             (
                 "policy-question",
                 "Policy question",
-                (frozenset({"get_return_policy"}),),
+                (harness_fit._SolutionRoute(frozenset({"get_return_policy"})),),
             ),
             (
                 "reply-by-email",
                 "Reply by email",
-                (frozenset({"create_draft", "get_order"}),),
+                (harness_fit._SolutionRoute(frozenset({"create_draft", "get_order"})),),
             ),
-            ("refuse-politely", "Refuse politely", (frozenset(),)),
+            (
+                "refuse-politely",
+                "Refuse politely",
+                (harness_fit._SolutionRoute(frozenset()),),
+            ),
             # Its reference reads a document the agent can't; its other route asks the policy.
             (
                 "fee-from-the-policy",
                 "Fee from the policy",
-                (frozenset({"search_files"}), frozenset({"get_return_policy"})),
+                (
+                    harness_fit._SolutionRoute(frozenset({"search_files"})),
+                    harness_fit._SolutionRoute(frozenset({"get_return_policy"})),
+                ),
             ),
         ),
     )
@@ -337,6 +351,139 @@ class TestReleaseFit:
         with pytest.raises(HostedHarnessError) as refused:
             release_fit(retail, shopmate)
         assert refused.value.code == "agent_tools_unavailable"
+
+    def test_the_page_reads_each_step_of_a_fit_while_it_runs(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        progress_id = str(uuid.uuid4())
+        url = f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        before = auth_client.get(url)
+        assert before.status_code == 200, before.content
+        before = before.json().get("result", before.json())
+        assert before["done"] == 0
+        assert {step["state"] for step in before["steps"]} == {"pending"}
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+        after = auth_client.get(url).json()
+        after = after.get("result", after)
+        steps = {step["key"]: step for step in after["steps"]}
+        assert [step["key"] for step in after["steps"]] == ["agent", "map", "count"]
+        assert steps["agent"] == {
+            "key": "agent",
+            "label": "Reading your agent's tools",
+            "state": "done",
+            "detail": "5 tools",
+        }
+        # The model is down in this fixture: the names pair what they can, and only real
+        # pairs count as mapped.
+        assert steps["map"] == {
+            "key": "map",
+            "label": "Mapping tools",
+            "state": "done",
+            "detail": "5 of 8 tools mapped",
+        }
+        assert steps["count"] == {
+            "key": "count",
+            "label": "Counting the cases it can measure",
+            "state": "done",
+            "detail": "4 of 5 cases",
+        }
+        assert after["done"] == after["total"] == 3
+        assert after["current"] is None and after["failed"] is False
+
+    def test_a_page_without_randomuuid_follows_its_fit_with_another_id(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        # Outside a secure context the browser has no `crypto.randomUUID`, so the page sends
+        # another random key; the fit must neither refuse it nor lose its steps.
+        progress_id = "harness-lx2k9a1b-4f8q0z3w"
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 200, response.content
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["done"] == body["total"] == 3
+
+    def test_a_progress_id_outside_the_safe_characters_is_refused(
+        self, auth_client, retail, shopmate, fitted
+    ):
+        for progress_id in ("x" * 65, "a b", "a:b"):
+            response = auth_client.post(
+                "/simulate/api/harness-releases/fit/",
+                {
+                    "suite_id": str(retail.id),
+                    "agent_version_id": str(shopmate.id),
+                    "progress_id": progress_id,
+                },
+                format="json",
+            )
+            assert response.status_code == 400, (progress_id, response.content)
+
+    def test_a_failed_fit_names_the_step_and_why(
+        self, auth_client, retail, shopmate, fitted, monkeypatch
+    ):
+        monkeypatch.setattr(harness_fit, "profile_for_version", lambda version: None)
+        progress_id = str(uuid.uuid4())
+
+        response = auth_client.post(
+            "/simulate/api/harness-releases/fit/",
+            {
+                "suite_id": str(retail.id),
+                "agent_version_id": str(shopmate.id),
+                "progress_id": progress_id,
+            },
+            format="json",
+        )
+        assert response.status_code == 409
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["failed"] is True
+        assert body["steps"][0] == {
+            "key": "agent",
+            "label": "Reading your agent's tools",
+            "state": "failed",
+            "detail": "this agent's tools can't be read from its provider",
+        }
+        assert {step["state"] for step in body["steps"][1:]} == {"pending"}
+
+    def test_a_fit_is_followed_only_within_its_organization(
+        self, auth_client, retail, shopmate, fitted, organization
+    ):
+        progress_id = str(uuid.uuid4())
+        harness_fit.cache.set(
+            f"harness-fit:progress:{uuid.uuid4()}:{progress_id}",
+            {"steps": [], "done": 9, "total": 9, "current": None, "failed": False},
+        )
+
+        body = auth_client.get(
+            f"/simulate/api/harness-releases/fit/progress/{progress_id}/"
+        ).json()
+        body = body.get("result", body)
+        assert body["done"] == 0
 
     def test_the_fit_is_served_for_the_organizations_release(
         self, auth_client, retail, shopmate, fitted
@@ -848,6 +995,85 @@ class TestAdaptationReplay:
         assert secrets.count() == 1
         assert submit.started == [str(job.id), str(job.id)]
 
+    @pytest.mark.parametrize(
+        ("step", "words"),
+        [
+            ("reading", "v1 is still being read, so nothing was built"),
+            ("check", "v1 is still being checked, so nothing was built"),
+        ],
+    )
+    def test_a_version_still_being_read_or_checked_is_refused(
+        self, submit, organization, shopmate, step, words
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=shopmate,
+            agent_definition_id=shopmate.agent_definition_id,
+            organization=organization,
+            hash="sha256:" + "1" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            trigger="creation",
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+            preflight_report={"step": step},
+        )
+
+        for mode in ("review", "run"):
+            refused = submit(key=f"adapt-{mode}-{step}", mode=mode)
+
+            assert refused.status_code == 409, refused.content
+            assert refused.json()["error"] == "version_not_ready"
+            assert words in refused.json()["message"]
+        assert not HostedHarnessJob.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
+        assert submit.started == []
+
+    def test_a_version_another_environment_is_still_reading_is_refused(
+        self, submit, organization, shopmate
+    ):
+        from simulate.models import HarnessAgentVersionRuntime
+
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=shopmate,
+            agent_definition_id=shopmate.agent_definition_id,
+            organization=organization,
+            hash="sha256:" + "1" * 64,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            trigger="creation",
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+        )
+        reader = _adaptation(organization)
+        HostedHarnessJob.no_workspace_objects.filter(id=reader.id).update(
+            name="Shop read",
+            state=HostedHarnessJob.State.RECEIVED,
+            payload={
+                **reader.payload,
+                "metadata": {
+                    "design_review": {
+                        "status": "reading",
+                        "agent_version_id": str(shopmate.id),
+                    }
+                },
+            },
+        )
+
+        for mode in ("review", "run"):
+            refused = submit(key=f"adapt-{mode}-read", mode=mode)
+
+            assert refused.status_code == 409, refused.content
+            assert refused.json()["error"] == "version_not_ready"
+            assert (
+                'v1 is still being read for the environment "Shop read"'
+                in refused.json()["message"]
+            )
+        assert list(
+            HostedHarnessJob.no_workspace_objects.filter(
+                organization=organization
+            ).values_list("id", flat=True)
+        ) == [reader.id]
+        assert submit.started == []
+
     def test_versioning_gives_it_no_agent_and_its_composition_the_same_secrets(
         self, submit, organization, workspace, shopmate, retail, settings, monkeypatch
     ):
@@ -859,7 +1085,7 @@ class TestAdaptationReplay:
         settings.HARNESS_VERSIONING_ENABLED = True
         checked = []
 
-        def check(organization, payload, submitted, analysis):
+        def check(organization, payload, submitted, analysis, workspace=None):
             checked.append(submitted.provider_secrets)
             return harness_agent_versions.CreationCheck(
                 report={}, required_variable_names=None
@@ -936,6 +1162,67 @@ class TestAdaptationReplay:
             organization=organization
         ).exists()
 
+    def test_an_agent_connected_on_the_agents_page_is_adapted_as_imported(
+        self, submit, auth_client, retail, organization, workspace, settings
+    ):
+        from contextlib import ExitStack
+        from unittest.mock import patch
+
+        from simulate.models import HarnessAgentVersionRuntime
+        from simulate.services.agent_versions import connected_payload
+        from simulate.services.harness_agent_versions import create_agent_version
+        from simulate.tests.test_harness_agent_versions import _passing, _preflight
+
+        settings.HARNESS_VERSIONING_ENABLED = True
+        definition = AgentDefinition.no_workspace_objects.create(
+            agent_name="Harbor",
+            agent_type="text",
+            provider="retell",
+            assistant_id="agent_harbor",
+            inbound=True,
+            organization=organization,
+            workspace=workspace,
+            description="",
+        )
+        connected = create_agent_version(
+            definition,
+            parent=None,
+            env=None,
+            source={"kind": "provider"},
+            agent_payload=connected_payload(
+                "retell_chat", target="agent_harbor", inbound=True, speaks_first=None
+            ),
+            secret_values={"RETELL_API_KEY": "val-retell-1"},
+            trigger=HarnessAgentVersionRuntime.Trigger.CONNECT,
+        )
+        with patch(
+            "simulate.services.harness_versioning.nudges.schedule_environment_nudge"
+        ):
+            _preflight(connected)
+
+        with ExitStack() as stack:
+            for stub in _passing():
+                stack.enter_context(stub)
+            response = auth_client.post(
+                f"{ADAPTATIONS}/",
+                {
+                    "suite_id": str(retail.id),
+                    "agent_version_id": str(connected.id),
+                    "name": "Retail",
+                    "idempotency_key": "adapt-once",
+                },
+                format="json",
+            )
+
+        assert response.status_code == 202, response.content
+        job = HostedHarnessJob.no_workspace_objects.get(idempotency_key="adapt-once")
+        agent = job.payload["agent"]
+        assert (agent["connector"], agent["mode"]) == ("retell_chat", "provider_import")
+        assert agent["config"] == {"agent_id": "agent_harbor"}
+        assert job.payload["metadata"]["adaptation"]["agent_version_id"] == str(
+            connected.id
+        )
+
 
 @pytest.mark.django_db(transaction=True)
 def test_review_the_design_reads_the_ready_world_and_the_pairing(
@@ -974,6 +1261,91 @@ def test_review_the_design_reads_the_ready_world_and_the_pairing(
     body = body.get("result", body)
     assert body["state"] == "awaiting_approval"
     assert body["check"] == {"total": 4, "scorable": 3}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_a_failed_adaptation_offers_the_request_that_starts_it_again(
+    auth_client, organization, retail, shopmate, fitted
+):
+    """TH-14896: a builder that stalled fails the adaptation; its design says why and carries
+    the create request for the same ready environment, agent version and pairing."""
+    from simulate.serializers.harness_release import (
+        HarnessReleaseAgentRequestSerializer,
+    )
+
+    job = _reviewed(organization, retail, shopmate, pairing={"cancel_order": None})
+    body = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/").json()
+    assert body.get("result", body)["retry"] is None
+
+    stalled = {
+        "domain": "environment",
+        "stage": "adapting",
+        "code": "build_stalled",
+        "message": "The build made no progress in three turns, so it stopped",
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        state=HostedHarnessJob.State.FAILED, failure=stalled
+    )
+    response = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+
+    assert response.status_code == 200, response.content
+    body = response.json()
+    body = body.get("result", body)
+    assert body["state"] == "failed"
+    assert body["failure"]["message"] == stalled["message"]
+    retry = body["retry"]
+    assert retry["suite_id"] == str(retail.id)
+    assert retry["agent_version_id"] == str(shopmate.id)
+    assert retry["pairing"] == {"cancel_order": None}
+    assert retry["mode"] == "review"
+    request = HarnessReleaseAgentRequestSerializer(
+        data={**retry, "idempotency_key": f"retry:{job.id}"}
+    )
+    assert request.is_valid(), request.errors
+
+    # An ending the person chose in the chat is not retried.
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        failure={**stalled, "code": "adaptation_declined"}
+    )
+    body = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/").json()
+    assert body.get("result", body)["retry"] is None
+
+
+@pytest.mark.django_db
+def test_design_remains_readable_after_agent_version_discard(
+    auth_client, organization, retail, shopmate, fitted
+):
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services.harness_agent_versions import discard_agent_version
+
+    HarnessAgentVersionRuntime.no_workspace_objects.create(
+        organization=organization,
+        agent_version=shopmate,
+        agent_definition=shopmate.agent_definition,
+        hash="sha256:" + "a" * 64,
+        source_kind="provider",
+        trigger="connect",
+        preflight_status="passed",
+    )
+    job = _reviewed(organization, retail, shopmate, pairing={})
+    discard_agent_version(shopmate)
+
+    design = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+
+    assert design.status_code == 200, design.content
+    assert design.json()["agent"] == {"name": "ShopMate", "version": "v1"}
+    created = auth_client.post(
+        f"{ADAPTATIONS}/",
+        {
+            "suite_id": str(retail.id),
+            "agent_version_id": str(shopmate.id),
+            "name": "Retail",
+            "idempotency_key": "new-after-discard",
+        },
+        format="json",
+    )
+    assert created.status_code == 404, created.content
+    assert created.json()["error"] == "agent_version_not_found"
 
 
 def _listed(auth_client, status):
@@ -1237,6 +1609,182 @@ def test_a_model_call_that_hits_a_gateway_error_is_tried_once_more(monkeypatch):
 
     assert harness_fit._ask_model("task", {}) == {"pairs": []}
     assert calls == ["https://gw/v1/chat/completions"] * 2
+
+
+def _agent(*tools):
+    return {"tools": list(tools), "digest": str(uuid.uuid4())}
+
+
+def _described(name, description, **arguments):
+    return {
+        "name": name,
+        "description": description,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                a: {"type": t, "description": "x" * 50} for a, t in arguments.items()
+            },
+            "required": list(arguments)[:1],
+        },
+    }
+
+
+class TestOneModelCall:
+    """The pairing is one model call over every tool, at low effort, with each tool described
+    briefly; its answer is held to real tools, and without it the names pair."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh_cache(self):
+        harness_fit.cache.clear()
+
+    def test_one_call_at_low_effort_with_each_tool_described_briefly(self, monkeypatch):
+        import httpx
+
+        monkeypatch.setenv("ALK_HARNESS_MODEL", "vertex_ai/gemini-3.8-flash")
+        monkeypatch.setattr(
+            harness_fit, "platform_model_gateway", lambda: ("https://gw", "k")
+        )
+        sent = []
+
+        def post(url, **kwargs):
+            sent.append(kwargs["json"])
+            answer = '{"pairs": [{"agent": "order_details", "world": "get_order"}]}'
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": answer}}]},
+                request=httpx.Request("POST", url),
+            )
+
+        monkeypatch.setattr(harness_fit.httpx, "post", post)
+        world = [
+            _described("get_order", "Read an order. " * 60, order_id="string"),
+            _described("cancel_order", "Cancel an order.", order_id="string"),
+        ]
+        agent = _agent(_described("order_details", "Reads one order.", order="string"))
+
+        pairing = harness_fit.model_pairing(agent, world, "w1")
+
+        assert pairing == {"get_order": "order_details", "cancel_order": None}
+        assert len(sent) == 1
+        body = sent[0]
+        assert body["reasoning_effort"] == "low"
+        material = json.loads(body["messages"][1]["content"])
+        assert [t["name"] for t in material["world_tools"]] == [
+            "get_order",
+            "cancel_order",
+        ]
+        assert material["world_tools"][0] == {
+            "name": "get_order",
+            "description": ("Read an order. " * 60)[:400],
+            "arguments": {"order_id": "string"},
+            "required": ["order_id"],
+        }
+        assert material["agent_tools"] == [
+            {
+                "name": "order_details",
+                "description": "Reads one order.",
+                "arguments": {"order": "string"},
+                "required": ["order"],
+            }
+        ]
+
+    @pytest.mark.parametrize(
+        "answer, expected",
+        [
+            # A coarse agent tool may take several world tools.
+            (
+                [
+                    {"world": "report_lost_card", "agent": "card_help"},
+                    {"world": "dispute_charge", "agent": "card_help"},
+                ],
+                {"report_lost_card": "card_help", "dispute_charge": "card_help"},
+            ),
+            # A world tool is paired once: the first answer for it stands.
+            (
+                [
+                    {"world": "get_balance", "agent": "balance"},
+                    {"world": "get_balance", "agent": "card_help"},
+                ],
+                {"get_balance": "balance"},
+            ),
+            # Names the agent or the world doesn't have pair nothing.
+            (
+                [
+                    {"world": "get_balance", "agent": "no_such_tool"},
+                    {"world": "no_such_world_tool", "agent": "balance"},
+                    {"world": None, "agent": "balance"},
+                    "not a pair",
+                ],
+                {},
+            ),
+            # The same names stay paired whatever the model says.
+            (
+                [{"world": "transfer_funds", "agent": "balance"}],
+                {"transfer_funds": "transferFunds"},
+            ),
+        ],
+        ids=["coarse", "once", "unknown-names", "same-name-stands"],
+    )
+    def test_the_answer_is_held_to_real_tools(self, monkeypatch, answer, expected):
+        _model_says(monkeypatch, {"pairs": answer})
+        world = [
+            _tool("report_lost_card", "card_id"),
+            _tool("dispute_charge", "charge_id"),
+            _tool("get_balance", "account_id"),
+            _tool("transfer_funds", "from", "to"),
+        ]
+        agent = _agent(
+            _tool("card_help", "card"),
+            _tool("balance", "account"),
+            _tool("transferFunds", "source", "target"),
+        )
+
+        pairing = harness_fit.model_pairing(agent, world, "w2")
+
+        assert {w: a for w, a in pairing.items() if a} == {
+            "transfer_funds": "transferFunds",
+            **expected,
+        }
+
+    def test_an_agent_with_every_tool_by_name_needs_no_model(self, monkeypatch):
+        def never(*_arguments, **_options):
+            raise AssertionError("every world tool has its namesake")
+
+        monkeypatch.setattr(harness_fit, "_ask_model", never)
+        world = [_tool("get_order", "order_id"), _tool("search_orders", "email")]
+        agent = _agent(_tool("getOrder", "id"), _tool("SearchOrders", "email"))
+
+        assert harness_fit.model_pairing(agent, world, "w3") == {
+            "get_order": "getOrder",
+            "search_orders": "SearchOrders",
+        }
+
+    def test_a_plural_is_another_name(self, monkeypatch):
+        _model_says(monkeypatch, {"pairs": []})
+        world = [_tool("get_transaction", "transaction_id")]
+        agent = _agent(_tool("getTransactions", "account_id"))
+
+        assert harness_fit.model_pairing(agent, world, "w5") == {
+            "get_transaction": None
+        }
+
+    def test_without_the_model_the_names_pair_and_it_isnt_asked_again_at_once(
+        self, monkeypatch
+    ):
+        asked = []
+
+        def down(task, material, **options):
+            asked.append(options)
+            raise HostedHarnessError("agentcc_not_configured", "no gateway")
+
+        monkeypatch.setattr(harness_fit, "_ask_model", down)
+        agent = _agent(*AGENT)
+
+        first = harness_fit.model_pairing(agent, WORLD, "w4")
+        again = harness_fit.model_pairing(agent, WORLD, "w4")
+
+        assert first == again == suggested_pairing(AGENT, WORLD)
+        assert asked == [{"effort": "low"}]
 
 
 @pytest.mark.django_db
@@ -1529,6 +2077,40 @@ def test_the_proof_the_control_process_verified_is_accepted(tmp_path, monkeypatc
     }
 
 
+@pytest.mark.parametrize("phase", ["admission", "settlement"])
+def test_discarded_version_is_unavailable_for_adaptation(phase, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from simulate.models import HarnessAgentVersionRuntime
+    from simulate.services import harness_releases
+
+    binding = _routed_binding()
+    proof = _proof(binding, a="proved", b="unscorable")
+    job, composed = _left_in_the_output(tmp_path, binding, proof, monkeypatch)
+    # The target is still readable for historical runs, but its runtime was discarded.
+    version = AgentVersion()
+    version.harness_runtime = HarnessAgentVersionRuntime(preflight_status="discarded")
+    monkeypatch.setattr(
+        AgentVersion.no_workspace_objects,
+        "filter",
+        Mock(return_value=SimpleNamespace(first=lambda: version)),
+    )
+    with pytest.raises(HostedHarnessError) as refused:
+        if phase == "admission":
+            harness_releases.organization_agent_version(
+                job.organization, None, version.id, for_adaptation=True
+            )
+        else:
+            harness_releases._adapt(job, tmp_path, _verified(binding, proof))
+    assert refused.value.code == (
+        "agent_version_not_found"
+        if phase == "admission"
+        else "adaptation_inputs_missing"
+    )
+    assert not composed
+
+
 def test_a_matching_pair_the_control_process_did_not_verify_is_refused(
     tmp_path, monkeypatch
 ):
@@ -1666,8 +2248,6 @@ def test_a_canonical_binding_is_held_to_the_record_too(tmp_path, monkeypatch, sa
 
 
 def test_the_verified_record_is_read_from_its_own_path_never_the_output():
-    import json
-
     from simulate.services import hosted_harness_gateway
     from simulate.services.harness_releases import (
         ADAPTATION_OUTPUT,
@@ -1677,17 +2257,13 @@ def test_the_verified_record_is_read_from_its_own_path_never_the_output():
     record = {"schema_version": "futureagi.adaptation-verified.v1"}
     asked = []
 
-    class Files:
-        def download_file(self, path, timeout):
-            asked.append(path)
-            if path != ADAPTATION_VERIFIED:
-                raise FileNotFoundError(path)
-            return json.dumps(record).encode()
-
-    sandbox = type("Sandbox", (), {"fs": Files()})()
+    files = {ADAPTATION_VERIFIED: record}
+    sandbox = SimpleNamespace(
+        process=SimpleNamespace(exec=reading_exec(files, reads=asked))
+    )
 
     assert hosted_harness_gateway._read_verified(sandbox, ADAPTATION_VERIFIED) == record
-    assert asked == [ADAPTATION_VERIFIED]
+    assert [read.path for read in asked] == [ADAPTATION_VERIFIED]
     assert not ADAPTATION_VERIFIED.startswith(ADAPTATION_OUTPUT.rsplit("/", 1)[0] + "/")
     # A sandbox that left none, or something unreadable, verified nothing.
     assert hosted_harness_gateway._read_verified(sandbox, "/work/missing.json") is None
@@ -1720,13 +2296,8 @@ def test_a_record_the_provider_could_not_read_is_raised_to_be_read_again():
 
 
 def _holding(found):
-    class Files:
-        def download_file(self, path, timeout):
-            if isinstance(found, Exception):
-                raise found
-            return found
-
-    return type("Sandbox", (), {"fs": Files()})()
+    files = {"/work/r": found}
+    return SimpleNamespace(process=SimpleNamespace(exec=reading_exec(files)))
 
 
 def test_the_fit_waits_one_short_budget_for_the_model_retry_included(monkeypatch):
@@ -1874,12 +2445,22 @@ class TestCoarseAgentTool:
                 (
                     "lost-card-and-dispute",
                     "Lost card and a charge to dispute",
-                    (frozenset({"verify_identity", "lock_card", "create_dispute"}),),
+                    (
+                        harness_fit._SolutionRoute(
+                            frozenset(
+                                {"verify_identity", "lock_card", "create_dispute"}
+                            )
+                        ),
+                    ),
                 ),
                 (
                     "statement-question",
                     "What did I spend",
-                    (frozenset({"verify_identity", "list_transactions"}),),
+                    (
+                        harness_fit._SolutionRoute(
+                            frozenset({"verify_identity", "list_transactions"})
+                        ),
+                    ),
                 ),
             ),
         )
@@ -1962,3 +2543,216 @@ class TestCoarseAgentTool:
         stored = job.payload["metadata"]["adaptation"]["pairing"]
         assert {world: stored[world] for world in pairing} == pairing
         assert stored["list_transactions"] is None
+
+
+@pytest.mark.django_db
+def test_fit_reports_runnable_counts_for_each_published_split(retail, shopmate, fitted):
+    from django.utils import timezone
+
+    from simulate.models import HarnessReleaseLock
+
+    HarnessReleaseLock.no_workspace_objects.create(
+        suite=retail,
+        digest="sha256:" + "f" * 64,
+        locked_at=timezone.now(),
+        document={
+            "splits": {
+                "verify-then-cancel": "train",
+                "policy-question": "train",
+                "reply-by-email": "test",
+                "refuse-politely": "train",
+                "fee-from-the-policy": "train",
+            }
+        },
+    )
+    fit = release_fit(retail, shopmate)
+    assert fit["split_coverage"] == {
+        "train": {"runnable": 4, "total": 4},
+        "test": {"runnable": 0, "total": 1},
+    }
+    edited = release_fit(retail, shopmate, {"cancel_order": None})
+    assert edited["split_coverage"]["train"] == {"runnable": 3, "total": 4}
+    assert edited["split_coverage"]["test"] == {"runnable": 0, "total": 1}
+
+
+@pytest.mark.django_db(transaction=True)
+def test_proof_blocker_waits_for_user_and_never_enables_approval(
+    auth_client, organization, retail, shopmate, fitted
+):
+    job = _reviewed(organization, retail, shopmate, pairing={"cancel_order": None})
+    conversation, _question = _ask(job, "The adaptation needs your input.")
+    recovery = {
+        "kind": "adaptation_recovery",
+        "reason": "The combined tool cannot lock only.",
+        "failed": [
+            {"scenario_key": "lock-only", "reason": "No transaction to dispute"}
+        ],
+        "proved": 10,
+        "unscorable": 88,
+    }
+    conversation.refresh_from_db()
+    conversation.blocking_input = {**conversation.blocking_input, "data": recovery}
+    conversation.save(update_fields=["blocking_input"])
+    response = auth_client.get(f"{ADAPTATIONS}/{job.id}/design/")
+    body = response.json()
+    body = body.get("result", body)
+    assert response.status_code == 200, body
+    assert body["state"] == "needs_input"
+    assert body["recovery"] == recovery
+    assert body["check"] is None
+    assert body["ready_environment_id"] == str(retail.environment_id)
+    response = auth_client.post(f"{ADAPTATIONS}/{job.id}/approve/", {}, format="json")
+    assert response.status_code == 409, response.content
+    assert response.json()["error"] == "adaptation_not_awaiting_approval"
+    job.refresh_from_db()
+    assert not job.payload["metadata"]["adaptation"].get("approved_at")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("same_name", [False, True])
+@pytest.mark.parametrize("schema_mode", ["optional", "required", "default", "enum"])
+def test_fit_requires_review_only_for_schema_required_fields(
+    retail, shopmate, monkeypatch, same_name, schema_mode
+):
+    """Optional reference values do not block otherwise valid mappings."""
+    world = _tool("slack_send_message", "channel", "thread_ts", "text", "approval_id")
+    schema_required = schema_mode == "required"
+    if schema_mode != "optional":
+        world["parameters"]["required"] = ["approval_id"]
+    if schema_mode == "default":
+        world["parameters"]["properties"]["approval_id"]["default"] = "fixed"
+    elif schema_mode == "enum":
+        world["parameters"]["properties"]["approval_id"]["enum"] = ["fixed"]
+    agent = _tool(
+        "slack_send_message" if same_name else "post_reply",
+        "channel",
+        "thread_ts",
+        "text",
+    )
+    monkeypatch.setattr(harness_fit, "_world_tools", lambda suite: [world])
+    monkeypatch.setattr(
+        harness_fit,
+        "agent_of",
+        lambda version, *, allow_empty_tools=False: {
+            "tools": [agent],
+            "platform_actions": [],
+            "digest": "field-fit",
+        },
+    )
+    monkeypatch.setattr(
+        harness_fit,
+        "model_pairing",
+        lambda *args, **kwargs: {world["name"]: agent["name"]},
+    )
+    monkeypatch.setattr(harness_fit, "_download", lambda key: b"sealed")
+    monkeypatch.setattr(harness_fit, "archive_files", lambda archive: {})
+    monkeypatch.setattr(
+        harness_fit,
+        "scenario_documents",
+        lambda *args: [
+            {
+                "scenario_key": "approved-reply",
+                "solution": [
+                    {
+                        "tool": world["name"],
+                        "arguments": {
+                            "channel": "support",
+                            "text": "Approved",
+                            "approval_id": "approval-123",
+                        },
+                    }
+                ],
+            },
+            {
+                "scenario_key": "ordinary-reply",
+                "solution": [
+                    {
+                        "tool": world["name"],
+                        "arguments": {"channel": "support", "text": "Hello"},
+                    }
+                ],
+            },
+            {
+                "scenario_key": "alternative",
+                "solution": [
+                    {
+                        "tool": world["name"],
+                        "arguments": {"approval_id": "approval-123"},
+                    }
+                ],
+                "alternatives": [[]],
+            },
+        ],
+    )
+    from django.utils import timezone
+
+    from simulate.models import HarnessReleaseLock
+    from simulate.serializers.harness_release import HarnessReleaseFitResponseSerializer
+
+    HarnessReleaseLock.no_workspace_objects.create(
+        suite=retail,
+        digest="sha256:" + "f" * 64,
+        locked_at=timezone.now(),
+        document={
+            "splits": {
+                "approved-reply": "test",
+                "ordinary-reply": "train",
+                "alternative": "train",
+            }
+        },
+    )
+    harness_fit._solution_tools.cache_clear()
+    try:
+        fit = release_fit(retail, shopmate)
+        # Changing the selected tool's signature must recount even with a frozen pairing.
+        agent["parameters"]["properties"]["approval_id"] = {"type": "string"}
+        compatible = release_fit(
+            retail, shopmate, {world["name"]: agent["name"]}, frozen=True
+        )
+        assert compatible["unmeasured"] == []
+    finally:
+        harness_fit._solution_tools.cache_clear()
+    serialized = HarnessReleaseFitResponseSerializer(data=fit)
+    assert serialized.is_valid(), serialized.errors
+    assert serialized.validated_data["rows"][0]["missing_fields"] == (
+        ["approval_id"] if schema_required else []
+    )
+    assert fit["split_coverage"] == {
+        "train": {"runnable": 1 if schema_required else 2, "total": 2},
+        "test": {"runnable": 0 if schema_required else 1, "total": 1},
+    }
+    assert fit["total"] == 3
+    expected = (
+        [
+            {"key": "approved-reply", "title": "approved-reply"},
+            {"key": "ordinary-reply", "title": "ordinary-reply"},
+        ]
+        if schema_required
+        else []
+    )
+    assert fit["unmeasured"] == expected
+    assert fit["requires_mapping_review"] is schema_required
+    assert fit["rows"][0]["missing_fields"] == (
+        ["approval_id"] if schema_required else []
+    )
+    assert (
+        not {"world_fields", "agent_fields", "required_fields"} & fit["rows"][0].keys()
+    )
+    assert "fields" not in fit["agent_tools"][0]
+    assert "approval-123" not in str(fit)
+
+
+def test_field_matching_accepts_identifier_renames_but_not_unrelated_values():
+    assert (
+        harness_fit._missing_fields(
+            {"order_id", "approval_id"}, ["order", "approvalId"]
+        )
+        == []
+    )
+    assert harness_fit._missing_fields({"approval_id"}, ["channel", "text"]) == [
+        "approval_id"
+    ]
+    # An ambiguous normalized name needs review; do not choose a field arbitrarily.
+    assert harness_fit._missing_fields({"approval_id"}, ["approval", "approvalId"]) == [
+        "approval_id"
+    ]

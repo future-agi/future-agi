@@ -46,6 +46,7 @@ describe("harnessJobToRow", () => {
     ["cleaning_up", ENV_STATUS.FINALIZING],
     ["finalizing", ENV_STATUS.FINALIZING],
     ["queued", ENV_STATUS.BUILDING],
+    ["waiting_for_capacity", ENV_STATUS.WAITING_FOR_CAPACITY],
     ["generating_environment", ENV_STATUS.BUILDING],
   ])("maps stage %s to status %s", (stage, status) => {
     expect(harnessJobToRow(item({ stage })).status).toBe(status);
@@ -126,6 +127,15 @@ describe("harnessEnvToRow", () => {
     expect(row.updatedAt).toBe("2026-09-10T09:00:00Z");
   });
 
+  it("maps browser and computer to their agent types", () => {
+    expect(harnessEnvToRow(env({ agent_type: "browser" })).agentType).toBe(
+      "browser",
+    );
+    expect(harnessEnvToRow(env({ agent_type: "computer" })).agentType).toBe(
+      "computer",
+    );
+  });
+
   it("keeps sub-goals, runs and domain null when the backend omits them", () => {
     const row = harnessEnvToRow(env());
     expect(row.subgoals).toBeNull();
@@ -170,13 +180,17 @@ describe("buildStatusFor", () => {
     expect(buildStatusFor("canceled")).toBe(BUILD_STATUS.FAILED);
   });
 
-  // "running" is stage 10 of 14 in `stages` — after validating_scenarios and
-  // connecting_agent — so by then the world is fully derived and the agent is
-  // attached; what is running is the calls. The backend agrees: status_for()
-  // reports RUNNING/FINALIZING/CLEANING_UP as "running" and only the states
-  // before them as "building". A build spinner here would never stop.
-  it("maps running → ready: the environment is built, the calls are running", () => {
-    expect(buildStatusFor("running")).toBe(BUILD_STATUS.READY);
+  it("maps awaiting_user_input and needs_input → needs_input", () => {
+    expect(buildStatusFor("awaiting_user_input")).toBe(
+      BUILD_STATUS.NEEDS_INPUT,
+    );
+    expect(buildStatusFor("needs_input")).toBe(BUILD_STATUS.NEEDS_INPUT);
+  });
+
+  it("maps every stage before completed → building", () => {
+    ["running", "finalizing", "cleaning_up"].forEach((s) =>
+      expect(buildStatusFor(s)).toBe(BUILD_STATUS.BUILDING),
+    );
   });
 
   it("maps every stage before the agent connects → building", () => {
@@ -202,6 +216,14 @@ describe("jobStatusFor", () => {
     ["failed", cancel, ENV_STATUS.FAILED],
     ["cleaning_up", null, ENV_STATUS.FINALIZING],
     ["running", null, ENV_STATUS.RUNNING],
+    ["understanding_agent", null, ENV_STATUS.BUILDING],
+    ["acquiring_source", null, ENV_STATUS.BUILDING],
+    ["generating_environment", null, ENV_STATUS.BUILDING],
+    ["awaiting_approval", null, ENV_STATUS.AWAITING_APPROVAL],
+    ["awaiting_user_input", null, ENV_STATUS.NEEDS_INPUT],
+    ["reading_sources", null, ENV_STATUS.READING_SOURCES],
+    ["source_read_failed", null, ENV_STATUS.SOURCE_FAILED],
+    ["source_needs_repair", null, ENV_STATUS.NEEDS_REVIEW],
   ])(
     "stage %s with cancel_requested_at=%s reads %s",
     (stage, cancelAt, expected) => {
@@ -210,6 +232,38 @@ describe("jobStatusFor", () => {
       );
     },
   );
+
+  it("shows a design review reading its agent as Reading in the list, while it still builds for every action", () => {
+    const row = harnessJobToRow(
+      item({
+        stage: "understanding_agent",
+        metadata: { design_review: { status: "reading" } },
+      }),
+    );
+    expect(row.status).toBe(ENV_STATUS.READING);
+    expect(buildStatusFor("understanding_agent")).toBe(BUILD_STATUS.BUILDING);
+  });
+
+  it.each([
+    ["a plain build", undefined],
+    ["an adaptation", { adaptation: { mode: "review" } }],
+    ["an approved design", { design_review: { status: "approved" } }],
+  ])("shows %s understanding the agent as Building", (_, metadata) => {
+    expect(
+      harnessJobToRow(item({ stage: "understanding_agent", metadata })).status,
+    ).toBe(ENV_STATUS.BUILDING);
+  });
+
+  it("lets a stopped or cancelling build win over a reading design", () => {
+    const job = { metadata: { design_review: { status: "reading" } } };
+    expect(jobStatusFor({ stage: "failed" }, job)).toBe(ENV_STATUS.FAILED);
+    expect(
+      jobStatusFor(
+        { stage: "understanding_agent", cancel_requested_at: cancel },
+        job,
+      ),
+    ).toBe(ENV_STATUS.CANCELLING);
+  });
 
   it("drives the jobs-list row, so a cancel in flight reads Cancelling there too", () => {
     const row = harnessJobToRow({
@@ -228,9 +282,181 @@ describe("envStatusFor", () => {
     ["running", ENV_STATUS.RUNNING, ENV_STATUS.RUNNING],
     ["failed", ENV_STATUS.FAILED, ENV_STATUS.FAILED],
     ["generating_scenarios", ENV_STATUS.BUILDING, ENV_STATUS.BUILDING],
+    ["understanding_agent", ENV_STATUS.BUILDING, ENV_STATUS.BUILDING],
+    ["understanding_agent", "reading", ENV_STATUS.READING],
+    ["awaiting_approval", "awaiting_approval", ENV_STATUS.AWAITING_APPROVAL],
+    ["awaiting_approval", ENV_STATUS.BUILDING, ENV_STATUS.AWAITING_APPROVAL],
+    ["awaiting_approval", "reading", ENV_STATUS.READING],
+    ["reading_sources", "reading", ENV_STATUS.READING_SOURCES],
+    ["applying_sources", "reading", ENV_STATUS.APPLYING_SOURCES],
+    ["applying_sources", "applying_sources", ENV_STATUS.APPLYING_SOURCES],
+    ["awaiting_approval", "reading_sources", ENV_STATUS.READING_SOURCES],
+    ["awaiting_approval", "applying_sources", ENV_STATUS.APPLYING_SOURCES],
+    ["awaiting_approval", "source_failed", ENV_STATUS.SOURCE_FAILED],
+    ["awaiting_approval", "needs_review", ENV_STATUS.NEEDS_REVIEW],
+    ["source_read_failed", "needs_input", ENV_STATUS.SOURCE_FAILED],
+    ["source_needs_repair", "needs_input", ENV_STATUS.NEEDS_REVIEW],
+    ["awaiting_user_input", "needs_input", ENV_STATUS.NEEDS_INPUT],
+    ["awaiting_user_input", ENV_STATUS.BUILDING, ENV_STATUS.NEEDS_INPUT],
     ["completed", "completed", ENV_STATUS.READY],
   ])("stage %s with backend status %s reads %s", (stage, status, expected) => {
     expect(envStatusFor(stage, status)).toBe(expected);
+  });
+
+  it("never lets a source stage override a terminal or running status", () => {
+    expect(envStatusFor("reading_sources", "failed")).toBe(ENV_STATUS.FAILED);
+    expect(envStatusFor("source_read_failed", "completed")).toBe(
+      ENV_STATUS.READY,
+    );
+    expect(envStatusFor("reading_sources", "running")).toBe(ENV_STATUS.RUNNING);
+  });
+});
+
+describe("source review states in jobStatusFor, buildStatusFor and harnessEnvToRow", () => {
+  it("never maps reading/failed/repair source stages to terminal failure or needs_input buildStatus", () => {
+    [
+      "reading_sources",
+      "applying_sources",
+      "source_read_failed",
+      "source_needs_repair",
+    ].forEach((stage) =>
+      expect(buildStatusFor(stage)).toBe(BUILD_STATUS.BUILDING),
+    );
+  });
+
+  it("derives reading_sources, source_failed, needs_review, and adding_sources from job metadata.source_review", () => {
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_approval" },
+        { metadata: { source_review: { id: "r1", state: "reading" } } },
+      ),
+    ).toBe(ENV_STATUS.READING_SOURCES);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_approval" },
+        {
+          metadata: {
+            source_review: { id: "r1", state: "reading", applying: true },
+          },
+        },
+      ),
+    ).toBe(ENV_STATUS.APPLYING_SOURCES);
+    expect(
+      jobStatusFor(
+        { stage: "applying_sources" },
+        { metadata: {} },
+      ),
+    ).toBe(ENV_STATUS.APPLYING_SOURCES);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_approval" },
+        {
+          metadata: {
+            source_review: { id: "r1", state: "needs_repair", failed: true },
+          },
+        },
+      ),
+    ).toBe(ENV_STATUS.SOURCE_FAILED);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_approval" },
+        {
+          metadata: {
+            source_review: { id: "r1", state: "needs_repair", failed: false },
+          },
+        },
+      ),
+    ).toBe(ENV_STATUS.NEEDS_REVIEW);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_source_review" },
+        { metadata: { source_review: { id: "r1", state: "accepting" } } },
+      ),
+    ).toBe(ENV_STATUS.ADDING_SOURCES);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_source_review" },
+        { metadata: { source_review: { id: "r1", state: "ready" } } },
+      ),
+    ).toBe(ENV_STATUS.AWAITING_APPROVAL);
+    expect(
+      jobStatusFor(
+        { stage: "awaiting_source_review" },
+        {
+          metadata: {
+            design_review: { status: "approved" },
+            source_review: { id: "r1", state: "ready" },
+          },
+        },
+      ),
+    ).toBe(ENV_STATUS.ADDING_SOURCES);
+  });
+
+  it("keeps Reading the agent while design_review is reading even if sources are also reading", () => {
+    expect(
+      jobStatusFor(
+        { stage: "understanding_agent" },
+        {
+          metadata: {
+            design_review: { status: "reading" },
+            source_review: { id: "r1", state: "reading" },
+          },
+        },
+      ),
+    ).toBe(ENV_STATUS.READING);
+  });
+
+  it("sets awaitingApproval on list rows only when status is awaiting_approval", () => {
+    expect(
+      harnessEnvToRow({
+        id: "e1",
+        status: "reading",
+        stage: "reading_sources",
+      }),
+    ).toMatchObject({
+      status: ENV_STATUS.READING_SOURCES,
+      awaitingApproval: false,
+    });
+    expect(
+      harnessEnvToRow({
+        id: "e1b",
+        status: "applying_sources",
+        stage: "applying_sources",
+      }),
+    ).toMatchObject({
+      status: ENV_STATUS.APPLYING_SOURCES,
+      awaitingApproval: false,
+    });
+    expect(
+      harnessEnvToRow({
+        id: "e2",
+        status: "needs_input",
+        stage: "source_read_failed",
+      }),
+    ).toMatchObject({
+      status: ENV_STATUS.SOURCE_FAILED,
+      awaitingApproval: false,
+    });
+    expect(
+      harnessEnvToRow({
+        id: "e3",
+        status: "building",
+        stage: "awaiting_source_review",
+      }),
+    ).toMatchObject({
+      status: ENV_STATUS.BUILDING,
+      awaitingApproval: false,
+    });
+    expect(
+      harnessEnvToRow({
+        id: "e4",
+        status: "awaiting_approval",
+        stage: "awaiting_source_review",
+      }),
+    ).toMatchObject({
+      status: ENV_STATUS.AWAITING_APPROVAL,
+      awaitingApproval: true,
+    });
   });
 });
 
@@ -286,7 +512,10 @@ describe("harnessEnvToRow, design columns", () => {
     outcome_passed: 6,
     outcome_failed: 2,
     outcome_skipped: 5,
-    pass_rate: 75,
+    // The receipt-based rate counts the skipped calls against it (6 of 13);
+    // the run page's pass rate, which the list shows, does not (6 of 8).
+    pass_rate: 46,
+    graded_pass_rate: 75,
     ...over,
   });
 
@@ -324,15 +553,61 @@ describe("harnessEnvToRow, design columns", () => {
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
   });
 
-  it("takes the last run's rate and number from the API", () => {
+  it("takes the last run's pass rate as its run page reads it, and its number, from the API", () => {
     const row = harnessEnvToRow({ ...base, last_run: run() });
     expect(row.lastRun).toEqual({ rate: 75, ordinal: 4 });
   });
 
-  it("shows no rate when the API has none", () => {
+  it("keeps a run without a rate as a run, so it never reads as not run", () => {
     expect(
-      harnessEnvToRow({ ...base, last_run: run({ pass_rate: null }) }).lastRun,
-    ).toBeNull();
+      harnessEnvToRow({ ...base, last_run: run({ graded_pass_rate: null }) })
+        .lastRun,
+    ).toEqual({ rate: null, ordinal: 4 });
+    // An older server sends only the receipt-based rate: shown as no rate, not as the pass rate.
+    const older = run();
+    delete older.graded_pass_rate;
+    expect(harnessEnvToRow({ ...base, last_run: older }).lastRun).toEqual({
+      rate: null,
+      ordinal: 4,
+    });
     expect(harnessEnvToRow({ ...base, last_run: null }).lastRun).toBeNull();
+  });
+});
+
+describe("automatic adaptations in the environment list", () => {
+  it.each([
+    "awaiting_approval",
+    "awaiting_source_review",
+    "finalizing",
+    "completed",
+  ])("keeps %s in Adapting until dispatch", (stage) => {
+    expect(
+      harnessEnvToRow({
+        id: "job",
+        source_kind: "adaptation_run",
+        status: "building",
+        stage,
+      }),
+    ).toMatchObject({
+      adapting: true,
+      status: "building",
+      awaitingApproval: false,
+    });
+  });
+  it("preserves cancellation and reports a launch failure as failed", () => {
+    expect(
+      harnessEnvToRow({
+        source_kind: "adaptation_run",
+        status: "failed",
+        stage: "completed",
+      }).status,
+    ).toBe("failed");
+    expect(
+      harnessEnvToRow({
+        source_kind: "adaptation_run",
+        status: "failed",
+        stage: "canceled",
+      }).status,
+    ).toBe("cancelled");
   });
 });

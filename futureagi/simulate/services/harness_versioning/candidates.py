@@ -39,8 +39,10 @@ from simulate.services.harness_versioning.draft_pieces import (
 )
 from simulate.services.harness_versioning.drafts import (
     open_drafts,
+    require_no_fix_waiting,
     require_revisions,
     require_saveable,
+    require_source_scenario_pair,
     without_archived,
 )
 from simulate.services.harness_versioning.review import DraftReview
@@ -95,6 +97,7 @@ def _candidate(
         hash=content_hash,
         documents__base_defaults=documents["base_defaults"],
     )
+    live = live.filter(evidence_import__isnull=True)
     if model is HarnessSuiteVersion:
         live = live.filter(fix_run__isnull=True)
     live = live.first()
@@ -194,6 +197,7 @@ def validate_drafts(
         locked = lock_environment(environment)
         opened = open_drafts(locked)
         require_saveable(locked, opened, expected_revisions={})
+        require_no_fix_waiting(locked)
         review.heal_suite_index(locked)
         # Read again: a healed suite draft has a new archive.
         opened = open_drafts(locked)
@@ -202,10 +206,14 @@ def validate_drafts(
             reviewed, expected_review_digest, digest_required=True, environment=locked
         )
         require_revisions(opened, expected_revisions, required=True)
+        require_source_scenario_pair(locked, expected_revisions)
         # A pairing that can be validated pins an agent version.
         if not validation_available(locked) or locked.agent_version_id is None:
             return UNAVAILABLE, False
+        from simulate.services.hosted_harness import refuse_ungradable_suite_version
+
         versions = create_candidates(locked, opened, reviewed, user=user)
+        refuse_ungradable_suite_version(versions["suite"], versions["environment"])
         started = validation.start_validation(
             locked,
             AgentVersion.no_workspace_objects.get(id=locked.agent_version_id),

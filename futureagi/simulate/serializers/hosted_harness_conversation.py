@@ -3,11 +3,14 @@ from __future__ import annotations
 from rest_framework import serializers
 
 # Set on a command by the server; a client never sends them.
-_SERVER_PAYLOAD_KEYS = frozenset({"command_kind", "nudge_id", "origin"})
+_SERVER_PAYLOAD_KEYS = frozenset(
+    {"command_kind", "design_edits", "nudge_id", "origin", "source_review_id"}
+)
 
 
 class HarnessConversationMessageCreateSerializer(serializers.Serializer):
     content = serializers.CharField(max_length=20_000, trim_whitespace=False)
+    source_review_id = serializers.UUIDField(required=False)
     client_request_id = serializers.RegexField(r"^[A-Za-z0-9_-]{1,128}$")
     kind = serializers.ChoiceField(
         choices=(
@@ -26,9 +29,13 @@ class HarnessConversationMessageCreateSerializer(serializers.Serializer):
     def validate(self, attrs):
         kind = attrs["kind"]
         reply_to = attrs.get("reply_to")
+        if attrs.get("source_review_id") and kind != "user_message":
+            raise serializers.ValidationError(
+                {"source_review_id": "Attach sources to a new message."}
+            )
         if kind in {"user_response", "approval"} and reply_to is None:
             raise serializers.ValidationError(
-                {"reply_to": "This field is required when answering ALK."}
+                {"reply_to": "This field is required when answering the question."}
             )
         if kind == "user_message" and reply_to is not None:
             raise serializers.ValidationError(
@@ -41,7 +48,7 @@ class HarnessConversationMessageCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"payload": "These keys are set by the server only."}
             )
-        if attrs["client_request_id"].startswith("nudge-"):
+        if attrs["client_request_id"].startswith(("nudge-", "build-")):
             raise serializers.ValidationError(
                 {"client_request_id": "This prefix is reserved."}
             )
@@ -113,19 +120,50 @@ class HarnessConversationRuntimeSerializer(serializers.Serializer):
     available = serializers.BooleanField()
 
 
-class HarnessConversationBlockingInputSerializer(serializers.Serializer):
-    """The question or confirmation the builder waits on, as the runtime asked it."""
+class HarnessConversationBlockingInputEvidenceSerializer(serializers.Serializer):
+    path = serializers.CharField(max_length=200)
+    line = serializers.IntegerField(min_value=1)
 
+
+class HarnessConversationBlockingInputSerializer(serializers.Serializer):
+    """The question or confirmation the builder or build waits on."""
+
+    schema_version = serializers.IntegerField(required=False)
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=("chat", "build"), required=False
+    )
     message_id = serializers.CharField()
     kind = serializers.CharField(
-        help_text="question_requested or confirmation_requested."
+        help_text="question_requested, confirmation_requested, or build_question."
     )
+    question_id = serializers.CharField(required=False)
+    type = serializers.ChoiceField(
+        choices=(
+            "supply_missing_env_var",
+            "choose_entrypoint",
+            "choose_build_override",
+        ),
+        required=False,
+    )
+    subject = serializers.CharField(required=False)
+    secret = serializers.BooleanField(required=False)
+    multi = serializers.BooleanField(required=False)
     prompt = serializers.CharField(required=False, allow_blank=True)
+    title = serializers.CharField(required=False, allow_blank=True)
+    body = serializers.CharField(required=False, allow_blank=True)
+    primary_label = serializers.CharField(required=False, allow_blank=True)
+    helper_text = serializers.CharField(required=False, allow_blank=True)
     options = serializers.ListField(child=serializers.JSONField(), required=False)
     options_only = serializers.BooleanField(
         required=False,
         help_text="True when only one of its options answers it: free text is not an answer.",
     )
+    evidence = HarnessConversationBlockingInputEvidenceSerializer(
+        many=True, required=False
+    )
+    warm_until = serializers.DateTimeField(required=False, allow_null=True)
+    parked = serializers.BooleanField(required=False)
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
 
 class HarnessConversationWindowSerializer(serializers.Serializer):

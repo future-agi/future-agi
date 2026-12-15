@@ -101,6 +101,14 @@ const candidate = (fixId, attempt, outcome, extra = {}) => ({
   ...extra,
 });
 
+/** @typedef {import("src/generated/api-contracts/api.schemas").AgentFixRunDetailApi} AgentFixRunDetailApi */
+/** @typedef {import("src/generated/api-contracts/api.schemas").AgentFixCandidateDetailApi} AgentFixCandidateDetailApi */
+/**
+ * A fix detail read as these fixtures hold it: its candidates are always listed.
+ * @typedef {Omit<AgentFixRunDetailApi, "candidates"> & { candidates: AgentFixCandidateDetailApi[] }} FixtureFixRun
+ */
+
+/** @returns {FixtureFixRun} */
 const fix = (id, order, overrides = {}) => ({
   id,
   number: order,
@@ -150,6 +158,23 @@ const fix = (id, order, overrides = {}) => ({
   failure: null,
   retried_from_id: null,
   retryable: false,
+  continuable: false,
+  lineage_spent_credits: 412,
+  lineage_budget_credits: 1500,
+  estimated_seconds_remaining: null,
+  notify_me: false,
+  agent_moved_on: false,
+  current_agent_version: {
+    id: BASE_VERSION_ID,
+    version_number: 8,
+    label: "v8",
+    ref: null,
+  },
+  closed_as: null,
+  closed_at: null,
+  closed_by: null,
+  attempt_of_id: null,
+  recheck_preview: null,
   limited_validation: false,
   eval_warnings: [],
   scenario_names: Object.fromEntries(SCENARIOS.map((s) => [s.key, s.name])),
@@ -161,7 +186,7 @@ const fix = (id, order, overrides = {}) => ({
       state: "completed",
     },
   ],
-  candidates: [],
+  candidates: /** @type {AgentFixCandidateDetailApi[]} */ ([]),
   started_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:06:01Z`,
   finished_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:40:00Z`,
   created_at: `2026-10-${String(10 + order).padStart(2, "0")}T08:06:00Z`,
@@ -375,9 +400,11 @@ export function resetFixRunFixtures() {
   store = clone(FIX_RUN_FIXTURES);
 }
 
+// One environment's fixes, as if they were all its own; without one, the
+// workspace's, each in its fixture environment.
 export function fixtureFixRuns(envId) {
   return store
-    .map((f) => ({ ...clone(f), environment_id: envId }))
+    .map((f) => ({ ...clone(f), environment_id: envId ?? f.environment_id }))
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
@@ -524,6 +551,7 @@ const LAUNCH_SCENARIOS = [
   name,
   passed,
   failing_sub_goals: failing,
+  split: null,
 }));
 
 export function fixtureLaunchOptions(sourceRunId) {
@@ -541,6 +569,7 @@ export function fixtureLaunchOptions(sourceRunId) {
       version: 1,
     },
     agent: {
+      id: "agent-fixture",
       name: "Customer Support Line agent",
       kind: "github",
       version_id: BASE_VERSION_ID,
@@ -564,7 +593,8 @@ export function fixtureLaunchOptions(sourceRunId) {
     ],
     // A GitHub agent is not traced: the run's spans show no model it called.
     defaults: {
-      surfaces: ["prompt"],
+      surfaces: ["prompt", "tools"],
+      locked_paths: [],
       budget_credits: 1500,
       max_minutes: 150,
       allowed_models: [],
@@ -579,6 +609,7 @@ export function fixtureLaunchOptions(sourceRunId) {
       scenarios_min: 3,
       cases_min: 12,
       variations_per_case: 3,
+      variations_per_case_max: 6,
       verified_cases_min: 6,
       scenarios_max: 200,
     },
@@ -590,6 +621,9 @@ export function fixtureLaunchOptions(sourceRunId) {
         ? null
         : failing.slice(0, Math.floor(failing.length / 3)).map((s) => s.key),
     ship: { path: "pull_request", blocked: null },
+    held_back_from: "sample",
+    locked_version_label: null,
+    excluded_without_sub_goal_count: 0,
   };
 }
 

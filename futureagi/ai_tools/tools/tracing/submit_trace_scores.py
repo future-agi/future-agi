@@ -8,6 +8,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import format_number, key_value_block, section
 from ai_tools.registry import register_tool
+from ai_tools.tools.tracing._scope import project_scope_q, write_refusal
 
 logger = structlog.get_logger(__name__)
 
@@ -96,15 +97,44 @@ class SubmitTraceScoresTool(BaseTool):
             )
 
         # Verify trace access. The trace lives only in CH post-cutover; resolve
-        # its project from the CH root span and check org access via the PG
-        # Project (kept).
+        # its project from the CH root span and check organization and
+        # workspace access via the PG Project (kept). A project outside them
+        # answers like an unknown trace id. Trace ids are client-set, so the
+        # root is read only from the caller's in-scope projects.
+        scoped_projects = Project.no_workspace_objects.filter(
+            project_scope_q(context, project_prefix="")
+        )
+        scoped_project_ids: list[str] = [
+            str(pk) for pk in scoped_projects.values_list("id", flat=True)
+        ]
+        if not scoped_project_ids:
+            return ToolResult.not_found("Trace", str(params.trace_id))
+        # A named analysis in scope decides the project when that project
+        # holds the trace; otherwise the earliest in-scope root does.
+        analysis = None
+        if params.analysis_id:
+            analysis = TraceErrorAnalysis.objects.filter(
+                id=params.analysis_id,
+                trace_id=params.trace_id,
+                project_id__in=scoped_project_ids,
+            ).first()
         with get_reader() as reader:
-            roots = reader.root_ids_by_trace_ids([str(params.trace_id)])
-        root = roots.get(str(params.trace_id))
+            root = None
+            if analysis is not None:
+                roots = reader.root_ids_by_trace_ids(
+                    [str(params.trace_id)], project_ids=[str(analysis.project_id)]
+                )
+                root = roots.get(str(params.trace_id))
+            if root is None:
+                analysis = None
+                roots = reader.root_ids_by_trace_ids(
+                    [str(params.trace_id)], project_ids=scoped_project_ids
+                )
+                root = roots.get(str(params.trace_id))
         project_id = root[1] if root else None
         project = (
             Project.objects.filter(
-                id=project_id, organization=context.organization
+                project_scope_q(context, project_prefix=""), id=project_id
             ).first()
             if project_id
             else None
@@ -112,35 +142,48 @@ class SubmitTraceScoresTool(BaseTool):
         if project is None:
             return ToolResult.not_found("Trace", str(params.trace_id))
 
-        # Find the analysis record
-        analysis = None
-        if params.analysis_id:
-            try:
-                analysis = TraceErrorAnalysis.objects.get(
-                    id=params.analysis_id,
+        # Saving scores, releasing the analysis marker, embedding and
+        # clustering all need write access to the caller's workspace.
+        refusal = write_refusal(context)
+        if refusal is not None:
+            return refusal
+
+        if analysis is not None and analysis.project_id != project.id:
+            analysis = None
+
+        if params.analysis_id is not None:
+            if analysis is None:
+                return ToolResult.not_found("Analysis", str(params.analysis_id))
+        else:
+            run_analysis_id = getattr(context, "trace_analysis_ids", {}).get(
+                (str(project.id), str(params.trace_id))
+            )
+            if run_analysis_id is not None:
+                analysis = TraceErrorAnalysis.objects.filter(
+                    id=run_analysis_id,
                     trace_id=params.trace_id,
+                    project=project,
+                ).first()
+            if analysis is None:
+                # Fallback: get the most recent analysis for this trace in its project
+                analysis = (
+                    TraceErrorAnalysis.objects.filter(
+                        trace_id=params.trace_id, project=project
+                    )
+                    .order_by("-analysis_date")
+                    .first()
                 )
-            except TraceErrorAnalysis.DoesNotExist:
-                analysis = None
 
-        # Fallback: get the most recent analysis for this trace
-        if analysis is None:
-            analysis = (
-                TraceErrorAnalysis.objects.filter(trace_id=params.trace_id)
-                .order_by("-analysis_date")
-                .first()
-            )
-
-        # If still no analysis, create one (scores-only, no findings)
-        if analysis is None:
-            analysis = TraceErrorAnalysis.objects.create(
-                trace_id=params.trace_id,
-                project=project,
-                overall_score=params.overall_score,
-                total_errors=0,
-                recommended_priority=priority,
-                agent_version="falcon-skill-1.0",
-            )
+            # If still no analysis, create one (scores-only, no findings)
+            if analysis is None:
+                analysis = TraceErrorAnalysis.objects.create(
+                    trace_id=params.trace_id,
+                    project=project,
+                    overall_score=params.overall_score,
+                    total_errors=0,
+                    recommended_priority=priority,
+                    agent_version="falcon-skill-1.0",
+                )
 
         # Update scores
         analysis.overall_score = params.overall_score
@@ -179,7 +222,9 @@ class SubmitTraceScoresTool(BaseTool):
             from tracer.queries.error_analysis import TraceErrorAnalysisDB
 
             db = TraceErrorAnalysisDB()
-            db.ingest_trace_error_embeddings(str(params.trace_id))
+            db.ingest_trace_error_embeddings(
+                str(params.trace_id), project_id=str(project.id)
+            )
         except Exception as e:
             logger.warning(
                 "embedding_ingestion_failed",

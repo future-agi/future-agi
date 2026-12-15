@@ -59,6 +59,9 @@ func (u *routeR2Wire) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1/audio/speech":
 		w.Header().Set("Content-Type", "audio/mpeg")
 		fmt.Fprint(w, routeR2Audio)
+	case "/v1beta/models/gemini-3.8-flash:embedContent":
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"embedding":{"values":[0.1,0.2]}}`)
 	default:
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		(&dialectUpstream{reply: "safe reply"}).ServeHTTP(w, r)
@@ -79,6 +82,7 @@ type routeR2Options struct {
 	org          *tenant.GuardrailConfig
 	staticRedact bool
 	translated   bool
+	nativeGenAI  bool
 }
 
 func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *runtimePolicyAudit) {
@@ -94,6 +98,9 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 		{Name: "other-org", Key: "sk-agentcc-r2-c", Owner: "synthetic", KeyType: "internal", Metadata: map[string]string{"org_id": "org-r2-other"}},
 	}
 	cfg.Providers["openai"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "openai", Models: []string{"gpt-5.5", "gpt-3.5-turbo-instruct", "text-embedding-3-small", "tts-1"}}
+	if opts.nativeGenAI {
+		cfg.Providers["google_fixture"] = config.ProviderConfig{BaseURL: up.URL, APIKey: "synthetic", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
+	}
 	cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
 	static := map[string]guardrails.Guardrail{}
 	if opts.staticRedact {
@@ -114,7 +121,7 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 			return expression.New(name, c)
 		}
 		if webhook.IsWebhookConfig(c) {
-			return webhook.New(name, c)
+			return webhook.NewConfigFileRule(name, c)
 		}
 		return nil
 	}
@@ -138,7 +145,7 @@ func routeR2Server(t *testing.T, opts routeR2Options) (*Server, *routeR2Wire, *r
 }
 
 func routeR2Policy(mode, action, name string, cfg map[string]interface{}) *tenant.KeyGuardrailPolicy {
-	return &tenant.KeyGuardrailPolicy{ID: "r2-block", Name: "R2 selected check", Mode: mode, Priority: 2, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{
+	return &tenant.KeyGuardrailPolicy{ID: "r2-block", Name: "R2 selected check", Mode: mode, Priority: 2, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{
 		name: {Enabled: true, Action: action, ConfidenceThreshold: .8, Config: cfg},
 	}}
 }
@@ -219,7 +226,7 @@ func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 							case "org":
 								org.Checks = map[string]*tenant.GuardrailCheck{"pii-detection": redact}
 							case "key":
-								org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: mode, Priority: 1, KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
+								org.KeyPolicies = append(org.KeyPolicies, &tenant.KeyGuardrailPolicy{ID: "r2-redact", Name: "R2 redact first", Mode: mode, Priority: 1, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})
 							}
 							srv, wire, audit := routeR2Server(t, routeR2Options{org: org, staticRedact: source == "static", translated: path == "translated"})
 							body := fmt.Sprintf(`{"model":"gpt-5.5","prompt":%q,"max_tokens":17,"temperature":0.2,"top_p":0.9,"n":1,"stop":["END"],"presence_penalty":0.1,"frequency_penalty":0.2,"logit_bias":{"42":1},"logprobs":2,"echo":true,"suffix":"finish","best_of":1,"user":"synthetic-user","seed":7,"stream":%v}`, routeR2Prompt, path == "translated-stream")
@@ -228,6 +235,9 @@ func TestGuardrailRoutesR2CompletionRemediationActualWire(t *testing.T) {
 								t.Fatal(err)
 							}
 							blocked := path == "native" && key == "a" && mode == "enforce" && action == "block"
+							if path == "native" && source != "key" {
+								req.Prompt = json.RawMessage(`"contact [REDACTED:email]"`)
+							}
 							status, expectedPath, expectedBody := 200, "/v1/completions", routeR2JSON(t, &req)
 							if path != "native" {
 								chat := req.ToChatRequest()
@@ -319,7 +329,7 @@ func TestGuardrailRoutesR2EmbeddingTokenInputAdmission(t *testing.T) {
 				for _, key := range []string{"a", "b"} {
 					t.Run(fmt.Sprintf("%s/%s/open=%v/key=%s", input, mode, open, key), func(t *testing.T) {
 						org := routeR2Org(routeR2Policy(mode, "block", "pii-detection", nil))
-						org.FailOpen = open
+						org.FailOpen = boolPtr(open)
 						srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 						body := `{"model":"text-embedding-3-small","input":` + input + `,"encoding_format":"float","dimensions":2,"user":"synthetic-user"}`
 						status, expected := 200, body
@@ -397,7 +407,7 @@ func TestGuardrailRoutesR2HTTPSpeechPostAdmission(t *testing.T) {
 				for _, key := range []string{"a", "b"} {
 					t.Run(fmt.Sprintf("%s/%s/open=%v/key=%s", path, mode, open, key), func(t *testing.T) {
 						org := routeR2Org(routeR2Policy(mode, "block", "r2-post", nil))
-						org.FailOpen = open
+						org.FailOpen = boolPtr(open)
 						srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 						body := `{"model":"tts-1","input":"clean synthesis","voice":"alloy","response_format":"mp3","speed":1.25}`
 						status, expected := 200, body
@@ -501,7 +511,7 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 								if payload.Request.User != user || payload.Request.Model != "gpt-5.5" || len(payload.Request.Messages) != 1 || string(payload.Request.Messages[0].Content) != `"hello"` || payload.Request.Messages[0].Role != "user" {
 									t.Fatalf("webhook request context mismatch: %+v", payload.Request)
 								}
-								if payload.Metadata["org_id"] != "org-r2" || payload.Metadata["auth_key_id"] != "key_1" {
+								if payload.Metadata["org_id"] != "org-r2" || payload.Metadata["auth_key_id"] != "cfg_1" {
 									t.Fatal("webhook lost selected key/org context")
 								}
 							}
@@ -509,6 +519,27 @@ func TestGuardrailRoutesR2ResponsesUserEvaluatorParity(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// An Enforce redact key policy never forwards raw PII on /v1/responses.
+func TestGuardrailRoutesR2ResponsesKeyRedactNeverForwardsRaw(t *testing.T) {
+	redact := &tenant.GuardrailCheck{Enabled: true, Action: "log", ConfidenceThreshold: .8, Config: map[string]interface{}{"remediation": "redact"}}
+	for _, stream := range []bool{false, true} {
+		for _, mode := range []string{"enforce", "monitor"} {
+			t.Run(fmt.Sprintf("%s/stream=%v", mode, stream), func(t *testing.T) {
+				srv, wire, audit := routeR2Server(t, routeR2Options{org: routeR2Org(&tenant.KeyGuardrailPolicy{ID: "r2-block", Name: "redact", Mode: mode, KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"pii-detection": redact}})})
+				body := fmt.Sprintf(`{"model":"gpt-5.5","stream":%v,"input":[{"role":"user","content":[{"type":"input_text","text":"SSN 078-05-1120, jane.roe@example.com"}]}]}`, stream)
+				w := routeR2Send(srv, "/v1/responses", body, "a")
+				if mode == "monitor" {
+					routeR2AssertWire(t, wire, 200, w, "/v1/responses", body)
+					return
+				}
+				redacted := fmt.Sprintf(`{"model":"gpt-5.5","stream":%v,"input":[{"role":"user","content":[{"type":"input_text","text":"SSN [REDACTED:ssn], [REDACTED:email]"}]}]}`, stream)
+				routeR2AssertWire(t, wire, 200, w, "/v1/responses", redacted)
+				routeR2AssertOutcome(t, audit, "pii-detection", "enforce", "redacted")
+			})
 		}
 	}
 }
@@ -563,7 +594,7 @@ func TestGuardrailRoutesR2EmbeddingOutputAdmission(t *testing.T) {
 			for _, key := range []string{"a", "b"} {
 				t.Run(fmt.Sprintf("%s/open=%v/key=%s", mode, open, key), func(t *testing.T) {
 					org := routeR2Org(routeR2Policy(mode, "block", "r2-post", nil))
-					org.FailOpen = open
+					org.FailOpen = boolPtr(open)
 					srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 					body := `{"model":"text-embedding-3-small","input":"clean text"}`
 					status, expected := 200, body
@@ -674,7 +705,7 @@ func TestGuardrailRoutesR2NativeCompletionTokensAndSuffix(t *testing.T) {
 		for _, key := range []string{"a", "b"} {
 			t.Run(tc.name+"/key="+key, func(t *testing.T) {
 				org := routeR2Org(routeR2Policy("enforce", "block", "pii-detection", nil))
-				org.FailOpen = true
+				org.FailOpen = boolPtr(true)
 				srv, wire, audit := routeR2Server(t, routeR2Options{org: org})
 				body := `{"model":"gpt-3.5-turbo-instruct","prompt":` + tc.prompt + `,"suffix":` + tc.suffix + `}`
 				status, expected := 200, body

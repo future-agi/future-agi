@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mambu"
+version: "1.0.0"
+name: "Mambu Core Banking"
+description: "Composable SaaS cloud banking engine powering digital deposit accounts, lending, and GL ledgers."
+vendor:
+  name: "Mambu"
+  domains:
+    - "mambu.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "core-banking"
+  - "lending"
+  - "fintech"
+tags:
+  - "mambu"
+  - "deposits"
+  - "loans"
+  - "ledgers"
+docsUrl: "https://api.mambu.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.mambu.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -11,16 +11,24 @@ from unittest.mock import patch
 
 import pytest
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from rest_framework import status
 
 from accounts.models import Organization, Workspace
 from accounts.tests.test_rbac_regressions import _viewer_client
 from model_hub.models.choices import DataTypeChoices, SourceChoices
 from model_hub.models.develop_dataset import Cell, Column, Dataset, Row
-from simulate.models import EvidenceImport, EvidenceImportCase
+from simulate.models import (
+    EvidenceImport,
+    EvidenceImportCase,
+    HarnessEnvironmentVersion,
+    HostedHarnessJob,
+)
 from simulate.selectors.evidence_import import (
     CUT_TO_FIT,
     MAX_IMPORT_CHARS,
+    MAX_IMPORTED_IDS,
+    MAX_IMPORTED_ROWS,
     ROW_EXPECTED_EMPTY,
     ROW_NO_EXPECTED,
     ROW_NO_LABELS,
@@ -30,9 +38,13 @@ from simulate.selectors.evidence_import import (
     ROW_UNAVAILABLE,
     evidence_document,
 )
+from simulate.services.hosted_harness import create_hosted_job
 from simulate.utils.transcript_parse import MAX_TRANSCRIPT_CHARS
+from simulate.views.harness_environment import IMPORTED_ROWS_NOT_FOUND
+from tfc.utils.api_errors import build_error_envelope
 from tracer.selectors.observe_evidence import TURN_CHARS
 
+from .hosted_job_payloads import hosted_job_payload
 from .test_evidence_import_api import ENVIRONMENTS
 from .test_evidence_import_api import client as client
 from .test_evidence_import_api import environment as environment
@@ -218,21 +230,34 @@ class TestCreate:
 
         stored = EvidenceImport.no_workspace_objects.get()
         assert (stored.dataset_id, stored.project_id) == (dataset.id, None)
-        assert stored.dataset_columns == _mapping(columns)
+        # The older shape is kept as sent; the fact roles are empty.
+        assert stored.dataset_columns == {
+            **_mapping(columns),
+            "account": [],
+            "persona": [],
+            "record": [],
+        }
         assert stored.redaction is None
         cases = list(stored.cases.all())
         assert [case.transcript for case in cases] == [None, None]
         assert all(len(case.digest) == 64 for case in cases)
 
-    def test_production_is_what_the_person_says(
+    def test_production_is_what_the_person_says_for_each_import(
         self, client, environment, dataset, rows, columns
     ):
-        body = _create(
+        said = _create(
             client, environment, dataset, rows, columns, production=True
         ).json()
+        # Another import of the same rows, not said to be production, changes
+        # nothing of the first.
+        unsaid = _create(client, environment, dataset, rows, columns).json()
 
-        assert (body["simulated"], body["production"]) == (False, True)
-        assert EvidenceImport.no_workspace_objects.get().declared_production is True
+        assert (said["simulated"], said["production"]) == (False, True)
+        assert unsaid["production"] is False
+        assert _read(client, environment, said)["production"] is True
+        assert EvidenceImport.no_workspace_objects.get(
+            id=said["id"]
+        ).declared_production
 
     def test_without_an_expected_column_none_is_read(
         self, client, environment, dataset, rows, columns
@@ -612,7 +637,13 @@ class TestRefused:
         )
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
-        assert "A dataset import needs it." in str(response.data)
+        # Rows are picked by ids, or by select-all with the ids as exclusions.
+        said = (
+            "Pick at least one row."
+            if missing == "ids"
+            else "A dataset import needs it."
+        )
+        assert said in str(response.data)
 
     def test_a_dataset_import_takes_no_project(
         self, client, environment, dataset, rows, columns, project
@@ -710,3 +741,500 @@ class TestStored:
         assert "-- expected outcome: present" in text
         assert f"[expected outcome]: {EXPECTED}" in text
         assert EMAIL not in text
+
+
+class TestRoles:
+    """The drawer's column roles: the caller's request, the expected outcome, and
+    the account, persona and record facts the scenario starts from."""
+
+    def _roles(self, columns, **extra):
+        return {
+            "roles": {
+                str(columns["chat"].id): "request",
+                str(columns["expected"].id): "expected",
+                **{str(columns[name].id): role for name, role in extra.items()},
+            }
+        }
+
+    def test_a_typed_request_is_one_caller_turn(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 5, {columns["chat"]: "I was charged twice for order 42"})
+
+        body = _create(
+            client, environment, dataset, [row], columns, self._roles(columns)
+        ).json()
+
+        [case] = body["cases"]
+        assert case["transcript"]["status"] == "present"
+        assert [(t["role"], t["text"]) for t in case["transcript"]["turns"]] == [
+            ("user", "I was charged twice for order 42")
+        ]
+
+    def test_broken_json_messages_stay_unreadable(
+        self, client, environment, dataset, columns
+    ):
+        row = _row(dataset, 5, {columns["chat"]: '[{"role": "user", "content": '})
+
+        body = _create(
+            client, environment, dataset, [row], columns, self._roles(columns)
+        ).json()
+
+        assert body["cases"][0]["transcript"]["status"] == "unreadable"
+
+    def test_the_older_column_shape_still_reads(
+        self, client, environment, dataset, rows, columns
+    ):
+        response = _create(client, environment, dataset, rows, columns)
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        stored = EvidenceImport.no_workspace_objects.get(id=response.data["id"])
+        assert stored.dataset_columns["labels"] == [
+            str(columns["intent"].id),
+            str(columns["resolved"].id),
+        ]
+
+    def test_fact_columns_reach_the_builders_document_as_labels(
+        self, client, environment, dataset, rows, columns
+    ):
+        made = _create(
+            client,
+            environment,
+            dataset,
+            rows,
+            columns,
+            self._roles(columns, intent="account", resolved="persona"),
+        ).json()
+        stored = EvidenceImport.no_workspace_objects.get(id=made["id"])
+
+        labels = made["cases"][0]["labels"]["labels"]
+        text = evidence_document(stored, [made["cases"][0]["id"]])
+
+        assert [(label["name"], label["value"]) for label in labels] == [
+            ("intent", "refund"),
+            ("resolved", "false"),
+        ]
+        assert "caller's account" in labels[0]["notes"]
+        assert "[label 1] intent on the row: refund" in text
+        assert "[label 2] resolved on the row: false" in text
+
+    def test_select_all_takes_every_row_but_the_unticked(
+        self, client, environment, dataset, rows, columns
+    ):
+        extra = _row(dataset, 2, {columns["chat"]: CHAT})
+
+        response = _post(
+            client,
+            environment,
+            dataset,
+            [rows[1].id],
+            columns,
+            self._roles(columns),
+            selected_all_rows=True,
+        )
+
+        assert response.status_code == status.HTTP_201_CREATED, response.data
+        assert [case["source_id"] for case in response.data["cases"]] == [
+            str(rows[0].id),
+            str(extra.id),
+        ]
+
+
+Status = EvidenceImportCase.Status
+
+
+def _imported(client, environment, **params):
+    return client.get(
+        f"{ENVIRONMENTS}/{environment.id}/evidence-sources/imported/", params
+    )
+
+
+def _held(environment, cases, **source):
+    """An import into ``environment`` holding a case for each ``(source id,
+    status)`` of ``cases``; ``source`` names what it is of, a dataset by default."""
+    made = EvidenceImport.objects.create(
+        organization_id=environment.organization_id,
+        workspace_id=environment.workspace_id,
+        environment=environment,
+        **{"source_kind": EvidenceImport.SourceKind.DATASET, **source},
+    )
+    EvidenceImportCase.objects.bulk_create(
+        EvidenceImportCase(
+            evidence_import=made,
+            position=position,
+            source_id=str(source_id),
+            status=state,
+        )
+        for position, (source_id, state) in enumerate(cases)
+    )
+    return made
+
+
+class TestImportedRows:
+    """Which rows of a dataset an environment already holds, for the picker's
+    badges: row ids only, named as an import's repeat check names a row."""
+
+    def test_the_rows_an_import_holds_are_listed_by_id_only(
+        self, client, environment, dataset, rows, columns
+    ):
+        _create(client, environment, dataset, rows, columns)
+
+        response = _imported(client, environment, dataset_id=str(dataset.id))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        # Waiting to be drafted reads as drafted; nothing of a row but its id.
+        assert response.json() == {
+            "statuses": {str(rows[0].id): "drafted", str(rows[1].id): "drafted"},
+            "truncated": False,
+            "limit": MAX_IMPORTED_ROWS,
+        }
+
+    def test_an_edited_row_stays_listed_as_drafted(
+        self, client, environment, dataset, rows, columns
+    ):
+        row = rows[0]
+        created = _create(client, environment, dataset, [row], columns)
+        assert created.status_code == status.HTTP_201_CREATED, created.data
+        updated = Cell.objects.filter(row=row, column=columns["expected"]).update(
+            value="Refuse the second refund."
+        )
+        assert updated == 1
+
+        response = _imported(client, environment, dataset_id=str(dataset.id))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json()["statuses"] == {str(row.id): "drafted"}
+
+    def test_a_row_added_in_one_import_reads_added_over_its_draft_in_another(
+        self, client, environment, dataset, rows
+    ):
+        _held(
+            environment,
+            [(rows[0].id, Status.PENDING), (rows[1].id, Status.QUEUED)],
+            dataset=dataset,
+        )
+        _held(environment, [(rows[0].id, Status.ADDED)], dataset=dataset)
+
+        # The suite holds what was added: no suite version is made here.
+        with patch(
+            "simulate.selectors.error_feed_evidence._gone_from_suite",
+            return_value=Q(pk__in=[]),
+        ):
+            body = _imported(client, environment, dataset_id=str(dataset.id)).json()
+
+        assert body["statuses"] == {
+            str(rows[0].id): "added",
+            str(rows[1].id): "drafted",
+        }
+
+    def test_an_added_row_the_suite_no_longer_holds_is_not_listed(
+        self, client, environment, dataset, rows
+    ):
+        # Importing it again brings it back, as the repeat check lets it.
+        _held(environment, [(rows[0].id, Status.ADDED)], dataset=dataset)
+
+        body = _imported(client, environment, dataset_id=str(dataset.id)).json()
+
+        assert body["statuses"] == {}
+
+    def test_a_row_deleted_from_the_dataset_is_not_listed(
+        self, client, environment, dataset, rows
+    ):
+        # Deleted rows must not lower the picker's whole-dataset count.
+        _held(
+            environment,
+            [(rows[0].id, Status.PENDING), (rows[1].id, Status.PENDING)],
+            dataset=dataset,
+        )
+        assert Row.all_objects.filter(id=rows[1].id).update(deleted=True) == 1
+
+        response = _imported(client, environment, dataset_id=str(dataset.id))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json()["statuses"] == {str(rows[0].id): "drafted"}
+
+    def test_a_stale_draft_is_left_out_but_a_current_draft_is_listed(
+        self, client, environment, dataset, rows
+    ):
+        version = HarnessEnvironmentVersion.no_workspace_objects.create(
+            job=environment,
+            organization_id=environment.organization_id,
+            workspace_id=environment.workspace_id,
+            version_number=1,
+            status="active",
+            origin="authoring",
+            hash="sha256:" + "a" * 64,
+            archive_object_key="harness/environments/1.tar.gz",
+            archive_sha256="",
+            archive_size=0,
+        )
+        environment.environment_version = version
+        environment.save(update_fields=["environment_version"])
+        made = _held(
+            environment, [(row.id, Status.DRAFTED) for row in rows], dataset=dataset
+        )
+        made.cases.filter(position=0).update(environment_hash=version.hash)
+        made.cases.filter(position=1).update(environment_hash="sha256:" + "b" * 64)
+
+        response = _imported(client, environment, dataset_id=str(dataset.id))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json()["statuses"] == {str(rows[0].id): "drafted"}
+
+    def test_a_case_with_duplicate_of_is_left_out_even_if_pending(
+        self, client, environment, dataset, rows
+    ):
+        original = _held(environment, [(rows[0].id, Status.PENDING)], dataset=dataset)
+        repeat = _held(environment, [(rows[1].id, Status.PENDING)], dataset=dataset)
+        # Keep both statuses eligible so only the link rules out the second row.
+        repeat.cases.update(duplicate_of=original.cases.get())
+
+        response = _imported(client, environment, dataset_id=str(dataset.id))
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json()["statuses"] == {str(rows[0].id): "drafted"}
+
+    def test_only_cases_the_repeat_check_holds_are_listed(
+        self,
+        client,
+        environment,
+        dataset,
+        rows,
+        project,
+        organization,
+        workspace,
+        user,
+    ):
+        settled = (
+            Status.REJECTED,
+            Status.DISCARDED,
+            Status.BLOCKED,
+            Status.UNAVAILABLE,
+            Status.MERGED,
+            Status.DUPLICATE,
+        )
+
+        # Every id below is a live row of the dataset, so only the rule under
+        # test leaves it out.
+        def live_row():
+            return Row.objects.create(dataset=dataset, order=Row.objects.count()).id
+
+        made = _held(
+            environment,
+            [
+                (rows[0].id, Status.PENDING),
+                *((live_row(), state) for state in settled),
+            ],
+            dataset=dataset,
+        )
+        # A generated variant shares its row by design.
+        EvidenceImportCase.objects.create(
+            evidence_import=made,
+            position=len(settled) + 1,
+            source_id=str(rows[1].id),
+            variant=1,
+            status=Status.PENDING,
+        )
+        # Kept by an import since deleted.
+        gone = _held(environment, [(live_row(), Status.PENDING)], dataset=dataset)
+        EvidenceImport.no_workspace_objects.filter(id=gone.id).update(deleted=True)
+        # The same id, but a row of another dataset or an Observe source.
+        elsewhere = Dataset.objects.create(
+            name="Other", organization=organization, workspace=workspace
+        )
+        same = str(live_row())
+        _held(environment, [(same, Status.PENDING)], dataset=elsewhere)
+        _held(
+            environment,
+            [(same, Status.PENDING)],
+            source_kind=EvidenceImport.SourceKind.SESSION,
+            project=project,
+        )
+        # Another environment's import of the same dataset.
+        other, _ = create_hosted_job(
+            user.organization,
+            hosted_job_payload(),
+            idempotency_key="other",
+            workspace=workspace,
+        )
+        _held(other, [(live_row(), Status.PENDING)], dataset=dataset)
+
+        body = _imported(client, environment, dataset_id=str(dataset.id)).json()
+
+        assert body["statuses"] == {str(rows[0].id): "drafted"}
+
+    @pytest.mark.parametrize(
+        "out_of_scope",
+        [
+            "environment in another organization",
+            "environment in another workspace",
+            "no such environment",
+            "dataset in another organization",
+            "dataset in another workspace",
+            "deleted dataset",
+            "no such dataset",
+        ],
+    )
+    def test_either_out_of_scope_is_the_same_404_before_any_case_is_read(
+        self,
+        client,
+        environment,
+        dataset,
+        rows,
+        columns,
+        organization,
+        user,
+        out_of_scope,
+    ):
+        _create(client, environment, dataset, rows, columns)
+        other_organization = Organization.objects.create(name="Other")
+        other_workspace = Workspace.objects.create(
+            name="Elsewhere", organization=organization, created_by=user
+        )
+        environment_id, dataset_id = str(environment.id), str(dataset.id)
+        if out_of_scope == "environment in another organization":
+            HostedHarnessJob.all_objects.filter(id=environment.id).update(
+                organization=other_organization
+            )
+        elif out_of_scope == "environment in another workspace":
+            HostedHarnessJob.all_objects.filter(id=environment.id).update(
+                workspace=other_workspace
+            )
+        elif out_of_scope == "no such environment":
+            environment_id = str(uuid.uuid4())
+        elif out_of_scope == "dataset in another organization":
+            Dataset.objects.filter(id=dataset.id).update(
+                organization=other_organization
+            )
+        elif out_of_scope == "dataset in another workspace":
+            Dataset.objects.filter(id=dataset.id).update(workspace=other_workspace)
+        elif out_of_scope == "deleted dataset":
+            Dataset.objects.filter(id=dataset.id).update(deleted=True)
+        else:
+            dataset_id = str(uuid.uuid4())
+
+        with patch(
+            "simulate.views.harness_environment.imported_dataset_rows",
+            side_effect=AssertionError("a case was read before the scope check"),
+        ):
+            response = client.get(
+                f"{ENVIRONMENTS}/{environment_id}/evidence-sources/imported/",
+                {"dataset_id": dataset_id},
+            )
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        # Never which of the two it was.
+        assert response.data == build_error_envelope(
+            IMPORTED_ROWS_NOT_FOUND, status_code=status.HTTP_404_NOT_FOUND
+        )
+
+    def test_at_most_the_limit_is_listed_and_the_rest_said_to_be_left_out(
+        self, client, environment, dataset
+    ):
+        first, middle, last = (str(uuid.UUID(int=i)) for i in (1, 2, 3))
+        for order, row_id in enumerate((first, middle, last)):
+            Row.objects.create(id=row_id, dataset=dataset, order=order)
+        _held(
+            environment,
+            [(middle, Status.PENDING), (last, Status.PENDING)],
+            dataset=dataset,
+        )
+
+        with patch("simulate.selectors.error_feed_evidence.MAX_IMPORTED_ROWS", 2):
+            full = _imported(client, environment, dataset_id=str(dataset.id)).json()
+            # The smallest id arrives last and must displace the largest one.
+            _held(environment, [(first, Status.PENDING)], dataset=dataset)
+            over = _imported(client, environment, dataset_id=str(dataset.id)).json()
+
+        assert full == {
+            "statuses": {middle: "drafted", last: "drafted"},
+            "truncated": False,
+            "limit": 2,
+        }
+        assert (over["truncated"], over["limit"]) == (True, 2)
+        assert list(over["statuses"].items()) == [
+            (first, "drafted"),
+            (middle, "drafted"),
+        ]
+
+    def test_observe_ids_are_still_read_through_their_project(
+        self, client, environment, project
+    ):
+        held = str(uuid.uuid4())
+        _held(
+            environment,
+            [(held, Status.PENDING)],
+            source_kind=EvidenceImport.SourceKind.SESSION,
+            project=project,
+        )
+
+        response = _imported(
+            client,
+            environment,
+            project_id=str(project.id),
+            ids=f"{held},{uuid.uuid4()}",
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.data
+        assert response.json() == {
+            "statuses": {held: "drafted"},
+            "truncated": False,
+            "limit": MAX_IMPORTED_IDS,
+        }
+
+    def test_observe_ids_past_the_limit_are_said_to_be_left_out(
+        self, client, environment, project
+    ):
+        asked = [str(uuid.uuid4()) for _ in range(MAX_IMPORTED_IDS + 1)]
+        _held(
+            environment,
+            [(asked[-1], Status.PENDING)],
+            source_kind=EvidenceImport.SourceKind.SESSION,
+            project=project,
+        )
+
+        body = _imported(
+            client, environment, project_id=str(project.id), ids=",".join(asked)
+        ).json()
+
+        # The one past the limit is not looked up.
+        assert body == {"statuses": {}, "truncated": True, "limit": MAX_IMPORTED_IDS}
+
+    def test_a_malformed_dataset_id_is_refused(self, client, environment):
+        response = _imported(client, environment, dataset_id="not-a-uuid")
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.data["details"]["dataset_id"] == ["Must be a valid UUID."]
+
+    @pytest.mark.parametrize(
+        "sent, said",
+        [
+            (("dataset_id", "project_id", "ids"), "or dataset_id, not both."),
+            (("dataset_id", "project_id"), "or dataset_id, not both."),
+            (("dataset_id", "ids"), "or dataset_id, not both."),
+            ((), "Send project_id and ids, or dataset_id."),
+            (("ids",), "Observe ids need their project."),
+        ],
+        ids=[
+            "both",
+            "dataset-and-project",
+            "dataset-and-ids",
+            "neither",
+            "ids-without-project",
+        ],
+    )
+    def test_one_of_observe_ids_or_a_dataset_is_asked(
+        self, client, environment, dataset, rows, project, sent, said
+    ):
+        params = {
+            "dataset_id": str(dataset.id),
+            "project_id": str(project.id),
+            "ids": str(rows[0].id),
+        }
+
+        response = _imported(
+            client, environment, **{name: params[name] for name in sent}
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert said in str(response.data)

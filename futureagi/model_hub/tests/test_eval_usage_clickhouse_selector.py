@@ -313,7 +313,7 @@ def test_eval_usage_heavy_12m_uses_three_full_window_statements(monkeypatch):
     start = end - timedelta(days=365)
     fake = _HeavyFullWindowClient(
         start=start,
-        end=end + timedelta(microseconds=1),
+        end=end,
         total_rows=12_000_000,
     )
     monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: fake)
@@ -344,7 +344,7 @@ def test_eval_usage_heavy_12m_uses_three_full_window_statements(monkeypatch):
     assert result.completeness == eval_usage.EvalUsageReadCompleteness.COMPLETE
     assert all(
         call_params["start_date"] == start
-        and call_params["end_date"] == end + timedelta(microseconds=1)
+        and call_params["end_date"] == end
         and "partition_start" not in call_params
         and "partition_end" not in call_params
         and "additional_table_filters" not in call_settings
@@ -355,6 +355,40 @@ def test_eval_usage_heavy_12m_uses_three_full_window_statements(monkeypatch):
         and call_settings["max_memory_usage"] == 36 * 1024 * 1024 * 1024
         for _query, _params, _timeout, call_settings in fake.calls
     )
+
+
+@pytest.mark.unit
+def test_eval_usage_one_day_range_excludes_the_next_midnight(monkeypatch):
+    """A one-day pick is [day, next day): the end bound is exclusive, so a run
+    at exactly the next midnight belongs to the next day."""
+
+    fake = _FakeClient()
+    monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: fake)
+    start = datetime(2026, 8, 12, tzinfo=UTC)
+    end = start + timedelta(days=1)
+
+    read_eval_usage(
+        organization_id=str(uuid.uuid4()),
+        workspace_id=None,
+        project_ids=[str(uuid.uuid4())],
+        configured_project_ids=(),
+        template_id=str(uuid.uuid4()),
+        start_date=start,
+        end_date=end,
+        bucket_minutes=1440,
+        page=0,
+        page_size=25,
+    )
+
+    period_calls = [call for call in fake.calls if "AS total_runs" not in call[0]]
+    assert period_calls
+    for query, params, *_ in period_calls:
+        assert params["start_date"] == start
+        assert params["end_date"] == end
+        if "toStartOfInterval" in query:
+            assert "created_at < %(end_date)s" in query
+        else:
+            assert params["page_window_end"] == end
 
 
 @pytest.mark.unit
@@ -375,7 +409,7 @@ def test_eval_usage_page_n_uses_bounded_seek_without_offset(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=1,
         page_size=15,
@@ -407,7 +441,7 @@ def test_eval_usage_deep_page_seeks_to_small_time_leaf(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=1200,
         page_size=25,
@@ -452,7 +486,7 @@ def test_eval_usage_same_microsecond_deep_page_seeks_by_id(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=start,
+        end_date=end,
         bucket_minutes=60,
         page=1200,
         page_size=25,
@@ -485,7 +519,7 @@ def test_eval_usage_page_fills_exactly_across_seek_leaf_boundary(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=600,
         page_size=25,
@@ -545,7 +579,7 @@ def test_eval_usage_maps_one_exact_chart_aggregate(monkeypatch):
         configured_project_ids=(),
         template_id=str(uuid.uuid4()),
         start_date=start,
-        end_date=end - timedelta(microseconds=1),
+        end_date=end,
         bucket_minutes=1440,
         page=0,
         page_size=5,
@@ -590,7 +624,7 @@ def test_eval_usage_full_window_budget_failure_is_not_split_or_published(monkeyp
             configured_project_ids=(),
             template_id=str(uuid.uuid4()),
             start_date=start,
-            end_date=end - timedelta(microseconds=1),
+            end_date=end,
             bucket_minutes=1440,
             page=0,
             page_size=25,
@@ -784,6 +818,24 @@ def test_eval_usage_empty_project_set_fails_closed_for_trace_rows(monkeypatch):
 def ch_client():
     with _ch_test_native_client() as client:
         yield client
+
+
+def _sidecar_reader(ch_client) -> ClickHouseClient:
+    """The selector's real reader, signed in exactly as ``ch_client`` is.
+
+    A sidecar may have its own ``CH25_USER`` and ``CH25_PASSWORD``; the reader
+    takes the fixture's resolved host, port, user and password instead of the
+    application's ClickHouse settings.
+    """
+
+    host, port = ch_client.connection.hosts[0]
+    return ClickHouseClient(
+        host=host,
+        port=port,
+        user=ch_client.connection.user,
+        password=ch_client.connection.password,
+        database=ch_client.connection.database,
+    )
 
 
 @pytest.mark.integration
@@ -1095,6 +1147,220 @@ def test_eval_usage_real_ch25_counts_only_successful_runs(ch_client, monkeypatch
         # A deep page seeks through the same successful rows only.
         second = read(page=1, page_size=1)
         assert [log.log_id for log in second.logs] == [str(log_ids["retried"])]
+    finally:
+        if "read_client" in locals():
+            read_client.close()
+        ch_client.execute(f"DROP TABLE IF EXISTS {trace_source}")
+        ch_client.execute(f"DROP TABLE IF EXISTS {usage_table}")
+
+
+@pytest.mark.integration
+def test_eval_usage_real_ch25_reads_a_sub_second_end_exactly(ch_client, monkeypatch):
+    """[start, start + 1 microsecond) holds the run at start, not the one after.
+
+    clickhouse-driver drops a datetime's microseconds, which would make both
+    bounds ``start`` and the window empty.
+    """
+
+    suffix = uuid.uuid4().hex[:10]
+    usage_table = f"_test_eval_usage_subsecond_{suffix}"
+    trace_source = f"_test_eval_usage_subsecond_trace_{suffix}"
+    organization_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    template_id = str(uuid.uuid4())
+    start = datetime(2026, 8, 12, tzinfo=UTC)
+    at_start = uuid.uuid4()
+    after_end = uuid.uuid4()
+
+    def row(row_id, log_id, created_at):
+        return (
+            row_id,
+            log_id,
+            organization_id,
+            workspace_id,
+            template_id,
+            "success",
+            '{"output":{"output":"Passed"}}',
+            "",
+            0,
+            created_at,
+            created_at,
+            0,
+            1,
+        )
+
+    ch_client.execute(
+        f"""
+        CREATE TABLE {usage_table} (
+            id Int64,
+            log_id UUID,
+            organization_id UUID,
+            workspace_id Nullable(UUID),
+            source_id String,
+            status String,
+            config String,
+            eval_trace_id String,
+            deleted UInt8,
+            created_at DateTime64(6, 'UTC'),
+            _peerdb_synced_at DateTime64(6, 'UTC'),
+            _peerdb_is_deleted UInt8,
+            _peerdb_version Int64
+        ) ENGINE = MergeTree
+        ORDER BY id
+        """
+    )
+    ch_client.execute(
+        f"""
+        CREATE TABLE {trace_source} (
+            id UUID,
+            project_id UUID,
+            is_deleted UInt8,
+            _version UInt64
+        ) ENGINE = ReplacingMergeTree(_version, is_deleted)
+        ORDER BY (project_id, id)
+        """
+    )
+    try:
+        ch_client.execute(
+            f"INSERT INTO {usage_table} VALUES",
+            [
+                row(1, at_start, start),
+                row(2, after_end, start + timedelta(microseconds=1)),
+            ],
+        )
+        monkeypatch.setattr(eval_usage, "_USAGE_TABLE", usage_table)
+        monkeypatch.setattr(trace_project_scope, "_TRACE_TABLE", trace_source)
+        read_client = _sidecar_reader(ch_client)
+        monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: read_client)
+
+        result = read_eval_usage(
+            organization_id=str(organization_id),
+            workspace_id=str(workspace_id),
+            project_ids=[],
+            configured_project_ids=(),
+            template_id=template_id,
+            start_date=start,
+            end_date=start + timedelta(microseconds=1),
+            bucket_minutes=60,
+            page=0,
+            page_size=25,
+        )
+
+        assert result.total_runs == 2
+        assert result.runs_period == 1
+        assert sum(bucket.calls for bucket in result.chart) == 1
+        assert [log.log_id for log in result.logs] == [str(at_start)]
+    finally:
+        if "read_client" in locals():
+            read_client.close()
+        ch_client.execute(f"DROP TABLE IF EXISTS {trace_source}")
+        ch_client.execute(f"DROP TABLE IF EXISTS {usage_table}")
+
+
+@pytest.mark.integration
+def test_eval_usage_real_ch25_seeks_deep_pages_inside_one_second(
+    ch_client, monkeypatch
+):
+    """A deep page splits [start, start + 1 s) at sub-second midpoints.
+
+    With one row per leaf, a page past the first is found by halving the
+    second, then halving the half it falls in. Page 2 is found only when each
+    midpoint keeps its microseconds: truncated to ``start``, the first split
+    reads every run as newer, and page 2 comes back empty.
+    """
+
+    suffix = uuid.uuid4().hex[:10]
+    usage_table = f"_test_eval_usage_seek_{suffix}"
+    trace_source = f"_test_eval_usage_seek_trace_{suffix}"
+    organization_id = uuid.uuid4()
+    workspace_id = uuid.uuid4()
+    template_id = str(uuid.uuid4())
+    start = datetime(2026, 8, 12, tzinfo=UTC)
+    # Two runs on each side of the first midpoint, start + 500 ms.
+    offsets_ms = (100, 200, 600, 800)
+    log_ids = [uuid.uuid4() for _ in offsets_ms]
+
+    def row(row_id, log_id, created_at):
+        return (
+            row_id,
+            log_id,
+            organization_id,
+            workspace_id,
+            template_id,
+            "success",
+            '{"output":{"output":"Passed"}}',
+            "",
+            0,
+            created_at,
+            created_at,
+            0,
+            1,
+        )
+
+    try:
+        ch_client.execute(
+            f"""
+            CREATE TABLE {usage_table} (
+                id Int64,
+                log_id UUID,
+                organization_id UUID,
+                workspace_id Nullable(UUID),
+                source_id String,
+                status String,
+                config String,
+                eval_trace_id String,
+                deleted UInt8,
+                created_at DateTime64(6, 'UTC'),
+                _peerdb_synced_at DateTime64(6, 'UTC'),
+                _peerdb_is_deleted UInt8,
+                _peerdb_version Int64
+            ) ENGINE = MergeTree
+            ORDER BY id
+            """
+        )
+        ch_client.execute(
+            f"""
+            CREATE TABLE {trace_source} (
+                id UUID,
+                project_id UUID,
+                is_deleted UInt8,
+                _version UInt64
+            ) ENGINE = ReplacingMergeTree(_version, is_deleted)
+            ORDER BY (project_id, id)
+            """
+        )
+        ch_client.execute(
+            f"INSERT INTO {usage_table} VALUES",
+            [
+                row(index + 1, log_ids[index], start + timedelta(milliseconds=ms))
+                for index, ms in enumerate(offsets_ms)
+            ],
+        )
+        monkeypatch.setattr(eval_usage, "_USAGE_TABLE", usage_table)
+        monkeypatch.setattr(trace_project_scope, "_TRACE_TABLE", trace_source)
+        # One row per leaf keeps the fixture to four runs and never needs the
+        # id seek.
+        monkeypatch.setattr(eval_usage, "_MAX_PAGE_SELECTION_ROWS", 1)
+        read_client = _sidecar_reader(ch_client)
+        monkeypatch.setattr(eval_usage, "get_clickhouse_client", lambda: read_client)
+
+        def page(number):
+            result = read_eval_usage(
+                organization_id=str(organization_id),
+                workspace_id=str(workspace_id),
+                project_ids=[],
+                configured_project_ids=(),
+                template_id=template_id,
+                start_date=start,
+                end_date=start + timedelta(seconds=1),
+                bucket_minutes=60,
+                page=number,
+                page_size=1,
+            )
+            return [log.log_id for log in result.logs]
+
+        newest_first = [[str(log_id)] for log_id in reversed(log_ids)]
+        assert [page(number) for number in range(len(log_ids))] == newest_first
     finally:
         if "read_client" in locals():
             read_client.close()

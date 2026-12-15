@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Box, Stack, Typography, Button } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
+import LoadingButton from "@mui/lab/LoadingButton";
 import { useNavigate } from "react-router-dom";
-import { enqueueSnackbar } from "notistack";
 import { paths } from "src/routes/paths";
-import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useMyEnvironments,
   useDeleteEnvironment,
+  myEnvironmentsQueryKey,
 } from "src/api/simulate-environments/environments";
 import { hasActiveFilters } from "src/api/simulate-environments/environmentListParams";
-import { EMPTY_MESSAGE, DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
+import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import useEnvironmentFilters from "./hooks/useEnvironmentFilters";
+import useDeleteRefusal from "./hooks/useDeleteRefusal";
 import MyEnvironmentsTable from "./MyEnvironmentsTable";
 import EnvironmentFilters from "./components/EnvironmentFilters";
+import InlineBuildCatalog from "./buildDrawer/InlineBuildCatalog";
 import EmptyState from "src/components/empty-state";
 
 const NO_MATCH_MESSAGE = "No environments match these filters";
@@ -23,8 +26,14 @@ const NO_MATCH_MESSAGE = "No environments match these filters";
  * height so DataTablePagination inside MyEnvironmentsTable pins to the bottom
  * of the screen rather than floating right under the last row.
  */
-export default function MyEnvironmentsTab({ onBuild }) {
+export default function MyEnvironmentsTab({
+  onBuild,
+  onPickWay,
+  onBrowseCatalogue,
+  drawerOpen = false,
+}) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const { filters, setFilters } = useEnvironmentFilters();
@@ -34,8 +43,47 @@ export default function MyEnvironmentsTab({ onBuild }) {
     setPage(0);
     setFilters(next);
   };
-  const { data, isLoading, isPending, isError, isPlaceholderData } =
-    useMyEnvironments({ page, pageSize, filters });
+  const {
+    data,
+    error,
+    isLoading,
+    isPending,
+    isFetching,
+    isError,
+    isPlaceholderData,
+    refetch,
+  } = useMyEnvironments({ page, pageSize, filters });
+  useEffect(() => {
+    if (page === 0 || isFetching || isPlaceholderData) return;
+    // The page we land on may be cached from before the list shrank (someone
+    // else's delete invalidates nothing here), and still fresh, so it would be
+    // shown as it was. Mark it stale first so switching to it refetches it.
+    const moveTo = (target) => {
+      queryClient.invalidateQueries({
+        queryKey: myEnvironmentsQueryKey(target, pageSize, filters),
+        exact: true,
+      });
+      setPage(target);
+    };
+    // An out-of-range page returns 404, not a fresh count. Its cached rows
+    // still describe the list before the delete, so ask for the preceding page.
+    if (error?.statusCode === 404) {
+      moveTo(page - 1);
+    } else if (!isError && data?.total != null) {
+      const lastPage = Math.max(0, Math.ceil(data.total / pageSize) - 1);
+      if (page > lastPage) moveTo(lastPage);
+    }
+  }, [
+    queryClient,
+    page,
+    pageSize,
+    filters,
+    data,
+    error,
+    isFetching,
+    isError,
+    isPlaceholderData,
+  ]);
   const filtersKey = JSON.stringify(filters);
   const settledFiltersKey = useRef(filtersKey);
   useEffect(() => {
@@ -49,22 +97,31 @@ export default function MyEnvironmentsTab({ onBuild }) {
   const settled = !loading && !filterLoading;
   const filtering = hasActiveFilters(filters);
   // Nothing built yet: the first-run empty state, with no filter bar.
-  const firstRun = settled && !isError && total === 0 && !filtering;
-  // A failed list must read as an error, not as "no environments yet".
-  const showError = isError && !loading && total === 0;
+  // Keep showing the inline catalog if a background refetch fails after data already settled empty.
+  const hasSettledData = data !== undefined;
+  const firstRun =
+    settled && (hasSettledData || !isError) && total === 0 && !filtering;
+  // A failed initial load must read as an error, not as "no environments yet".
+  const showError = isError && !loading && !hasSettledData && total === 0;
 
   const deleteEnvironment = useDeleteEnvironment();
+  const { showDeleteRefusal, unlockConfirm } = useDeleteRefusal();
 
   const onOpen = (env) =>
-    navigate(paths.dashboard.simulate.environments.detail(env.id));
-  const onRun = (env) =>
     navigate(
-      `${paths.dashboard.simulate.environments.detail(env.id)}?tab=scenarios`,
+      env.adapting
+        ? paths.dashboard.simulate.environments.workspaceTab(env.id, "runs")
+        : paths.dashboard.simulate.environments.detail(env.id),
     );
+  const onRun = (env) =>
+    env.design
+      ? onOpen(env)
+      : navigate(
+          `${paths.dashboard.simulate.environments.detail(env.id)}?tab=scenarios`,
+        );
   const onDelete = (env) =>
     deleteEnvironment.mutate(env.id, {
-      onError: (error) =>
-        enqueueSnackbar(errorMessage(error), { variant: "error" }),
+      onError: (error) => showDeleteRefusal(env.id, error),
     });
 
   return (
@@ -103,28 +160,28 @@ export default function MyEnvironmentsTab({ onBuild }) {
               Couldn&apos;t load your environments.
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.subtitle" }}>
-              Something went wrong. Try again.
+              Something went wrong.
             </Typography>
+            <Box sx={{ pt: 1 }}>
+              <LoadingButton
+                variant="outlined"
+                size="small"
+                loading={isFetching}
+                onClick={() => refetch()}
+              >
+                Try again
+              </LoadingButton>
+            </Box>
           </Stack>
         </Box>
       ) : settled && total === 0 && filtering ? (
         // Clear is in the filter bar above.
         <EmptyState icon="solar:filter-linear" title={NO_MATCH_MESSAGE} />
       ) : firstRun ? (
-        <EmptyState
-          icon="solar:globe-linear"
-          title={EMPTY_MESSAGE}
-          description="Bring your agent in to create your first environment."
-          action={
-            <Button
-              variant="contained"
-              color="primary"
-              size="small"
-              onClick={onBuild}
-            >
-              Build an environment
-            </Button>
-          }
+        <InlineBuildCatalog
+          onPickWay={(way) => (onPickWay ? onPickWay(way) : onBuild?.())}
+          onBrowseCatalogue={onBrowseCatalogue}
+          covered={drawerOpen}
         />
       ) : (
         <MyEnvironmentsTable
@@ -145,8 +202,14 @@ export default function MyEnvironmentsTab({ onBuild }) {
           onDelete={onDelete}
         />
       )}
+      {unlockConfirm}
     </Box>
   );
 }
 
-MyEnvironmentsTab.propTypes = { onBuild: PropTypes.func };
+MyEnvironmentsTab.propTypes = {
+  onBuild: PropTypes.func,
+  onPickWay: PropTypes.func,
+  onBrowseCatalogue: PropTypes.func,
+  drawerOpen: PropTypes.bool,
+};

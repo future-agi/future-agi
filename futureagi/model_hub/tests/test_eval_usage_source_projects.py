@@ -23,6 +23,8 @@ import pytest
 from django.db.models import Q
 
 from accounts.models import Organization
+from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.user import User
 from accounts.models.workspace import Workspace
 from conftest import _ch_test_native_client, _ch_test_native_port
 from model_hub.models.choices import OwnerChoices
@@ -31,6 +33,8 @@ from model_hub.selectors import eval_usage
 from model_hub.serializers.contracts import EvalUsageQuerySerializer
 from model_hub.services import eval_log_source_navigation
 from model_hub.views import separate_evals
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.project import Project
 from tracer.services import exact_aggregation_cache
@@ -331,6 +335,39 @@ def test_logs_from_projects_the_caller_cannot_read_never_appear(
     assert result["logs"]["total"] == 1
 
 
+def test_exact_refresh_worker_lists_logs_by_their_recorded_project(
+    organization, workspace, template, clickhouse_usage
+):
+    """The background refresh reads the identity's projects with no signed-in
+    user. The snapshot it publishes lists a log that recorded a project of
+    the workspace, as the HTTP read does."""
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+
+    source = _project(organization, workspace, "Worker source")
+    config = _config(source, template, "worker config")
+    ledger = _Ledger(organization, workspace, template)
+    trace_id = uuid.uuid4()
+    stamped, stamped_row = ledger.row(
+        trace_id=trace_id, config_id=config.id, project_id=source.id
+    )
+    clickhouse_usage(traces=[(trace_id, source.id, 0, 1)], logs=[stamped_row])
+
+    payload = _load_exact_payload(
+        "eval-usage",
+        {
+            "organization_id": str(organization.id),
+            "workspace_id": str(workspace.id),
+            "template_id": str(template.id),
+            "page": USAGE_QUERY["page"],
+            "page_size": USAGE_QUERY["page_size"],
+            "period": USAGE_QUERY["period"],
+        },
+    )
+
+    assert _listed(payload) == {str(stamped)}
+    assert payload["logs"]["total"] == 1
+
+
 def test_a_recorded_project_with_an_escaped_key_still_decides(
     organization, workspace, template, clickhouse_usage
 ):
@@ -572,6 +609,8 @@ def _cached_payload(template, stamp=None):
         "query_complete": True,
         "query_status": "complete",
         "query_sampled": False,
+        # Payloads this code computes also name how their range ends.
+        "range_end": separate_evals.EVAL_USAGE_RANGE_END,
     }
     if stamp is not None:
         payload["trace_logs_by"] = stamp
@@ -897,3 +936,142 @@ def test_a_trace_copy_in_another_organization_changes_nothing(
     )
 
     assert _listed(_usage(template, organization, workspace)) == {str(older)}
+
+
+def _usage_without_workspace(template, organization, caller):
+    """The Usage page an HTTP caller with no current workspace receives."""
+
+    query = EvalUsageQuerySerializer(data=USAGE_QUERY)
+    query.is_valid(raise_exception=True)
+    request = SimpleNamespace(
+        validated_query_data=query.validated_data,
+        organization=organization,
+        workspace=None,
+        user=caller,
+    )
+    response = unwrap(separate_evals.EvalUsageStatsView.get)(
+        separate_evals.EvalUsageStatsView(), request, template.id
+    )
+    assert response.status_code == 200, response.data
+    return response.data["result"]
+
+
+def _record_snapshot_calls(monkeypatch):
+    """Record every exact-snapshot lookup, schedule and publish of the view."""
+
+    calls = []
+    for name in (
+        "read_exact_snapshot",
+        "read_or_schedule_exact_snapshot",
+        "publish_exact_snapshot",
+    ):
+        monkeypatch.setattr(
+            separate_evals,
+            name,
+            lambda *args, _name=name, **kwargs: calls.append(_name),
+        )
+    return calls
+
+
+def test_usage_for_a_member_with_no_workspace_reads_and_schedules_nothing(
+    organization, workspace, template, settings, monkeypatch
+):
+    """A member of the organization with no workspace grant reads only their
+    own workspaces, which are none: the Usage page is complete and empty, and
+    no usage row is read and no snapshot is looked up or scheduled for them."""
+
+    settings.EVAL_USAGE_CLICKHOUSE_ENABLED = True
+    monkeypatch.setattr(separate_evals, "is_clickhouse_enabled", lambda: True)
+    member = User.objects.create_user(
+        email=f"usage-member-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Usage Member",
+        organization=organization,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=member,
+        organization=organization,
+        role=OrganizationRoles.MEMBER,
+        level=Level.MEMBER,
+    )
+    snapshot_calls = _record_snapshot_calls(monkeypatch)
+    reads = []
+    monkeypatch.setattr(
+        separate_evals, "read_eval_usage", lambda **kwargs: reads.append(kwargs)
+    )
+
+    result = _usage_without_workspace(template, organization, member)
+
+    assert snapshot_calls == []
+    assert reads == []
+    assert result["query_status"] == "complete"
+    assert result["table"] == []
+    assert result["logs"]["total"] == 0
+    assert result["stats"]["total_runs"] == 0
+
+
+def test_usage_without_a_workspace_for_an_owner_reads_directly(
+    organization, user, workspace, template, clickhouse_usage, monkeypatch
+):
+    """An organization Owner with no current workspace reads every workspace
+    of the organization. The read is served directly: no snapshot is looked
+    up, scheduled or published for a request without a workspace."""
+
+    source = _project(organization, workspace, "Owner source")
+    config = _config(source, template, "owner config")
+    ledger = _Ledger(organization, workspace, template)
+    trace_id = uuid.uuid4()
+    stamped, stamped_row = ledger.row(
+        trace_id=trace_id, config_id=config.id, project_id=source.id
+    )
+    clickhouse_usage(traces=[(trace_id, source.id, 0, 1)], logs=[stamped_row])
+    snapshot_calls = _record_snapshot_calls(monkeypatch)
+
+    result = _usage_without_workspace(template, organization, user)
+
+    assert snapshot_calls == []
+    assert result["query_status"] == "complete"
+    assert _listed(result) == {str(stamped)}
+
+
+def test_a_usage_refresh_without_a_workspace_is_refused(organization, template):
+    """A Usage refresh reads one workspace; an identity without one is refused
+    before any read."""
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+
+    with pytest.raises(ValueError, match="needs a workspace"):
+        _load_exact_payload(
+            "eval-usage",
+            {
+                "organization_id": str(organization.id),
+                "workspace_id": None,
+                "template_id": str(template.id),
+                "page": USAGE_QUERY["page"],
+                "page_size": USAGE_QUERY["page_size"],
+                "period": USAGE_QUERY["period"],
+            },
+        )
+
+
+def test_a_refresh_publishes_nothing_for_a_project_scope_changed_since_scheduling(
+    auth_client, organization, workspace, template, clickhouse_usage, monkeypatch
+):
+    """A refresh computes the project scope it was scheduled for. Once a
+    project joins the workspace, the refresh scheduled before that publishes
+    nothing; the next read names the new scope."""
+    from tracer.tasks.exact_aggregation import _load_exact_payload
+
+    source = _project(organization, workspace, "Scheduled source")
+    _config(source, template, "scheduled config")
+    _, identity = _cache_only_usage(auth_client, template, monkeypatch)
+    assert identity["source_scope"]
+    scheduled = _load_exact_payload("eval-usage", identity)
+    assert scheduled["query_status"] == "complete"
+
+    _project(organization, workspace, "Joined after scheduling")
+
+    with pytest.raises(RuntimeError, match="did not complete"):
+        _load_exact_payload("eval-usage", identity)
+    _, changed = _cache_only_usage(auth_client, template, monkeypatch)
+    assert changed["source_scope"] != identity["source_scope"]

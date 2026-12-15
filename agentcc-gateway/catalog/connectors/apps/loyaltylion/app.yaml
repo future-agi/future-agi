@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "loyaltylion"
+version: "1.0.0"
+name: "LoyaltyLion"
+description: "Data-driven ecommerce loyalty platform powering points balances, VIP tiers, and reward vouchers."
+vendor:
+  name: "LoyaltyLion"
+  domains:
+    - "loyaltylion.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "loyalty-programs"
+  - "ecommerce-retention"
+  - "rewards"
+tags:
+  - "loyalty"
+  - "points"
+  - "tiers"
+  - "rewards"
+docsUrl: "https://developers.loyaltylion.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.loyaltylion.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

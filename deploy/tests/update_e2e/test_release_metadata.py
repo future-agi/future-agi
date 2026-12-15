@@ -273,8 +273,14 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
                 self.assertEqual(acceptance.main(['--mode', 'upgrade', '--out', str(out)]), 1)
             finally:
                 os.umask(old_umask)
-            self.assertEqual(json.loads((out/'failure.json').read_bytes())['reason'],
-                             'release metadata HTTP request failed (status 403)')
+            self.assertEqual(
+                json.loads((out / 'failure.json').read_bytes()),
+                {
+                    'status': 'failed',
+                    'code': 'acceptance_failed',
+                    'error_type': 'RuntimeError',
+                },
+            )
             self.assertNotIn(TOKEN, stdout.getvalue()+stderr.getvalue())
             self.assert_no_token_files(out)
 
@@ -293,7 +299,14 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
             finally:
                 os.umask(old_umask)
             self.assert_no_token_files(out)
-            self.assertIn('[REDACTED]', json.loads((out/'failure.json').read_bytes())['reason'])
+            self.assertEqual(
+                json.loads((out / 'failure.json').read_bytes()),
+                {
+                    'status': 'failed',
+                    'code': 'acceptance_failed',
+                    'error_type': 'ManifestError',
+                },
+            )
 
     def test_scoped_token_never_appears_in_plan_output(self):
         for mode in ('upgrade', 'a-b-c'):
@@ -303,7 +316,7 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
                 self.assertNotIn(TOKEN, stdout.getvalue())
                 get.assert_not_called()
 
-    def test_workflow_token_is_only_on_two_acceptance_steps_with_unchanged_read_permissions(self):
+    def test_workflow_token_is_only_on_acceptance_steps_with_unchanged_read_permissions(self):
         from deploy.tests.test_update_release_static import load
         workflow = load(ROOT/'.github/workflows/update-ci.yml')
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
@@ -322,7 +335,8 @@ class ReleaseCredentialIsolationTests(unittest.TestCase):
                     self.assertEqual(job['permissions'], {'contents': 'read'})
                 if step.get('uses', '').startswith('actions/upload-artifact@'):
                     self.assertNotIn(TOKEN_ENV, json.dumps(step))
-        self.assertEqual(sorted(found), ['automatic-a-b-c', 'automatic-upgrade'])
+        # The Distributed trials resolve their source with acceptance.py too.
+        self.assertEqual(sorted(found), ['automatic-a-b-c', 'automatic-upgrade', 'distributed-trials-upgrade'])
         unit = '\n'.join(step.get('run', '') for step in workflow['jobs']['unit']['steps'])
         self.assertIn("-p 'test_release_metadata.py' -v", unit)
 

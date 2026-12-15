@@ -1,0 +1,654 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.numeric.io/api",
+    "sha256": "fc95321b839c6627fb325cb9e212e2f2e0898b938db51829a8d52466b2032f22"
+  },
+  "tools": [
+    {
+      "name": "list_num_close_tasks",
+      "title": "List Numeric num close tasks",
+      "description": "Retrieve a paginated list of num close tasks from Numeric.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/close-tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/IN_REVIEW/COMPLETE"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum num close tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_num_close_task",
+      "title": "Get Numeric num close task",
+      "description": "Fetch full details for one Numeric num close task by num_close_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/close-tasks/{num_close_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/IN_REVIEW/COMPLETE"
+          },
+          "num_close_task_id": {
+            "type": "string",
+            "description": "Numeric num close task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "num_close_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_num_close_task",
+      "title": "Create Numeric num close task",
+      "description": "Create a new num close task record in Numeric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/close-tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/IN_REVIEW/COMPLETE"
+          },
+          "title": {
+            "type": "string",
+            "description": "Close task title"
+          },
+          "period_id": {
+            "type": "string",
+            "description": "Close period UUID"
+          },
+          "owner_email": {
+            "type": "string",
+            "description": "Preparer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "title",
+          "period_id",
+          "owner_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_num_close_task",
+      "title": "Delete Numeric num close task",
+      "description": "Permanently delete a num close task from Numeric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/close-tasks/{num_close_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "NOT_STARTED/IN_REVIEW/COMPLETE"
+          },
+          "num_close_task_id": {
+            "type": "string",
+            "description": "Numeric num close task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "num_close_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_num_monitors",
+      "title": "List Numeric num monitors",
+      "description": "Retrieve a paginated list of num monitors from Numeric.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "triggered": {
+            "type": "boolean",
+            "description": "Filter flagged monitors"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum num monitors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_num_monitor",
+      "title": "Get Numeric num monitor",
+      "description": "Fetch full details for one Numeric num monitor by num_monitor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/monitors/{num_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "triggered": {
+            "type": "boolean",
+            "description": "Filter flagged monitors"
+          },
+          "num_monitor_id": {
+            "type": "string",
+            "description": "Numeric num monitor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "num_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_num_monitor",
+      "title": "Create Numeric num monitor",
+      "description": "Create a new num monitor record in Numeric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/monitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "triggered": {
+            "type": "boolean",
+            "description": "Filter flagged monitors"
+          },
+          "name": {
+            "type": "string",
+            "description": "GL anomaly monitor name"
+          },
+          "rule_expression": {
+            "type": "string",
+            "description": "Transaction check rule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "name",
+          "rule_expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_num_monitor",
+      "title": "Delete Numeric num monitor",
+      "description": "Permanently delete a num monitor from Numeric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/monitors/{num_monitor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "triggered": {
+            "type": "boolean",
+            "description": "Filter flagged monitors"
+          },
+          "num_monitor_id": {
+            "type": "string",
+            "description": "Numeric num monitor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "num_monitor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_num_flux_reports",
+      "title": "List Numeric num flux reports",
+      "description": "Retrieve a paginated list of num flux reports from Numeric.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-analyses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threshold_usd": {
+            "type": "number",
+            "description": "Materiality threshold"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum num flux reports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_num_flux_report",
+      "title": "Get Numeric num flux report",
+      "description": "Fetch full details for one Numeric num flux report by num_flux_report_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-analyses/{num_flux_report_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threshold_usd": {
+            "type": "number",
+            "description": "Materiality threshold"
+          },
+          "num_flux_report_id": {
+            "type": "string",
+            "description": "Numeric num flux report identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "num_flux_report_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_num_flux_reports",
+      "title": "Search Numeric num flux reports",
+      "description": "Search and filter Numeric num flux reports by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/flux-analyses/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threshold_usd": {
+            "type": "number",
+            "description": "Materiality threshold"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for num flux reports"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_num_workpapers",
+      "title": "List Numeric num workpapers",
+      "description": "Retrieve a paginated list of num workpapers from Numeric.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workpapers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RECONCILED/UNRECONCILED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum num workpapers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_num_workpaper",
+      "title": "Get Numeric num workpaper",
+      "description": "Fetch full details for one Numeric num workpaper by num_workpaper_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workpapers/{num_workpaper_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RECONCILED/UNRECONCILED"
+          },
+          "num_workpaper_id": {
+            "type": "string",
+            "description": "Numeric num workpaper identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "num_workpaper_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_num_workpaper",
+      "title": "Create Numeric num workpaper",
+      "description": "Create a new num workpaper record in Numeric.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workpapers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RECONCILED/UNRECONCILED"
+          },
+          "account_code": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "period_id": {
+            "type": "string",
+            "description": "Period UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "account_code",
+          "period_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_num_workpaper",
+      "title": "Update Numeric num workpaper",
+      "description": "Update fields on an existing Numeric num workpaper.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workpapers/{num_workpaper_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "RECONCILED/UNRECONCILED"
+          },
+          "num_workpaper_id": {
+            "type": "string",
+            "description": "Numeric num workpaper identifier"
+          },
+          "account_code": {
+            "type": "string",
+            "description": "GL account code"
+          },
+          "period_id": {
+            "type": "string",
+            "description": "Period UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "num_workpaper_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "draft_num_flux_memo",
+      "title": "Generate Numeric AI Flux Narrative",
+      "description": "Generate variance explanation draft from underlying GL transactions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/flux-analyses/{flux_id}/generate-narrative"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flux_id": {
+            "type": "string",
+            "description": "Flux analysis UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "flux_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "complete_num_task",
+      "title": "Complete Numeric Close Task",
+      "description": "Mark a Numeric month-end close checklist item complete.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/close-tasks/{task_id}/complete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Close task UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.numeric.io",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -16,19 +16,41 @@ class DeactivateUserInput(PydanticBaseModel):
 class DeactivateUserTool(BaseTool):
     name = "deactivate_user"
     description = (
-        "Deactivates a user account (soft disable). The user will no longer "
-        "be able to log in but their data is preserved. Requires admin permissions."
+        "Deactivates a user in this organization (soft disable): their "
+        "memberships here go inactive and their data is preserved. The account "
+        "itself is turned off, so the user can no longer log in, only when they "
+        "have no other active organization. Requires admin permissions."
     )
     category = "users"
     input_model = DeactivateUserInput
 
     def execute(self, params: DeactivateUserInput, context: ToolContext) -> ToolResult:
+        from django.db import transaction
+        from django.utils import timezone
+
+        from accounts.models.organization_invite import OrganizationInvite
+        from accounts.models.organization_membership import OrganizationMembership
         from accounts.models.user import User
+        from accounts.models.workspace import WorkspaceMembership
         from accounts.services.organization_access import (
             is_organization_admin,
             membership_level,
         )
+        from accounts.views.workspace_management import (
+            SessionCacheUnavailableError,
+            clear_user_redis_cache,
+            revoke_user_sessions_in_atomic,
+        )
+        from ai_tools.tools.users._membership import (
+            org_member_user_ids,
+            refuse_support_session,
+        )
+        from sockets.membership import close_sockets_for_membership
         from tfc.constants.levels import Level
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         actor = context.user
@@ -41,7 +63,9 @@ class DeactivateUserTool(BaseTool):
             )
 
         try:
-            target_user = User.objects.get(id=params.user_id, organization=org)
+            target_user = User.objects.get(
+                id=params.user_id, id__in=org_member_user_ids(org)
+            )
         except User.DoesNotExist:
             return ToolResult.not_found("User", str(params.user_id))
 
@@ -67,15 +91,54 @@ class DeactivateUserTool(BaseTool):
                 error_code="VALIDATION_ERROR",
             )
 
-        target_user.is_active = False
-        target_user.save()
+        # As DeactivateUserAPIView does: the memberships in this organization
+        # go inactive, and the account goes off only when no other
+        # organization membership is active. Lock order: the account row,
+        # then its membership rows.
+        try:
+            with transaction.atomic():
+                target_user.lock_row()
+                OrganizationInvite.cancel_pending_for(target_user, org)
+                revoke_user_sessions_in_atomic(target_user.id)
+                transaction.on_commit(lambda: clear_user_redis_cache(target_user.id))
+                OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, organization=org
+                ).update(is_active=False, updated_at=timezone.now())
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user=target_user, workspace__organization=org
+                ).update(is_active=False)
+                has_other_orgs = OrganizationMembership.no_workspace_objects.filter(
+                    user=target_user, is_active=True
+                ).exists()
+                if not has_other_orgs:
+                    # Recorded as this organization's, so only it can turn the
+                    # account back on.
+                    target_user.deactivate_account(org.id)
+        except SessionCacheUnavailableError:
+            return ToolResult.error(
+                "Session cache unavailable; user deactivation aborted.",
+                error_code="SERVICE_UNAVAILABLE",
+            )
 
+        # The membership bulk updates above send no model signal.
+        close_sockets_for_membership(target_user.id, org.id)
+
+        # The account stays on when another organization membership is active.
+        if has_other_orgs:
+            status = "Deactivated in this organization"
+            action = (
+                "User is removed from this organization. Their account stays "
+                "active for their other organizations."
+            )
+        else:
+            status = "Deactivated"
+            action = "User can no longer log in. Data is preserved."
         info = key_value_block(
             [
                 ("User", f"{target_user.name} ({target_user.email})"),
                 ("User ID", f"`{target_user.id}`"),
-                ("Status", "Deactivated"),
-                ("Action", "User can no longer log in. Data is preserved."),
+                ("Status", status),
+                ("Action", action),
             ]
         )
         content = section("User Deactivated", info)
@@ -85,6 +148,6 @@ class DeactivateUserTool(BaseTool):
             data={
                 "user_id": str(target_user.id),
                 "email": target_user.email,
-                "is_active": False,
+                "is_active": target_user.is_active,
             },
         )

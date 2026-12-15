@@ -7,13 +7,15 @@ import axiosPackage from "axios";
 import { HOST_API } from "src/config-global";
 
 import { AuthContext } from "./auth-context";
+import { confirmPendingAuthMethod } from "../../last-auth-method";
 import {
+  adoptRefreshCookie,
   clearTokens,
-  setRefreshToken,
+  dropSosRefreshToken,
+  getLegacyRefreshToken,
   setRememberMe,
   setSession,
 } from "./utils";
-import { identifyUser, resetUser } from "src/utils/Mixpanel";
 import { identifyPostHogUser, resetPostHogUser } from "src/utils/PostHog";
 import { useQueryClient } from "@tanstack/react-query";
 import { setUser } from "@sentry/react";
@@ -31,6 +33,10 @@ import {
   SAML_AUTH_GENERATION_KEY,
   SESSION_KEYS_TO_CLEAR,
 } from "src/auth/saml-bootstrap";
+import {
+  bootstrapCurrentUser,
+  isSessionReplaced,
+} from "src/auth/bootstrap-current-user";
 
 // Helper to decode JWT and extract user ID (without verification)
 function decodeTokenUserId(token) {
@@ -100,27 +106,54 @@ const reducer = (state, action) => {
 // ----------------------------------------------------------------------
 
 const STORAGE_KEY = "accessToken";
+export const AUTH_ACCOUNT_ID_KEY = "fai_auth_account_id";
+
+// Read the signed-in user for the stored session. The read asks for the tab's
+// pinned organization, so the backend does not answer for whichever org was
+// last switched to in another tab. When the stored session changes during the
+// read (another sign-in, a sign-out, or a renewed token), that answer is set
+// aside and the session stored then is read once more.
+async function readStoredSession(accessToken) {
+  try {
+    return await bootstrapCurrentUser(accessToken);
+  } catch (error) {
+    if (!isSessionReplaced(error)) throw error;
+    const storedNow = localStorage.getItem(STORAGE_KEY);
+    return storedNow ? bootstrapCurrentUser(storedNow) : null;
+  }
+}
 
 export function AuthProvider({ children }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const queryClient = useQueryClient();
 
+  // A sign-in method the user started becomes "last used" once a session
+  // exists (see src/auth/last-auth-method.js).
+  useEffect(() => {
+    if (state.user) confirmPendingAuthMethod();
+  }, [state.user]);
+
   const initialize = useCallback(async () => {
     try {
-      const accessToken = localStorage.getItem(STORAGE_KEY);
+      dropSosRefreshToken();
+      const storedToken = localStorage.getItem(STORAGE_KEY);
+      const current = storedToken ? await readStoredSession(storedToken) : null;
 
-      if (accessToken) {
-        // Without this the backend answers for whichever org was last switched
-        // to in any tab.
-        const storedOrgId = sessionStorage.getItem(SS_KEY_ORG_ID);
-        const response = await axios.get(endpoints.auth.me, {
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            ...(storedOrgId ? { "X-Organization-Id": storedOrgId } : {}),
-          },
-        });
+      if (current) {
+        // The token the answer belongs to: after a renewed token it is the
+        // renewed one, never the expired one read at the start.
+        const { user, accessToken } = current;
 
-        const user = response.data;
+        // The tab's account, read by the cross-tab user check and named in
+        // every socket offer. Written for an org-less user too: an id left
+        // from an earlier account in this tab would make the server refuse
+        // every socket as another account's (4001).
+        if (user?.id) {
+          sessionStorage.setItem(SS_KEY_USER_ID, user.id);
+          localStorage.setItem(AUTH_ACCOUNT_ID_KEY, String(user.id));
+        } else {
+          sessionStorage.removeItem(SS_KEY_USER_ID);
+        }
 
         // Org-less user (removed from org) — still authenticated but flagged
         if (user?.requires_org_setup) {
@@ -134,14 +167,10 @@ export function AuthProvider({ children }) {
           return;
         }
 
-        // Store user ID in sessionStorage for cross-tab user detection
-        sessionStorage.setItem(SS_KEY_USER_ID, user?.id);
-
         setSession(accessToken, pinResolvedOrganization(user));
         if (user?.remember_me) {
           setRememberMe(user.remember_me);
         }
-        identifyUser(user);
         identifyPostHogUser(user);
         setUser({
           id: user?.id,
@@ -166,6 +195,19 @@ export function AuthProvider({ children }) {
         });
       }
     } catch (error) {
+      if (isSessionReplaced(error)) {
+        // The stored session changed again during the second read. The
+        // session stored now is kept as it is (no sign-out); this tab shows as
+        // signed out and does not adopt an answer read for an earlier session.
+        dispatch({
+          type: "INITIAL",
+          payload: {
+            user: null,
+          },
+        });
+        return;
+      }
+
       // Only clear session for authentication errors (401, 403) or specific user_not_found error
       // Don't clear session for network errors (no response) or server errors (5xx)
       if (
@@ -175,6 +217,8 @@ export function AuthProvider({ children }) {
           error?.config?.url?.includes("/accounts/user-info/"))
       ) {
         setSession(null);
+        // The tab has no signed-in account now.
+        sessionStorage.removeItem(SS_KEY_USER_ID);
       }
 
       dispatch({
@@ -202,6 +246,27 @@ export function AuthProvider({ children }) {
         return;
       }
 
+      // Handle cross-tab non-SAML account switches where opaque tokens carry
+      // no client-readable user id.
+      if (event.key === AUTH_ACCOUNT_ID_KEY) {
+        const currentUserId = sessionStorage.getItem(SS_KEY_USER_ID);
+        const newAccountId = event.newValue;
+        if (currentUserId && newAccountId && currentUserId !== newAccountId) {
+          logger.warn(
+            "Different user detected in another tab. Forcing logout to prevent data leakage.",
+          );
+          queryClient.clear();
+          sessionStorage.removeItem(SS_KEY_USER_ID);
+          sessionStorage.setItem(
+            "auth_error",
+            "Another user logged in from a different tab. Please log in again.",
+          );
+          dispatch({ type: "LOGOUT" });
+          window.location.href = "/auth/jwt/login";
+        }
+        return;
+      }
+
       // Only handle accessToken changes from other tabs
       if (event.key !== STORAGE_KEY) return;
 
@@ -218,8 +283,9 @@ export function AuthProvider({ children }) {
         return;
       }
 
-      // Token changed - check if it's a different user
-      const newUserId = decodeTokenUserId(newToken);
+      // Token changed - check if it's a different user (JWT claim or stored account id)
+      const newUserId =
+        decodeTokenUserId(newToken) || localStorage.getItem(AUTH_ACCOUNT_ID_KEY);
 
       if (currentUserId && newUserId && currentUserId !== newUserId) {
         // Different user logged in from another tab
@@ -260,14 +326,18 @@ export function AuthProvider({ children }) {
     const user = userResponse.data;
 
     setSession(accessToken, pinResolvedOrganization(user));
-    if (refreshToken) {
-      setRefreshToken(refreshToken);
+    // The API kept the refresh token in its HttpOnly cookie when the response
+    // carries none. One still in the body is never stored.
+    if (!refreshToken) {
+      adoptRefreshCookie();
     }
 
-    // Store user ID in sessionStorage for cross-tab user detection
+    // Store user ID in sessionStorage and localStorage for cross-tab user detection
     sessionStorage.setItem(SS_KEY_USER_ID, user.id);
+    if (user?.id) {
+      localStorage.setItem(AUTH_ACCOUNT_ID_KEY, String(user.id));
+    }
 
-    identifyUser(user);
     identifyPostHogUser(user);
     setUser({
       id: user.id,
@@ -332,12 +402,16 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
+      // A refresh token an older version of the app stored is sent with the
+      // logout so the server retires it too; read it before the local tokens
+      // are cleared. The API clears its cookie on logout.
+      const refreshToken = getLegacyRefreshToken();
       setSession(null);
       clearTokens();
-      resetUser();
       resetPostHogUser();
       sessionStorage.removeItem("2fa_challenge");
       sessionStorage.removeItem(SS_KEY_USER_ID);
+      localStorage.removeItem(AUTH_ACCOUNT_ID_KEY);
       localStorage.removeItem("initial-render"); // Clear flag so next login triggers redirect logic
       resetAllUserStores();
       dispatch({
@@ -345,7 +419,7 @@ export function AuthProvider({ children }) {
       });
       await axios.post(
         endpoints.auth.logout,
-        {},
+        refreshToken ? { refresh: refreshToken } : {},
         {
           headers: {
             Authorization: `Bearer ${accessToken}`,

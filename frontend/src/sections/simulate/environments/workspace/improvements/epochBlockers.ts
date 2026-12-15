@@ -72,6 +72,18 @@ const ACTIONS: Record<string, ActionOf> = {
     label: "See usage",
     href: paths.dashboard.settings.usageSummary,
   }),
+  fix_org_monthly_quota_exceeded: () => ({
+    label: "See usage",
+    href: paths.dashboard.settings.usageSummary,
+  }),
+  fix_org_spend_cap_exceeded: () => ({
+    label: "See usage",
+    href: paths.dashboard.settings.usageSummary,
+  }),
+  fix_org_queue_limit_exceeded: () => ({
+    label: "Open epochs",
+    href: paths.dashboard.simulate.epochs,
+  }),
   fix_github_not_connected: () => ({
     label: "Connect GitHub",
     href: paths.dashboard.settings.integrations,
@@ -89,6 +101,7 @@ const HINTS: Record<string, string> = {
     "Pick an environment whose agent is uploaded or from GitHub.",
   fix_targets_too_few:
     "Keep more of the drafted scenarios, or Run Epoch again and pick other traces.",
+  fix_start_rate_limited: "Wait a few minutes and try again.",
 };
 
 // The link that fixes the blocker, or null.
@@ -128,13 +141,24 @@ export type HeldBack =
 // the server picked for the suggested targets, or why there are none to show.
 // Below `cases_min` the epoch writes variations first and picks them with those;
 // `edited`: the targets differ from the suggested ones, so the launch picks them.
+// On a locked version the launch holds back the picked cases of its test split,
+// however few, so they are known for any pick and come only from that split.
 export function heldBackOf(
   options: Pick<
     AgentFixLaunchOptionsApi,
     "held_back_scenario_keys" | "suggested" | "limits"
-  >,
+  > &
+    Partial<Pick<AgentFixLaunchOptionsApi, "held_back_from" | "scenarios">>,
   targets: string[],
 ): HeldBack {
+  if (options.held_back_from === "locked_version") {
+    const test = new Set(
+      (options.scenarios ?? [])
+        .filter((one) => one.split === "test")
+        .map((one) => one.key),
+    );
+    return { keys: targets.filter((key) => test.has(key)) };
+  }
   const keys = options.held_back_scenario_keys;
   const suggested = options.suggested.target_scenario_keys;
   const same =

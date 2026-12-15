@@ -294,6 +294,7 @@ class TestTraceSpanCompositeBranch:
                 eval_task_id="task-1",
                 type="observe",
                 run_params={"input": "hello"},
+                project_id="project-1",
             )
 
         # The config is read from the primary (TH-3119).

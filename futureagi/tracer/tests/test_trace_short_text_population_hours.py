@@ -285,7 +285,7 @@ def test_same_hour_replacements_different_hour_controls_and_old_child(
     # a slice-local seed (even at zero slack) is its *inner* root population;
     # the global fallback has only the outer root bounds.
     for query, params, _ in b.seeds(transport):
-        witness, roots = query.split("SELECT trace_id, id AS root_span_id", 1)
+        witness, roots = query.split("SELECT trace_id, start_time", 1)
         assert "SELECT trace_id FROM matching_scalar_trace_identities" in roots
         assert "AND trace_id IN (" in witness
         assert (

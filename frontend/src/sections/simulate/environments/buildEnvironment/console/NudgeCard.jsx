@@ -58,6 +58,7 @@ function stateText(nudge) {
   if (nudge.error?.code === "stopped_by_newer") {
     return COPY.failures.stopped_by_newer;
   }
+  if (nudge.error?.code === "values_changed") return COPY.valuesChanged;
   const by = nudge.replacedBy;
   if (!by?.triggerLabel) return COPY.replaced;
   if (nudge.target === "suite")
@@ -184,13 +185,18 @@ export function NudgeActions({
   const pending = state === "pending";
   const again = Boolean(nudge) && canRebuildAgain(nudge);
   const blocked = (pending || again) && !nudgesEnabled ? COPY.rebuildOff : null;
+  const missing = pending || again ? nudge?.missingValues || [] : [];
   let rebuildText = again ? COPY.rebuildAgain : COPY.rebuild;
+  if (missing.length) rebuildText = COPY.rebuildAnyway;
   if (answering && rebuilding) rebuildText = COPY.rebuilding;
   let errorFallback = COPY.skipError;
   if (rebuilding) errorFallback = COPY.rebuildError;
   if (NUDGE_ACTIVE_STATES.has(state)) errorFallback = COPY.stopError;
   return (
     <Stack spacing={0.75}>
+      {missing.length > 0 && (
+        <Line color="status.warning.fg">{COPY.missingValues(missing)}</Line>
+      )}
       <Stack direction="row" spacing={1}>
         {(pending || again) && (
           <ViewerLock locked={!canEdit} title={viewerTitle}>
@@ -258,6 +264,8 @@ NudgeActions.propTypes = {
     state: PropTypes.string,
     canStop: PropTypes.bool,
     error: PropTypes.object,
+    // Required names the version a rebuild would use has no value for.
+    missingValues: PropTypes.arrayOf(PropTypes.string),
   }),
   subject: PropTypes.string.isRequired,
   nudgesEnabled: PropTypes.bool,
@@ -474,6 +482,29 @@ export default function NudgeCard({ turn }) {
   }
   const title = heading(nudge);
   const pending = nudge.state === "pending";
+  if (pending && nudge.facts.firstBuild) {
+    return (
+      <Box
+        data-testid={`nudge-card-${nudge.id}`}
+        component="section"
+        aria-label={title}
+        sx={{
+          border: "1px solid",
+          borderColor: "divider",
+          borderRadius: "8px",
+          p: 1.5,
+        }}
+      >
+        <Stack spacing={1}>
+          <Typography sx={{ typography: "s1", fontWeight: 500 }}>
+            {title}
+          </Typography>
+          <NudgeFacts nudge={nudge} />
+          <Line>{COPY.firstBuild(named(nudge.triggerAgentVersion))}</Line>
+        </Stack>
+      </Box>
+    );
+  }
   const actions = (
     <NudgeActions
       nudge={nudge}

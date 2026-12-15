@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hirevue"
+version: "1.0.0"
+name: "HireVue"
+description: "Enterprise video interviewing, structured assessments, and high-volume hiring MCP."
+vendor:
+  name: "HireVue"
+  domains:
+    - "hirevue.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "video-interviews"
+  - "assessments"
+  - "high-volume-hiring"
+tags:
+  - "hirevue"
+  - "interviews"
+  - "assessments"
+  - "hiring"
+docsUrl: "https://docs.hirevue.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hirevue.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

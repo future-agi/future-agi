@@ -1,19 +1,30 @@
+import { fromEvent } from "file-selector";
 import PropTypes from "prop-types";
 import React, { useRef, useState } from "react";
-import { Box, LinearProgress, Stack, Typography } from "@mui/material";
+import { Box, Button, LinearProgress, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
-import { fData } from "src/utils/format-number";
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import {
   prepareSourceFolder,
+  prepareSourceZip,
   uploadErrorText,
   uploadSourceFolder,
 } from "src/pages/dashboard/harness/sourceUpload";
 import FolderInput from "src/sections/simulate/environments/components/FolderInput";
+import { useReportUpload } from "src/sections/simulate/environments/components/uploadLock";
+import { PREFLIGHT_FIELD } from "src/sections/simulate/environments/panels/preflightChecks";
+import {
+  FOLDER_KIND,
+  ZIP_KIND,
+  kindOf,
+  uploadDetailsOf,
+  uploadIconOf,
+} from "./uploadKind";
 
 /**
- * Pick a folder and upload it as one archive. Reports the stored upload, or
- * that one is on its way so the caller can hold its own actions.
+ * Pick a folder or a ZIP and upload it as one archive. Reports the stored
+ * upload with its kind, or that one is on its way so the caller can hold its
+ * own actions.
  */
 export default function FolderUploadField({
   folder,
@@ -23,49 +34,83 @@ export default function FolderUploadField({
   testId = "upload-folder",
 }) {
   const inputRef = useRef(null);
+  const zipRef = useRef(null);
   const [progress, setProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState(null);
+  useReportUpload(uploading);
   const shown = picked || folder;
+  const shownKind = shown ? kindOf(shown) : null;
 
-  const pick = async (files) => {
+  const pick = async (files, zip = false) => {
     setError("");
+    const kind = zip ? ZIP_KIND : FOLDER_KIND;
     let prepared;
     try {
-      prepared = prepareSourceFolder(files);
+      prepared = zip ? prepareSourceZip(files[0]) : prepareSourceFolder(files);
     } catch (e) {
       setError(e.message);
       return;
     }
     const summary = {
+      kind,
       name: prepared.name,
-      files: prepared.files.length,
+      files: prepared.files?.length,
       bytes: prepared.totalBytes,
     };
     setPicked(summary);
     setUploading(true);
-    onUploading?.(true);
+    onUploading?.(true, kind);
     setProgress(0);
     try {
       const uploaded = await uploadSourceFolder(prepared, setProgress);
-      onUploaded({ ...summary, sourceId: uploaded.source_id });
+      const stored = {
+        ...summary,
+        files: uploaded.file_count ?? summary.files,
+        bytes: uploaded.total_bytes ?? summary.bytes,
+        sourceId: uploaded.source_id,
+      };
+      setPicked(stored);
+      onUploaded(stored);
     } catch (e) {
-      setError(uploadErrorText(e, errorMessage));
+      setPicked(null);
+      setError(zip ? errorMessage(e) : uploadErrorText(e, errorMessage));
     } finally {
       setUploading(false);
-      onUploading?.(false);
+      onUploading?.(false, kind);
     }
   };
 
   const busy = disabled || uploading;
+  const openFolder = () => inputRef.current?.querySelector("input")?.click();
+  const openZip = () => zipRef.current?.click();
   return (
-    <Stack spacing={1}>
+    <Stack
+      spacing={1}
+      onDragOver={(event) => event.preventDefault()}
+      onDrop={async (event) => {
+        event.preventDefault();
+        if (busy) return;
+        try {
+          const items = await fromEvent(event.nativeEvent);
+          const zip =
+            items.length === 1 &&
+            !items[0].webkitRelativePath &&
+            !items[0].path?.replace(/^\//, "").includes("/") &&
+            /\.zip$/i.test(items[0].name);
+          await pick(items, zip);
+        } catch (e) {
+          setError(errorMessage(e));
+        }
+      }}
+    >
       <Box
+        id={PREFLIGHT_FIELD.upload}
         component="button"
         type="button"
         data-testid={testId}
-        onClick={() => inputRef.current?.querySelector("input")?.click()}
+        onClick={shownKind === ZIP_KIND ? openZip : openFolder}
         disabled={busy}
         sx={{
           width: "100%",
@@ -84,7 +129,7 @@ export default function FolderUploadField({
       >
         <Stack direction="row" alignItems="center" spacing={1.25}>
           <Iconify
-            icon="solar:folder-with-files-linear"
+            icon={uploadIconOf(shown)}
             width={20}
             sx={{ color: "text.secondary" }}
           />
@@ -94,8 +139,8 @@ export default function FolderUploadField({
             </Typography>
             <Typography sx={{ typography: "s3", color: "text.secondary" }}>
               {shown
-                ? `${shown.files} file${shown.files === 1 ? "" : "s"} · ${fData(shown.bytes)}`
-                : "Secrets files and dependencies are left out."}
+                ? uploadDetailsOf(shown)
+                : ".env files and dependency folders are excluded from the source package."}
             </Typography>
           </Box>
           {shown && !busy && (
@@ -108,6 +153,27 @@ export default function FolderUploadField({
       <Box ref={inputRef} component="span" sx={{ display: "none" }}>
         <FolderInput onPick={pick} />
       </Box>
+      {!shown && (
+        <Button
+          disabled={busy}
+          onClick={openZip}
+          sx={{ alignSelf: "flex-start" }}
+        >
+          Choose a ZIP
+        </Button>
+      )}
+      <Box
+        component="input"
+        hidden
+        ref={zipRef}
+        type="file"
+        accept=".zip,application/zip"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) pick([file], true);
+        }}
+      />
       {uploading && <LinearProgress variant="determinate" value={progress} />}
       {error && (
         <Typography
@@ -123,6 +189,7 @@ export default function FolderUploadField({
 
 FolderUploadField.propTypes = {
   folder: PropTypes.shape({
+    kind: PropTypes.oneOf([FOLDER_KIND, ZIP_KIND]),
     name: PropTypes.string,
     files: PropTypes.number,
     bytes: PropTypes.number,

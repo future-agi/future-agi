@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  changeTab,
   diffLines,
   groupChanges,
   keptChanges,
@@ -69,6 +70,23 @@ describe("diffLines", () => {
     ]);
   });
 
+  it("lists a scenario edit once, not again for its suite index entry", () => {
+    expect(
+      diffLines(
+        change({
+          kind: "scenario",
+          key: "end_chat_after_lookup",
+          patch: [
+            { op: "test", path: "/max_turns", value: 10 },
+            { op: "replace", path: "/max_turns", value: 3 },
+            { op: "test", path: "/_index/max_turns", value: 10 },
+            { op: "replace", path: "/_index/max_turns", value: 3 },
+          ],
+        }),
+      ).map((line) => line.text),
+    ).toEqual(["end_chat_after_lookup · max turns: 10 → 3"]);
+  });
+
   it("signs a whole item added or removed, by its name", () => {
     expect(
       diffLines(
@@ -121,6 +139,21 @@ describe("groupChanges", () => {
       "state",
       "scenarios",
     ]);
+  });
+  it("opens actors and their files on the Actors tab when the env has one", () => {
+    const actorsFile = change({
+      id: "file:a",
+      kind: "file",
+      key: "actors.json",
+    });
+    expect(changeTab(change({ kind: "actor" }), "contract", true)).toBe(
+      "actors",
+    );
+    expect(changeTab(actorsFile, "contract", true)).toBe("actors");
+    expect(changeTab(actorsFile, "contract", false)).toBe("contract");
+    expect(
+      changeTab(change({ kind: "file", key: "tools.json" }), "contract", true),
+    ).toBe("contract");
   });
 });
 

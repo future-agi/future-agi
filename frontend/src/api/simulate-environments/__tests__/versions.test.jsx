@@ -19,8 +19,13 @@ vi.mock("src/api/harness/harness", async (importOriginal) => ({
 const { default: axios } = await import("src/utils/axios");
 const {
   useEnvironmentVersions,
+  useLockPreview,
+  useLockVersion,
+  useUnlockVersion,
+  lockPreviewKey,
   useVersionDiff,
   useSuiteMembers,
+  getSuiteMembersPage,
   useRunPlan,
   useMoveDefault,
   useDiscardAgentVersion,
@@ -32,6 +37,7 @@ const {
   useAnswerNudge,
   useStopNudge,
   useDrafts,
+  useDecideChanges,
   useSaveDrafts,
   useSaveCandidates,
   useValidateDrafts,
@@ -47,6 +53,9 @@ const {
   nudgeFromApi,
   toNudges,
   canMakeDefault,
+  isReadinessNotApplicable,
+  lockFromApi,
+  lockedVersionFromApi,
   runPlanKey,
   environmentVersionsKey,
   versionDiffKey,
@@ -58,11 +67,19 @@ const {
   movingAgent,
   refreshDrafts,
   draftReviewKey,
+  currentLockedVersion,
 } = await import("../versions");
 const { harnessEnvironmentKey, harnessJobQuery } = await import(
   "../environment"
 );
-const { harnessScenariosListKey } = await import("../scenariosHooks");
+const { harnessScenariosListKey, useHarnessScenarios } = await import(
+  "../scenariosHooks"
+);
+const { sourceSummaryKey } = await import("../sourceImports");
+const { evidenceImportsKey } = await import("../evidenceImports");
+const { INTERACTIVE_REQUEST_TIMEOUT_MS } = await import(
+  "src/config/runtime_limits"
+);
 
 let client;
 const wrapper = ({ children }) => (
@@ -130,6 +147,7 @@ describe("versionFromApi / toVersions", () => {
       label: "v2",
       name: "Refunds 14 days",
       status: "active",
+      candidateState: null,
       isDefault: true,
       createdAt: null,
       createdBy: "Asha",
@@ -140,6 +158,9 @@ describe("versionFromApi / toVersions", () => {
       derivedFromAgentVersionId: "a1",
       scenarioCount: null,
       source: null,
+      sourceKind: null,
+      bundleDigest: null,
+      builtAt: null,
       prompt: null,
       preflightStatus: null,
       preflightReport: null,
@@ -149,7 +170,7 @@ describe("versionFromApi / toVersions", () => {
       requiredVariableNames: null,
       activationOutcome: null,
       requestedHere: false,
-      pickable: false,
+      pickable: null,
       discardable: false,
       savedWithoutCheck: false,
     });
@@ -214,6 +235,28 @@ describe("versionFromApi / toVersions", () => {
   });
 });
 
+describe("currentLockedVersion", () => {
+  const lockedVersion = (overrides) => ({
+    id: "r1",
+    environmentVersionId: "e2",
+    suiteVersionId: "s3",
+    unlockedAt: null,
+    ...overrides,
+  });
+
+  it("finds the pair's locked version, never an unlocked one", () => {
+    const unlocked = lockedVersion({
+      id: "r0",
+      unlockedAt: "2026-11-01T09:00:00Z",
+    });
+    const locked = lockedVersion();
+    expect(currentLockedVersion([unlocked, locked], "e2", "s3")).toBe(locked);
+    expect(currentLockedVersion([unlocked], "e2", "s3")).toBeNull();
+    expect(currentLockedVersion([locked], "e1", "s3")).toBeNull();
+    expect(currentLockedVersion(undefined, "e2", "s3")).toBeNull();
+  });
+});
+
 describe("useEnvironmentVersions", () => {
   it("reads the environment's versions under its own key", async () => {
     axios.get.mockResolvedValue({ data: RESPONSE });
@@ -244,6 +287,133 @@ describe("useEnvironmentVersions", () => {
     });
     renderHook(() => useEnvironmentVersions(undefined), { wrapper });
     expect(axios.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("useLockPreview", () => {
+  const PREVIEW = {
+    environment_version_id: "e2",
+    suite_version_id: "s3",
+    proved: false,
+    can_lock: true,
+    refusal: null,
+    train: 14,
+    test: 6,
+    test_target: 6,
+  };
+  // A read of the preview, cached and fresh, to see which actions mark it stale.
+  const cachedPreview = () => {
+    client.setQueryData(lockPreviewKey("env-1"), PREVIEW);
+    return () => client.getQueryState(lockPreviewKey("env-1")).isInvalidated;
+  };
+
+  it("reads the preview from lock-preview, under the versions", async () => {
+    axios.get.mockResolvedValue({ data: PREVIEW });
+    const { result } = renderHook(() => useLockPreview("env-1"), { wrapper });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/versions/lock-preview/",
+    );
+    expect(result.current.data).toEqual({
+      environmentVersionId: "e2",
+      suiteVersionId: "s3",
+      proved: false,
+      canLock: true,
+      refusal: null,
+      train: 14,
+      test: 6,
+      testTarget: 6,
+      // Authored: no ready release's split applies.
+      readyRelease: null,
+      comparableWithReady: null,
+    });
+    expect(lockPreviewKey("env-1")).toEqual([
+      ...environmentVersionsKey("env-1"),
+      "lock-preview",
+    ]);
+  });
+
+  it("asks nothing while versioning is off or without an id", () => {
+    renderHook(() => useLockPreview("env-1", { enabled: false }), { wrapper });
+    renderHook(() => useLockPreview(undefined), { wrapper });
+    expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("leaves the preview out of the versions", () => {
+    expect(toVersions({ ...RESPONSE, lock: PREVIEW })).not.toHaveProperty(
+      "lock",
+    );
+  });
+
+  it.each([
+    [
+      "a lock",
+      () => useLockVersion("env-1"),
+      { environmentVersionId: "e2", suiteVersionId: "s3" },
+    ],
+    ["an unlock", () => useUnlockVersion("env-1"), { lockedVersionId: "l1" }],
+  ])(
+    "%s seeds the versions and asks for the preview again",
+    async (_action, hook, variables) => {
+      axios.post.mockResolvedValue({ data: RESPONSE });
+      const stale = cachedPreview();
+      const { result } = renderHook(hook, { wrapper });
+
+      await act(() => result.current.mutateAsync(variables));
+
+      expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
+        RESPONSE,
+      );
+      expect(stale()).toBe(true);
+    },
+  );
+
+  it("a default move asks for the preview again", async () => {
+    axios.post.mockResolvedValue({ data: RESPONSE });
+    const stale = cachedPreview();
+    const { result } = renderHook(() => useMoveDefault("env-1"), { wrapper });
+
+    await act(() =>
+      result.current.mutateAsync({
+        piece: "suite",
+        versionId: "s1",
+        expectedDefaultId: "s3",
+      }),
+    );
+
+    expect(stale()).toBe(true);
+  });
+
+  it("a draft save asks for the preview again", async () => {
+    axios.post.mockResolvedValue({ data: { saved: {}, versions: RESPONSE } });
+    const stale = cachedPreview();
+    const { result } = renderHook(() => useSaveDrafts("env-1"), { wrapper });
+
+    await act(() =>
+      result.current.mutateAsync({
+        drafts: [{ piece: "suite", parentId: "s3" }],
+      }),
+    );
+
+    expect(stale()).toBe(true);
+  });
+
+  it("a refused lock asks for the preview again, for the current reason", async () => {
+    axios.post.mockRejectedValue({
+      statusCode: 409,
+      error: "version_already_locked",
+    });
+    const stale = cachedPreview();
+    const { result } = renderHook(() => useLockVersion("env-1"), { wrapper });
+
+    await act(() =>
+      result.current
+        .mutateAsync({ environmentVersionId: "e2", suiteVersionId: "s3" })
+        .catch(() => {}),
+    );
+
+    expect(stale()).toBe(true);
   });
 });
 
@@ -284,6 +454,21 @@ describe("useVersionDiff", () => {
       "s3",
       "s1",
     ]);
+  });
+
+  it("keeps the last comparison while another one loads", async () => {
+    axios.get.mockResolvedValueOnce({ data: { summary: "against s2" } });
+    const { result, rerender } = renderHook(
+      ({ against }) => useVersionDiff("env-1", "suite", "s3", against),
+      { wrapper, initialProps: { against: "s2" } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    axios.get.mockReturnValueOnce(new Promise(() => {}));
+    rerender({ against: "s1" });
+    // No empty state between the two: the old answer shows, marked as stale.
+    expect(result.current.data).toEqual({ summary: "against s2" });
+    expect(result.current.isPlaceholderData).toBe(true);
   });
 
   it("waits for a version id", () => {
@@ -330,6 +515,33 @@ describe("useSuiteMembers", () => {
   });
 });
 
+describe("getSuiteMembersPage", () => {
+  it("resolves a split against the picked environment and agent versions only", async () => {
+    axios.get.mockResolvedValue({ data: { items: [] } });
+    const picks = { agent: "a1", environment: "e1", suite: "s3" };
+    const path =
+      "/simulate/api/harness-environments/env-1/versions/suite/s3/members/page/";
+
+    await getSuiteMembersPage("env-1", "s3", { split: "test", picks });
+    await getSuiteMembersPage("env-1", "s3", { picks });
+
+    expect(axios.get.mock.calls).toEqual([
+      [
+        path,
+        {
+          params: {
+            limit: 50,
+            split: "test",
+            agent_version_id: "a1",
+            environment_version_id: "e1",
+          },
+        },
+      ],
+      [path, { params: { limit: 50 } }],
+    ]);
+  });
+});
+
 describe("useRunPlan", () => {
   const PLAN = {
     versions: {
@@ -364,6 +576,7 @@ describe("useRunPlan", () => {
       "e1",
       null,
       null,
+      null,
     ]);
     expect(
       client.getQueryData(runPlanKey("env-1", { environment: "e1" })),
@@ -380,6 +593,35 @@ describe("useRunPlan", () => {
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/run-plan/",
       { params: { scenario_keys: "k1,k2" } },
+    );
+  });
+
+  it("asks with the trials, so the plan counts the run's calls", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { scenarioKeys: ["k1"], trials: 3 }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { scenario_keys: "k1", trials: 3 } },
+    );
+  });
+
+  it("asks about a split, keyed apart from the whole suite", async () => {
+    axios.get.mockResolvedValue({ data: PLAN });
+    const { result } = renderHook(
+      () => useRunPlan("env-1", {}, { split: "test" }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(axios.get).toHaveBeenCalledWith(
+      "/simulate/api/harness-environments/env-1/run-plan/",
+      { params: { split: "test" } },
+    );
+    expect(runPlanKey("env-1", {}, null, "test")).not.toEqual(
+      runPlanKey("env-1", {}, null),
     );
   });
 
@@ -425,6 +667,7 @@ describe("useMoveDefault", () => {
     harnessEnvironmentKey("env-1"),
     harnessJobQuery("env-1").queryKey,
     harnessScenariosListKey("env-1"),
+    sourceSummaryKey("env-1"),
   ];
   const invalidated = (spy) => spy.mock.calls.map(([filters]) => filters);
 
@@ -621,6 +864,19 @@ describe("canMakeDefault", () => {
     expect(canMakeDefault("agent", version({ pickable: false }))).toBe(false);
   });
 
+  it("offers no roll back of a version the server says can't be picked", () => {
+    // A release-backed version of an environment started from a prebuilt one.
+    expect(
+      canMakeDefault(
+        "environment",
+        version({ pickable: false, origin: "release" }),
+      ),
+    ).toBe(false);
+    expect(
+      canMakeDefault("suite", version({ pickable: false, origin: "release" })),
+    ).toBe(false);
+  });
+
   it("offers nothing for the default, a draft or a discarded one", () => {
     expect(canMakeDefault("environment", version({ is_default: true }))).toBe(
       false,
@@ -633,6 +889,42 @@ describe("canMakeDefault", () => {
     );
     expect(canMakeDefault("agent", version({ status: "draft" }))).toBe(false);
     expect(canMakeDefault("piece", version())).toBe(false);
+  });
+});
+
+describe("a ready release's lock line", () => {
+  it("maps the ready release and whether scores compare with it", () => {
+    const ready = { id: "r-1", name: "Retail returns" };
+
+    expect(
+      lockedVersionFromApi({
+        id: "lv",
+        ready_release: ready,
+        comparable_with_ready: false,
+      }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: false });
+    expect(
+      lockFromApi({ ready_release: ready, comparable_with_ready: true }),
+    ).toMatchObject({ readyRelease: ready, comparableWithReady: true });
+    expect(lockFromApi({})).toMatchObject({
+      readyRelease: null,
+      comparableWithReady: null,
+    });
+  });
+
+  it("reads readiness_not_applicable as nothing to check", () => {
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "readiness_not_applicable",
+      }),
+    ).toBe(true);
+    expect(
+      isReadinessNotApplicable({
+        statusCode: 404,
+        error: "versioning_disabled",
+      }),
+    ).toBe(false);
   });
 });
 
@@ -793,7 +1085,7 @@ describe("agent version checks", () => {
     },
   );
 
-  it("refreshes the detail and the job once the last check lands", () => {
+  it("refreshes the detail, the job and the lock preview once the last check lands", () => {
     const spy = vi.spyOn(client, "invalidateQueries");
     const pending = [
       versionFromApi(
@@ -811,9 +1103,12 @@ describe("agent version checks", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: nudgesKey("env-1") },
+      // The landed check may have moved the default agent, whose bundle the
+      // lock preview plans with.
+      { queryKey: lockPreviewKey("env-1") },
     ]);
     rerender({ versions: passed });
-    expect(spy).toHaveBeenCalledTimes(3);
+    expect(spy).toHaveBeenCalledTimes(4);
   });
 
   const moving = (overrides) =>
@@ -1438,8 +1733,13 @@ describe("drafts", () => {
     axios.get.mockResolvedValue({ data: DRAFTS });
     const { result } = renderHook(() => useDrafts("env-1"), { wrapper });
     await waitFor(() => expect(result.current.data?.any).toBe(true));
+    // A hung read must time out, or every later poll waits behind it.
     expect(axios.get).toHaveBeenCalledWith(
       "/simulate/api/harness-environments/env-1/drafts/",
+      {
+        signal: expect.any(AbortSignal),
+        timeout: INTERACTIVE_REQUEST_TIMEOUT_MS,
+      },
     );
     expect(client.getQueryData(draftsKey("env-1"))).toEqual(DRAFTS);
 
@@ -1464,13 +1764,130 @@ describe("drafts", () => {
     expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
       RESPONSE,
     );
-    // The versions prefix covers the drafts, the run plan and the nudges.
+    // Scenarios refresh first so saved rows land before versions/drafts flip,
+    // and the versions prefix covers drafts, run plan, and nudges.
     expect(invalidated(spy)).toEqual([
+      { queryKey: harnessScenariosListKey("env-1") },
       { queryKey: environmentVersionsKey("env-1") },
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
-      { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
+      { queryKey: evidenceImportsKey("env-1") },
     ]);
+  });
+
+  it("awaits active scenarios refetch before settling save so unsaved badges clear atomically", async () => {
+    const unsavedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            draft_change: "added",
+            lifecycle: { state: "draft", reason: "in_draft" },
+          },
+        ],
+      },
+    };
+    const savedResponse = {
+      data: {
+        count: 2,
+        total_pages: 1,
+        results: [
+          {
+            id: "s-1",
+            scenario_key: "k-1",
+            name: "Imported 1",
+            lifecycle: { state: "active" },
+          },
+          {
+            id: "s-2",
+            scenario_key: "k-2",
+            name: "Imported 2",
+            lifecycle: { state: "active" },
+          },
+        ],
+      },
+    };
+
+    let resolveRefetch;
+    const deferredRefetch = new Promise((resolve) => {
+      resolveRefetch = resolve;
+    });
+    axios.get
+      .mockResolvedValueOnce(unsavedResponse)
+      .mockReturnValueOnce(deferredRefetch);
+    axios.post.mockResolvedValue({
+      data: { saved: {}, versions: RESPONSE },
+    });
+
+    const { result } = renderHook(
+      () => ({
+        scenarios: useHarnessScenarios({
+          jobId: "env-1",
+          page: 0,
+          pageSize: 25,
+        }),
+        save: useSaveDrafts("env-1"),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() =>
+      expect(result.current.scenarios.data?.rows).toHaveLength(2),
+    );
+    expect(result.current.scenarios.data.rows[0].draftChange).toBe("added");
+
+    const callerOnSuccess = vi.fn();
+    act(() => {
+      result.current.save.mutate(
+        { drafts: PIECES },
+        { onSuccess: callerOnSuccess },
+      );
+    });
+
+    // POST /drafts/save/ has succeeded and triggered the scenarios refetch,
+    // but caller onSuccess (toast + drawer close) and the version pill wait
+    // until fresh saved scenarios are in cache.
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
+    expect(callerOnSuccess).not.toHaveBeenCalled();
+    expect(
+      client.getQueryData(environmentVersionsKey("env-1")),
+    ).toBeUndefined();
+
+    await act(async () => {
+      resolveRefetch(savedResponse);
+      await deferredRefetch;
+    });
+
+    await waitFor(() => expect(callerOnSuccess).toHaveBeenCalledTimes(1));
+    expect(client.getQueryData(environmentVersionsKey("env-1"))).toEqual(
+      RESPONSE,
+    );
+    expect(result.current.scenarios.data.rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: "s-1",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+        expect.objectContaining({
+          id: "s-2",
+          draftChange: null,
+          lifecycle: { state: "active" },
+        }),
+      ]),
+    );
   });
 
   it("leaves out a revision it doesn't know", async () => {
@@ -1579,6 +1996,7 @@ describe("drafts", () => {
       { queryKey: harnessEnvironmentKey("env-1") },
       { queryKey: harnessJobQuery("env-1").queryKey },
       { queryKey: harnessScenariosListKey("env-1") },
+      { queryKey: sourceSummaryKey("env-1") },
     ]);
   });
 
@@ -1756,10 +2174,45 @@ describe("validate before save requests", () => {
     expect(drafts.validation).toEqual({
       state: "failed",
       affectedScenarios: ["refund-1"],
+      droppedScenarios: [],
+      keptAsWrittenScenarios: [],
     });
     expect(drafts.candidates).toEqual({
       environmentVersionId: "e9",
       suiteVersionId: "s9",
+    });
+  });
+
+  it("maps dropped and kept-as-written scenario warnings on ready validation", () => {
+    const drafts = toDrafts({
+      environment: null,
+      suite: null,
+      set_aside: [],
+      validation: {
+        state: "ready",
+        dropped_scenarios: ["drop-1"],
+        kept_as_written_scenarios: [
+          {
+            key: "policy-1",
+            warning: "policy_conflict",
+            warning_text: "Kept as written despite policy conflict.",
+          },
+        ],
+      },
+      candidates: { environment_version_id: "e9", suite_version_id: "s9" },
+    });
+
+    expect(drafts.validation).toEqual({
+      state: "ready",
+      affectedScenarios: [],
+      droppedScenarios: ["drop-1"],
+      keptAsWrittenScenarios: [
+        {
+          key: "policy-1",
+          warning: "policy_conflict",
+          warningText: "Kept as written despite policy conflict.",
+        },
+      ],
     });
   });
 });
@@ -1866,5 +2319,122 @@ describe("draft review cache", () => {
     expect(
       queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
     ).toBe(true);
+  });
+});
+
+describe("useDecideChanges", () => {
+  const makeWrapper = (queryClient) => {
+    function Provider({ children }) {
+      return (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      );
+    }
+    Provider.propTypes = { children: PropTypes.node };
+    return Provider;
+  };
+
+  // T-F8
+  it("writes the returned review into draftReviewKey and invalidates draftsKey on success", async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(draftsKey("env-1"), { environment: { revision: 1 } });
+    const updatedReview = {
+      drafts: { environment: { id: "d1", revision: 1 } },
+      changes: [{ id: "tool:refund", decision: "accepted" }],
+      counts: { total: 1, accepted: 1, rejected: 0, undecided: 0 },
+      review_digest: "sha256:new",
+      can_save: true,
+    };
+    axios.post.mockResolvedValueOnce({ data: updatedReview });
+
+    const { result } = renderHook(() => useDecideChanges("env-1"), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await act(() =>
+      result.current.mutateAsync({
+        expectedRevisions: { environment: 1 },
+        decisions: [{ remaining: true, decision: "accepted" }],
+      }),
+    );
+
+    expect(queryClient.getQueryData(draftReviewKey("env-1"))).toEqual(
+      updatedReview,
+    );
+    expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+      true,
+    );
+  });
+
+  // T-F9
+  it("invalidates draftReviewKey and keeps cached counts intact on a network failure", async () => {
+    const queryClient = new QueryClient();
+    const cached = {
+      drafts: { environment: { id: "d1", revision: 1 } },
+      changes: [{ id: "tool:refund", decision: null }],
+      counts: { total: 1, accepted: 0, rejected: 0, undecided: 1 },
+    };
+    queryClient.setQueryData(draftReviewKey("env-1"), cached);
+    queryClient.setQueryData(draftsKey("env-1"), { environment: { revision: 1 } });
+    axios.post.mockRejectedValueOnce({
+      transportCode: "ERR_NETWORK",
+      message: "Network Error",
+    });
+
+    const { result } = renderHook(() => useDecideChanges("env-1"), {
+      wrapper: makeWrapper(queryClient),
+    });
+
+    await act(() =>
+      result.current
+        .mutateAsync({
+          expectedRevisions: { environment: 1 },
+          decisions: [{ remaining: true, decision: "accepted" }],
+        })
+        .catch(() => {}),
+    );
+
+    expect(
+      queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
+    ).toBe(true);
+    expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+      false,
+    );
+    expect(queryClient.getQueryData(draftReviewKey("env-1")).counts).toEqual(
+      cached.counts,
+    );
+  });
+
+  // T-F10
+  it("also invalidates draftsKey on draft_changed and draft_busy failures", async () => {
+    for (const code of ["draft_changed", "draft_busy"]) {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(draftReviewKey("env-1"), { changes: [] });
+      queryClient.setQueryData(draftsKey("env-1"), {
+        environment: { revision: 1 },
+      });
+      axios.post.mockRejectedValueOnce({ statusCode: 409, error: code });
+
+      const { result } = renderHook(() => useDecideChanges("env-1"), {
+        wrapper: makeWrapper(queryClient),
+      });
+
+      await act(() =>
+        result.current
+          .mutateAsync({
+            expectedRevisions: { environment: 1 },
+            decisions: [{ remaining: true, decision: "accepted" }],
+          })
+          .catch(() => {}),
+      );
+
+      expect(
+        queryClient.getQueryState(draftReviewKey("env-1")).isInvalidated,
+      ).toBe(true);
+      expect(queryClient.getQueryState(draftsKey("env-1")).isInvalidated).toBe(
+        true,
+      );
+    }
   });
 });

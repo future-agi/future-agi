@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "finnhub"
+version: "1.0.0"
+name: "Finnhub"
+description: "Real-time stock, forex, and fundamental financial API with earnings transcripts and insider trades."
+vendor:
+  name: "Finnhub"
+  domains:
+    - "finnhub.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "market-data"
+  - "capital-markets"
+  - "research"
+tags:
+  - "finnhub"
+  - "earnings"
+  - "sec-filings"
+  - "insider-trades"
+docsUrl: "https://finnhub.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://finnhub.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

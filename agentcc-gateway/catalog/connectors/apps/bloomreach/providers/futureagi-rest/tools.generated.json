@@ -1,0 +1,800 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://documentation.bloomreach.com/engagement/reference",
+    "sha256": "f8205944e214f9c4571b6e858c02e7bfe94d34e201e7fcb859f2e79c718852aa"
+  },
+  "tools": [
+    {
+      "name": "list_br_customers",
+      "title": "List Bloomreach Engagement br customers",
+      "description": "Retrieve a paginated list of br customers from Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum br customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_br_customer",
+      "title": "Get Bloomreach Engagement br customer",
+      "description": "Fetch full details for one Bloomreach Engagement br customer by customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement br customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_br_customer",
+      "title": "Create Bloomreach Engagement br customer",
+      "description": "Create a new br customer record in Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v2/projects/{project_token}/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "customer_ids": {
+            "type": "object",
+            "description": "Registered/cookie ID map"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Customer attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "customer_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_br_customer",
+      "title": "Update Bloomreach Engagement br customer",
+      "description": "Update fields on an existing Bloomreach Engagement br customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/v2/projects/{project_token}/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement br customer identifier"
+          },
+          "customer_ids": {
+            "type": "object",
+            "description": "Registered/cookie ID map"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Customer attributes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_br_customer",
+      "title": "Delete Bloomreach Engagement br customer",
+      "description": "Permanently delete a br customer from Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/v2/projects/{project_token}/customers/{customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "customer_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement br customer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_br_catalogs",
+      "title": "List Bloomreach Engagement br catalogs",
+      "description": "Retrieve a paginated list of br catalogs from Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum br catalogs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_br_catalog",
+      "title": "Get Bloomreach Engagement br catalog",
+      "description": "Fetch full details for one Bloomreach Engagement br catalog by catalog_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/catalogs/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "catalog_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement br catalog identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_br_catalog",
+      "title": "Create Bloomreach Engagement br catalog",
+      "description": "Create a new br catalog record in Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v2/projects/{project_token}/catalogs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product recommendation catalog"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Catalog schema fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "name",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_br_catalog",
+      "title": "Update Bloomreach Engagement br catalog",
+      "description": "Update fields on an existing Bloomreach Engagement br catalog.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/v2/projects/{project_token}/catalogs/{catalog_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "catalog_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement br catalog identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Product recommendation catalog"
+          },
+          "fields": {
+            "type": "array",
+            "description": "Catalog schema fields",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "catalog_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_br_scenarios",
+      "title": "List Bloomreach Engagement br scenarios",
+      "description": "Retrieve a paginated list of br scenarios from Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum br scenarios per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_br_scenario",
+      "title": "Get Bloomreach Engagement br scenario",
+      "description": "Fetch full details for one Bloomreach Engagement br scenario by scenario_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement br scenario identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_br_scenario",
+      "title": "Create Bloomreach Engagement br scenario",
+      "description": "Create a new br scenario record in Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v2/projects/{project_token}/scenarios"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automation scenario title"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or draft"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_br_scenario",
+      "title": "Update Bloomreach Engagement br scenario",
+      "description": "Update fields on an existing Bloomreach Engagement br scenario.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/data/v2/projects/{project_token}/scenarios/{scenario_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "scenario_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement br scenario identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Automation scenario title"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or draft"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "scenario_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_consent_categories",
+      "title": "List Bloomreach Engagement consent categories",
+      "description": "Retrieve a paginated list of consent categories from Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/consents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum consent categories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_consent_category",
+      "title": "Get Bloomreach Engagement consent category",
+      "description": "Fetch full details for one Bloomreach Engagement consent category by category_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/data/v2/projects/{project_token}/consents/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement consent category identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_consent_category",
+      "title": "Create Bloomreach Engagement consent category",
+      "description": "Create a new consent category record in Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v2/projects/{project_token}/consents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "category": {
+            "type": "string",
+            "description": "Marketing consent group"
+          },
+          "valid_until": {
+            "type": "string",
+            "description": "Consent expiry"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "category"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_consent_category",
+      "title": "Delete Bloomreach Engagement consent category",
+      "description": "Permanently delete a consent category from Bloomreach Engagement.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/data/v2/projects/{project_token}/consents/{category_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "category_id": {
+            "type": "string",
+            "description": "Bloomreach Engagement consent category identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "category_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "track_bloomreach_event",
+      "title": "Track Bloomreach customer event",
+      "description": "Record a real-time browse, cart, or checkout event on a Bloomreach profile.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v2/projects/{project_token}/customers/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "customer_ids": {
+            "type": "object",
+            "description": "Customer ID map"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "Event type name"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Event properties"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "customer_ids",
+          "event_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_bloomreach_recs",
+      "title": "Fetch Bloomreach recommendations",
+      "description": "Query personalized AI product recommendations for a shopper profile.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/data/v2/projects/{project_token}/analyses/recommendations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_token": {
+            "type": "string",
+            "description": "Bloomreach Engagement project token parameter"
+          },
+          "recommendation_id": {
+            "type": "string",
+            "description": "Model ID"
+          },
+          "customer_ids": {
+            "type": "object",
+            "description": "Shopper ID map"
+          },
+          "size": {
+            "type": "integer",
+            "description": "Number of items"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.exponea.com",
+        "required": [
+          "project_token",
+          "recommendation_id",
+          "customer_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

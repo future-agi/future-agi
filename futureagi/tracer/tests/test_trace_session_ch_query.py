@@ -27,9 +27,10 @@ import pytest
 
 # Cycle-breaker -- same rationale as test_eval_task_runtime.
 import model_hub.tasks  # noqa: F401, E402
+from tfc.settings.xdist_isolation import worker_scoped_name
 
 
-_TEST_DATABASE = "test_trace_session_ch_query"
+_TEST_DATABASE = worker_scoped_name("test_trace_session_ch_query")
 
 
 @pytest.fixture(scope="module")

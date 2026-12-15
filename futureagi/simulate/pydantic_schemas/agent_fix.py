@@ -2,9 +2,10 @@
 improvement engine (in its sandbox) say to each other."""
 
 from enum import StrEnum
+from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from simulate.pydantic_schemas.evidence_import import ImportKind
 
@@ -17,13 +18,22 @@ MAX_MINUTES_MAX = 24 * 60
 HELD_BACK_VERIFIED_MIN = 4
 # A third of the failing cases are held back, once there are enough for a third to tell.
 HELD_BACK_SHARE = 3
-# A run with too few failing cases gets this many variations of each written first.
+# A run with too few failing cases gets at least this many variations of each written
+# first, oversampling up to VARIATIONS_PER_CASE_MAX when few cases must clear a larger
+# shortfall so typical variation reproduction rates still reach the floor.
 VARIATIONS_PER_CASE = 3
+VARIATIONS_PER_CASE_MAX = 6
 # How much slower a candidate's replies, and how much more its own model calls per
 # conversation, may be than the base version's, in percent, unless the user says.
 MARGIN_PCT_DEFAULT = 25
 MARGIN_PCT_MAX = 1000
 ALLOWED_MODELS_MAX = 50
+# Outside attempts a source run takes: its held-back split is seeded by its id, so the cap
+# counts attempts on the run, however they are linked.
+OUTSIDE_ATTEMPTS_MAX = 4
+OUTSIDE_SUMMARY_MAX = 2000
+DEFAULT_AGENT_BUDGET_CREDITS = 1500
+LOCKED_PATHS_MAX = 200
 
 
 class Surface(StrEnum):
@@ -33,11 +43,115 @@ class Surface(StrEnum):
     CODE = "code"
 
 
+# Safe defaults when an agent has no saved Constraints: missing never means everything.
+DEFAULT_AGENT_SURFACES: tuple[Surface, ...] = (Surface.PROMPT, Surface.TOOLS)
+
+
+def variations_per_case_for(failing_cases: int, floor: int) -> int:
+    """Variations to write per failing case when ``failing_cases`` is below ``floor``.
+
+    Returns 0 when ``failing_cases <= 0`` or ``failing_cases >= floor``. Otherwise
+    targets a 2.5x safety margin over the shortfall (40% reproduction clears ``floor``
+    where uncapped), clamped to ``[VARIATIONS_PER_CASE, VARIATIONS_PER_CASE_MAX]``.
+    """
+    if failing_cases <= 0 or failing_cases >= floor:
+        return 0
+    shortfall = floor - failing_cases
+    needed = -(-(5 * shortfall) // (2 * failing_cases))
+    return max(VARIATIONS_PER_CASE, min(VARIATIONS_PER_CASE_MAX, needed))
+
+
+def model_key(name: str) -> str:
+    """A model's name as the lock compares it, without its provider: the engine counts
+    "vertex_ai/gemini-3.8-flash" as the allowed "gemini-3.8-flash"."""
+    return name.strip().lower().rsplit("/", 1)[-1]
+
+
+class AgentEpochModelConstraint(BaseModel):
+    """Whether an Epoch may switch this agent's model, and which models it may use."""
+
+    mode: Literal["locked", "approved"] = "locked"
+    approved: list[str] = Field(default_factory=list, max_length=ALLOWED_MODELS_MAX)
+
+    @field_validator("approved")
+    @classmethod
+    def _clean_approved(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            trimmed = item.strip()
+            if not trimmed:
+                raise ValueError("approved model names cannot be blank")
+            if len(trimmed) > 200:
+                raise ValueError("approved model name must be at most 200 characters")
+            if trimmed not in cleaned:
+                cleaned.append(trimmed)
+        return cleaned
+
+
+class AgentEpochConstraints(BaseModel):
+    """Per-agent rules every Epoch reads and may only narrow, never widen."""
+
+    surfaces: list[Surface] = Field(
+        default_factory=lambda: list(DEFAULT_AGENT_SURFACES)
+    )
+    locked_paths: list[str] = Field(default_factory=list, max_length=LOCKED_PATHS_MAX)
+    model: AgentEpochModelConstraint = Field(default_factory=AgentEpochModelConstraint)
+    budget_credits: int = Field(
+        default=DEFAULT_AGENT_BUDGET_CREDITS, ge=1, le=BUDGET_CREDITS_MAX
+    )
+    max_minutes: int | None = Field(default=None, ge=1, le=MAX_MINUTES_MAX)
+    cost_margin_pct: int = Field(default=MARGIN_PCT_DEFAULT, ge=0, le=MARGIN_PCT_MAX)
+    reply_latency_margin_pct: int = Field(
+        default=MARGIN_PCT_DEFAULT, ge=0, le=MARGIN_PCT_MAX
+    )
+
+    @field_validator("surfaces")
+    @classmethod
+    def _normalize_surfaces(cls, value: list[Surface]) -> list[Surface]:
+        seen = set(value)
+        return [surface for surface in Surface if surface in seen]
+
+    @field_validator("locked_paths")
+    @classmethod
+    def _clean_locked_paths(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for item in value:
+            trimmed = item.strip()
+            if not trimmed:
+                raise ValueError("locked paths cannot be blank")
+            if len(trimmed) > 512:
+                raise ValueError("locked path must be at most 512 characters")
+            if any(ch in trimmed for ch in ("\n", "\r", "\x00")):
+                raise ValueError("locked path contains invalid control characters")
+            if trimmed not in cleaned:
+                cleaned.append(trimmed)
+        return cleaned
+
+
+def default_epoch_constraints() -> AgentEpochConstraints:
+    """Safe defaults when an agent has no saved Constraints: missing never means
+    everything (Prompt and Tools only, model locked, no protected paths)."""
+    return AgentEpochConstraints()
+
+
+def parse_epoch_constraints(raw: object) -> AgentEpochConstraints:
+    """Parse stored Constraints JSON into validated ``AgentEpochConstraints``.
+
+    Missing or null always resolves to safe defaults (Prompt and Tools only).
+    """
+    if raw is None:
+        return default_epoch_constraints()
+    if isinstance(raw, AgentEpochConstraints):
+        return raw
+    return AgentEpochConstraints.model_validate(raw)
+
+
 class Ending(StrEnum):
     READY = "ready"
     NO_IMPROVEMENT = "no_improvement"
     NOT_REPRODUCED = "not_reproduced"
     OUT_OF_BUDGET = "out_of_budget"
+    OUT_OF_TIME = "out_of_time"
     FAILED = "failed"
 
 
@@ -71,6 +185,66 @@ class FixEvidence(BaseModel):
     scenario_keys: list[str]
 
 
+# A caller of an outside attempt's routes that cannot read every case of the run: a
+# coding agent's key, or an MCP sign-in granted only a coding agent's tools.
+CodingAgentReader = Literal["coding_agent_key", "coding_agent_mcp"]
+
+
+class OutsideChangedFile(BaseModel):
+    """A file an outside attempt changes, with its lines as `git diff --numstat` counts
+    them, so its coding agent can tell what it sent from what it tested."""
+
+    path: str
+    added: int
+    removed: int
+
+
+class OutsideCandidate(BaseModel):
+    """A fix a person's own coding agent submitted. With it the engine runs verify mode:
+    no Diagnose, no proposer and no model calls, only the verdict on the submitted tree."""
+
+    # The coding agent's own words for its change, shown on the attempt and the PR.
+    summary: str = Field(max_length=OUTSIDE_SUMMARY_MAX)
+    # This attempt's number among the outside attempts on the source run.
+    number: int = Field(ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+    # Who sent it, when that caller cannot read every case of the run: only from such a
+    # caller does an attempt hold cases back (CodingAgentReader). None for any other.
+    reader: CodingAgentReader | None = None
+    # The files its change touches, counted when it was submitted.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)
+
+
+class VerifyChangeSpec(BaseModel):
+    """A user-selected agent version verified without a coding sandbox: one check run
+    on the baseline run's targets, held-back cases, and passing must-pass cases."""
+
+    candidate_agent_version_id: UUID
+    candidate_version_number: int | None = None
+    summary: str = Field(default="", max_length=OUTSIDE_SUMMARY_MAX)
+    number: int = Field(default=1, ge=1, le=OUTSIDE_ATTEMPTS_MAX)
+
+
+class RecheckSpec(BaseModel):
+    """Re-checking an earlier Epoch's winning patch on the environment's newer
+    agent version without a coding sandbox."""
+
+    source_fix_run_id: UUID
+    source_fix_run_number: int | None = None
+    source_candidate_id: UUID
+    target_agent_version_id: UUID
+    target_version_number: int | None = None
+    reused_baseline_run_id: UUID | None = None
+    rebased_candidate_version_id: UUID | None = None
+    rebased_base_commit: str = ""
+
+
+class StoppedAtBudget(BaseModel):
+    """Progress recorded when an Epoch stopped at its credit budget."""
+
+    tried: int = Field(ge=0)
+    of: int = Field(ge=0)
+
+
 class FixRequest(BaseModel):
     """What the user asked for. Stored on the run as it was asked."""
 
@@ -88,18 +262,29 @@ class FixRequest(BaseModel):
     surfaces: list[Surface] = Field(min_length=1)
     locked_paths: list[str] = Field(default_factory=list)
     budget_usd: float = Field(gt=0, le=BUDGET_CREDITS_MAX / 100)
-    max_minutes: int = Field(gt=0, le=MAX_MINUTES_MAX)
+    # Cumulative time limit across in-place extensions; each segment caps at MAX_MINUTES_MAX.
+    max_minutes: int = Field(gt=0)
     # Set at launch on a run with too few failing cases: the fix's first step writes
     # variations of them, and clears it once the variations that failed are targets.
     variations_pending: bool = False
+    # Variations per failing case locked at launch; older runs without this field wrote
+    # VARIATIONS_PER_CASE each.
+    variations_per_case: int = Field(
+        default=VARIATIONS_PER_CASE, ge=1, le=VARIATIONS_PER_CASE_MAX
+    )
     # Each variation that became a target, with the failing case it varies: it is held
     # back with that case, and counts as that case toward verified.
     variation_parents: dict[str, str] = Field(default_factory=dict)
+    # The locked version whose test split chose the held-back cases, picked at launch so
+    # an unlock mid-Epoch changes nothing; None when a sample chose them.
+    locked_version_id: UUID | None = None
     # The models the agent may call. Every model call a check run's spans show must name
     # one of them; with no spans, only the candidate's diff is checked.
     allowed_models: list[str] = Field(
         default_factory=list, max_length=ALLOWED_MODELS_MAX
     )
+    # Optional engine (proposer) model selected from settings.AGENT_FIX_ENGINE_MODELS.
+    proposer_model: str | None = None
     # How much slower a candidate's median reply, and how much more its agent's median
     # spend per conversation, may be than the base version's, in percent; and a limit on
     # that spend in US dollars.
@@ -119,6 +304,24 @@ class FixRequest(BaseModel):
     # Derived at launch, never asked: the evidence imports that added any target to the suite.
     # Empty when the fix did not start from evidence.
     evidence: list[FixEvidence] = Field(default_factory=list)
+    # Set when the fix verifies a tree a person's own coding agent submitted.
+    outside_candidate: OutsideCandidate | None = None
+    # Set when the run verifies a user-selected agent version without an authoring sandbox.
+    verify_change: VerifyChangeSpec | None = None
+    # Set when the run re-checks a previous winner's patch on a newer agent version.
+    recheck: RecheckSpec | None = None
+    # Optional user-edited diagnosis text carried from an Error Feed issue into the Epoch.
+    diagnosis_override: str | None = None
+    # The root cause the Error Feed issue's last root-cause analysis found, carried
+    # beside the diagnosis when the Epoch started from that issue.
+    rca_synthesis: str | None = None
+    # When continued after out_of_budget: previous budget and new total lineage budget (USD).
+    continued_from_budget_usd: float | None = Field(default=None, gt=0)
+    lineage_budget_usd: float | None = Field(default=None, gt=0)
+    # Sub-goals excused by the suite proof per scenario when the fix launched, frozen so
+    # inventory, baseline, and candidate check runs grade against one consistent set.
+    # None on runs created before this field existed (readers fall back to the live proof).
+    excused_sub_goals: dict[str, list[str]] | None = None
 
 
 class InventoryScenario(BaseModel):
@@ -155,6 +358,8 @@ class EngineBrief(BaseModel):
     # The source run's trials that failed a sub-goal on the targets the engine searches:
     # Diagnose reads them while Reproduce runs. Never a held-back target.
     source_failures: list["CheckRecord"] = Field(default_factory=list)
+    checkpoint: dict[str, Any] | None = None
+    launch: int | None = None
 
 
 class CandidateCreated(BaseModel):
@@ -367,6 +572,9 @@ class EngineReport(BaseModel):
     # The user reads last_error in the failure message: the engine sends one of its
     # fixed sentences (lastErrorOf, workers/agent-fix/util.mjs), never its own text.
     last_error: str | None = None
+    # Set when the engine stopped at its budget or time cap, naming how many candidates ran.
+    stopped_at_budget: StoppedAtBudget | None = None
+    checkpoint: dict[str, Any] | None = None
 
 
 class EngineModels(BaseModel):
@@ -390,6 +598,7 @@ class EngineCapability(BaseModel):
 class AgentIdentity(BaseModel):
     """The agent version a fix or a run is about, as the user names it."""
 
+    id: str | None = None
     name: str
     # github | archive
     kind: str
@@ -418,8 +627,12 @@ class LaunchScenario(BaseModel):
     # True when every judged sub-goal held in every trial; None when nothing was judged.
     passed: bool | None
     failing_sub_goals: list[str]
+    # Each trial's outcome in trial order: "passed", "failed", or None when not judged.
+    trial_outcomes: list[str | None] = Field(default_factory=list)
     # The evidence import that added this scenario to the suite; None for any other scenario.
     evidence_import_id: str | None = None
+    # Its split in the run's locked version; None off one, or when it can't be scored.
+    split: Literal["train", "test"] | None = None
 
 
 class LaunchSuggested(BaseModel):
@@ -436,6 +649,7 @@ class LaunchSurface(BaseModel):
 
 class LaunchDefaults(BaseModel):
     surfaces: list[Surface]
+    locked_paths: list[str] = Field(default_factory=list)
     budget_credits: int
     max_minutes: int
     # The models the run's spans show the agent called; empty when they named none.
@@ -453,12 +667,13 @@ class LaunchDefaults(BaseModel):
 class LaunchLimits(BaseModel):
     budget_credits_max: int
     max_minutes_max: int
-    # The fewest failing cases a launch takes: fewer could not reach cases_min even if
-    # every variation failed.
+    # The fewest failing cases a launch takes.
     scenarios_min: int
     # The failing cases a fix needs; with fewer, it writes variations of each first.
     cases_min: int
     variations_per_case: int
+    # Upper bound per failing case when few cases must clear a larger shortfall.
+    variations_per_case_max: int = VARIATIONS_PER_CASE_MAX
     # The fewest failing cases a fix that writes variations can still end verified from.
     verified_cases_min: int
     scenarios_max: int
@@ -487,6 +702,20 @@ class ShipReadiness(BaseModel):
     blocked: LaunchBlocked | None = None
 
 
+class LaunchOrgQuotas(BaseModel):
+    """Organization-wide Epoch concurrency, monthly quota, and spend cap usage."""
+
+    running: int
+    max_running: int
+    queued: int
+    max_queued: int
+    monthly_runs_used: int
+    monthly_runs_limit: int
+    monthly_spend_credits: float
+    monthly_spend_limit_credits: int
+    remaining_spend_credits: float | None = None
+
+
 class LaunchOptions(BaseModel):
     """Everything the launch form shows and prefills for one finished run."""
 
@@ -504,8 +733,101 @@ class LaunchOptions(BaseModel):
     # Set when a launch that writes variations would be refused, with the reason.
     variations_blocked: LaunchBlocked | None = None
     # The targets' cases the epoch holds back to prove its fix, picked as launch picks
-    # them: empty below the fewest it holds any back from, None when the epoch first
-    # writes variations, since the held-back cases are picked with them.
+    # them. On a locked version: the failing ones in its test split. Otherwise: empty
+    # below the fewest it holds any back from, None when the epoch first writes
+    # variations, since the held-back cases are picked with them.
     held_back_scenario_keys: list[str] | None
     # None for an agent Epoch can't change.
     ship: ShipReadiness | None
+    # What chooses the held-back cases: the run's locked version's test split, or a
+    # sample.
+    held_back_from: Literal["locked_version", "sample"] = "sample"
+    # The label of the run's locked version; None off one.
+    locked_version_label: str | None = None
+    # Effective Constraints on this run's agent; None when no agent version is linked.
+    agent_constraints: AgentEpochConstraints | None = None
+    # Scenarios in the source run that failed without any failing sub-goal and so cannot
+    # be targeted by an Epoch.
+    excluded_without_sub_goal_count: int = 0
+    # Organization-wide Epoch concurrency, monthly quota, and spend cap snapshot.
+    quotas: "LaunchOrgQuotas | None" = None
+
+
+class CodingAgentTarget(BaseModel):
+    """A failing case a person's own coding agent is asked to fix. Never a held-back one."""
+
+    key: str
+    name: str
+    failing_sub_goals: list[str]
+
+
+class OutsideAttempts(BaseModel):
+    used: int
+    max: int
+
+
+class CodingAgentBrief(BaseModel):
+    """What a person's own coding agent reads to fix a failed run, then submit its tree.
+    Nothing in it names a held-back case."""
+
+    source_run: LaunchSourceRun
+    environment: LaunchEnvironment
+    # None when neither the run nor its environment has an agent version: launch
+    # options' refusal blocks the brief then.
+    agent: AgentIdentity | None
+    # The commit a GitHub agent's change must build on; "" for an uploaded agent.
+    base_commit: str
+    # The agent's files as the run ran them: the submitted tree holds each it keeps,
+    # changed or not, and may add new ones. One left out is deleted.
+    files: list[str]
+    targets: list[CodingAgentTarget]
+    protected_scenario_keys: list[str]
+    # The paths earlier attempts on the run locked; every later attempt keeps them.
+    locked_paths: list[str]
+    failures: list[CheckRecord]
+    attempts: OutsideAttempts
+    blocked: LaunchBlocked | None = None
+    # The prompt the coding agent follows, in markdown.
+    instructions: str
+
+
+class AttemptTier(BaseModel):
+    name: str
+    status: str
+    # The static and target tiers' only: the others are named, not shown.
+    detail: str = ""
+
+
+class AttemptVerdict(BaseModel):
+    """An outside attempt's verdict as its coding agent reads it: tier statuses, and the
+    detail of the tiers it may learn from. Nothing in it names a held-back case."""
+
+    id: str
+    number: int
+    state: str
+    step: FixStep | None
+    ending: Ending | None
+    failure: LaunchBlocked | None
+    summary: str
+    tiers: list[AttemptTier]
+    # Whether it uses one of the run's attempts: its change got a verdict, or it is still
+    # being checked (selectors.agent_fix_outside.counts_as_attempt).
+    counted: bool
+    must_pass_regressions: list[str]
+    patch_available: bool
+    pull_request_url: str
+    # What the attempt changed, file by file, to compare with `git diff --numstat` on the
+    # tree its coding agent tested.
+    changed_files: list[OutsideChangedFile] = Field(default_factory=list)
+
+
+class VariationsProgress(BaseModel):
+    """Live progress of a fix's first step while writing or checking variations."""
+
+    phase: Literal["writing", "checking"]
+    target_count: int = Field(ge=0)
+    submitted_count: int = Field(ge=0)
+    written_count: int = Field(ge=0)
+    checked_count: int = Field(ge=0)
+    check_total: int = Field(ge=0)
+    elapsed_seconds: int = Field(ge=0)

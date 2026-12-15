@@ -399,6 +399,36 @@ describe("queue detail workspace mode helpers", () => {
         }),
       ).toEqual({ currentPosition: 5, total: 7 });
     });
+
+    it("falls back to queue-wide progress when user_progress is 1/1 while navigating across more queue items", () => {
+      expect(
+        resolveAnnotationFooterProgress({
+          isReviewMode: false,
+          hasPrev: false,
+          hasNext: true,
+          progress: {
+            total: 5,
+            current_position: 2,
+            user_progress: { total: 1, current_position: 1 },
+          },
+        }),
+      ).toEqual({ currentPosition: 2, total: 5 });
+    });
+
+    it("falls back to queue-wide progress when user_progress current_position is null", () => {
+      expect(
+        resolveAnnotationFooterProgress({
+          isReviewMode: false,
+          hasPrev: true,
+          hasNext: false,
+          progress: {
+            total: 6,
+            current_position: 4,
+            user_progress: { total: 1, current_position: null },
+          },
+        }),
+      ).toEqual({ currentPosition: 4, total: 6 });
+    });
   });
 
   describe("annotationSubmitSuccessMessage", () => {

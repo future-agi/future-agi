@@ -23,7 +23,13 @@ vi.mock("src/api/agents/connectedAgents", () => ({
   useConnectedAgents: () => ({
     data: {
       items: [
-        { id: "a1", name: "ShopMate", modality: "text", source: "retell" },
+        {
+          id: "a1",
+          name: "ShopMate",
+          modality: "text",
+          source: "retell",
+          observeProject: { id: "p-1", name: "shopmate" },
+        },
       ],
       total: 1,
     },
@@ -89,12 +95,6 @@ const world = readyEnvironmentFrom({
   catalogue: null,
 });
 
-const jobOf = (state, result = null, failure = null) => ({
-  job: { metadata: { adaptation_result: result } },
-  status: { state, failure },
-});
-const RUN = { job_id: "run-1", run_test_id: "rt-1", test_execution_id: "te-1" };
-
 const onBusyChange = vi.fn();
 const onOtherWorld = vi.fn();
 const render = () => {
@@ -118,7 +118,6 @@ const preparing = () =>
   screen.queryByRole("status", { name: "Preparing your run" });
 const sentKeys = () =>
   createHarnessAdaptation.mock.calls.map(([body]) => body.idempotency_key);
-const pass = (ms) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 beforeEach(() => {
   navigate.mockReset();
@@ -135,160 +134,47 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-describe("preparing a run", () => {
-  it("waits for a run recorded just after its adaptation completed", async () => {
-    vi.useFakeTimers();
-    const done = { composition_id: "env-1" };
-    readJob
-      .mockResolvedValueOnce(jobOf("completed", done))
-      .mockResolvedValue(jobOf("completed", { ...done, run: RUN }));
+describe("opening a run", () => {
+  it("opens the environment Runs tab as soon as the job exists, without polling in the drawer", async () => {
     render();
     fireEvent.click(run());
-    for (let update = 0; update < 3; update += 1) await pass(100);
-    expect(readJob).toHaveBeenCalledTimes(1);
-    expect(navigate).not.toHaveBeenCalled();
-
-    await pass(2500);
-
-    expect(navigate.mock.calls[0][0]).toMatch(/env-1.*rt-1.*te-1/);
-  });
-
-  it("gives up on a run that never starts and opens the environment instead", async () => {
-    vi.useFakeTimers();
-    readJob.mockResolvedValue(jobOf("completed", { composition_id: "env-1" }));
-    render();
-    fireEvent.click(run());
-    // The job starts, then is read, then its wait is timed: each is an update of its own.
-    for (let update = 0; update < 3; update += 1) await pass(100);
-    expect(preparing()).toBeInTheDocument();
-    await pass(40000);
-
-    expect(preparing()).toBeNull();
-    expect(
-      screen.getByText(
-        "Your environment is ready, but its run didn't start. Open it to run the cases.",
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(
+        "/dashboard/simulate/environments/adapt-job?tab=runs",
       ),
-    ).toBeInTheDocument();
-    expect(onBusyChange).toHaveBeenLastCalledWith(false);
-    const reads = readJob.mock.calls.length;
-    await pass(10000);
-    expect(readJob.mock.calls.length).toBe(reads);
-
-    fireEvent.click(screen.getByRole("button", { name: "Open environment" }));
-    expect(navigate).toHaveBeenCalledWith(
-      "/dashboard/simulate/environments/env-1",
     );
-  });
-
-  it("says at once why the run could not be started, and opens the environment", async () => {
-    readJob.mockResolvedValue(
-      jobOf("completed", {
-        composition_id: "env-1",
-        run_failure: {
-          code: "usage_limit_reached",
-          message: "you have used all your simulation calls",
-        },
-      }),
+    expect(createHarnessAdaptation).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "run" }),
     );
-    render();
-    fireEvent.click(run());
-
-    expect(
-      await screen.findByText(
-        "Your environment is ready, but its run didn't start: you have used all your simulation calls",
-        {},
-        { timeout: 8000 },
-      ),
-    ).toBeInTheDocument();
-    expect(preparing()).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Open environment" }));
-    expect(navigate).toHaveBeenCalledWith(
-      "/dashboard/simulate/environments/env-1",
-    );
-  });
-
-  it("says why an agent that reaches no tool has no run", async () => {
-    readJob.mockResolvedValue(
-      jobOf("completed", {
-        composition_id: null,
-        compose: { message: "the agent reaches no environment tool" },
-      }),
-    );
-    render();
-    fireEvent.click(run());
-
-    expect(
-      await screen.findByText(
-        "Your run can't start: the agent reaches no environment tool",
-      ),
-    ).toBeInTheDocument();
-    expect(preparing()).toBeNull();
-    expect(run()).toBeEnabled();
-  });
-
-  it("shows a progress read that failed, and can be closed and resumed", async () => {
-    readJob.mockRejectedValue({ message: "gateway timeout", statusCode: 504 });
-    render();
-    fireEvent.click(run());
-
-    expect(
-      await screen.findByText(
-        "Couldn't read how your run is going: gateway timeout",
-      ),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-
+    expect(readJob).not.toHaveBeenCalled();
     expect(preparing()).toBeNull();
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
-    // The same adaptation, not another one.
-    fireEvent.click(run());
-    await waitFor(() => expect(sentKeys()).toHaveLength(2));
-    expect(new Set(sentKeys()).size).toBe(1);
-  });
-});
-
-describe("while a run is being prepared", () => {
-  it("says where it goes on, which isn't listed until it's an environment", async () => {
-    readJob.mockResolvedValue(jobOf("running"));
-    render();
-    fireEvent.click(run());
-
-    expect(
-      await screen.findByText(
-        "This keeps going if you close it. Its environment shows in My environments once it's ready.",
-      ),
-    ).toBeInTheDocument();
   });
 
-  it("holds the way to another world", async () => {
+  it("holds the choices only while the initial request is pending", async () => {
+    let resolve;
+    createHarnessAdaptation.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
     fit = { ...FIT, unmeasured: [{ key: "reply", title: "Reply by email" }] };
-    readJob.mockResolvedValue(jobOf("running"));
     render();
-    const other = () =>
-      screen.getByRole("button", { name: "Choose another world" });
-    expect(other()).toBeEnabled();
     fireEvent.click(run());
-
-    await waitFor(() => expect(preparing()).toBeInTheDocument());
-    expect(other()).toBeDisabled();
-    fireEvent.click(other());
-    expect(onOtherWorld).not.toHaveBeenCalled();
-  });
-
-  it("holds the tabs and the choices, and unlocks the drawer when it goes away", async () => {
-    readJob.mockResolvedValue(jobOf("running"));
-    const { unmount } = render();
-    fireEvent.click(run());
-
-    await waitFor(() => expect(preparing()).toBeInTheDocument());
     for (const name of ["World", "Use with my agent", "Customize"])
       expect(screen.getByRole("tab", { name })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "ShopMate" })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: "Choose another world" }),
+    ).toBeDisabled();
     expect(run()).toBeDisabled();
-    expect(onBusyChange).toHaveBeenLastCalledWith(true);
-
-    unmount();
-    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(run());
+    expect(createHarnessAdaptation).toHaveBeenCalledTimes(1);
+    await act(async () => resolve({ job: { job_id: "adapt-job" } }));
+    expect(navigate).toHaveBeenCalledWith(
+      "/dashboard/simulate/environments/adapt-job?tab=runs",
+    );
   });
 });
 
@@ -336,19 +222,6 @@ describe("the idempotency key", () => {
 
     await waitFor(() => expect(sentKeys()).toHaveLength(2));
     expect(new Set(sentKeys()).size).toBe(1);
-  });
-
-  it("changes after the adaptation failed", async () => {
-    readJob.mockResolvedValue(
-      jobOf("failed", null, { message: "the sandbox was lost" }),
-    );
-    render();
-    fireEvent.click(run());
-    await screen.findByText("the sandbox was lost");
-    fireEvent.click(run());
-
-    await waitFor(() => expect(sentKeys()).toHaveLength(2));
-    expect(new Set(sentKeys()).size).toBe(2);
   });
 
   it("changes after it was refused for another request", async () => {

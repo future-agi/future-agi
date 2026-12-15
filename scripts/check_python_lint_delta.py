@@ -16,7 +16,8 @@ Three passes run on the changed files under futureagi/:
 - the banned-pattern rules that configuration does not select yet, on app code
   only (tests and migrations are left out, as in the standard);
 - `ruff format --check`, which fails only for a file that was formatted at the
-  base, or is new, and is not formatted at the head.
+  base, or is new, and is not formatted at the head. The job log then shows
+  the `ruff format --diff` for those files; it never changes the verdict.
 
 Only config-named entries in futureagi/ or at the repository root are read:
 these are the paths Ruff can discover for backend files. Both comparison trees
@@ -43,6 +44,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -108,7 +110,8 @@ HINTS = {
     "F403": "Import names explicitly. Only a settings module that extends another may use a star import.",
     "F405": "Import names explicitly. A name from a star import is a probable NameError.",
     "F821": "Undefined name: a probable runtime NameError.",
-    "FORMAT": "Run `ruff format` on the file (the husky pre-commit hook does this on commit).",
+    "FORMAT": "Run `ruff format` on the file (the husky pre-commit hook does this on "
+    "commit), or apply the `ruff format --diff` in the job log, if one is printed.",
     SYNTAX_ERROR: "The file does not parse.",
 }
 
@@ -133,6 +136,20 @@ class Violation:
 
 class GateError(Exception):
     """The check could not run, as opposed to finding violations."""
+
+
+@dataclass(frozen=True)
+class FormatDiff:
+    """`ruff format --diff` for the files reported as FORMAT, or why it is missing."""
+
+    paths: tuple[str, ...]  # repo-relative, posix
+    text: str = ""
+    error: str = ""
+
+
+# The step summary is size-limited; the job log always has the whole diff.
+SUMMARY_DIFF_LINES = 200
+SUMMARY_DIFF_CHARS = 60_000
 
 
 def run(
@@ -565,6 +582,110 @@ def ruff_unformatted(ruff: str, tree: Path, paths: list[str]) -> set[str]:
     return result
 
 
+def ruff_format_diff(ruff: str, tree: Path, paths: list[str]) -> FormatDiff:
+    """The edits `ruff format` would make to the reported files, for the author.
+
+    Same flags, working directory and trusted settings as ruff_unformatted, so
+    the diff is exactly what the check wants. Paths reach Ruff as argv elements
+    after `--`, never through a shell. Best effort: the diff only explains a
+    FORMAT finding, so any failure comes back as an error for a warning and
+    never changes the verdict.
+    """
+    roots = [str(tree)]
+
+    def scrub(text: str) -> str:
+        # Hide the temporary worktree, resolved first: /var is /private/var on macOS.
+        for root in roots:
+            text = text.replace(f"{root}{os.sep}", "").replace(root, ".")
+        return text
+
+    try:
+        roots.insert(0, str(tree.resolve()))
+        rel = [str(PurePosixPath(p).relative_to(BACKEND_DIR)) for p in paths]
+        proc = subprocess.run(
+            [ruff, "format", "--diff", "--no-cache", "--force-exclude", "--", *rel],
+            cwd=tree / BACKEND_DIR,
+            check=False,
+            capture_output=True,
+        )
+        text = scrub(proc.stdout.decode("utf-8", errors="replace"))
+        if proc.returncode not in (0, 1):
+            error = proc.stderr.decode("utf-8", errors="replace").strip()
+            return FormatDiff(
+                tuple(paths), error=f"exited {proc.returncode}: {scrub(error)[:2000]}"
+            )
+        if not text.strip():
+            return FormatDiff(tuple(paths), error="Ruff printed no diff")
+        return FormatDiff(tuple(paths), text=text)
+    except Exception as exc:  # noqa: BLE001 - best effort, never the verdict
+        return FormatDiff(tuple(paths), error=scrub(f"{type(exc).__name__}: {exc}"))
+
+
+def summary_diff(diff: FormatDiff) -> str:
+    """A bounded, collapsed Markdown copy of one diff for the step summary.
+
+    The fence is longer than any backtick run in the text, which comes from the
+    change, so the text cannot close it and inject Markdown.
+    """
+    lines = diff.text.splitlines()
+    shown = "\n".join(lines[:SUMMARY_DIFF_LINES])
+    truncated = len(lines) > SUMMARY_DIFF_LINES or len(shown) > SUMMARY_DIFF_CHARS
+    shown = shown[:SUMMARY_DIFF_CHARS]
+    longest = max((len(run) for run in re.findall(r"`+", shown)), default=0)
+    fence = "`" * max(3, longest + 1)
+    parts = [
+        "",
+        "<details><summary><code>ruff format --diff</code> for the unformatted "
+        f"files (paths relative to {BACKEND_DIR}/)</summary>",
+        "",
+        f"{fence}diff",
+        shown,
+        fence,
+        "",
+    ]
+    if truncated:
+        parts += ["Truncated: the job log has the whole diff.", ""]
+    parts += ["</details>", ""]
+    return "\n".join(parts)
+
+
+def report_format_diffs(diffs: list[FormatDiff], summary: str | None) -> None:
+    """Print each FORMAT diff in a collapsed log group, and its start in the summary.
+
+    The diff text comes from the change, so workflow commands stay off while it
+    prints. Nothing here changes the exit code: a failure is a warning.
+    """
+    for diff in diffs:
+        if diff.error:
+            message = (
+                f"could not produce `ruff format --diff`: {diff.error}. "
+                "Run `ruff format` on the file instead."
+            )
+            print(f"::warning title=Python lint gate::{escape_data(message)}")
+            continue
+        token = secrets.token_hex(16)
+        print(f"::group::ruff format --diff ({len(diff.paths)} unformatted file(s))")
+        print(
+            f"Pinned ruff {RUFF_VERSION} with the trusted settings would make these "
+            f"edits. Paths are relative to {BACKEND_DIR}/ (apply there: patch -p0)."
+        )
+        print(f"::stop-commands::{token}")
+        try:
+            print(diff.text, end="" if diff.text.endswith("\n") else "\n")
+        finally:
+            # Always resume commands and close the group, even if printing failed.
+            print(f"\n::{token}::")
+            print("::endgroup::")
+        if not summary:
+            continue
+        try:
+            with open(summary, "a", encoding="utf-8") as fh:
+                fh.write(summary_diff(diff))
+        except OSError as exc:
+            message = f"could not add the format diff to the step summary: {exc}"
+            print(f"::warning title=Python lint gate::{escape_data(message)}")
+
+
 def ruff_discovered(ruff: str, tree: Path, paths: list[str]) -> set[str]:
     """Repo-relative changed paths Ruff's configuration includes in one tree.
 
@@ -736,9 +857,17 @@ def annotation(v: Violation) -> str:
 
 
 def check(
-    repo: Path, base: str, ruff: str, config_ref: str | None = None
+    repo: Path,
+    base: str,
+    ruff: str,
+    config_ref: str | None = None,
+    format_diffs: list[FormatDiff] | None = None,
 ) -> list[Violation]:
-    """Run all three passes with trusted-tip settings in both comparison trees."""
+    """Run all three passes with trusted-tip settings in both comparison trees.
+
+    When format_diffs is given, the `ruff format --diff` of the files reported as
+    FORMAT is appended to it. That diff never changes the returned findings.
+    """
     files = changed_files(repo, base)
     base_configs = committed_configs(repo, config_ref or base)
     merge_base_configs = committed_configs(repo, base)
@@ -807,6 +936,15 @@ def check(
             base_dirty = base_broken | ruff_unformatted(
                 ruff, base_tree, [p for p in base_paths if p not in base_broken]
             )
+            # Unformatted at the head, and new or formatted at the base.
+            new_dirty = [
+                path
+                for path in sorted(head_dirty)
+                if files.get(path) is None or files.get(path) not in base_dirty
+            ]
+            # Here, while the overlaid head tree still exists. Never raises.
+            if new_dirty and format_diffs is not None:
+                format_diffs.append(ruff_format_diff(ruff, head_tree, new_dirty))
         finally:
             try:
                 if head_tree != repo:
@@ -815,10 +953,8 @@ def check(
                 run(["git", "worktree", "remove", "--force", str(base_tree)], repo)
 
     found = new_violations(head, old, files, ranks, formatting_only)
-    for path in sorted(head_dirty):
-        base_path = files.get(path)
-        if base_path is None or base_path not in base_dirty:
-            found.append(Violation(path, "FORMAT", 1, 1, "File is not formatted.", ""))
+    for path in new_dirty:
+        found.append(Violation(path, "FORMAT", 1, 1, "File is not formatted.", ""))
     return found
 
 
@@ -838,6 +974,7 @@ def main(argv: list[str] | None = None) -> int:
         help="fail unless `ruff --version` reports this version",
     )
     args = parser.parse_args(argv)
+    format_diffs: list[FormatDiff] = []
     try:
         repo = Path(
             run(["git", "rev-parse", "--show-toplevel"], Path.cwd()).stdout.strip()
@@ -851,7 +988,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"formatting-aware comparison requires ruff {RUFF_VERSION}; "
                 f"found {version}, requested {args.expect_ruff_version!r}"
             )
-        found = check(repo, args.base, args.ruff, args.config_ref)
+        found = check(
+            repo, args.base, args.ruff, args.config_ref, format_diffs=format_diffs
+        )
     except (GateError, OSError, json.JSONDecodeError) as exc:
         print(f"::error title=Python lint gate::{escape_data(str(exc))}")
         return 2
@@ -880,6 +1019,15 @@ def main(argv: list[str] | None = None) -> int:
             fh.write(
                 "## Python lint (new violations only)\n\n" + "\n".join(lines) + "\n"
             )
+    # After the verdict is printed and written; the diff only helps apply it.
+    try:
+        report_format_diffs(format_diffs, summary)
+    except Exception as exc:  # noqa: BLE001 - best effort, never the verdict
+        message = (
+            f"could not print the format diff: {type(exc).__name__}. "
+            "Run `ruff format` on the file instead."
+        )
+        print(f"::warning title=Python lint gate::{message}")
     return 1 if errors else 0
 
 

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "signwell"
+version: "1.0.0"
+name: "SignWell"
+description: "Fast e-signature API for embedded document preparation, templates, and ESIGN-compliant signing."
+vendor:
+  name: "SignWell"
+  domains:
+    - "signwell.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "esignature"
+  - "documents"
+  - "smb"
+tags:
+  - "signwell"
+  - "docsketch"
+  - "embedded-sign"
+  - "templates"
+docsUrl: "https://developers.signwell.com/reference/getting-started-with-your-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.signwell.com/reference/getting-started-with-your-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

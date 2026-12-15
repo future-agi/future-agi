@@ -33,17 +33,25 @@ class VersionOrigin(models.TextChoices):
     BACKFILL = "backfill", "Backfill"
     EXTEND = "extend", "Extend"
     FIX = "fix", "Fix"
+    # Private unnumbered version built to reproduce evidence-import drafts.
+    EVIDENCE_CHECK = "evidence_check", "Evidence check"
+    # Indexes a sealed release of an environment started from a prebuilt one.
+    RELEASE = "release", "Release"
 
 
 class HashKind(models.TextChoices):
     TREE_V1 = "tree_v1", "Tree v1"
     LEGACY_COMBINED = "legacy_combined", "Legacy combined"
     LEGACY_KEY = "legacy_key", "Legacy key"
+    # A sealed release's digest.
+    RELEASE = "release", "Release"
 
 
 class ArchiveLayout(models.TextChoices):
     SPLIT = "split", "Split"
     COMBINED = "combined", "Combined"
+    # No archive of its own: the sealed release holds the bytes.
+    RELEASE = "release", "Release"
 
 
 class DiscardReason(models.TextChoices):
@@ -144,6 +152,15 @@ class HarnessEnvironmentVersion(_HarnessPieceVersion):
     # The per-tool and per-action certification a combined archive holds, kept once
     # read so the archive is not opened for it again.
     certification_files = models.JSONField(null=True, blank=True)
+    # Set on an environment version private to an evidence import's reproduce run
+    # (when drafts introduce new sub-goals). Never becomes the default or is listed.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "simulate_harness_environment_version"
@@ -160,7 +177,9 @@ class HarnessEnvironmentVersion(_HarnessPieceVersion):
             ),
             models.UniqueConstraint(
                 fields=["job", "hash", "hash_kind"],
-                condition=Q(status="active", deleted=False),
+                condition=Q(
+                    status="active", deleted=False, evidence_import__isnull=True
+                ),
                 name="uniq_harness_env_version_hash",
             ),
         ]
@@ -197,6 +216,14 @@ class HarnessSuiteVersion(_HarnessPieceVersion):
         blank=True,
         related_name="+",
     )
+    # Set on a suite version private to an evidence import's reproduce run.
+    evidence_import = models.ForeignKey(
+        "simulate.EvidenceImport",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     class Meta:
         db_table = "simulate_harness_suite_version"
@@ -213,7 +240,9 @@ class HarnessSuiteVersion(_HarnessPieceVersion):
             ),
             models.UniqueConstraint(
                 fields=["job", "hash", "hash_kind"],
-                condition=Q(status="active", deleted=False),
+                condition=Q(
+                    status="active", deleted=False, evidence_import__isnull=True
+                ),
                 name="uniq_harness_suite_version_hash",
             ),
         ]
@@ -293,12 +322,168 @@ class HarnessSuiteValidation(BaseModel):
         ]
 
 
+class TaskSplit(models.TextChoices):
+    TRAIN = "train", "Train"
+    TEST = "test", "Test"
+
+
+class HarnessLockedVersion(BaseModel):
+    """An environment's default environment and suite versions, locked so scores on them
+    stay comparable. Unlocking keeps the row: the versions and splits never change."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    environment = models.ForeignKey(
+        "simulate.HostedHarnessJob", on_delete=models.CASCADE, related_name="+"
+    )
+    # RESTRICT, not PROTECT, so a cascade from the job removes the locked version too.
+    environment_version = models.ForeignKey(
+        HarnessEnvironmentVersion, on_delete=models.RESTRICT, related_name="+"
+    )
+    suite_version = models.ForeignKey(
+        HarnessSuiteVersion, on_delete=models.RESTRICT, related_name="+"
+    )
+    # Agent version pinned when locked; null on older locks where it wasn't recorded.
+    agent_version = models.ForeignKey(
+        "simulate.AgentVersion",
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    source_release_lock = models.ForeignKey(
+        "simulate.HarnessReleaseLock",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # "2026.11.1": the month it was locked in, then its count in that month.
+    label = models.CharField(max_length=32)
+    locked_at = models.DateTimeField()
+    locked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    unlocked_at = models.DateTimeField(null=True, blank=True)
+    unlocked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    # Its split counts when locked. Its versions and splits never change, so neither do
+    # these: a read never recounts them.
+    train_count = models.PositiveIntegerField()
+    test_count = models.PositiveIntegerField()
+    # For an environment started from a ready one: the ready release whose own split the
+    # lock took, and whether its scores are comparable with every other lock of that
+    # release. They are when the environment runs the ready scenarios unchanged; a copy
+    # or an edit of them starts a new comparison line. Both null for any other lock.
+    ready_release = models.ForeignKey(
+        "simulate.HarnessSuiteRelease",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    comparable_with_ready = models.BooleanField(null=True, blank=True)
+    # Live-reported unserved scenarios for this lock (keyed by bundle_digest), written
+    # on sandbox boot so list_environments and POST /tasks reflect live sandbox answers.
+    rl_unserved = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        db_table = "simulate_harness_locked_version"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["environment_version", "suite_version"],
+                condition=Q(unlocked_at__isnull=True),
+                name="uniq_harness_lockver_pair",
+            ),
+            models.UniqueConstraint(
+                fields=["environment", "label"], name="uniq_harness_lockver_label"
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["environment", "-locked_at"], name="idx_hlockver_env_locked"
+            ),
+        ]
+
+
+class HarnessTaskSplit(BaseModel):
+    """The split a scenario got at the first lock that included it. Never changed."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scenario = models.OneToOneField(
+        "simulate.HostedHarnessScenario", on_delete=models.CASCADE, related_name="+"
+    )
+    split = models.CharField(max_length=8, choices=TaskSplit.choices)
+    first_locked_version = models.ForeignKey(
+        HarnessLockedVersion, on_delete=models.CASCADE, related_name="+"
+    )
+
+    class Meta:
+        db_table = "simulate_harness_task_split"
+
+
+class HarnessTaskSplitChoice(BaseModel):
+    """The split a user picked for a scenario before its first lock. A lock uses it in
+    place of the planned one and then fixes it as the scenario's HarnessTaskSplit; a
+    scenario that already has one can't be chosen for."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    scenario = models.OneToOneField(
+        "simulate.HostedHarnessScenario", on_delete=models.CASCADE, related_name="+"
+    )
+    split = models.CharField(max_length=8, choices=TaskSplit.choices)
+    chosen_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    class Meta:
+        db_table = "simulate_harness_task_split_choice"
+
+
+class HarnessLockedVersionMember(BaseModel):
+    """A scenario a lock covers, with its split, written with the lock and never
+    changed. Which tasks can run follows the default bundle, which a lock doesn't
+    freeze, so a lock's members are recorded rather than worked out at read time."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    locked_version = models.ForeignKey(
+        HarnessLockedVersion, on_delete=models.CASCADE, related_name="+"
+    )
+    # RESTRICT, as a suite member's: a cascade from the job removes both.
+    scenario = models.ForeignKey(
+        "simulate.HostedHarnessScenario", on_delete=models.RESTRICT, related_name="+"
+    )
+    split = models.CharField(max_length=8, choices=TaskSplit.choices)
+
+    class Meta:
+        db_table = "simulate_harness_locked_version_member"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["locked_version", "scenario"],
+                name="uniq_harness_lockver_member",
+            ),
+        ]
+
+
 class HarnessAgentVersionRuntime(BaseModel):
     """Harness-side facts of one agent version: source, payload and credential set."""
 
     class SourceKind(models.TextChoices):
         GITHUB = "github", "GitHub"
         ARCHIVE = "archive", "Archive"
+        BUNDLE = "bundle", "Bundle"
         PROVIDER = "provider", "Provider"
         PHONE = "phone", "Phone"
         LIVEKIT = "livekit", "LiveKit"
@@ -322,6 +507,7 @@ class HarnessAgentVersionRuntime(BaseModel):
         CONNECT = "connect", "Connect"
         SYNC = "sync", "Sync"
         FIX = "fix", "Fix my agent"
+        SKILLS = "skills", "Skills"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     agent_version = models.OneToOneField(
@@ -351,6 +537,7 @@ class HarnessAgentVersionRuntime(BaseModel):
     credential_names = models.JSONField(default=list, blank=True)
     # NULL means unknown (pre-versioning agents); checks skip it.
     required_variable_names = models.JSONField(null=True, blank=True)
+    required_variable_choices = models.JSONField(null=True, blank=True)
     preflight_status = models.CharField(
         max_length=16,
         choices=PreflightStatus.choices,
@@ -567,6 +754,9 @@ class HarnessAssembledBundle(BaseModel):
     # so readiness never reads the archive for them.
     certification_files = models.JSONField(null=True, blank=True)
     warnings = models.JSONField(default=list, blank=True)
+    # Unserved scenario map and published tools from sealed rl-serve.json, read once from
+    # memory at seed/fill time so lock_version() and RL discovery never read archives.
+    rl_certify_data = models.JSONField(null=True, blank=True)
     built_by_attempt = models.ForeignKey(
         "simulate.HostedHarnessAttempt",
         on_delete=models.SET_NULL,

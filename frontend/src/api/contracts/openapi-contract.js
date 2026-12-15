@@ -157,7 +157,7 @@ function resolveRef(ref) {
 }
 
 function schemaCacheKey(name, options = {}) {
-  return `${name}:coercePrimitives=${Boolean(options.coercePrimitives)}`;
+  return `${name}:${Boolean(options.requestBody)}:${Boolean(options.coercePrimitives)}:${Boolean(options.multipart)}`;
 }
 
 function enumSchema(values) {
@@ -185,6 +185,13 @@ const JSON_VALUE_SCHEMA = z.lazy(() =>
 function schemaToZod(schema, options = {}) {
   if (!schema || typeof schema !== "object") return z.any();
 
+  if (schema["x-anyOf"]) {
+    return nullableIfNeeded(
+      z.union(schema["x-anyOf"].map((alternative) => schemaToZod(alternative, options))),
+      schema,
+    );
+  }
+
   if (schema["x-string-or-object"]) {
     const { "x-string-or-object": _extension, ...objectSchema } = schema;
     return nullableIfNeeded(
@@ -201,6 +208,9 @@ function schemaToZod(schema, options = {}) {
   }
 
   if (schema["x-json-value"]) {
+    if (schema["x-nullable"] === false) {
+      return JSON_VALUE_SCHEMA.refine((value) => value !== null);
+    }
     return nullableIfNeeded(JSON_VALUE_SCHEMA, schema);
   }
 
@@ -215,6 +225,23 @@ function schemaToZod(schema, options = {}) {
       );
     }
     return nullableIfNeeded(definitionSchemaCache.get(cacheKey), schema);
+  }
+
+  // Swagger 2 carries response unions as vendor extensions. Compile the
+  // referenced branches rather than accepting the placeholder object type.
+  const oneOf = schema.oneOf ?? schema["x-oneOf"];
+  if (Array.isArray(oneOf) && oneOf.length) {
+    const branches = oneOf.map((branch) => schemaToZod(branch, options));
+    const union = branches.length === 1 ? branches[0] : z.union(branches);
+    return nullableIfNeeded(
+      union.refine(
+        (value) =>
+          branches.filter((branch) => branch.safeParse(value).success)
+            .length === 1,
+        "Expected exactly one response shape",
+      ),
+      schema,
+    );
   }
 
   if (Array.isArray(schema.enum)) {
@@ -273,6 +300,8 @@ function schemaToZod(schema, options = {}) {
     case "string":
       compiled = z.string();
       if (schema.format === "uuid") compiled = compiled.uuid();
+      if (typeof schema.pattern === "string")
+        compiled = compiled.regex(new RegExp(schema.pattern));
       if (Number.isInteger(schema.minLength))
         compiled = compiled.min(schema.minLength);
       if (Number.isInteger(schema.maxLength))
@@ -289,7 +318,21 @@ function schemaToZod(schema, options = {}) {
   return nullableIfNeeded(compiled, schema);
 }
 
-function objectSchemaToZod(schema, options) {
+// Multipart object fields are JSON text on the wire. Decode only the part,
+// then check its contents as ordinary JSON (without form primitive coercion).
+const jsonPart = z.string().transform((text, ctx) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Expected valid JSON",
+    });
+    return z.NEVER;
+  }
+});
+
+function objectSchemaToZod(schema, { multipart, ...options }) {
   const properties = schema.properties || {};
   const required = new Set(schema.required || []);
   const keys = Object.keys(properties);
@@ -318,7 +361,13 @@ function objectSchemaToZod(schema, options) {
       if (isReadOnlyRequestField) {
         return [key, z.any().optional()];
       }
-      let field = schemaToZod(property, options);
+      const part = multipart && (resolveRef(property.$ref)?.schema ?? property);
+      let field =
+        part?.type === "object" &&
+        !part["x-string-or-object"] &&
+        !part["x-json-value"]
+          ? jsonPart.pipe(schemaToZod(property, { requestBody: true }))
+          : schemaToZod(property, options);
       if (!required.has(key)) field = field.optional();
       return [key, field];
     }),
@@ -331,6 +380,20 @@ function objectSchemaToZod(schema, options) {
     compiled = compiled.strict();
   } else {
     compiled = compiled.passthrough();
+  }
+  // Swagger 2 cannot express conditional required/non-null fields natively.
+  for (const [trigger, rule] of Object.entries(
+    schema["x-required-when"] || {},
+  )) {
+    for (const field of rule.fields) {
+      compiled = compiled.refine(
+        (value) => value[trigger] !== rule.value || value[field] != null,
+        {
+          path: [field],
+          message: `Required when ${trigger} is ${rule.value}.`,
+        },
+      );
+    }
   }
   return compiled;
 }
@@ -478,6 +541,8 @@ export function validateContractedRequestConfig(config) {
   const { requestBody, queryParameters } = endpoint.contract;
   if (requestBody) {
     const schema = schemaToZod(requestBody, {
+      multipart:
+        typeof FormData !== "undefined" && config.data instanceof FormData,
       coercePrimitives: isFormLikeBody(config.data),
       requestBody: true,
     });

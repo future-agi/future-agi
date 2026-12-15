@@ -28,6 +28,8 @@ import BuildingPane from "./BuildingPane";
  */
 export default function BuildingStage({
   progress,
+  design,
+  conversation,
   chat,
   env,
   envState,
@@ -52,6 +54,7 @@ export default function BuildingStage({
           stopping={console_.stopping}
           frozen={console_.frozen}
           frozenReason={console_.frozenReason}
+          unavailable={console_.unavailable}
           answerWithOptions={console_.answerWithOptions}
           onCollapse={collapse}
           collapseRef={collapseRef}
@@ -61,6 +64,8 @@ export default function BuildingStage({
     >
       <PanelBoundary>
         <BuildingPane
+          design={design}
+          conversation={conversation}
           done={p.done}
           running={p.running}
           failure={p.failure}
@@ -77,6 +82,8 @@ export default function BuildingStage({
 }
 
 BuildingStage.propTypes = {
+  design: PropTypes.object,
+  conversation: PropTypes.object,
   progress: PropTypes.shape({
     done: PropTypes.arrayOf(PropTypes.string),
     running: PropTypes.bool,
@@ -98,6 +105,7 @@ BuildingStage.propTypes = {
     waiting: PropTypes.bool,
     frozen: PropTypes.bool,
     frozenReason: PropTypes.string,
+    unavailable: PropTypes.bool,
   }),
   env: ENV_SHAPE,
   envState: ENV_STATE_SHAPE,

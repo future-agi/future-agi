@@ -117,7 +117,19 @@ def test_the_world_lists_only_its_own_tables(organization, workspace):
     ]
     assert world["total_rows"] == 5
     # The stores themselves are kept whole.
-    assert world["stores"] == STORES
+    assert world["stores"] == [
+        {
+            **STORES[0],
+            "tables": [
+                {
+                    **table,
+                    "internal": table["name"] == "harness_seed_sentinel",
+                    "columns": None,
+                }
+                for table in STORES[0]["tables"]
+            ],
+        }
+    ]
 
 
 def test_a_scenario_that_cannot_work_says_why_and_its_actors_are_resolved(
@@ -248,6 +260,7 @@ def test_the_scenario_list_answers_the_shape_it_documents(
     # Grouped by default, and no unsaved changes: every documented row key but `draft_change`, and nothing else.
     expected = set(HarnessScenarioRowSerializer().fields) - {"draft_change"}
     assert [set(row) for row in body["results"]] == [expected, expected]
+    assert all(row["source_citations"] == [] for row in body["results"])
     held = next(row for row in body["results"] if row["scenario_key"] == "held")
     assert held["door_problem"]["code"] == "fault_unreachable"
 
@@ -269,6 +282,55 @@ def test_an_environment_without_actors_never_reads_its_files(organization, works
         "orders",
         "refunds",
     ]
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [("Order 返金", "Order 取消"), ("退款", "取消")],
+)
+@pytest.mark.parametrize("keyed_by", ["scenario_key", "name"])
+def test_each_non_latin_key_shows_its_own_document(first, second, keyed_by):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from simulate.services.harness_environment import _scenarios
+
+    docs = [
+        {keyed_by: key, "sub_goals": [goal], "fixture": {"order": goal}}
+        for key, goal in ((first, "refund"), (second, "cancel"))
+    ]
+    registrations = [
+        SimpleNamespace(
+            id=uuid4(),
+            scenario_id=uuid4(),
+            scenario_key=key,
+            scenario=None,
+            dataset_row_id=None,
+            call_execution_id=None,
+        )
+        for key in (second, first)
+    ]
+
+    rows = _scenarios(registrations, docs, None, {}, {}, targets=None, actor_cast=[])
+
+    shown = {row["scenario_key"]: row for row in rows}
+    assert [goal["name"] for goal in shown[first]["sub_goals"]] == ["refund"]
+    assert shown[first]["fixture"] == {"order": "refund"}
+    assert [goal["name"] for goal in shown[second]["sub_goals"]] == ["cancel"]
+    assert shown[second]["fixture"] == {"order": "cancel"}
+
+
+def test_a_non_latin_name_keys_by_a_digest_never_the_empty_key():
+    import hashlib
+
+    from simulate.selectors.environment_documents import registration_key
+
+    digest = hashlib.sha256("退款".encode()).hexdigest()[:12]
+
+    assert registration_key("退款") == f"scenario-{digest}"
+    assert registration_key("退款") != registration_key("取消")
+    assert registration_key("Order 返金") == "order"
+    assert registration_key(None) == registration_key("") == ""
 
 
 def test_storage_that_cannot_be_reached_leaves_the_detail_readable(

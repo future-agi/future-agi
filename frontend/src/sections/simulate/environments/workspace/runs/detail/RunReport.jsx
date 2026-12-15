@@ -23,6 +23,7 @@ import {
   shortDigest,
 } from "src/pages/dashboard/harness/harnessShared";
 import SectionCard from "../../../components/SectionCard";
+import { humanizeCategoryLabel } from "../../../benchmarks/benchmarkCopy";
 import { bindingModeLabel } from "../../composition/composition.helpers";
 
 // The run report of a composition run (environment-releases.md §7.7): run mode, comparability
@@ -145,27 +146,47 @@ function Cell({ children }) {
 
 Cell.propTypes = { children: PropTypes.node };
 
-function Comparability({ comparability }) {
+function onlyTrialCountDiffers(comparability) {
+  const differing = comparability?.differing;
+  return differing?.length === 1 && differing[0] === "selection.trials";
+}
+
+function Comparability({ comparability, trials, isBenchmark = false }) {
   if (!comparability) return null;
+  const counts = `Trials per ${isBenchmark ? "task" : "scenario"} (this run: ${trials}, baseline: ${comparability.baseline_trials}).`;
+  if (onlyTrialCountDiffers(comparability)) {
+    return (
+      <Alert severity="warning" variant="outlined" sx={{ mt: 1.5 }}>
+        {counts} Only pass^1 is comparable. Pass^k requires the same number of
+        trials.
+      </Alert>
+    );
+  }
   if (comparability.comparable) {
     return (
       <Alert severity="success" variant="outlined" sx={{ mt: 1.5 }}>
-        Directly comparable with the baseline: same environment, suite,
-        scenarios, simulator, scorer and runtime.
+        Directly comparable with the baseline: same environment, suite,{" "}
+        {isBenchmark ? "tasks" : "scenarios"}, simulator, scorer and runtime.{" "}
+        {counts}
       </Alert>
     );
   }
   return (
     <Alert severity="warning" variant="outlined" sx={{ mt: 1.5 }}>
       Not a direct comparison. The runs differ in:{" "}
-      {(comparability.differing || []).map(displayText).join(", ")}.
+      {(comparability.differing || []).map(displayText).join(", ")}. {counts}
     </Alert>
   );
 }
 
-Comparability.propTypes = { comparability: PropTypes.object };
+Comparability.propTypes = {
+  comparability: PropTypes.object,
+  trials: PropTypes.number,
+  isBenchmark: PropTypes.bool,
+};
 
 export default function RunReport({ env, executionId, live = false }) {
+  const isBenchmark = Boolean(env?.benchmarkRelease?.isLocked);
   const [baseline, setBaseline] = useState(null);
   const { runs } = useEnvironmentRuns(env, undefined, { pageSize: 50 });
   const baselineOptions = useMemo(
@@ -191,13 +212,12 @@ export default function RunReport({ env, executionId, live = false }) {
     live: live && !compared.data,
   });
   const error = (baselineId ? compared : report).error;
-  const comparable = compared.data?.comparability?.comparable === true;
-  // Only a baseline from this environment has a report under this environment's route.
-  const sameEnvironmentBaseline = baselineOptions.some(
-    (option) => option.id === baselineId,
-  );
+  const comparability = compared.data?.comparability;
+  const comparePassK = comparability?.comparable === true;
+  const comparePass1 = comparePassK || onlyTrialCountDiffers(comparability);
+  // The report route checks environment membership; suggestions are only one page.
   const baselineReport = useHarnessRunReport(
-    comparable && sameEnvironmentBaseline ? env.id : null,
+    comparePass1 ? env.id : null,
     baselineId,
   );
 
@@ -219,7 +239,7 @@ export default function RunReport({ env, executionId, live = false }) {
   const data = loaded || {};
   const coverage = data.coverage || {};
   const manifest = data.manifest || {};
-  const before = comparable ? baselineReport.data : null;
+  const before = comparePass1 ? baselineReport.data : null;
   const beforeUseCase = new Map(
     (before?.use_cases || []).map((row) => [row.use_case, row]),
   );
@@ -245,7 +265,7 @@ export default function RunReport({ env, executionId, live = false }) {
           manifest.suite?.digest,
         )} · binding ${shortDigest(manifest.binding?.digest)} · ${
           manifest.selection?.trials ?? "\u2014"
-        } trials per scenario`}
+        } trials per ${isBenchmark ? "task" : "scenario"}`}
       >
         <Box sx={{ p: 2 }}>
           <Autocomplete
@@ -272,7 +292,11 @@ export default function RunReport({ env, executionId, live = false }) {
               {errorMessage(error)}
             </Alert>
           )}
-          <Comparability comparability={data.comparability} />
+          <Comparability
+            comparability={data.comparability}
+            trials={manifest.selection?.trials}
+            isBenchmark={isBenchmark}
+          />
         </Box>
       </SectionCard>
 
@@ -280,7 +304,8 @@ export default function RunReport({ env, executionId, live = false }) {
         <Stack spacing={0.75} sx={{ p: 2 }}>
           <Typography sx={{ typography: "s2" }}>
             {coverage.runnable ?? 0} runnable of {coverage.suite_scenarios ?? 0}{" "}
-            suite scenarios ({coverage.base_scenarios ?? 0} in the base suite)
+            {isBenchmark ? "benchmark tasks" : "suite scenarios"} (
+            {coverage.base_scenarios ?? 0} in the base suite)
           </Typography>
           {(coverage.unscorable || []).length > 0 && (
             <Typography sx={{ typography: "s2", color: "text.subtitle" }}>
@@ -304,17 +329,23 @@ export default function RunReport({ env, executionId, live = false }) {
 
       <SectionCard
         title="Use cases"
-        subtitle="pass^1: share of passing trials · pass^k: share of scenarios passing every trial"
+        subtitle={`pass^1: share of passing trials · pass^k: share of ${isBenchmark ? "tasks" : "scenarios"} passing every trial`}
       >
         <Grid
           columns="minmax(160px, 2fr) 90px 70px 1fr 1fr"
-          header={["Use case", "Scenarios", "Trials", "pass^1", "pass^k"]}
+          header={[
+            "Use case",
+            isBenchmark ? "Tasks" : "Scenarios",
+            "Trials",
+            "pass^1",
+            "pass^k",
+          ]}
         >
           {(data.use_cases || []).map((row) => (
             <Box key={row.use_case} role="row" sx={{ display: "contents" }}>
               <Cell>
                 <Typography sx={{ typography: "s2" }} noWrap>
-                  {displayText(row.use_case)}
+                  {humanizeCategoryLabel(displayText(row.use_case))}
                 </Typography>
               </Cell>
               <Cell>
@@ -334,7 +365,11 @@ export default function RunReport({ env, executionId, live = false }) {
               <Cell>
                 <Rate
                   value={row.pass_k}
-                  baseline={beforeUseCase.get(row.use_case)?.pass_k}
+                  baseline={
+                    comparePassK
+                      ? beforeUseCase.get(row.use_case)?.pass_k
+                      : undefined
+                  }
                 />
               </Cell>
             </Box>
@@ -342,10 +377,16 @@ export default function RunReport({ env, executionId, live = false }) {
         </Grid>
       </SectionCard>
 
-      <SectionCard title="Scenarios">
+      <SectionCard title={isBenchmark ? "Tasks" : "Scenarios"}>
         <Grid
           columns="minmax(180px, 2fr) minmax(120px, 1fr) 110px minmax(90px, 1fr) 1fr"
-          header={["Scenario", "Use case", "Origin", "Trials", "pass^1"]}
+          header={[
+            isBenchmark ? "Task" : "Scenario",
+            "Use case",
+            "Origin",
+            "Trials",
+            "pass^1",
+          ]}
         >
           {(data.scenarios || []).map((row) => (
             <Box key={row.scenario_key} role="row" sx={{ display: "contents" }}>
@@ -363,7 +404,7 @@ export default function RunReport({ env, executionId, live = false }) {
                   sx={{ typography: "s2", color: "text.subtitle" }}
                   noWrap
                 >
-                  {displayText(row.use_case)}
+                  {humanizeCategoryLabel(displayText(row.use_case))}
                 </Typography>
               </Cell>
               <Cell>
@@ -394,7 +435,10 @@ export default function RunReport({ env, executionId, live = false }) {
 }
 
 RunReport.propTypes = {
-  env: PropTypes.shape({ id: PropTypes.string.isRequired }).isRequired,
+  env: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    benchmarkRelease: PropTypes.object,
+  }).isRequired,
   executionId: PropTypes.string.isRequired,
   live: PropTypes.bool,
 };

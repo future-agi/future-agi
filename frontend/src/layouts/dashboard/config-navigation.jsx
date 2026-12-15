@@ -1,11 +1,13 @@
 /* eslint-disable react-refresh/only-export-components */
 import React from "react";
 import { useMemo } from "react";
+import Box from "@mui/material/Box";
 import {
   useWorkspaceFromList,
   useWorkspacesList,
 } from "src/api/workspaces/list";
 import { paths } from "src/routes/paths";
+import { SKILLS_NAV_ICON } from "src/sections/skills/components/skillIcons";
 import { agentsSidebarPath } from "src/sections/agent-playground/agentsTabs";
 import { usePathname } from "src/routes/hooks";
 import { HELP_LINK } from "src/config-global";
@@ -19,6 +21,14 @@ import { useMetricsEnabled } from "src/sections/derived-metrics/useMetricsEnable
 import { useHostUpdateAccess } from "src/api/hostUpdates/host-update-status";
 import { useRestrictSimulateToEnvironments } from "src/hooks/useRestrictSimulateToEnvironments";
 import {
+  CAPABILITY,
+  useFeatureAllowed,
+  useFeatureDenied,
+  useOptionalFeatureDenied,
+} from "src/hooks/useCapabilities";
+import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
+import { useInsightsHubEnabled } from "src/sections/insights-hub/insightsHubFlag";
+import {
   ROLES,
   showRoleSpecific,
   RoutesName,
@@ -26,6 +36,9 @@ import {
 
 // Design system: nav icons are Solar linear, the same set as the rest of
 // the product. Names not listed fall back to the old navbar SVGs.
+// An Epoch's own page: /simulate/environments/<env>/improvements/<epoch>.
+const EPOCH_PAGE = /\/simulate\/environments\/[^/]+\/improvements(\/|$)/;
+
 const SOLAR_NAV_ICONS = {
   ic_blog: "solar:chart-square-linear",
   ic_analytics: "solar:database-linear",
@@ -111,6 +124,18 @@ export function useNavData() {
   const restrictSimulateToEnvironments = useRestrictSimulateToEnvironments();
   const agentsPath = agentsSidebarPath(usePathname());
   const { enabled: metricsEnabled } = useMetricsEnabled();
+  // Fails closed: hidden while capabilities load, as Metrics is.
+  const { allowed: epochsAllowed } = useFeatureAllowed(CAPABILITY.FIX_MY_AGENT);
+  // The Insights hub item shows only with the insightsHub flag on. Its mark
+  // means a confirmed denial of both features the hub hosts (Ask needs
+  // Instant eval, Reports needs Insights): never while capabilities load or
+  // after a failed read, and not when one of them still works.
+  const insightsHubEnabled = useInsightsHubEnabled();
+  const insightsDenied = useFeatureDenied(CAPABILITY.INSIGHTS);
+  const instantEvalDenied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
+  const insightsHubLocked = insightsDenied && instantEvalDenied;
+  const errorFeedDenied = useOptionalFeatureDenied(CAPABILITY.ERROR_FEED);
+  const falconAIDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
   const data = useMemo(() => {
     const buildItems = [
       {
@@ -132,6 +157,11 @@ export function useNavData() {
             [PropertyName.click]: true,
           });
         },
+      },
+      {
+        title: "Skills",
+        path: paths.dashboard.skills.root,
+        icon: <Iconify icon={SKILLS_NAV_ICON} />,
       },
       {
         title: "Agents",
@@ -204,7 +234,18 @@ export function useNavData() {
             title: "Error Feed",
             path: paths.dashboard.errorFeed.root,
             icon: <Iconify icon="solar:bug-linear" />,
+            ...(errorFeedDenied && { info: <EnterpriseMark /> }),
           },
+          ...(insightsHubEnabled
+            ? [
+                {
+                  title: "Insights",
+                  path: paths.dashboard.insightsHub.root,
+                  icon: <Iconify icon="solar:chart-2-linear" />,
+                  ...(insightsHubLocked && { info: <EnterpriseMark /> }),
+                },
+              ]
+            : []),
           {
             title: "Tasks",
             path: paths.dashboard.tasks,
@@ -258,13 +299,27 @@ export function useNavData() {
         ],
       },
       {
-        subheader: "Simulate",
+        subheader: "Environments",
         items: [
           {
-            title: "Environment",
+            title: "Environments",
             path: paths.dashboard.simulate.environments.root,
             icon: <Iconify icon="solar:server-square-cloud-linear" />,
+            // An Epoch's page sits under its environment's path; Epochs owns it.
+            inactiveMatch: EPOCH_PAGE,
           },
+          // Epochs run in environments, so an org restricted to Environments
+          // sees them too; an org without Epoch does not.
+          ...(epochsAllowed
+            ? [
+                {
+                  title: "Epochs",
+                  path: paths.dashboard.simulate.epochs,
+                  activeMatch: EPOCH_PAGE,
+                  icon: <Iconify icon="solar:magic-stick-3-linear" />,
+                },
+              ]
+            : []),
           ...(restrictSimulateToEnvironments
             ? []
             : [
@@ -313,6 +368,7 @@ export function useNavData() {
           title: "Chat",
           path: paths.dashboard.falconAI,
           icon: ICONS.chat,
+          ...(falconAIDenied && { info: <EnterpriseMark /> }),
         },
       ],
     });
@@ -324,6 +380,11 @@ export function useNavData() {
     agentsPath,
     restrictSimulateToEnvironments,
     metricsEnabled,
+    epochsAllowed,
+    insightsHubEnabled,
+    insightsHubLocked,
+    errorFeedDenied,
+    falconAIDenied,
   ]);
   return data;
 }
@@ -382,6 +443,51 @@ const settingsIcon = (name) => (
   />
 );
 
+export const OPENS_AI_GATEWAY_TEXT = "Opens AI Gateway";
+export const AI_GATEWAY_CUE = "In AI Gateway";
+
+export function isGatewaySettingsPath(path) {
+  return (
+    typeof path === "string" &&
+    (path === "/dashboard/gateway" || path.startsWith("/dashboard/gateway/"))
+  );
+}
+
+export const OPENS_AI_GATEWAY = (
+  <Box
+    component="span"
+    aria-hidden
+    title={OPENS_AI_GATEWAY_TEXT}
+    data-testid="opens-ai-gateway-cue"
+    sx={{
+      display: "inline-flex",
+      alignItems: "center",
+      gap: 0.25,
+      typography: "caption",
+      color: "text.secondary",
+      whiteSpace: "nowrap",
+      flexShrink: 0,
+    }}
+  >
+    {AI_GATEWAY_CUE}
+    <Iconify
+      icon="solar:arrow-right-up-linear"
+      width={12}
+      sx={{ flexShrink: 0 }}
+    />
+  </Box>
+);
+
+export function annotateGatewaySettingsItem(item) {
+  if (!item || !isGatewaySettingsPath(item.path) || item.info) {
+    return item;
+  }
+  return {
+    ...item,
+    info: OPENS_AI_GATEWAY,
+  };
+}
+
 const SettingsIcons = {
   Summary: settingsIcon("usage_summary_new"),
   Management: settingsIcon("userManagement"),
@@ -397,11 +503,34 @@ const SettingsIcons = {
   Security: settingsIcon("Security"),
 };
 
+function CurrentWorkspaceMark() {
+  return (
+    <Box
+      component="span"
+      sx={{
+        display: "inline-flex",
+        alignItems: "center",
+        px: 0.5,
+        py: 0.125,
+        borderRadius: 0.5,
+        bgcolor: "action.selected",
+        color: "text.primary",
+        typography: "s3",
+        fontWeight: "fontWeightMedium",
+        whiteSpace: "nowrap",
+      }}
+    >
+      Current
+    </Box>
+  );
+}
+
 export function useNavSettingsData() {
   const { user } = useAuthContext();
   const { isCloud } = useDeploymentMode();
   const { allowed: hostUpdatesAllowed } = useHostUpdateAccess();
-  const { currentWorkspaceRole } = useWorkspace();
+  const { currentWorkspaceId, currentWorkspaceRole } = useWorkspace();
+  const connectorsDenied = useOptionalFeatureDenied(CAPABILITY.FALCON_AI);
 
   const { data: workspaces = [] } = useWorkspacesList({
     enabled: !!user?.ws_enabled,
@@ -441,7 +570,7 @@ export function useNavSettingsData() {
 
     const result = [];
 
-    // Section 1: Profile (all roles)
+    // Section 1: Profile and Developer (all roles)
     if (canAccess(RoutesName.profile)) {
       result.push({
         items: [
@@ -449,6 +578,11 @@ export function useNavSettingsData() {
             title: "Profile",
             path: "/dashboard/settings/profile-settings",
             icon: SettingsIcons.Profile,
+          },
+          {
+            title: "Developer",
+            path: paths.dashboard.settings.developer,
+            icon: <Iconify icon="solar:code-linear" width={20} />,
           },
         ],
       });
@@ -477,6 +611,7 @@ export function useNavSettingsData() {
         title: "Connectors",
         path: "/dashboard/settings/connectors",
         icon: SettingsIcons.Integrations,
+        ...(connectorsDenied && { info: <EnterpriseMark /> }),
       });
     }
     if (wsSettingsItems.length > 0) {
@@ -490,7 +625,7 @@ export function useNavSettingsData() {
     const orgItems = [];
     if (isCloud && canAccess(RoutesName.usageSummary)) {
       orgItems.push({
-        title: "Usage Summary",
+        title: "Usage & Billing",
         path: "/dashboard/settings/usage-summary",
         icon: SettingsIcons.Summary,
       });
@@ -568,12 +703,20 @@ export function useNavSettingsData() {
           title: ws.display_name || ws.name,
           path: `/dashboard/settings/workspace/${ws.id}`,
           icon: SettingsIcons.Workspaces,
+          ...(currentWorkspaceId &&
+            String(ws.id) === String(currentWorkspaceId) && {
+              info: <CurrentWorkspaceMark />,
+            }),
         })),
       });
     }
 
-    return result;
+    return result.map((section) => ({
+      ...section,
+      items: (section.items || []).map(annotateGatewaySettingsItem),
+    }));
   }, [
+    currentWorkspaceId,
     effectiveRole,
     isOrgAdminPlus,
     isWsAdmin,
@@ -582,6 +725,7 @@ export function useNavSettingsData() {
     workspaces,
     isCloud,
     hostUpdatesAllowed,
+    connectorsDenied,
   ]);
 
   return sections;

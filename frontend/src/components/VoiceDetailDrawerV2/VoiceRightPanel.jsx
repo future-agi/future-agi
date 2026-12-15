@@ -12,6 +12,7 @@ import {
 import { normalizeEvalResult } from "src/sections/develop-detail/DataTab/common";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import CallAnalyticsView from "./CallAnalyticsView";
+import { apiMetricsOf, simulateAnalyticsProps } from "./formatters";
 import { isLiveKitProvider } from "src/sections/agents/constants";
 import ScoresListSection from "src/components/ScoresListSection/ScoresListSection";
 import { buildVoiceCallScoreSource } from "src/components/voiceAnnotationSources";
@@ -30,6 +31,7 @@ import MessagesView from "./MessagesView";
 import CallDetailsBar from "./CallDetailsBar";
 import ScenarioView from "./ScenarioView";
 import { isEmptyPersona } from "./persona.utils";
+import { passedByEvalId } from "src/components/traceDetail/evalVerdict";
 
 const TABS = {
   ANALYTICS: "analytics",
@@ -92,9 +94,7 @@ const VoiceRightPanel = ({
     const tree = data?.observation_spans || data?.observation_span;
     if (!Array.isArray(tree)) return null;
     const root = tree.find(
-      (entry) =>
-        entry?.eval_rollup &&
-        !entry?.observation_span?.parent_span_id,
+      (entry) => entry?.eval_rollup && !entry?.observation_span?.parent_span_id,
     );
     return root?.eval_rollup || null;
   }, [data?.eval_rollup, data?.observation_span, data?.observation_spans]);
@@ -182,29 +182,7 @@ const VoiceRightPanel = ({
   }, [hasLogs, hasScenarioData, hideAnnotationTab]);
 
   const analyticsProps = useMemo(() => {
-    // API-provided per-call metrics (prefer over client-computed values)
-    const apiMetrics = {
-      turnCount: data?.turn_count,
-      talkRatio: data?.talk_ratio,
-      agentTalkPercentage: data?.agent_talk_percentage,
-      avgAgentLatencyMs: data?.avg_agent_latency_ms ?? data?.avg_agent_latency,
-      userWpm: data?.user_wpm,
-      botWpm: data?.bot_wpm,
-      userInterruptionCount: data?.user_interruption_count,
-      aiInterruptionCount: data?.ai_interruption_count,
-      avgStopTimeAfterInterruptionMs: data?.avg_stop_time_after_interruption,
-    };
-
-    if (isSimulate) {
-      return {
-        transcript: data?.transcript,
-        latencies: data?.customer_latency_metrics?.system_metrics,
-        analysisSummary: data?.call_summary,
-        costBreakdown: data?.customer_cost_breakdown,
-        isLiveKit: isLiveKitProvider(data?.provider),
-        apiMetrics,
-      };
-    }
+    if (isSimulate) return simulateAnalyticsProps(data);
     const rawLog = getSpanAttributes(observationSpan)?.rawLog;
     // Prefer the customer-agent metrics the backend now surfaces
     // (voice_call_detail looks them up from the matching CallExecution).
@@ -222,7 +200,7 @@ const VoiceRightPanel = ({
       costBreakdown:
         customerCost || extractCostBreakdown(rawLog?.costBreakdown),
       isLiveKit: isLiveKitProvider(data?.provider),
-      apiMetrics,
+      apiMetrics: apiMetricsOf(data),
     };
   }, [isSimulate, data, observationSpan]);
 
@@ -240,6 +218,11 @@ const VoiceRightPanel = ({
   //  - arrays of { name, score, reason, ... }
   // The shared EvalsTabView uses a canonical 0-100 score and eval_name
   // field so the trace drawer's traffic-light bucketing kicks in.
+  const passedById = useMemo(
+    () => (isSimulate ? passedByEvalId(data?.evaluations) : {}),
+    [isSimulate, data],
+  );
+
   const normalizedEvals = useMemo(() => {
     if (!evalRows) return [];
     // A sub-goal check is the scenario's, not an eval; simulate tags it.
@@ -279,6 +262,12 @@ const VoiceRightPanel = ({
         const result = normalizeEvalResult(rawValue, e?.type || e?.output_type);
         if (result?.kind === "choices" && Array.isArray(result.items)) {
           scoreItems = result.items;
+          if (typeof result.score === "number") {
+            score =
+              result.score <= 1
+                ? Math.round(result.score * 100)
+                : Math.round(result.score);
+          }
         } else if (
           result?.kind === "score" &&
           typeof result.score === "number"
@@ -296,9 +285,11 @@ const VoiceRightPanel = ({
         score,
         score_label: scoreLabel,
         score_items: scoreItems,
+        passed: passedById[String(e?.id ?? id)],
         explanation: e?.reason || e?.explanation || e?.skipped_reason,
         error: e?.error === true,
         skipped: e?.skipped === true || e?.status === "skipped",
+        removed: e?.removed === true,
         // Lifecycle status (pending/running/skipped) so EvalsTabView renders a
         // loading / queued / skipped state for not-yet-completed voice evals.
         status: e?.status,
@@ -330,7 +321,7 @@ const VoiceRightPanel = ({
         },
       };
     });
-  }, [evalRows]);
+  }, [evalRows, passedById]);
 
   const traceId = data?.trace_id || data?.id;
   const annotationSources = useMemo(() => {
@@ -499,7 +490,7 @@ const VoiceRightPanel = ({
                   },
                 });
               }}
-              />
+            />
           </ShowComponent>
 
           <ShowComponent condition={currentTab === TABS.MESSAGES}>
