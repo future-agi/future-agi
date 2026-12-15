@@ -443,6 +443,43 @@ if [ -z "${AGENTCC_WEBHOOK_SECRET:-}" ]; then
   AGENTCC_WEBHOOK_SECRET=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
   export AGENTCC_WEBHOOK_SECRET
 fi
+# The gateway and API share these control-plane credentials inside the
+# standalone container. Without explicit values in .env, generate fresh random
+# per-start tokens rather than falling back to a published literal.
+if [ -z "${AGENTCC_ADMIN_TOKEN:-}" ]; then
+  AGENTCC_ADMIN_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_ADMIN_TOKEN
+fi
+if [ -z "${AGENTCC_CONTROL_PLANE_TOKEN:-}" ]; then
+  AGENTCC_CONTROL_PLANE_TOKEN="$AGENTCC_ADMIN_TOKEN"
+  export AGENTCC_CONTROL_PLANE_TOKEN
+fi
+if [ -z "${AGENTCC_INTERNAL_API_KEY:-}" ]; then
+  AGENTCC_INTERNAL_API_KEY=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export AGENTCC_INTERNAL_API_KEY
+fi
+
+# Code evals: the executor runs nothing without this bearer token, and the
+# API sends it. The built-in sandbox runs in this container, so without one in
+# .env, a random one for this start does. The nsjail sandbox
+# (COMPOSE_PROFILES=sandbox) is a container of its own and reads only .env.
+if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then
+  CODE_EXECUTOR_API_TOKEN=$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+  export CODE_EXECUTOR_API_TOKEN
+  case ",${COMPOSE_PROFILES:-}," in
+    *,sandbox,*)
+      echo "[start] WARNING: the nsjail sandbox needs CODE_EXECUTOR_API_TOKEN in .env (./bin/install writes one); until it has one it refuses every code eval" >&2
+      ;;
+  esac
+fi
+# The built-in sandbox starts with a scrubbed environment
+# (supervisord.conf), so it reads the token from a file only its user and
+# root can read. printf is a builtin: the value is on no command line.
+(
+  umask 077
+  printf '%s' "$CODE_EXECUTOR_API_TOKEN" > /run/futureagi/code-executor-token
+)
+chown sandbox:sandbox /run/futureagi/code-executor-token
 
 # Every probe in this container (the bootstrap's wait for the API and the
 # healthcheck) asks for 127.0.0.1:8000. An ALLOWED_HOSTS that names only the
