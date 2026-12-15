@@ -560,13 +560,14 @@ def _reader(
     elif workspace.organization_id != job.organization_id:
         in_scope = False
     else:
+        job_workspace = job.workspace
         in_scope = job.workspace_id == workspace.id or (
             workspace.is_default
             and (
-                job.workspace_id is None
+                job_workspace is None
                 or (
-                    job.workspace.is_default
-                    and job.workspace.organization_id == job.organization_id
+                    job_workspace.is_default
+                    and job_workspace.organization_id == job.organization_id
                 )
             )
         )
