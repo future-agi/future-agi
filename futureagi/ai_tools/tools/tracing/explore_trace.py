@@ -21,7 +21,7 @@ from agentic_eval.core.utils.json_utils import strip_code_fence
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import section
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import project_scope_q
+from ai_tools.tools.tracing._scope import resolve_trace_project
 
 
 class ExploreTraceInput(PydanticBaseModel):
@@ -146,19 +146,22 @@ class ExploreTraceTool(BaseTool):
     input_model = ExploreTraceInput
 
     def execute(self, params: ExploreTraceInput, context: ToolContext) -> ToolResult:
-        from tracer.models.trace import Trace
+        from types import SimpleNamespace
+
         from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access (Trace stays in PG). The trace's project must be
-        # in the caller's organization and workspace; a trace outside them
-        # answers like an unknown id.
-        try:
-            trace = Trace.objects.select_related("project").get(
-                project_scope_q(context), id=params.trace_id
-            )
-        except Trace.DoesNotExist:
+        # Verify trace access across PG and ClickHouse-only collector traces.
+        # The trace's project must be in the caller's organization and
+        # workspace; a trace outside them answers like an unknown id.
+        trace, project = resolve_trace_project(params.trace_id, context)
+        if project is None:
             return ToolResult.not_found("Trace", str(params.trace_id))
+        trace_ref = (
+            trace
+            if trace is not None
+            else SimpleNamespace(id=params.trace_id, project_id=project.id)
+        )
 
         # Load all spans from CH 25.3 — was ObservationSpan.objects.filter(
         # trace=, deleted=False).order_by("start_time", "created_at").
@@ -166,7 +169,7 @@ class ExploreTraceTool(BaseTool):
         # in another project or organization.
         with get_reader() as reader:
             spans = reader.list_by_trace(
-                str(trace.id), project_id=str(trace.project_id)
+                str(trace_ref.id), project_id=str(trace_ref.project_id)
             )
 
         if not spans:
@@ -182,7 +185,7 @@ class ExploreTraceTool(BaseTool):
         # a trace whose recording state cannot be decided is not summarized.
         try:
             served_by_span = _spans_content_as_served(
-                spans, trace, context.organization
+                spans, trace_ref, context.organization
             )
         except (
             recordings.RecordingLookupUnavailable,
