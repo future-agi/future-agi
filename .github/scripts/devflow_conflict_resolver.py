@@ -40,6 +40,7 @@ from typing import Any
 
 TRIGGER_LABELS = frozenset({"train:conflict", "train:migration-clash", "auto-resolve"})
 SKIP_LABELS = frozenset({"needs-human"})
+PROTECTED_HEAD_BRANCHES = frozenset({"dev", "main", "pre-prod"})
 
 UNION_SORT_FILES = frozenset({".github/ee-overlay-known-failures.txt"})
 
@@ -162,6 +163,9 @@ def should_skip_pr(pr_meta: dict[str, Any]) -> str | None:
     head_repo = (pr_meta.get("head") or {}).get("repo", {}).get("full_name")
     if base_repo and head_repo and base_repo != head_repo:
         return "fork_pr_not_writable"
+    head_ref = str((pr_meta.get("head") or {}).get("ref") or "")
+    if head_ref in PROTECTED_HEAD_BRANCHES:
+        return "protected_head_branch"
     return None
 
 
@@ -927,6 +931,7 @@ def scan_live_pr(
             and plan.guardrails_passed
             and plan.outcome in {"clean_merge", "resolved_tier1", "resolved_tier2"}
             and head_branch
+            and head_branch not in PROTECTED_HEAD_BRANCHES
         ):
             _run_git(
                 work_dir,

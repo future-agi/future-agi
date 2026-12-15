@@ -288,6 +288,21 @@ class DevflowConflictResolverTests(unittest.TestCase):
             ),
             "fork_pr_not_writable",
         )
+        for protected in ("dev", "main", "pre-prod"):
+            self.assertEqual(
+                resolver.should_skip_pr(
+                    {
+                        "draft": False,
+                        "state": "open",
+                        "head": {
+                            "ref": protected,
+                            "repo": {"full_name": "future-agi/future-agi"},
+                        },
+                        "base": {"repo": {"full_name": "future-agi/future-agi"}},
+                    }
+                ),
+                "protected_head_branch",
+            )
         self.assertIsNone(
             resolver.should_skip_pr(
                 {
@@ -295,7 +310,10 @@ class DevflowConflictResolverTests(unittest.TestCase):
                     "state": "open",
                     "labels": [{"name": "train:conflict"}],
                     "base": {"repo": {"full_name": "future-agi/future-agi"}},
-                    "head": {"repo": {"full_name": "future-agi/future-agi"}},
+                    "head": {
+                        "ref": "feat/example",
+                        "repo": {"full_name": "future-agi/future-agi"},
+                    },
                 }
             )
         )

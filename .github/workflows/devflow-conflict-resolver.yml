@@ -91,6 +91,7 @@ jobs:
         run: |
           git config --global user.name "devflow-conflict-resolver[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          gh auth setup-git
           python3 -I .github/scripts/devflow_conflict_resolver.py scan-pr \
             --repo "$REPO" \
             --pr "$PR_NUMBER" \
