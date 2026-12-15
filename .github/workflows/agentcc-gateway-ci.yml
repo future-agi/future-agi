@@ -19,6 +19,7 @@ on:
       - "scripts/sync-connector-catalog.py"
       - "scripts/test_sync_connector_catalog.py"
       - ".github/workflows/agentcc-gateway-ci.yml"
+      - ".github/actions/pull-pinned-buildkit/**"
   workflow_dispatch:
 
 permissions:
@@ -59,7 +60,7 @@ jobs:
             exit 0
           fi
           changed=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}" || git diff --name-only "${BASE_SHA}" "${HEAD_SHA}")
-          if printf '%s\n' "$changed" | grep -Eq '^(agentcc-gateway/|api_contracts/gateway/|futureagi/agentcc/connector_catalog/|futureagi/agentcc/contracts/|futureagi/agentcc/tests/fixtures/gateway_org_config\.full\.json$|scripts/generate-agentcc-gateway-contracts\.py$|scripts/sync-connector-catalog\.py$|scripts/test_sync_connector_catalog\.py$|\.github/workflows/agentcc-gateway-ci\.yml$)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(agentcc-gateway/|api_contracts/gateway/|futureagi/agentcc/connector_catalog/|futureagi/agentcc/contracts/|futureagi/agentcc/tests/fixtures/gateway_org_config\.full\.json$|scripts/generate-agentcc-gateway-contracts\.py$|scripts/sync-connector-catalog\.py$|scripts/test_sync_connector_catalog\.py$|\.github/workflows/agentcc-gateway-ci\.yml$|\.github/actions/pull-pinned-buildkit/)'; then
             echo "gateway=true" >> "$GITHUB_OUTPUT"
           else
             echo "gateway=false" >> "$GITHUB_OUTPUT"
