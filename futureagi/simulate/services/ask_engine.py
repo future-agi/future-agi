@@ -2070,7 +2070,6 @@ def _longest_grading_seconds(row_id: str) -> float:
     )
 
 
-
 def _grade_when_free(
     row_id: str, deadline: float, longest: float = GRADING_DEADLINE_SECONDS
 ) -> str:
@@ -2154,7 +2153,7 @@ def _current_task_id() -> str | None:
         if not activity.in_activity():
             return None
         workflow_id = activity.info().workflow_id
-    except Exception:
+    except (ImportError, RuntimeError, AttributeError):
         # Unknown: the delivery runs as it did before the id was kept.
         return None
     return workflow_id.removeprefix("task-") if workflow_id else None
@@ -2169,7 +2168,6 @@ def _expected_run(ask_id) -> bool:
         return True
     current = _current_task_id()
     return current is None or current == expected
-
 
 
 def _close_dead(ask_id) -> None:

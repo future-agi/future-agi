@@ -1497,7 +1497,9 @@ def test_a_job_whose_organisation_is_at_its_limit_is_queued_again_not_left_waiti
     monkeypatch.setattr(engine.time, "sleep", slept.append)
     claims = []
     claim = engine._claim
-    monkeypatch.setattr(engine, "_claim", lambda row: claims.append(row.id) or claim(row))
+    monkeypatch.setattr(
+        engine, "_claim", lambda row: claims.append(row.id) or claim(row)
+    )
     # Queued as code from before the deadline was kept queues it: nothing stored.
     ask.refresh_from_db()
     assert engine.JOB_DEADLINE_KEY not in ask.shown
