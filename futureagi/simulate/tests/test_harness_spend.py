@@ -294,8 +294,9 @@ def test_a_reset_ledger_never_lowers_its_own_snapshot(organization):
     _record_harness_spend(job, 1, builder=_ledger(0.01, {**_CHAT_STAGE, "usd": 0.01}))
 
     attempt = _spend(job)["attempts"]["1"]
-    assert attempt["sources"]["builder"]["total_usd"] == 0.05
-    assert attempt["total_usd"] == 0.15
+    assert attempt["sources"]["builder"]["total_usd"] == 0.01
+    assert [s["total_usd"] for s in attempt["completed_sources"]["builder"]] == [0.05]
+    assert attempt["total_usd"] == 0.16
 
 
 @pytest.mark.parametrize(

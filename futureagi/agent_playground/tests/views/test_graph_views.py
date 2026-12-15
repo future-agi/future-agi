@@ -21,6 +21,8 @@ from agent_playground.models.node import Node
 from agent_playground.models.node_connection import NodeConnection
 from agent_playground.models.port import Port
 from model_hub.models.develop_dataset import Row
+from tfc.constants.levels import Level
+from tfc.constants.roles import OrganizationRoles
 from tfc.temporal.agent_playground.client import _create_graph_execution
 from tfc.tests.lagging_replica import lagging_replica  # noqa: F401
 
@@ -2443,6 +2445,20 @@ class TestGraphReferenceableGraphs:
             "graph-referenceable-graphs",
             kwargs={"pk": str(legacy_owner.id)},
         )
+        other_url = reverse(
+            "graph-referenceable-graphs", kwargs={"pk": str(referenced_graph.id)}
+        )
+
+        # A plain organization member with no workspace header cannot read
+        # private graphs without an explicit workspace.
+        assert api_client.get(url).status_code == status.HTTP_404_NOT_FOUND
+        assert api_client.get(other_url).status_code == status.HTTP_404_NOT_FOUND
+
+        # An organization admin/owner with no workspace header lists templates
+        # and workspace-less graphs for a workspace-less owner.
+        OrganizationMembership.no_workspace_objects.filter(
+            user=user, organization=organization
+        ).update(role=OrganizationRoles.ADMIN, level=Level.ADMIN)
         response = api_client.get(url)
 
         assert response.status_code == status.HTTP_200_OK
@@ -2450,12 +2466,13 @@ class TestGraphReferenceableGraphs:
         assert graph_ids == {str(legacy_target.id), str(template_graph.id)}
         assert str(referenced_graph.id) not in graph_ids
 
-        # The same workspace-less request cannot save a reference on a graph
-        # in a workspace. Its picker should give the same answer as save.
-        other_url = reverse(
-            "graph-referenceable-graphs", kwargs={"pk": str(referenced_graph.id)}
-        )
-        assert api_client.get(other_url).status_code == status.HTTP_404_NOT_FOUND
+        # An admin/owner with no workspace header can also inspect a graph
+        # inside a workspace, still scoped to that graph's workspace + templates.
+        other_response = api_client.get(other_url)
+        assert other_response.status_code == status.HTTP_200_OK
+        other_ids = {g["id"] for g in other_response.data["result"]["graphs"]}
+        assert str(legacy_target.id) not in other_ids
+        assert str(template_graph.id) in other_ids
 
     def test_template_referenceable_graphs_lists_other_templates_only(
         self,

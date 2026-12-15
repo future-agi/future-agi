@@ -4286,7 +4286,7 @@ class TestClose:
             State.FAILED,
             "fix_engine_died",
         )
-        assert open_run.state == "cleaning_up"
+        assert open_run.state == "canceled"
 
 
 class TestStop:

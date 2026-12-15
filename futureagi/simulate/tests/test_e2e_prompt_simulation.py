@@ -213,6 +213,8 @@ class E2EPromptSimulationTestCase(TestCase):
         print("=" * 60)
 
         request = self.factory.get("/simulate/prompt-simulations/scenarios/")
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
@@ -260,6 +262,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
@@ -390,6 +394,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/{simulation.id}/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationDetailView.as_view()
         response = view(
@@ -430,6 +436,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
@@ -722,6 +730,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             f"/simulate/prompt-templates/{self.prompt_template.id}/simulations/"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationListCreateView.as_view()
         response = view(request, prompt_template_id=str(self.prompt_template.id))
@@ -1358,6 +1368,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             "/simulate/prompt-simulations/scenarios/?search=Scenario 2"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
@@ -1373,6 +1385,8 @@ class E2EPromptSimulationTestCase(TestCase):
         request = self.factory.get(
             "/simulate/prompt-simulations/scenarios/?limit=1&page=1"
         )
+        request.organization = self.org
+        request.workspace = self.workspace
         force_authenticate(request, user=self.user)
         view = PromptSimulationScenariosView.as_view()
         response = view(request)
