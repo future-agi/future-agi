@@ -2071,7 +2071,7 @@ def _delete_organization_user(
 )
 def delete_users(request):
     user_ids = [str(user_id) for user_id in request.validated_data.get("user_ids", [])]
-    responses = []
+    responses: list[dict[str, object]] = []
 
     # Validate that user is not trying to delete themselves
     actor_id = str(request.user.pk)
