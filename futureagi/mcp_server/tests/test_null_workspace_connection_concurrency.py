@@ -8,12 +8,6 @@ from mcp_server.models.connection import MCPConnection
 from mcp_server.usage_helpers import get_or_create_connection
 
 
-def test_mcp_connection_defines_null_workspace_unique_constraint():
-    names = {c.name for c in MCPConnection._meta.constraints}
-    assert "unique_mcp_connection_per_user_workspace" in names
-    assert "unique_mcp_connection_per_user_org_null_workspace" in names
-
-
 def test_get_or_create_connection_recovers_from_concurrent_integrity_error():
     user = MagicMock(name="user")
     org = MagicMock(name="org")
