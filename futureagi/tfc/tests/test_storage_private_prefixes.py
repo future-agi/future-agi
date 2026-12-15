@@ -16,9 +16,13 @@ def test_knowledge_base_prefix_is_private():
 def test_rl_logs_and_environment_contracts_are_private_prefixes():
     assert "rl-logs/" in PRIVATE_PREFIXES
     assert "environment-contracts/" in PRIVATE_PREFIXES
+    assert "harness-build-checkpoints/" in PRIVATE_PREFIXES
+    assert "harness-customizations/" in PRIVATE_PREFIXES
     stmt = _private_objects_statement("futureagi")
     assert "arn:aws:s3:::futureagi/rl-logs/*" in stmt["Resource"]
     assert "arn:aws:s3:::futureagi/environment-contracts/*" in stmt["Resource"]
+    assert "arn:aws:s3:::futureagi/harness-build-checkpoints/*" in stmt["Resource"]
+    assert "arn:aws:s3:::futureagi/harness-customizations/*" in stmt["Resource"]
 
 
 def test_ensure_bucket_retries_policy_on_create_write_failure(monkeypatch):

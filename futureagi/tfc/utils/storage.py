@@ -19,8 +19,18 @@ from tfc.utils.lazy_extras import av
 from tfc.utils.lazy_extras import soundfile as sf
 import structlog
 from PIL import Image
+from tfc.utils import storage_client
 from tfc.utils.media_tools import MediaToolUnavailable, require_ffmpeg
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+from tfc.utils.private_storage import (
+    PrivateStorageConfigurationError,
+    legacy_fallback_enabled,
+    list_private_objects,
+    presign_private_object,
+    put_private_object,
+    resolve_private_bucket,
+    upload_bucket_name,
+)
 
 # from pydub import AudioSegment
 from requests.exceptions import ChunkedEncodingError, ConnectionError, RequestException
@@ -1313,10 +1323,7 @@ def upload_file_to_s3(
     Returns:
         str: The S3 URL of the uploaded file
     """
-    bucket_name = UPLOAD_BUCKET_NAME
-
     minio_client = get_storage_client()
-    ensure_bucket(minio_client, bucket_name)
 
     try:
         # Get file bytes and filename from either filepath or direct bytes
@@ -1347,14 +1354,14 @@ def upload_file_to_s3(
         s3_file_name = f"{file_id}.{extension}"
         object_key = f"knowledge-base/{kb_id}/{s3_file_name}"
 
-        # Upload the file bytes to S3
-        minio_client.put_object(
-            bucket_name=bucket_name,
-            object_name=object_key,
-            data=BytesIO(file_bytes),
-            length=len(file_bytes),
+        # Upload the file bytes to the private storage bucket
+        bucket_name = put_private_object(
+            object_key,
+            BytesIO(file_bytes),
+            len(file_bytes),
             content_type=content_type,
             part_size=10 * 1024 * 1024,
+            client=minio_client,
         )
 
         if org_id:
@@ -1393,6 +1400,8 @@ def upload_file_to_s3(
         url = get_object_url(bucket_name, object_key)
         return url
 
+    except PrivateStorageConfigurationError:
+        raise
     except Exception as e:
         logger.exception(f"Error uploading file to S3: {str(e)}")
         raise ValueError(get_error_message("ERROR_FILE_UPLOAD").format(str(e))) from e
@@ -1496,7 +1505,12 @@ KB_FILE_URL_EXPIRY = timedelta(hours=1)
 
 def kb_file_url(key):
     """A short-lived signed read link for one knowledge base object key."""
-    return get_presigned_object_url(UPLOAD_BUCKET_NAME, key, expires=KB_FILE_URL_EXPIRY)
+    return presign_private_object(
+        key,
+        expires=KB_FILE_URL_EXPIRY,
+        client=get_storage_client(),
+        presigner=get_presigned_object_url,
+    )
 
 
 def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
@@ -1514,22 +1528,43 @@ def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
     if owned_kb_id is None:
         return []
 
-    bucket_name = UPLOAD_BUCKET_NAME
-
+    private_bucket = resolve_private_bucket()
+    legacy_bucket = upload_bucket_name()
     minio_client = get_storage_client()
-    if not minio_client.bucket_exists(bucket_name):
-        raise ValueError("Bucket does not exist")
+    if storage_client.STORAGE_BACKEND != "gcs" and callable(
+        getattr(minio_client, "bucket_exists", None)
+    ):
+        from minio.error import S3Error
+
+        def _bucket_exists_or_forbidden(name: str) -> bool:
+            try:
+                return bool(minio_client.bucket_exists(name))
+            except S3Error as exc:
+                if exc.code in {"AccessDenied", "Forbidden"}:
+                    return True
+                raise
+
+        has_private = _bucket_exists_or_forbidden(private_bucket)
+        has_legacy = (
+            not has_private
+            and legacy_fallback_enabled()
+            and bool(legacy_bucket)
+            and private_bucket.lower() != legacy_bucket.lower()
+            and _bucket_exists_or_forbidden(legacy_bucket)
+        )
+        if not has_private and not has_legacy:
+            raise ValueError("Bucket does not exist")
 
     try:
         # List all objects in the knowledge-base/kb_id/ prefix
         object_prefix = f"knowledge-base/{owned_kb_id}/"
-        objects = minio_client.list_objects(
-            bucket_name, prefix=object_prefix, recursive=True
+        objects = list_private_objects(
+            object_prefix, recursive=True, client=minio_client
         )
         return [obj.object_name for obj in objects]
     except Exception as e:
         logger.exception(f"Error retrieving files from S3: {str(e)}")
-        raise ValueError("Error retrieving files from S3")
+        raise ValueError("Error retrieving files from S3") from e
 
 
 def get_file_from_s3(

@@ -6,6 +6,7 @@ import re
 import tempfile
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 import structlog
 from django.db import close_old_connections
@@ -20,8 +21,8 @@ from model_hub.services.document_text import (
     extract_document_text,
     extract_pdf_reader_text,
 )
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.telemetry import wrap_for_thread
+from tfc.utils.private_storage import fget_private_object, resolve_private_bucket
 from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
@@ -65,7 +66,7 @@ class KBIndexer:
         self.embedding_manager = EmbeddingManager()
         self.chunks: list[Chunk] = []
 
-        self.bucket_name = UPLOAD_BUCKET_NAME
+        self.bucket_name = resolve_private_bucket()
 
         self.minio_client = get_storage_client()
 
@@ -365,7 +366,7 @@ class KBIndexer:
             local_path = os.path.join(temp_dir, file_name)
 
             # Download the file
-            self.minio_client.fget_object(self.bucket_name, object_key, local_path)
+            fget_private_object(object_key, local_path, client=self.minio_client)
 
             logger.info(f"Successfully downloaded {file_name} to {temp_dir}")
             return local_path
@@ -421,7 +422,7 @@ class KBIndexer:
                 kb_id,
                 file_id,
                 tempdir,
-                filepath.split(".")[-1],
+                urlsplit(filepath).path.split(".")[-1],
             )
 
             # Process the file

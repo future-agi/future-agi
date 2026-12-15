@@ -27,6 +27,31 @@ Kubernetes transition: storage, controllers and recovery procedures differ.
    Pin the chart digest and the target release's signing identity together. Retain
    the verification record beside the reviewed change, without credentials.
 
+### External GCS installs: `objectStorage.privateBucket` is now required
+
+Google Cloud Storage cannot apply per-prefix anonymous Deny policies on a
+public upload bucket. Before upgrading an install with
+`objectStorage.mode=external` and `objectStorage.backend=gcs`:
+
+1. Provision a dedicated private GCS bucket with uniform bucket-level access
+   and public access prevention enforced, and grant the existing HMAC
+   credentials object admin access on it.
+2. Set `objectStorage.privateBucket` to that bucket name (must differ from
+   `objectStorage.bucket`). Existing objects continue to be served via
+   dual-read fallback (`PRIVATE_STORAGE_LEGACY_FALLBACK=true`) until backfilled.
+3. Only as a temporary break-glass override, you may set
+   `config.extraEnv.ALLOW_INSECURE_GCS_SINGLE_BUCKET: "true"`.
+
+External S3 and external MinIO installs without `objectStorage.privateBucket`
+continue to render and fall back to `objectStorage.bucket` for one release with
+an error log on startup; bundled MinIO automatically creates `futureagi-private`.
+On external AWS S3 installs with dual-read fallback enabled
+(`PRIVATE_STORAGE_LEGACY_FALLBACK=true`), grant the app IAM principal
+`s3:ListBucket` on both `objectStorage.privateBucket` and `objectStorage.bucket`
+alongside `s3:GetObject`, `s3:PutObject`, and `s3:DeleteObject`; without
+`s3:ListBucket`, S3 returns `403 AccessDenied` instead of `NoSuchKey` for
+missing objects and breaks legacy fallback reads.
+
 ### Upgrading from v1.66.x: `GATEWAY_POOL_MASTER_KEY`, URL rules, and telemetry default
 
 Review three chart changes before upgrading an existing release:

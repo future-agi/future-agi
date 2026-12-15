@@ -3420,8 +3420,8 @@ def fetch_episode_log(session_id) -> bool:
     from minio.error import MinioException
     from urllib3.exceptions import HTTPError
 
-    from tfc.settings.settings import UPLOAD_BUCKET_NAME
-    from tfc.utils.storage_client import ensure_bucket, get_storage_client
+    from tfc.utils.private_storage import put_private_object
+    from tfc.utils.storage_client import get_storage_client
 
     session = RlSession.no_workspace_objects.filter(id=session_id).first()
     if session is None or session.log_key or session.test_evaluation_id is not None:
@@ -3486,13 +3486,12 @@ def fetch_episode_log(session_id) -> bool:
     key = f"rl-logs/{session.organization_id}/{session.id}.jsonl"
     try:
         client = get_storage_client()
-        ensure_bucket(client, UPLOAD_BUCKET_NAME)
-        client.put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=key,
-            data=io.BytesIO(payload),
-            length=len(payload),
+        put_private_object(
+            key,
+            io.BytesIO(payload),
+            len(payload),
             content_type="application/x-ndjson",
+            client=client,
         )
     except (MinioException, HTTPError, OSError):
         logger.warning(

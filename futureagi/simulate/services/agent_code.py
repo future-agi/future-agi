@@ -21,7 +21,7 @@ from urllib3.exceptions import HTTPError
 from simulate.models import AgentVersion, HarnessAgentVersionRuntime
 from simulate.services.code_archives import stored_commit_archive
 from simulate.services.hosted_harness import HostedHarnessError
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import get_private_object
 from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
@@ -113,7 +113,7 @@ def _unavailable() -> HostedHarnessError:
 def _read_object(key: str) -> bytes | None:
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     except (S3Error, HTTPError):
         logger.warning("agent_code_object_unreadable", object_key=key, exc_info=True)

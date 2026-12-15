@@ -12,8 +12,12 @@ from minio.error import S3Error
 from urllib3.exceptions import HTTPError
 
 from simulate.models.agent_setup import AgentVersionSetup
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    remove_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 logger = structlog.get_logger(__name__)
 
@@ -78,13 +82,12 @@ def store_version_contract(
     body = contract_bytes(contract)
     client = get_storage_client()
     try:
-        ensure_bucket(client, UPLOAD_BUCKET_NAME)
-        client.put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=key,
-            data=io.BytesIO(body),
-            length=len(body),
+        put_private_object(
+            key,
+            io.BytesIO(body),
+            len(body),
             content_type="application/json",
+            client=client,
         )
     except _STORAGE_ERRORS:
         logger.warning(
@@ -135,7 +138,7 @@ def read_contract(key: str) -> dict[str, Any] | None:
         return None
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         contract = json.loads(response.read())
     except _STORAGE_ERRORS:
         logger.warning("agent_contract_unreadable", object_key=key, exc_info=True)
@@ -193,13 +196,12 @@ def store_environment_contract(
     body = contract_bytes(contract)
     client = get_storage_client()
     try:
-        ensure_bucket(client, UPLOAD_BUCKET_NAME)
-        client.put_object(
-            bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=key,
-            data=io.BytesIO(body),
-            length=len(body),
+        put_private_object(
+            key,
+            io.BytesIO(body),
+            len(body),
             content_type="application/json",
+            client=client,
         )
     except _STORAGE_ERRORS:
         logger.warning(
@@ -218,7 +220,7 @@ def remove_contract(key: str) -> None:
 
 def _remove_object(client, key: str) -> None:
     try:
-        client.remove_object(UPLOAD_BUCKET_NAME, key)
+        remove_private_object(key, client=client)
     except _STORAGE_ERRORS:
         logger.warning("agent_contract_orphan_left", object_key=key, exc_info=True)
 
@@ -353,7 +355,7 @@ def _frozen_authoring_archive(job) -> bytes | None:
         return None
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     except _STORAGE_ERRORS:
         logger.warning(

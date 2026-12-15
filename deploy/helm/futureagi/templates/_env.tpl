@@ -214,6 +214,11 @@ the direct server: the outbox CDC's advisory lock needs a session. */ -}}
 {{- with $replica.optIn }}{{ $_ := set $plain "READ_REPLICA_OPT_IN" (join "," .) }}{{ end -}}
 {{- end -}}
 {{- if $objectsEndpoint }}{{ $_ := set $plain "S3_ENDPOINT_URL" $objectsEndpoint }}{{ end -}}
+{{- $privateBucket := $v.objectStorage.privateBucket | toString | trim -}}
+{{- if and (not $privateBucket) (eq $v.objectStorage.mode "bundled") -}}
+{{- $privateBucket = ternary (printf "%s-private" $v.objectStorage.bucket) "futureagi-private" (eq (lower $v.objectStorage.bucket) "futureagi-private") -}}
+{{- end -}}
+{{- if $privateBucket }}{{ $_ := set $plain "PRIVATE_STORAGE_BUCKET" $privateBucket }}{{ end -}}
 {{- with $v.config.email.mailgunSenderDomain }}{{ $_ := set $plain "MAILGUN_SENDER_DOMAIN" . }}{{ end -}}
 {{- with $v.config.email.fromEmail }}{{ $_ := set $plain "DEFAULT_FROM_EMAIL" . }}{{ end -}}
 {{- with $v.config.email.replyTo }}{{ $_ := set $plain "DEFAULT_REPLY_TO_EMAIL" . }}{{ end -}}

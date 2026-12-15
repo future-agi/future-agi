@@ -21,6 +21,12 @@ from simulate.services.hosted_harness_ingestion import (
 from simulate.services.run_results_v3_scoring import HARNESS_FAILED, HARNESS_PASSED
 from simulate.utils.recording_visibility import run_test_recordings_kept, without_urls
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
+from tfc.utils.private_storage import (
+    PrivateStorageConfigurationError,
+    configured_private_bucket,
+    get_private_object,
+    resolve_private_bucket,
+)
 from tfc.utils.storage import is_own_storage_url
 from tfc.utils.storage_client import PRIVATE_PREFIXES, get_storage_client
 
@@ -56,14 +62,24 @@ def _private_object_path(lowered_url: str) -> bool:
     except ValueError:
         # A URL that cannot be parsed is matched on its text, as before.
         return any(prefix.lower() in lowered_url for prefix in PRIVATE_PREFIXES)
-    bucket_path = f"/{UPLOAD_BUCKET_NAME.lower()}/" if UPLOAD_BUCKET_NAME else None
+    buckets: list[str] = []
+    for bucket in (UPLOAD_BUCKET_NAME, configured_private_bucket()):
+        if bucket and bucket not in buckets:
+            buckets.append(bucket)
+    try:
+        resolved_bucket = resolve_private_bucket(log_deprecation=False)
+    except PrivateStorageConfigurationError:
+        resolved_bucket = ""
+    if resolved_bucket and resolved_bucket not in buckets:
+        buckets.append(resolved_bucket)
+    bucket_paths = [f"/{b.lower()}/" for b in buckets]
     # The key starts the path only on our bucket's own host (S3 virtual-hosted).
-    own_bucket_host = is_own_storage_url(lowered_url, UPLOAD_BUCKET_NAME)
+    own_bucket_host = any(is_own_storage_url(lowered_url, b) for b in buckets)
     for private_prefix in PRIVATE_PREFIXES:
         lowered_prefix = private_prefix.lower()
         if own_bucket_host and path.startswith(f"/{lowered_prefix}"):
             return True
-        if bucket_path and path.startswith(f"{bucket_path}{lowered_prefix}"):
+        if any(path.startswith(f"{bp}{lowered_prefix}") for bp in bucket_paths):
             return True
     return False
 
@@ -321,11 +337,15 @@ def _read_call_rlds_steps(call: CallExecution) -> tuple[list[dict[str, Any]], st
     rlds_format = str(rlds_meta.get("format") or "jsonl").lower()
 
     if isinstance(object_key, str) and object_key.strip() and rlds_format == "jsonl":
+        cleaned_key = object_key.strip()
         response = None
         try:
-            response = get_storage_client().get_object(
-                UPLOAD_BUCKET_NAME, object_key.strip()
-            )
+            if cleaned_key.startswith(PRIVATE_PREFIXES):
+                response = get_private_object(cleaned_key, client=get_storage_client())
+            else:
+                response = get_storage_client().get_object(
+                    UPLOAD_BUCKET_NAME, cleaned_key
+                )
             parsed_steps: list[dict[str, Any]] = []
             for line in _iter_response_lines(response):
                 line = line.strip()

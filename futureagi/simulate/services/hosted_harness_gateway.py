@@ -206,8 +206,12 @@ from simulate.services.sandbox_admission import (
     upsert_waiting_slot,
 )
 from simulate.services.source_fingerprint import SourceFingerprint, path_order
-from tfc.settings.settings import UPLOAD_BUCKET_NAME
-from tfc.utils.storage_client import ensure_bucket, get_storage_client
+from tfc.utils.private_storage import (
+    get_private_object,
+    put_private_object,
+    stat_private_object,
+)
+from tfc.utils.storage_client import get_storage_client
 
 logger = logging.getLogger("simulate.hosted_harness_gateway")
 
@@ -13041,7 +13045,7 @@ def _authoring_archive_for(job: HostedHarnessJob) -> bytes | None:
     if object_key:
         response = None
         try:
-            response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, object_key)
+            response = get_private_object(object_key, client=get_storage_client())
             return response.read()
         except S3Error as exc:
             if exc.code != "NoSuchKey":
@@ -14882,7 +14886,7 @@ def rewrite_authoring_scenarios(
     client = get_storage_client()
     response = None
     try:
-        response = client.get_object(UPLOAD_BUCKET_NAME, object_key)
+        response = get_private_object(object_key, client=client)
         body = response.read()
     except Exception as exc:  # noqa: BLE001 - an archive we cannot read cannot take the edit
         logger.exception("could not read authoring archive for amend job=%s", job.id)
@@ -14967,7 +14971,7 @@ def rewrite_conversation_scenarios(job: HostedHarnessJob, suite: list[dict]) -> 
             continue
         response = None
         try:
-            response = client.get_object(UPLOAD_BUCKET_NAME, object_key)
+            response = get_private_object(object_key, client=client)
             body = response.read()
             rewritten = _rewritten_authoring_archive(body, suite)
             if rewritten is None:
@@ -15013,13 +15017,12 @@ def replace_conversation_workspace(
         f"{conversation.id}/{digest}.tar.gz"
     )
     client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        key,
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
+        client=client,
     )
     return HostedHarnessConversation.no_workspace_objects.filter(
         id=conversation.id,
@@ -15400,13 +15403,12 @@ def store_authoring_archive(
         f"harness-authoring/{job.organization_id}/{job.id}/{source_dir}{digest}.tar.gz"
     )
     client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=object_key,
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        object_key,
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
+        client=client,
     )
     stage_outputs = (
         authoring_stage_outputs_from_archive(
@@ -15559,14 +15561,13 @@ def store_source_archive(
     if digest:
         metadata[_FINGERPRINT_METADATA] = digest
     client = get_storage_client()
-    ensure_bucket(client, UPLOAD_BUCKET_NAME)
-    client.put_object(
-        bucket_name=UPLOAD_BUCKET_NAME,
-        object_name=_source_object_key(organization.id, source_id),
-        data=io.BytesIO(body),
-        length=len(body),
+    put_private_object(
+        _source_object_key(organization.id, source_id),
+        io.BytesIO(body),
+        len(body),
         content_type="application/gzip",
         metadata=metadata,
+        client=client,
     )
     return {
         "source_id": source_id,
@@ -15579,8 +15580,9 @@ def store_source_archive(
 
 def _upload_metadata(organization_id: Any, source_id: Any, name: str) -> str | None:
     try:
-        stat = get_storage_client().stat_object(
-            UPLOAD_BUCKET_NAME, _source_object_key(organization_id, str(source_id))
+        stat = stat_private_object(
+            _source_object_key(organization_id, str(source_id)),
+            client=get_storage_client(),
         )
     except (MinioException, HTTPError, ValueError, ParseError) as exc:
         # minio raises the last two for some answers without a body it can read.
@@ -15628,7 +15630,7 @@ def load_source_archive(organization_id: Any, archive_artifact_id: Any) -> bytes
     key = _source_object_key(organization_id, source_id)
     response = None
     try:
-        response = get_storage_client().get_object(UPLOAD_BUCKET_NAME, key)
+        response = get_private_object(key, client=get_storage_client())
         return response.read()
     except HostedHarnessError:
         raise

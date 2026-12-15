@@ -51,24 +51,42 @@ def test_inline_harness_key_prefixes_are_private(module):
     assert all(prefix.startswith(PRIVATE_PREFIXES) for prefix in prefixes)
 
 
-def test_private_objects_go_to_the_upload_bucket(settings, monkeypatch):
+def test_private_objects_use_private_bucket_or_legacy_fallback(settings, monkeypatch):
+    from tfc.utils import private_storage, storage_client
+
     settings.UPLOAD_BUCKET_NAME = "uploads"
+    settings.PRIVATE_STORAGE_BUCKET = ""
     client = Mock()
     monkeypatch.setattr(harness_storage, "get_storage_client", lambda: client)
-    monkeypatch.setattr(harness_storage, "ensure_bucket", Mock())
+    monkeypatch.setattr(storage_client, "ensure_private_bucket", Mock())
+    private_storage.reset_private_storage_state()
+
     harness_storage.put_private(
         "harness-design-documents/org/doc.md", b"x", "text/plain"
     )
-    assert client.put_object.call_args.args[:2] == (
-        "uploads",
-        "harness-design-documents/org/doc.md",
+    assert client.put_object.call_args.kwargs["bucket_name"] == "uploads"
+    assert (
+        client.put_object.call_args.kwargs["object_name"]
+        == "harness-design-documents/org/doc.md"
     )
+
+    settings.PRIVATE_STORAGE_BUCKET = "uploads-private"
+    harness_storage.put_private(
+        "harness-design-documents/org/doc2.md", b"y", "text/plain"
+    )
+    assert client.put_object.call_args.kwargs["bucket_name"] == "uploads-private"
+    assert (
+        client.put_object.call_args.kwargs["object_name"]
+        == "harness-design-documents/org/doc2.md"
+    )
+
     with pytest.raises(ValueError):
         harness_storage.put_private("uploads/doc.md", b"x", "text/plain")
 
 
 def test_presigned_private_url_requires_private_prefix(settings, monkeypatch):
     settings.UPLOAD_BUCKET_NAME = "uploads"
+    settings.PRIVATE_STORAGE_BUCKET = ""
     presign = Mock(return_value="https://signed.example/media")
     monkeypatch.setattr(harness_storage, "get_presigned_object_url", presign)
 

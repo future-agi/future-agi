@@ -566,14 +566,15 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-releases/",
     "harness-suites/",
     "harness-diagnostics/",
+    "harness-build-checkpoints/",
+    "harness-customizations/",
     "environment-source-imports/",
     "environment-source-snapshots/",
     "harness-design-documents/",
     "harness-trial-media/",
-    "rl-logs/",
-    "environment-contracts/",
     # Knowledge base files, read through short-lived signed URLs.
     "knowledge-base/",
+    # RL training/session logs and approved environment contracts.
     "rl-logs/",
     "environment-contracts/",
 )
