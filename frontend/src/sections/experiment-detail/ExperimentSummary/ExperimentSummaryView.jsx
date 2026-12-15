@@ -1,95 +1,149 @@
-import { Box } from "@mui/material";
-import React, { useMemo } from "react";
-import ExperimentSummaryTable from "./ExperimentSummaryTable";
-import ExperimentEvaluationChart from "./ExperimentEvaluationChart";
-import { useQuery } from "@tanstack/react-query";
-import { useParams } from "react-router";
-import axios, { endpoints } from "src/utils/axios";
-import { ExperimentSummaryStaticColumnDefs } from "./tableConfig";
-import ExperimentEvalCellRenderer from "./CustomRenderers/ExperimentEvalCellRenderer";
-import SpiderChartExperiment from "./ExperimentSummaryChart/SpiderChartExperiment";
-import RankWithIndexRenderer from "./CustomRenderers/RankWithIndexRenderer";
+import React, { useState } from "react";
+import PropTypes from "prop-types";
+import { Alert, Box, Button } from "@mui/material";
+import { useParams, useSearchParams } from "react-router-dom";
 import { LoadingScreen } from "src/components/loading-screen";
+import { useExperimentDetail } from "src/api/develop/runs";
+import useDatasetColumnsLite from "src/sections/develop/useDatasetColumnsLite";
+import ExperimentAnalysisView from "./Analysis/ExperimentAnalysisView";
+import SummaryEvaluators from "./SummaryEvaluators";
+import ExperimentRunHistory, {
+  useExperimentComparison,
+} from "../ExperimentRunHistory";
 
+function ExpectedColumnPicker({ datasetId, value, onChange }) {
+  const query = useDatasetColumnsLite(datasetId, {
+    meta: { errorHandled: true },
+  });
+  return (
+    <>
+      <Box component="label">
+        Expected column{" "}
+        <select
+          aria-label="Expected column"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          disabled={query.isLoading}
+        >
+          <option value="">None</option>
+          {(query.data ?? []).map((column) => (
+            <option key={column.id} value={column.id}>
+              {column.name}
+            </option>
+          ))}
+        </select>
+      </Box>
+      {query.isError && (
+        <Alert
+          severity="error"
+          action={
+            <Button color="inherit" onClick={() => query.refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          Columns could not be loaded.
+        </Alert>
+      )}
+    </>
+  );
+}
+ExpectedColumnPicker.propTypes = {
+  datasetId: PropTypes.string,
+  value: PropTypes.string,
+  onChange: PropTypes.func,
+};
+
+/**
+ * `/dashboard/develop/experiment/:id/summary`: the analysis of the
+ * experiment's runs (PRODUCT-SPEC §3.13). Baseline = `baseline=` when it is
+ * one of the experiment's runs (or `none`), else the pinned dataset
+ * baseline when it is in the experiment, else run A; a one-run
+ * experiment shows absolute values.
+ */
 const ExperimentSummaryView = () => {
   const { experimentId } = useParams();
+  const [searchParams] = useSearchParams();
+  const [expected, setExpected] = useState({});
+  const {
+    data: experiment,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useExperimentDetail(experimentId);
+  const {
+    history,
+    runs: comparedRuns,
+    linked,
+    apart,
+  } = useExperimentComparison(experiment?.runs);
+  const expectedColumnId =
+    expected.datasetId === experiment?.dataset_id
+      ? expected.columnId || ""
+      : "";
 
-  const { data, isLoading, isFetching } = useQuery({
-    queryKey: ["experiment-summary", experimentId],
-    queryFn: () =>
-      axios.get(endpoints.develop.experiment.getSummary(experimentId)),
-    select: (e) => e?.data?.result,
-  });
-
-  const columns = useMemo(() => {
-    let colData = [];
-    if (data?.metadata?.is_winner_chosen || data?.metadata?.isWinnerChosen) {
-      colData.push({
-        field: "rank",
-        headerComponent: null,
-        headerName: "Ranking",
-        width: 100,
-        cellRenderer: RankWithIndexRenderer,
-        cellStyle: {
-          marginX: "auto",
-        },
-      });
-    }
-
-    colData = [...colData, ...ExperimentSummaryStaticColumnDefs];
-
-    for (const eachCol of data?.column_config || data?.columnConfig || []) {
-      colData.push({
-        field: eachCol?.name,
-        headerName: eachCol?.name,
-        cellRenderer: ExperimentEvalCellRenderer,
-        cellStyle: {
-          padding: 0,
-        },
-        col: eachCol,
-        flex: 1,
-        minWidth: 150,
-      });
-    }
-
-    return colData;
-  }, [data]);
-  if (isLoading) {
-    return <LoadingScreen />;
+  if (isLoading) return <LoadingScreen />;
+  if (isError || !experiment) {
+    return (
+      <Alert
+        severity="error"
+        action={
+          <Button
+            color="inherit"
+            disabled={isFetching}
+            onClick={() => refetch()}
+          >
+            Retry
+          </Button>
+        }
+      >
+        Experiment details could not be loaded. Retry to load the Summary.
+      </Alert>
+    );
   }
 
-  return (
-    <Box
-      sx={{
-        padding: "12px",
-        flex: 1,
-        overflowY: "auto",
-        display: "flex",
-        gap: 2,
-        flexDirection: "column",
-      }}
-    >
-      <ExperimentSummaryTable
-        columns={columns}
-        rows={data?.table_data || data?.tableData}
-        evalsList={data?.column_config || data?.columnConfig}
-        loading={isFetching}
-      />
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-        <SpiderChartExperiment
-          data={data?.table_data || data?.tableData}
-          cols={data?.column_config || data?.columnConfig}
-        />
+  // The detail hook rejects unavailable or incomplete canonical run catalogs.
+  const runIds = comparedRuns.map((r) => r.run_id);
+  const requested = searchParams.get("baseline");
+  // No `baseline=`: the analysis picks the dataset's pinned baseline when it
+  // is one of these runs, else run A (R3 P5 MUST 3).
+  const baselineId =
+    runIds.length < 2
+      ? "none"
+      : requested === "none" || runIds.includes(requested)
+        ? requested
+        : undefined;
 
-        {(data?.column_config || data?.columnConfig)?.map((col) => (
-          <ExperimentEvaluationChart
-            key={col.id}
-            col={col}
-            rows={data?.table_data || data?.tableData}
-          />
-        ))}
-      </Box>
-    </Box>
+  return (
+    <>
+      <ExperimentRunHistory
+        history={history}
+        selectedRuns={linked ?? undefined}
+        apartRuns={apart ?? undefined}
+      />
+      <SummaryEvaluators experimentId={experimentId} runIds={runIds} />
+      <ExperimentAnalysisView
+        datasetId={experiment.dataset_id}
+        runIds={runIds}
+        runs={comparedRuns}
+        baselineId={baselineId}
+        mode="experiment"
+        expectedColumnId={expectedColumnId}
+        // Every run of the experiment, as the header counts them (the
+        // detail read refuses an incomplete catalog).
+        experimentRunCount={experiment.runs?.length ?? runIds.length}
+      >
+        <ExpectedColumnPicker
+          datasetId={experiment.dataset_id}
+          value={expectedColumnId}
+          onChange={(columnId) =>
+            setExpected({ datasetId: experiment.dataset_id, columnId })
+          }
+        />
+      </ExperimentAnalysisView>
+    </>
   );
 };
+
 export default ExperimentSummaryView;

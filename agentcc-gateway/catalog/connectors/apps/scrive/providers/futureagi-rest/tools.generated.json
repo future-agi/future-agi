@@ -1,0 +1,647 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://apidocs.scrive.com/",
+    "sha256": "8eff4b06324688ddad0f53271ccda4b08e0b90a2df9accc9c7e1148939850b88"
+  },
+  "tools": [
+    {
+      "name": "list_scrive_docs",
+      "title": "List Scrive eSign scrive docs",
+      "description": "Retrieve a paginated list of scrive docs from Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "preparation/pending/closed/canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scrive docs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scrive_doc",
+      "title": "Get Scrive eSign scrive doc",
+      "description": "Fetch full details for one Scrive eSign scrive doc by scrive_doc_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/documents/{scrive_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "preparation/pending/closed/canceled"
+          },
+          "scrive_doc_id": {
+            "type": "string",
+            "description": "Scrive eSign scrive doc identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "scrive_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scrive_doc",
+      "title": "Create Scrive eSign scrive doc",
+      "description": "Create a new scrive doc record in Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "preparation/pending/closed/canceled"
+          },
+          "title": {
+            "type": "string",
+            "description": "Agreement title"
+          },
+          "parties": {
+            "type": "array",
+            "description": "Signer party definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "title",
+          "parties"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scrive_doc",
+      "title": "Delete Scrive eSign scrive doc",
+      "description": "Permanently delete a scrive doc from Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/documents/{scrive_doc_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "preparation/pending/closed/canceled"
+          },
+          "scrive_doc_id": {
+            "type": "string",
+            "description": "Scrive eSign scrive doc identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "scrive_doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scrive_eid_sessions",
+      "title": "List Scrive eSign scrive eid sessions",
+      "description": "Retrieve a paginated list of scrive eid sessions from Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/eid/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scrive eid sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scrive_eid_session",
+      "title": "Get Scrive eSign scrive eid session",
+      "description": "Fetch full details for one Scrive eSign scrive eid session by scrive_eid_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/eid/sessions/{scrive_eid_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "scrive_eid_session_id": {
+            "type": "string",
+            "description": "Scrive eSign scrive eid session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "scrive_eid_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scrive_eid_session",
+      "title": "Create Scrive eSign scrive eid session",
+      "description": "Create a new scrive eid session record in Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/eid/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "provider": {
+            "type": "string",
+            "description": "seBankID/noBankID/dkMitID/fiFTN"
+          },
+          "redirect_url": {
+            "type": "string",
+            "description": "Post-auth callback URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "provider",
+          "redirect_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_scrive_eid_session",
+      "title": "Update Scrive eSign scrive eid session",
+      "description": "Update fields on an existing Scrive eSign scrive eid session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/eid/sessions/{scrive_eid_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "pending/completed/failed"
+          },
+          "scrive_eid_session_id": {
+            "type": "string",
+            "description": "Scrive eSign scrive eid session identifier"
+          },
+          "provider": {
+            "type": "string",
+            "description": "seBankID/noBankID/dkMitID/fiFTN"
+          },
+          "redirect_url": {
+            "type": "string",
+            "description": "Post-auth callback URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "scrive_eid_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scrive_templates",
+      "title": "List Scrive eSign scrive templates",
+      "description": "Retrieve a paginated list of scrive templates from Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/documents/templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scrive templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scrive_template",
+      "title": "Get Scrive eSign scrive template",
+      "description": "Fetch full details for one Scrive eSign scrive template by scrive_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/documents/templates/{scrive_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "scrive_template_id": {
+            "type": "string",
+            "description": "Scrive eSign scrive template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "scrive_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_scrive_templates",
+      "title": "Search Scrive eSign scrive templates",
+      "description": "Search and filter Scrive eSign scrive templates by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/documents/templates/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Filter by folder"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for scrive templates"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_scrive_folders",
+      "title": "List Scrive eSign scrive folders",
+      "description": "Retrieve a paginated list of scrive folders from Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum scrive folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_scrive_folder",
+      "title": "Get Scrive eSign scrive folder",
+      "description": "Fetch full details for one Scrive eSign scrive folder by scrive_folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/folders/{scrive_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          },
+          "scrive_folder_id": {
+            "type": "string",
+            "description": "Scrive eSign scrive folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "scrive_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_scrive_folder",
+      "title": "Create Scrive eSign scrive folder",
+      "description": "Create a new scrive folder record in Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Legal document folder"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_scrive_folder",
+      "title": "Delete Scrive eSign scrive folder",
+      "description": "Permanently delete a scrive folder from Scrive eSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/folders/{scrive_folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "parent_id": {
+            "type": "string",
+            "description": "Parent folder ID"
+          },
+          "scrive_folder_id": {
+            "type": "string",
+            "description": "Scrive eSign scrive folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "scrive_folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "start_scrive_signing",
+      "title": "Start Scrive Signing Workflow",
+      "description": "Transition a prepared Scrive document into live signing with BankID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/documents/{doc_id}/start"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Scrive document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_scrive_doc",
+      "title": "Cancel Scrive Document",
+      "description": "Cancel an active Scrive signing process before closing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/documents/{doc_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "Scrive document ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api-testbed.scrive.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

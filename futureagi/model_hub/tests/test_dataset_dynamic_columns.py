@@ -2085,7 +2085,10 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
                 column = self._api_column(dataset, name=f"API {index}")
                 cells = self._run_cells(dataset, column, self._config(target))
 
-                assert resolve.called
+                if "metadata.google.internal" in target:
+                    resolve.assert_not_called()
+                else:
+                    assert resolve.called
                 open_pool.assert_not_called()
                 assert [cell.value for cell in cells] == [None] * len(rows)
                 assert [cell.status for cell in cells] == [
@@ -2373,6 +2376,40 @@ class TestApiColumnOutbound(DynamicColumnsBaseTestCase):
         assert result == (URL_CREDENTIALS_MESSAGE, {"response_status": 400})
         resolve.assert_not_called()
         open_pool.assert_not_called()
+
+    def test_http_error_status_fails_cell_with_readable_error_and_no_traceback(self):
+        dataset, _, rows = self.create_test_dataset(num_rows=1)
+        column = self._api_column(dataset)
+        cell = Cell(dataset_id=dataset.id, row=rows[0], value=None)
+        config = self._config("https://api.example.com/data")
+        bad_gateway = Mock(status_code=502, reason="Bad Gateway")
+        expected_msg = "API request failed with status 502 (Bad Gateway)."
+
+        with (
+            patch(
+                "model_hub.views.dynamic_columns.send_api_request",
+                return_value=bad_gateway,
+            ),
+            patch(
+                "model_hub.views.develop_dataset.send_api_request",
+                return_value=bad_gateway,
+            ),
+            patch("model_hub.views.dynamic_columns.logger.exception") as dc_exc,
+            patch("model_hub.views.develop_dataset.logger.exception") as dd_exc,
+        ):
+            dc_res = AddApiColumnView()._make_api_call(cell, config, dataset=dataset)
+            dd_res = develop_dataset_views.AddApiColumnView()._make_api_call(
+                cell, config, dataset=dataset
+            )
+            cells = self._run_cells(dataset, column, config)
+
+        assert dc_res == (expected_msg, {"response_status": 502})
+        assert dd_res == (expected_msg, {"response_status": 502})
+        dc_exc.assert_not_called()
+        dd_exc.assert_not_called()
+        assert [c.value for c in cells] == [None]
+        assert [c.status for c in cells] == [CellStatus.ERROR.value]
+        assert json.loads(cells[0].value_infos) == {"reason": expected_msg}
 
     def test_missing_secret_fails_the_cell_at_run_time(self):
         dataset, _, rows = self.create_test_dataset(num_rows=2)

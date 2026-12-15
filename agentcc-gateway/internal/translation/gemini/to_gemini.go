@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -116,6 +117,12 @@ func (t *Translator) ErrorFromCanonical(err *models.APIError) (statusCode int, b
 			Status:  mapErrorTypeToGeminiStatus(err.Type),
 		},
 	}
+	if err.Code != "" {
+		resp.Error.Details = []map[string]any{genaifmt.ErrorInfo(err.Code)}
+	}
+	if statusCode == http.StatusServiceUnavailable {
+		resp.Error.Status = "UNAVAILABLE"
+	}
 	body, _ = json.Marshal(resp)
 	contentType = "application/json"
 	return statusCode, body, contentType
@@ -130,11 +137,11 @@ func mapErrorTypeToGeminiStatus(errType string) string {
 		return "INVALID_ARGUMENT"
 	case models.ErrTypeAuthentication:
 		return "UNAUTHENTICATED"
-	case models.ErrTypePermission:
+	case models.ErrTypePermission, models.ErrTypeGuardrail:
 		return "PERMISSION_DENIED"
 	case models.ErrTypeNotFound:
 		return "NOT_FOUND"
-	case models.ErrTypeRateLimit:
+	case models.ErrTypeRateLimit, models.ErrTypeInsufficientQuota:
 		return "RESOURCE_EXHAUSTED"
 	case models.ErrTypeServer:
 		return "INTERNAL"

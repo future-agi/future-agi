@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "zoho-sign"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/zoho-sign/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Zoho Sign API key"
+      help: "API credential from your Zoho Sign developer settings."
+      helpUrl: "https://www.zoho.com/sign/api/"
+  verify:
+    tool: "list_zs_requests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.zoho.com/sign/api/"
+    format: "openapi-3"
+    sha256: "523e748312121d6640d731eb57322010b487cbf63d5409e4d59ab30165b995e6"
+    licence: "Vendor API specification at zoho.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.zoho.com/sign/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

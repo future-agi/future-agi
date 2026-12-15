@@ -364,10 +364,16 @@ function CallDrawerStub({
   onNext,
   onClose,
   onOpenTrial,
+  runLive,
+  runCompletedAt,
 }) {
   if (!task) return null;
   return (
-    <div>
+    <div
+      data-testid="call-drawer-stub"
+      data-run-live={String(Boolean(runLive))}
+      data-run-completed-at={runCompletedAt ?? ""}
+    >
       {`drawer:${task.id}`}
       <span>
         {`task:${task.simulationCallType}|${task.status}|${task.scenario}|${task.persona}`}
@@ -395,6 +401,8 @@ CallDrawerStub.propTypes = {
   onNext: PropTypes.func,
   onClose: PropTypes.func,
   onOpenTrial: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };
 vi.mock("../CallDrawer", () => ({ default: CallDrawerStub }));
 
@@ -2200,6 +2208,30 @@ describe("RunDetail", () => {
     renderDetail();
     await user.click(screen.getByRole("button", { name: "open c1" }));
     expect(navArgs().live).toBe(true);
+    expect(screen.getByTestId("call-drawer-stub")).toHaveAttribute(
+      "data-run-live",
+      "true",
+    );
+  });
+
+  it("forwards runCompletedAt and runLive=false from identity to CallDrawer", async () => {
+    const user = userEvent.setup();
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        completedAt: "2026-11-09T10:05:00Z",
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    await user.click(screen.getByRole("button", { name: "open c1" }));
+    const stub = screen.getByTestId("call-drawer-stub");
+    expect(stub).toHaveAttribute("data-run-live", "false");
+    expect(stub).toHaveAttribute(
+      "data-run-completed-at",
+      "2026-11-09T10:05:00Z",
+    );
   });
 
   it("keeps the open tab in the URL, so a reload lands on it", async () => {
@@ -2971,5 +3003,143 @@ describe("RunDetail — asking about ticked calls", () => {
         "ask-off:Wait for this run to finish before asking about its trials.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("RunDetail — waiting for capacity", () => {
+  it("shows Waiting for capacity with ordinal queue position and notice for platform capacity", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 3,
+          reason: "platform_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+
+    expect(
+      screen.getByText("Waiting for capacity · 3rd in line"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      "Waiting for capacity — 3rd in line. Your run will start automatically when a sandbox frees up.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeInTheDocument();
+  });
+
+  it("tailors notice copy when waiting on org capacity and hides it once stopping", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    const { unmount } = renderDetail();
+
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      "Waiting for capacity — 2nd in line for your organization. Your run will start automatically when a slot frees up.",
+    );
+    unmount();
+
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "cancelling",
+        runState: "stop_requested",
+        executionStatus: "cancelling",
+        stop: { status: "requested", kind: "sandbox" },
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    expect(screen.queryByTestId("run-capacity-queue-notice")).toBeNull();
+  });
+
+  it("shows a plain-English warning notice when max wait is exceeded while keeping Stop enabled", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 3,
+          reason: "platform_capacity",
+          max_wait_seconds: 900,
+          wait_exceeded: true,
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    const { unmount } = renderDetail();
+
+    expect(
+      screen.getByTestId("run-capacity-wait-exceeded-notice"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /Waiting longer than expected/i,
+    );
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /15 minutes/,
+    );
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /3rd in line/,
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeEnabled();
+    unmount();
+
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+          max_wait_seconds: null,
+          wait_exceeded: true,
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    const fallbackNotice = screen.getByTestId("run-capacity-queue-notice");
+    expect(fallbackNotice).toHaveTextContent(/Waiting longer than expected/i);
+    expect(fallbackNotice).not.toHaveTextContent(/NaN/);
   });
 });

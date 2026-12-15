@@ -48,6 +48,7 @@ class TestGatewayAlertingNormalization:
                 "condition": ">",
                 "threshold": 10.0,
                 "window": "5m",
+                "severity": "warning",
             }
         ]
 

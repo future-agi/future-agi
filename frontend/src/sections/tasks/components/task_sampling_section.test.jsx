@@ -398,7 +398,7 @@ describe("two-choice task data selection", () => {
     choice.focus();
     await userEvent.keyboard(" ");
     expect(await screen.findByRole("dialog")).toHaveTextContent(
-      "retained, not truncated",
+      "Your percentage setting and its date range stay as they are, so you can switch back.",
     );
     expect(form.getValues()).toEqual(before);
     await userEvent.keyboard("{Escape}");
@@ -407,7 +407,7 @@ describe("two-choice task data selection", () => {
     expect(form.getValues()).toEqual(before);
     await userEvent.click(choice);
     await userEvent.click(
-      screen.getByRole("button", { name: "Use group picking" }),
+      screen.getByRole("button", { name: "Pick groups from this window" }),
     );
     await closeDialog();
     expect(form.getValues("samplingPolicy.default")).toEqual({ target_n: 100 });
@@ -697,7 +697,7 @@ describe("two-choice task data selection", () => {
     expect(form.getValues("samplingPolicy")).toEqual(policy);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(
-      screen.getByText(/New groups are not admitted after membership freezes/),
+      screen.getByText(/Groups that first appear after the task's first run are not added/),
     ).toBeVisible();
   });
 
