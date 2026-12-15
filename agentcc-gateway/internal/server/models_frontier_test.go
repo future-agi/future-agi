@@ -71,3 +71,32 @@ func TestListModelsFrontierCatalogEndpoint(t *testing.T) {
 		}
 	}
 }
+
+// A retirement the vendored table records only under the vendor's prefix
+// ("xai/grok-4") must still mark the frontier entry deprecated.
+func TestListModelsFrontierCatalogMarksPrefixedRetirements(t *testing.T) {
+	db := modeldb.New(modeldb.BundledModels, nil)
+	var dbPtr atomic.Pointer[modeldb.ModelDB]
+	dbPtr.Store(db)
+	h := &Handlers{modelDB: &dbPtr}
+
+	req := httptest.NewRequest(http.MethodGet, "/v1/models?catalog=frontier", nil)
+	rec := httptest.NewRecorder()
+	h.ListModels(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	var resp models.EnrichedModelListResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	for _, m := range resp.Data {
+		if m.ID == "grok-4" {
+			if !m.Deprecated {
+				t.Fatalf("grok-4 deprecated = false, want true (xai/grok-4 retires 2026-05-15)")
+			}
+			return
+		}
+	}
+	t.Fatal("grok-4 missing from the frontier catalog")
+}
