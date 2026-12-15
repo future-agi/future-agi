@@ -81,10 +81,10 @@ func (s *ome1159dRedis) reply(args []string) string {
 		n := s.counts[keys[0]]
 		return fmt.Sprintf("*5\r\n:1\r\n:%d\r\n:120\r\n:0\r\n:%d\r\n", n, n)
 	}
-	// multiWindowScript: window, now, then each counter's limit and cost.
+	// multiWindowScript: now_ms, then each counter's window_ms, limit, and cost.
 	out := "*" + strconv.Itoa(2+numKeys/2) + "\r\n:1\r\n:0\r\n"
 	for i := 0; i < numKeys/2; i++ {
-		cost, _ := strconv.ParseInt(argv[3+2*i], 10, 64)
+		cost, _ := strconv.ParseInt(argv[3+3*i], 10, 64)
 		s.counts[keys[2*i]] += cost
 		out += ":" + strconv.FormatInt(s.counts[keys[2*i]], 10) + "\r\n"
 	}
@@ -197,7 +197,11 @@ func TestOME1159DSettleAdjustsTheLocalMirror(t *testing.T) {
 	}
 	rl.Settle([]string{"org:a:tpm"}, d.Window, -900, false) // used 100 of 1000
 	srv.full.Store(true)
-	if d := rl.AllowN(checks()); !d.Allowed || !d.Local {
-		t.Fatalf("fallback after settling to 100 of 1000: %+v, want admitted locally", d)
+	// Strict admission refuses 901 tokens (100 + 901 > 1000) and admits 900 (100 + 900 <= 1000).
+	if d := rl.AllowN([]redisstate.LimitCheck{{Key: "org:a:tpm", Limit: 1000, Cost: 901}}); d.Allowed || !d.Local {
+		t.Fatalf("fallback after settling to 100 of 1000 with cost 901: %+v, want refused locally", d)
+	}
+	if d := rl.AllowN([]redisstate.LimitCheck{{Key: "org:a:tpm", Limit: 1000, Cost: 900}}); !d.Allowed || !d.Local {
+		t.Fatalf("fallback after settling to 100 of 1000 with cost 900: %+v, want admitted locally", d)
 	}
 }

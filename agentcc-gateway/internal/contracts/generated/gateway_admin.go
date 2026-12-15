@@ -482,15 +482,39 @@ type CacheConfig struct {
 	Edge       *EdgeCacheConfig      `json:"edge,omitempty"`
 }
 
+type RateLimitBucket struct {
+	RPM           *int `json:"rpm,omitempty"`
+	TPM           *int `json:"tpm,omitempty"`
+	RPS           *int `json:"rps,omitempty"`
+	MaxConcurrent *int `json:"max_concurrent,omitempty"`
+}
+
+type RateLimitDefaults struct {
+	Team     *RateLimitBucket `json:"team,omitempty"`
+	Key      *RateLimitBucket `json:"key,omitempty"`
+	User     *RateLimitBucket `json:"user,omitempty"`
+	Model    *RateLimitBucket `json:"model,omitempty"`
+	Provider *RateLimitBucket `json:"provider,omitempty"`
+}
+
 type RateLimitConfig struct {
-	Enabled           *bool `json:"enabled,omitempty"`
-	GlobalRPM         *int  `json:"global_rpm,omitempty"`
-	GlobalTPM         *int  `json:"global_tpm,omitempty"`
-	PerKeyRPM         *int  `json:"per_key_rpm,omitempty"`
-	PerKeyTPM         *int  `json:"per_key_tpm,omitempty"`
-	PerModelRPM       *int  `json:"per_model_rpm,omitempty"`
-	PerUserRPM        *int  `json:"per_user_rpm,omitempty"`
-	PerKeyMaxParallel *int  `json:"per_key_max_parallel,omitempty"`
+	Enabled             *bool                       `json:"enabled,omitempty"`
+	GlobalRPM           *int                        `json:"global_rpm,omitempty"`
+	GlobalTPM           *int                        `json:"global_tpm,omitempty"`
+	GlobalRPS           *int                        `json:"global_rps,omitempty"`
+	GlobalMaxConcurrent *int                        `json:"global_max_concurrent,omitempty"`
+	DefaultOutputTokens *int                        `json:"default_output_tokens,omitempty"`
+	PerKeyRPM           *int                        `json:"per_key_rpm,omitempty"`
+	PerKeyTPM           *int                        `json:"per_key_tpm,omitempty"`
+	PerModelRPM         *int                        `json:"per_model_rpm,omitempty"`
+	PerUserRPM          *int                        `json:"per_user_rpm,omitempty"`
+	PerKeyMaxParallel   *int                        `json:"per_key_max_parallel,omitempty"`
+	Defaults            *RateLimitDefaults          `json:"defaults,omitempty"`
+	Teams               map[string]*RateLimitBucket `json:"teams,omitempty"`
+	Keys                map[string]*RateLimitBucket `json:"keys,omitempty"`
+	Users               map[string]*RateLimitBucket `json:"users,omitempty"`
+	Models              map[string]*RateLimitBucket `json:"models,omitempty"`
+	Providers           map[string]*RateLimitBucket `json:"providers,omitempty"`
 }
 
 type BudgetLevelConfig struct {
