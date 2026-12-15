@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, BinaryIO, cast
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.db import IntegrityError, transaction
 from django.db.models import Avg, Count, Q, Sum
@@ -724,29 +724,46 @@ def ingest_artifact(
         # and job byte accounting alone because the row was already counted when it was created.
         object_key = stored.object_key
         content_type = stored.content_type
+        try:
+            get_storage_client().put_object(
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_name=object_key,
+                data=temporary,
+                length=size,
+                content_type=content_type,
+            )
+        finally:
+            temporary.close()
+        return stored, False
+
+    # Stage under a publication-private key so refused or superseded uploads
+    # never write to (or delete) the shared content-addressed key.
+    staging_key = (
+        f"{prefix}{attempt.job.organization_id}/{attempt.job_id}/"
+        f".staging/{attempt.id}/{uuid4().hex}"
+    )
+    storage_client = get_storage_client()
+    staged = False
     try:
-        get_storage_client().put_object(
+        storage_client.put_object(
             bucket_name=UPLOAD_BUCKET_NAME,
-            object_name=object_key,
+            object_name=staging_key,
             data=temporary,
             length=size,
             content_type=content_type,
         )
-    finally:
-        # Every scenario can upload artifacts concurrently; do not retain a spooled file when
-        # storage is unavailable or rejects the object.
-        temporary.close()
-    if stored is not None:
-        return stored, False
+        staged = True
 
-    try:
         with transaction.atomic():
             locked = (
                 HostedHarnessAttempt.no_workspace_objects.select_for_update()
                 .select_related("job")
                 .get(id=attempt.id)
             )
-            job = locked.job
+            _assert_current_attempt(locked)
+            job = HostedHarnessJob.no_workspace_objects.select_for_update().get(
+                id=locked.job_id
+            )
             try:
                 with transaction.atomic():
                     artifact = HostedHarnessArtifact.no_workspace_objects.create(
@@ -770,24 +787,29 @@ def ingest_artifact(
             # inside the atomic block so the artifact row is rolled back and never left dangling
             # on budget overflow.
             _check_artifact_budget(locked, job, kind, size)
+            temporary.seek(0)
+            storage_client.put_object(
+                bucket_name=UPLOAD_BUCKET_NAME,
+                object_name=object_key,
+                data=temporary,
+                length=size,
+                content_type=content_type,
+            )
             locked.uploaded_artifact_bytes += size
             locked.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             job.uploaded_artifact_bytes += size
             job.save(update_fields=["uploaded_artifact_bytes", "updated_at"])
             _attach_late_media_artifact(locked, job, artifact)
             return artifact, True
-    except HostedHarnessError as exc:
-        if exc.code == "artifact_budget_exceeded":
-            # The object was uploaded before the final accounting lock. Remove a rejected unique
-            # object so a losing concurrent upload does not leave untracked storage behind.
-            # Cleanup is best effort because the budget rejection itself must remain authoritative.
+    finally:
+        temporary.close()
+        if staged:
             try:
-                get_storage_client().remove_object(UPLOAD_BUCKET_NAME, object_key)
+                storage_client.remove_object(UPLOAD_BUCKET_NAME, staging_key)
             except Exception:  # noqa: BLE001
                 logger.warning(
-                    "failed to remove over-budget harness artifact", exc_info=True
+                    "failed to remove staged harness artifact", exc_info=True
                 )
-        raise
 
 
 def ingest_manifest(
