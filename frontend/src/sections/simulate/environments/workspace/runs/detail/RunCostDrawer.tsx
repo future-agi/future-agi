@@ -156,7 +156,7 @@ export default function RunCostDrawer({
   if (runLimit != null) {
     metaParts.push(
       `Run limit ${formatCreditLimit(runLimit)} credits${
-        cost.limit_reached_at ? " · reached" : ""
+        cost?.limit_reached_at ? " · reached" : ""
       }`,
     );
   }
