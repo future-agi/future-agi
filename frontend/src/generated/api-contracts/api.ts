@@ -90,6 +90,7 @@ import type {
   AdminPricingMutationRequestApi,
   AdminPricingMutationResponseApi,
   AgentBuildPreflightResponseApi,
+  AgentChangelogItemApi,
   AgentCodeChangesResponseApi,
   AgentCodeCompareResponseApi,
   AgentCodeFileResponseApi,
@@ -173,6 +174,7 @@ import type {
   AgentVersionCreateRequestApi,
   AgentVersionCreateResponseApi,
   AgentVersionDetailResponseApi,
+  AgentVersionDiffResponseApi,
   AgentVersionListResponseApi,
   AgentVersionProductionResponseApi,
   AgentVersionRestoreResponseApi,
@@ -1663,6 +1665,8 @@ import type {
   SimulateAgentDefinitionsVersionsCodeComparePatchesListParams,
   SimulateAgentDefinitionsVersionsCodeFileListParams,
   SimulateAgentDefinitionsVersionsCompatibilityListParams,
+  SimulateAgentDefinitionsVersionsDiffListParams,
+  SimulateAgentDefinitionsVersionsDiffReadParams,
   SimulateAgentScanLogsParams,
   SimulateAgentVersionPreflightLogsParams,
   SimulateAgentsConnectedListParams,
@@ -84737,6 +84741,64 @@ export const simulateAgentDefinitionsVersionsChangeCreate = async (
   );
 };
 
+export type simulateAgentDefinitionsVersionsChangelogListResponse200 = {
+  data: AgentChangelogItemApi[];
+  status: 200;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponse500 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 500;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 500>;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponseSuccess =
+  simulateAgentDefinitionsVersionsChangelogListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentDefinitionsVersionsChangelogListResponseError = (
+  | simulateAgentDefinitionsVersionsChangelogListResponse404
+  | simulateAgentDefinitionsVersionsChangelogListResponse500
+  | simulateAgentDefinitionsVersionsChangelogListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsVersionsChangelogListResponse =
+  | simulateAgentDefinitionsVersionsChangelogListResponseSuccess
+  | simulateAgentDefinitionsVersionsChangelogListResponseError;
+
+export const getSimulateAgentDefinitionsVersionsChangelogListUrl = (
+  agentId: string,
+) => {
+  return `/simulate/agent-definitions/${agentId}/versions/changelog/`;
+};
+
+/**
+ * Get the full chronological release changelog with change summaries across all versions.
+ */
+export const simulateAgentDefinitionsVersionsChangelogList = async (
+  agentId: string,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsVersionsChangelogListResponse> => {
+  return apiMutator<simulateAgentDefinitionsVersionsChangelogListResponse>(
+    getSimulateAgentDefinitionsVersionsChangelogListUrl(agentId),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
 export type simulateAgentDefinitionsVersionsCreateCreateResponse201 = {
   data: AgentVersionCreateResponseApi;
   status: 201;
@@ -84812,6 +84874,88 @@ export const simulateAgentDefinitionsVersionsCreateCreate = async (
       method: "POST",
       headers: { "Content-Type": "application/json", ...options?.headers },
       body: JSON.stringify(agentVersionCreateRequestApi),
+    },
+  );
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse200 = {
+  data: AgentVersionDiffResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse500 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 500;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponseSuccess =
+  simulateAgentDefinitionsVersionsDiffListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentDefinitionsVersionsDiffListResponseError = (
+  | simulateAgentDefinitionsVersionsDiffListResponse400
+  | simulateAgentDefinitionsVersionsDiffListResponse404
+  | simulateAgentDefinitionsVersionsDiffListResponse500
+  | simulateAgentDefinitionsVersionsDiffListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsVersionsDiffListResponse =
+  | simulateAgentDefinitionsVersionsDiffListResponseSuccess
+  | simulateAgentDefinitionsVersionsDiffListResponseError;
+
+export const getSimulateAgentDefinitionsVersionsDiffListUrl = (
+  agentId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/agent-definitions/${agentId}/versions/diff/?${stringifiedParams}`
+    : `/simulate/agent-definitions/${agentId}/versions/diff/`;
+};
+
+/**
+ * Compare two agent versions (system prompt diff, parameter diff, performance deltas).
+ */
+export const simulateAgentDefinitionsVersionsDiffList = async (
+  agentId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffListParams,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsVersionsDiffListResponse> => {
+  return apiMutator<simulateAgentDefinitionsVersionsDiffListResponse>(
+    getSimulateAgentDefinitionsVersionsDiffListUrl(agentId, params),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -85644,6 +85788,97 @@ export const simulateAgentDefinitionsVersionsDeleteDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse200 = {
+  data: AgentVersionDiffResponseApi;
+  status: 200;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse400 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 400;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse404 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 404;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse500 = {
+  data: ApiErrorWithDetailsResponseApi;
+  status: 500;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponseSuccess =
+  simulateAgentDefinitionsVersionsDiffReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateAgentDefinitionsVersionsDiffReadResponseError = (
+  | simulateAgentDefinitionsVersionsDiffReadResponse400
+  | simulateAgentDefinitionsVersionsDiffReadResponse404
+  | simulateAgentDefinitionsVersionsDiffReadResponse500
+  | simulateAgentDefinitionsVersionsDiffReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateAgentDefinitionsVersionsDiffReadResponse =
+  | simulateAgentDefinitionsVersionsDiffReadResponseSuccess
+  | simulateAgentDefinitionsVersionsDiffReadResponseError;
+
+export const getSimulateAgentDefinitionsVersionsDiffReadUrl = (
+  agentId: string,
+  versionId: string,
+  targetVersionId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffReadParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/simulate/agent-definitions/${agentId}/versions/${versionId}/diff/${targetVersionId}/?${stringifiedParams}`
+    : `/simulate/agent-definitions/${agentId}/versions/${versionId}/diff/${targetVersionId}/`;
+};
+
+/**
+ * Compare two agent versions (system prompt diff, parameter diff, performance deltas).
+ */
+export const simulateAgentDefinitionsVersionsDiffRead = async (
+  agentId: string,
+  versionId: string,
+  targetVersionId: string,
+  params?: SimulateAgentDefinitionsVersionsDiffReadParams,
+  options?: RequestInit,
+): Promise<simulateAgentDefinitionsVersionsDiffReadResponse> => {
+  return apiMutator<simulateAgentDefinitionsVersionsDiffReadResponse>(
+    getSimulateAgentDefinitionsVersionsDiffReadUrl(
+      agentId,
+      versionId,
+      targetVersionId,
+      params,
+    ),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
@@ -111168,99 +111403,6 @@ export const simulateV3TestExecutionsInsightsConfigsCreate = async (
   );
 };
 
-export type simulateV3TestExecutionsInsightsConfigsReadResponse200 = {
-  data: InsightConfigResponseApi;
-  status: 200;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse400 = {
-  data: ApiErrorResponseApi;
-  status: 400;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse402 = {
-  data: ApiErrorResponseApi;
-  status: 402;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse403 = {
-  data: ApiErrorResponseApi;
-  status: 403;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse404 = {
-  data: ApiErrorResponseApi;
-  status: 404;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse429 = {
-  data: ApiErrorResponseApi;
-  status: 429;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse500 = {
-  data: ApiErrorResponseApi;
-  status: 500;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse503 = {
-  data: ApiErrorResponseApi;
-  status: 503;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<
-    HTTPStatusCodes,
-    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
-  >;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponseSuccess =
-  simulateV3TestExecutionsInsightsConfigsReadResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type simulateV3TestExecutionsInsightsConfigsReadResponseError = (
-  | simulateV3TestExecutionsInsightsConfigsReadResponse400
-  | simulateV3TestExecutionsInsightsConfigsReadResponse402
-  | simulateV3TestExecutionsInsightsConfigsReadResponse403
-  | simulateV3TestExecutionsInsightsConfigsReadResponse404
-  | simulateV3TestExecutionsInsightsConfigsReadResponse429
-  | simulateV3TestExecutionsInsightsConfigsReadResponse500
-  | simulateV3TestExecutionsInsightsConfigsReadResponse503
-  | simulateV3TestExecutionsInsightsConfigsReadResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type simulateV3TestExecutionsInsightsConfigsReadResponse =
-  | simulateV3TestExecutionsInsightsConfigsReadResponseSuccess
-  | simulateV3TestExecutionsInsightsConfigsReadResponseError;
-
-export const getSimulateV3TestExecutionsInsightsConfigsReadUrl = (
-  testExecutionId: string,
-  configId: string,
-) => {
-  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/${configId}/`;
-};
-
-export const simulateV3TestExecutionsInsightsConfigsRead = async (
-  testExecutionId: string,
-  configId: string,
-  options?: RequestInit,
-): Promise<simulateV3TestExecutionsInsightsConfigsReadResponse> => {
-  return apiMutator<simulateV3TestExecutionsInsightsConfigsReadResponse>(
-    getSimulateV3TestExecutionsInsightsConfigsReadUrl(
-      testExecutionId,
-      configId,
-    ),
-    {
-      ...options,
-      method: "GET",
-    },
-  );
-};
-
 export type simulateV3TestExecutionsInsightsConfigsDeleteResponse200 = {
   data: InsightConfigResponseApi;
   status: 200;
@@ -111353,6 +111495,99 @@ export const simulateV3TestExecutionsInsightsConfigsDelete = async (
     {
       ...options,
       method: "DELETE",
+    },
+  );
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse200 = {
+  data: InsightConfigResponseApi;
+  status: 200;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse400 = {
+  data: ApiErrorResponseApi;
+  status: 400;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse402 = {
+  data: ApiErrorResponseApi;
+  status: 402;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse403 = {
+  data: ApiErrorResponseApi;
+  status: 403;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse429 = {
+  data: ApiErrorResponseApi;
+  status: 429;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse500 = {
+  data: ApiErrorResponseApi;
+  status: 500;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse503 = {
+  data: ApiErrorResponseApi;
+  status: 503;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<
+    HTTPStatusCodes,
+    200 | 400 | 402 | 403 | 404 | 429 | 500 | 503
+  >;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponseSuccess =
+  simulateV3TestExecutionsInsightsConfigsReadResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type simulateV3TestExecutionsInsightsConfigsReadResponseError = (
+  | simulateV3TestExecutionsInsightsConfigsReadResponse400
+  | simulateV3TestExecutionsInsightsConfigsReadResponse402
+  | simulateV3TestExecutionsInsightsConfigsReadResponse403
+  | simulateV3TestExecutionsInsightsConfigsReadResponse404
+  | simulateV3TestExecutionsInsightsConfigsReadResponse429
+  | simulateV3TestExecutionsInsightsConfigsReadResponse500
+  | simulateV3TestExecutionsInsightsConfigsReadResponse503
+  | simulateV3TestExecutionsInsightsConfigsReadResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type simulateV3TestExecutionsInsightsConfigsReadResponse =
+  | simulateV3TestExecutionsInsightsConfigsReadResponseSuccess
+  | simulateV3TestExecutionsInsightsConfigsReadResponseError;
+
+export const getSimulateV3TestExecutionsInsightsConfigsReadUrl = (
+  testExecutionId: string,
+  configId: string,
+) => {
+  return `/simulate/v3/test-executions/${testExecutionId}/insights/configs/${configId}/`;
+};
+
+export const simulateV3TestExecutionsInsightsConfigsRead = async (
+  testExecutionId: string,
+  configId: string,
+  options?: RequestInit,
+): Promise<simulateV3TestExecutionsInsightsConfigsReadResponse> => {
+  return apiMutator<simulateV3TestExecutionsInsightsConfigsReadResponse>(
+    getSimulateV3TestExecutionsInsightsConfigsReadUrl(
+      testExecutionId,
+      configId,
+    ),
+    {
+      ...options,
+      method: "GET",
     },
   );
 };
