@@ -120,7 +120,9 @@ const EvalRow = ({
   // NotStarted means "queued — worker will pick it up" so treat as running
   const isRunning = rawStatus === "running" || rawStatus === "notstarted";
   const isCompleted = rawStatus === "completed";
-  const isError = rawStatus === "error";
+  const isPartial =
+    rawStatus === "partialcompleted" || rawStatus === "partial_completed";
+  const isError = rawStatus === "error" || rawStatus === "failed";
   // CANCELLED is set by StopUserEvalView — render it as a stopped state so
   // the row shows "Stopped" instead of no indicator.
   const isStopped = rawStatus === "cancelled";
@@ -259,8 +261,19 @@ const EvalRow = ({
             </Box>
           </Tooltip>
         )}
+        {!hideStatus && !hideRunStatus && isPartial && (
+          <Tooltip title="Partially completed" arrow>
+            <Box sx={{ display: "flex" }}>
+              <Iconify
+                icon="solar:danger-triangle-linear"
+                width={14}
+                sx={{ color: "status.warning.fg", flexShrink: 0 }}
+              />
+            </Box>
+          </Tooltip>
+        )}
         {!hideStatus && !hideRunStatus && isError && (
-          <Tooltip title="Error" arrow>
+          <Tooltip title={rawStatus === "failed" ? "Failed" : "Error"} arrow>
             <Box sx={{ display: "flex" }}>
               <Iconify
                 icon="solar:danger-circle-linear"
@@ -305,7 +318,10 @@ const EvalRow = ({
               </Tooltip>
             ) : (
               <Tooltip
-                title={runReason || (isCompleted ? "Re-run" : "Run")}
+                title={
+                  runReason ||
+                  (isCompleted || isPartial || isError ? "Re-run" : "Run")
+                }
                 arrow
               >
                 <span>
@@ -320,7 +336,7 @@ const EvalRow = ({
                   >
                     <Iconify
                       icon={
-                        isCompleted
+                        isCompleted || isPartial || isError
                           ? "solar:refresh-linear"
                           : "solar:play-circle-linear"
                       }

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onfido-entrust-mcp"
+version: "1.0.0"
+name: "Entrust Onfido MCP"
+description: "Run automated passport OCR, facial similarity, and fraud studio workflows via Onfido MCP."
+vendor:
+  name: "Entrust"
+  domains:
+    - "onfido.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "identity-verification"
+  - "kyc"
+  - "mcp"
+tags:
+  - "onfido"
+  - "biometrics"
+  - "document-check"
+  - "mcp"
+docsUrl: "https://documentation.onfido.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.onfido.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

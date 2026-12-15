@@ -23,8 +23,27 @@ import { refusalText } from "../../workspace/evals/refusalText";
  */
 // Before the design is approved nothing is being built, so the copy names the design.
 const COPY = {
-  build: { button: "Cancel build", title: "Stop this build?", body: "This build will be cancelled and the environment won't be created. You can start a new build afterwards.", action: "Stop build", done: "Build canceled" },
-  design: { button: "Cancel design", title: "Stop this design?", body: "The builder stops and the environment won't be created. You can start a new build afterwards.", action: "Stop design", done: "Design canceled" },
+  run: {
+    button: "Cancel preparation",
+    title: "Stop preparing this run?",
+    body: "Preparation will stop and no scenarios will run. You can start again from the ready environment.",
+    action: "Stop preparation",
+    done: "Run preparation cancelled",
+  },
+  build: {
+    button: "Cancel build",
+    title: "Stop this build?",
+    body: "This build will be cancelled and the environment won't be created. You can start a new build afterwards.",
+    action: "Stop build",
+    done: "Build canceled",
+  },
+  design: {
+    button: "Cancel design",
+    title: "Stop this design?",
+    body: "The builder stops and the environment won't be created. You can start a new build afterwards.",
+    action: "Stop design",
+    done: "Design canceled",
+  },
 };
 
 export default function CancelBuildControl({
@@ -32,8 +51,9 @@ export default function CancelBuildControl({
   building = false,
   designing = false,
   resumable = false,
+  preparingRun = false,
 }) {
-  const copy = designing ? COPY.design : COPY.build;
+  const copy = preparingRun ? COPY.run : designing ? COPY.design : COPY.build;
   const [confirming, setConfirming] = useState(false);
   const cancel = useCancelHarnessJob(envId);
   const { canEdit } = useSimulationAccess();
@@ -72,13 +92,13 @@ export default function CancelBuildControl({
         open={confirming}
         onClose={() => setConfirming(false)}
         title={copy.title}
-        content={(
+        content={
           <Typography component="span" sx={{ typography: "s2" }}>
             {resumable && !designing
               ? "The build stops where it is. Try again picks it up in this environment, so you don't need to start a new build."
               : copy.body}
           </Typography>
-        )}
+        }
         action={
           <Button
             size="small"
@@ -100,4 +120,5 @@ CancelBuildControl.propTypes = {
   building: PropTypes.bool,
   designing: PropTypes.bool,
   resumable: PropTypes.bool,
+  preparingRun: PropTypes.bool,
 };

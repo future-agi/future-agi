@@ -31,6 +31,13 @@ MODEL_HUB_SCHEDULES: list[ScheduleConfig] = [
         description="Execute pending evaluations",
     ),
     ScheduleConfig(
+        schedule_id="reconcile-pending-evaluations",
+        activity_name="reconcile_pending_evaluations",
+        interval_seconds=300,
+        queue="default",
+        description="Fail SDK evaluations left PENDING with no running workflow",
+    ),
+    ScheduleConfig(
         schedule_id="error-localizer",
         activity_name="error_localizer_task",
         interval_seconds=30,

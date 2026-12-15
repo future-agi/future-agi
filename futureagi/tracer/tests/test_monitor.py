@@ -262,6 +262,40 @@ class TestUserAlertMonitorCreateAPI:
         user_alert_monitor.refresh_from_db()
         assert user_alert_monitor.notification_emails == ["a@example.com"]
 
+    def test_edit_changing_recipients_keeps_unsubscribed_address_out(
+        self, auth_client, user_alert_monitor
+    ):
+        """An edit that adds or updates recipients from a stale list must not
+        silently restore another recipient who unsubscribed in the meantime."""
+        from tfc.utils import email_unsubscribe as eu
+
+        user_alert_monitor.notification_emails = ["a@example.com", "b@example.com"]
+        user_alert_monitor.save(update_fields=["notification_emails"])
+        eu.set_subscribed(
+            eu.Link("b@example.com", eu.MONITOR_ALERTS, str(user_alert_monitor.id)),
+            False,
+        )
+
+        # Simulate a stale edit form that still carried b@example.com while adding c@example.com.
+        response = auth_client.patch(
+            f"/tracer/user-alerts/{user_alert_monitor.id}/",
+            {
+                "notification_emails": [
+                    "a@example.com",
+                    "b@example.com",
+                    "c@example.com",
+                ]
+            },
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_200_OK
+        user_alert_monitor.refresh_from_db()
+        assert user_alert_monitor.notification_emails == [
+            "a@example.com",
+            "c@example.com",
+        ]
+
     @pytest.mark.requires_ee
     def test_create_monitor_rejects_other_workspace_project(
         self, auth_client, organization, user

@@ -20,6 +20,7 @@ import {
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { visuallyHidden } from "@mui/utils";
+import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
 
@@ -365,6 +366,9 @@ export default function BuilderConsole({
     if (!combined && !files.length) return;
     if (buildingBlocked) {
       setBlockedSendNote(blockedSendMessage);
+      if (frozen && typeof enqueueSnackbar === "function") {
+        enqueueSnackbar(reason, { variant: "info" });
+      }
       return;
     }
     if (hardLocked) return;

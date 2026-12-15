@@ -20,6 +20,7 @@ and the judge stay on our models, and each episode is graded as any run's is.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -27,7 +28,8 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
-from django.db.models import Prefetch
+from django.db.models import F, Prefetch, Window
+from django.db.models.functions import RowNumber
 
 from agentcc.services.url_safety import ensure_public_http_url
 from simulate.models import (
@@ -295,15 +297,29 @@ def start_run(
     ``body`` is the request serializer's validated data.
 
     A repeated ``Idempotency-Key`` answers with the run it made, keeping that run's endpoint."""
+    from simulate.models import RlTrainingRun
     from simulate.services.hosted_harness import (
         VersionPicks,
         create_selected_harness_run,
         fail_unscheduled_run,
         requeue_unscheduled_run,
     )
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        parse_attempt_labels,
+    )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     rl_sessions.require_admissions_open()
+    training_run_name, round_value, checkpoint = parse_attempt_labels(
+        training_run=body.get("training_run"),
+        round_value=body.get("round"),
+        checkpoint=body.get("checkpoint"),
+        training_run_present="training_run" in body
+        and body.get("training_run") is not None,
+        round_present="round" in body and body.get("round") is not None,
+        checkpoint_present="checkpoint" in body and body.get("checkpoint") is not None,
+    )
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key, url_mode, model = _policy(body["policy"])
     raw_lock_id = body.get("lock_id")
@@ -325,6 +341,18 @@ def start_run(
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
     platform_base_url = public_base_url(request, error_status=503)
+    training_run = None
+    if training_run_name is not None:
+        training_run = join_or_create_training_run(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            name=training_run_name,
+            trains=RlTrainingRun.Trains.AGENT,
+            api_key=getattr(request, "org_api_key", None),
+            round_value=round_value,
+            checkpoint=checkpoint,
+        )
     task_count = (
         len(task_specs)
         if task_specs
@@ -364,6 +392,18 @@ def start_run(
         endpoint["url_mode"] = url_mode
     if model is not None:
         endpoint["model"] = model
+    extra_metadata: dict[str, Any] = {
+        "policy_endpoint": endpoint,
+        # The key that started it: disabling or deleting it stops the run.
+        "rl_api_key_id": _key_id(request),
+    }
+    if training_run is not None:
+        extra_metadata["training_run_id"] = str(training_run.id)
+        extra_metadata["training_run"] = training_run.name
+    if round_value is not None:
+        extra_metadata["round"] = round_value
+    if checkpoint:
+        extra_metadata["checkpoint"] = checkpoint
     try:
         run, created = create_selected_harness_run(
             environment,
@@ -374,14 +414,11 @@ def start_run(
             max_trials=20,
             idempotency_key=f"rl-run:{idempotency_key or uuid.uuid4()}",
             picks=VersionPicks(
+                agent_version_id=lock.agent_version_id,
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),
-            extra_metadata={
-                "policy_endpoint": endpoint,
-                # The key that started it: disabling or deleting it stops the run.
-                "rl_api_key_id": _key_id(request),
-            },
+            extra_metadata=extra_metadata,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -466,6 +503,9 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "episodes": len(metadata.get("execution_manifest") or []),
         "policy": policy_view,
         "state": run.state,
+        "training_run": metadata.get("training_run"),
+        "round": metadata.get("round"),
+        "checkpoint": metadata.get("checkpoint"),
         "cancel_reason": cancel_reason,
         "error": error,
     }
@@ -527,11 +567,34 @@ def forget_ended_policy_keys() -> int:
             policy_secret__in=stored_names,
         ).values_list("policy_secret", flat=True)
     )
-    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
-    if ended_evals:
-        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
-            policy_secret=""
+    # A hosted-agent auto held-out reuses the run's policy secret, so keep it while any
+    # live evaluation or non-terminal job still references it.
+    live_eval_secrets = set(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    live_job_secrets = set(
+        HostedHarnessJob.no_workspace_objects.exclude(
+            state__in=TERMINAL_JOB_STATES,
         )
+        .filter(
+            split=TaskSplit.TRAIN,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        )
+        .values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    in_use = live_eval_secrets | live_job_secrets
+    to_delete = [name for name in set(ended_jobs + ended_evals) if name not in in_use]
+    if not to_delete:
+        return 0
+    deleted, _ = stored.filter(name__in=to_delete).delete()
+    ended_eval_to_clear = [name for name in ended_evals if name not in in_use]
+    if ended_eval_to_clear:
+        RlEvaluation.no_workspace_objects.filter(
+            policy_secret__in=ended_eval_to_clear
+        ).update(policy_secret="")
     return deleted
 
 
@@ -614,8 +677,20 @@ def _observations(body: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+MAX_EPISODES_WITH_TOOL_CALLS = 50
+MAX_EPISODE_TRANSCRIPT_TURNS = 200
+MAX_EPISODE_TRANSCRIPT_BYTES = 131_072
+TRUNCATED_TRANSCRIPT_MARKER: dict[str, Any] = {
+    "role": "system",
+    "content": "[truncated]",
+}
+
+
 def _episode(
-    run: HostedHarnessJob, execution, *, include_tool_calls: bool = False
+    run: HostedHarnessJob,
+    execution,
+    *,
+    include_tool_calls: bool = False,
 ) -> dict[str, Any]:
     task = execution.source_scenario.scenario_key
     receipt = getattr(execution, "receipt", None)
@@ -681,23 +756,81 @@ def _episode(
             "observations": _observations(body if value is not None else {}),
         },
         transcript=_transcript(
-            execution.call_execution, include_tool_calls=include_tool_calls
+            execution.call_execution,
+            include_tool_calls=include_tool_calls,
+            max_turns=MAX_EPISODE_TRANSCRIPT_TURNS,
+            max_bytes=MAX_EPISODE_TRANSCRIPT_BYTES,
         ),
     )
     return episode
 
 
-def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
+def _transcript_entry_bytes(entry: dict[str, Any]) -> int:
+    total = len(str(entry.get("role") or "").encode("utf-8")) + len(
+        str(entry.get("content") or "").encode("utf-8")
+    )
+    if "tool_calls" in entry and entry["tool_calls"] is not None:
+        total += len(
+            json.dumps(entry["tool_calls"], default=str, separators=(",", ":")).encode(
+                "utf-8"
+            )
+        )
+    return total
+
+
+def _cap_transcript(
+    entries: list[dict[str, Any]],
+    *,
+    max_turns: int | None,
+    max_bytes: int | None,
+) -> list[dict[str, Any]]:
+    if max_turns is None and max_bytes is None:
+        return entries
+    out: list[dict[str, Any]] = []
+    used_bytes = 0
+    truncated = False
+    for entry in entries:
+        if max_turns is not None and len(out) >= max_turns:
+            truncated = True
+            break
+        entry_bytes = _transcript_entry_bytes(entry)
+        if max_bytes is not None and used_bytes + entry_bytes > max_bytes:
+            truncated = True
+            break
+        out.append(entry)
+        used_bytes += entry_bytes
+    if truncated:
+        out.append(dict(TRUNCATED_TRANSCRIPT_MARKER))
+    return out
+
+
+def _transcript(
+    call,
+    *,
+    include_tool_calls: bool = False,
+    max_turns: int | None = None,
+    max_bytes: int | None = None,
+) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
+    prefetched = getattr(call, "_prefetched_objects_cache", {})
+    transcripts_qs = (
+        call.transcripts.all()
+        if "transcripts" in prefetched
+        else call.transcripts.order_by("start_time_ms", "id")
+    )
     lines = [
-        {"role": line.speaker_role, "content": line.content}
-        for line in call.transcripts.all()
+        {"role": line.speaker_role, "content": line.content} for line in transcripts_qs
     ]
     if lines:
-        return lines
+        return _cap_transcript(lines, max_turns=max_turns, max_bytes=max_bytes)
     out: list[dict[str, Any]] = []
-    for row in call.chat_messages.all():
+    chat_qs = (
+        call.chat_messages.all()
+        if "chat_messages" in prefetched
+        else call.chat_messages.order_by("created_at", "id")
+    )
+    for row in chat_qs:
         saw_tool_calls = False
         for item in row.content or []:
             if not isinstance(item, dict):
@@ -730,7 +863,7 @@ def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any
                     "tool_calls": row.tool_calls,
                 }
             )
-    return out
+    return _cap_transcript(out, max_turns=max_turns, max_bytes=max_bytes)
 
 
 def _episodes_queryset(run: HostedHarnessJob, *, finished: bool | None):
@@ -775,21 +908,39 @@ def _episodes_slice(
     offset: int,
     include_tool_calls: bool,
 ) -> list[dict[str, Any]]:
-    effective_limit = 100 if limit is None else max(1, limit)
+    default_limit = MAX_EPISODES_WITH_TOOL_CALLS if include_tool_calls else 100
+    effective_limit = default_limit if limit is None else max(1, limit)
+    if include_tool_calls:
+        effective_limit = min(effective_limit, MAX_EPISODES_WITH_TOOL_CALLS)
     effective_offset = max(0, offset)
+    row_cap = MAX_EPISODE_TRANSCRIPT_TURNS + 1
+    bounded_transcripts = (
+        CallTranscript.objects.annotate(
+            _turn_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[F("start_time_ms").asc(), F("id").asc()],
+            )
+        )
+        .filter(_turn_num__lte=row_cap)
+        .order_by("start_time_ms", "id")
+        .only("call_execution_id", "speaker_role", "content")
+    )
+    bounded_chat_messages = (
+        ChatMessageModel.objects.annotate(
+            _msg_num=Window(
+                expression=RowNumber(),
+                partition_by=[F("call_execution_id")],
+                order_by=[F("created_at").asc(), F("id").asc()],
+            )
+        )
+        .filter(_msg_num__lte=row_cap)
+        .order_by("created_at", "id")
+        .only("call_execution_id", "role", "content", "tool_calls", "created_at")
+    )
     page = executions.prefetch_related(
-        Prefetch(
-            "call_execution__transcripts",
-            queryset=CallTranscript.objects.order_by("start_time_ms", "id").only(
-                "call_execution_id", "speaker_role", "content"
-            ),
-        ),
-        Prefetch(
-            "call_execution__chat_messages",
-            queryset=ChatMessageModel.objects.order_by("created_at", "id").only(
-                "call_execution_id", "role", "content", "tool_calls", "created_at"
-            ),
-        ),
+        Prefetch("call_execution__transcripts", queryset=bounded_transcripts),
+        Prefetch("call_execution__chat_messages", queryset=bounded_chat_messages),
     ).order_by("source_scenario__scenario_key", "trial_index", "id")[
         effective_offset : effective_offset + effective_limit
     ]
@@ -1136,6 +1287,17 @@ def _attempt_status(
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
+
+
+def receipt_failure_reason(execution) -> str | None:
+    """Why an episode's receipt carries no reward: its failure's code only. The failure's
+    message is built from exception text and is never shown to the person."""
+
+    receipt = getattr(execution, "receipt", None)
+    failure = (receipt.body or {}).get("failure") if receipt is not None else None
+    if not isinstance(failure, dict):
+        return None
+    return str(failure.get("code") or "").strip() or None
 
 
 def attempt_rows(

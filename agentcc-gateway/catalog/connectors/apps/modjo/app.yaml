@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "modjo"
+version: "1.0.0"
+name: "Modjo"
+description: "Conversation intelligence platform analyzing sales calls, objections, and deal velocity."
+vendor:
+  name: "Modjo"
+  domains:
+    - "modjo.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "conversation-intelligence"
+  - "sales"
+  - "coaching"
+tags:
+  - "sales-calls"
+  - "coaching"
+  - "europe"
+  - "revops"
+docsUrl: "https://developers.modjo.ai/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.modjo.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

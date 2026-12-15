@@ -78,8 +78,8 @@ func TestChatCacheTTLHeader(t *testing.T) {
 		value string
 		want  time.Duration
 	}{
-		{"1", time.Second}, {"1s", time.Second}, {"", time.Hour},
-		{"9223372037", time.Hour}, {"invalid", time.Hour}, {"0", time.Hour},
+		{"1", cacheplugin.MinCacheTTL}, {"1s", cacheplugin.MinCacheTTL}, {"", time.Hour},
+		{"9223372037", cacheplugin.MaxCacheTTL}, {"invalid", time.Hour}, {"0", cacheplugin.MinCacheTTL},
 	} {
 		t.Run("header="+tc.value, func(t *testing.T) {
 			headers := map[string]string{}
