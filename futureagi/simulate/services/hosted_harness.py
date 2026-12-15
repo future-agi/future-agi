@@ -6646,6 +6646,7 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
                 and (execution_state["total_calls"] or 0) > 0
                 and terminal_calls >= int(execution_state["total_calls"])
             )
+            run_state: str | None
             if evaluating:
                 run_state = TestExecution.ExecutionStatus.EVALUATING
             else:

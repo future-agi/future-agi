@@ -3378,9 +3378,11 @@ def _record_activation(version_id: Any, outcomes: Mapping[str, str]) -> None:
             )
             for environment_id, outcome in outcomes.items()
         ]
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(id=runtime.id).update(
-            preflight_report=report, updated_at=timezone.now()
-        )
+        updated = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            id=runtime.id
+        ).update(preflight_report=report, updated_at=timezone.now())
+        if updated:
+            schedule_agent_runtime_update(runtime)
 
 
 def _activate(

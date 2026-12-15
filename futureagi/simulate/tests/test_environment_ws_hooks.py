@@ -636,3 +636,58 @@ def test_update_call_status_publishes_running_and_evaluating_transitions(
         TestExecution.ExecutionStatus.RUNNING,
         TestExecution.ExecutionStatus.EVALUATING,
     ]
+
+
+def test_record_activation_non_moving_outcome_publishes_versioning_after_commit(
+    organization, workspace, django_capture_on_commit_callbacks
+):
+    preflight_status = HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    version, runtime = _make_agent_runtime(
+        organization, workspace, preflight_status=preflight_status
+    )
+    environment_id = str(uuid4())
+    layer = MagicMock(group_send=AsyncMock())
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        with pytest.raises(_ForcedRollbackError):
+            with transaction.atomic():
+                harness_agent_versions._record_activation(
+                    version.id, {environment_id: "environment_busy"}
+                )
+                raise _ForcedRollbackError("rollback")
+
+    assert _group_calls(layer) == []
+
+    with (
+        patch(
+            "simulate.utils.websocket_notifications.get_channel_layer",
+            return_value=layer,
+        ),
+        django_capture_on_commit_callbacks(execute=True),
+    ):
+        harness_agent_versions._record_activation(
+            version.id, {environment_id: "environment_busy"}
+        )
+        assert _group_calls(layer) == []
+
+    runtime.refresh_from_db()
+    assert runtime.preflight_report == {
+        "activation": [
+            {"environment_id": environment_id, "outcome": "environment_busy"}
+        ]
+    }
+    calls = _group_calls(layer)
+    assert len(calls) == 1
+    group_name, payload = calls[0]
+    assert group_name == environment_updates_group(organization.id, workspace.id)
+    assert payload["type"] == "environment_update"
+    assert payload["data"]["resource"] == EnvironmentUpdateResource.VERSIONING
+    assert payload["data"]["agent_definition_id"] == str(version.agent_definition_id)
+    assert payload["data"]["agent_version_id"] == str(version.id)
+    assert payload["data"]["state"] == preflight_status
