@@ -1441,15 +1441,6 @@ def _expected_vertex_credential_error(error: object) -> bool:
     )
 
 
-def _resolve_sentry_release() -> str:
-    """Resolve the Sentry release tag from APP_VERSION, GIT_SHA, or SERVICE_VERSION."""
-    for env_var in ("APP_VERSION", "GIT_SHA", "SERVICE_VERSION"):
-        value = (os.getenv(env_var) or "").strip()
-        if value:
-            return value
-    return "unknown"
-
-
 def _get_before_send() -> Callable:
     """
     Create the before_send hook that runs on every error event.

@@ -52,6 +52,8 @@ _QUEUE_FALLBACK_PAUSE = timedelta(minutes=10)
 _VARIATIONS_PATCH = "agent-fix-variations"
 # Fixes started before admission signaling replay with the legacy 1-minute pause.
 _ADMISSION_SIGNAL_PATCH = "agent-fix-admission-signal"
+# Fixes waiting on shared sandbox capacity poll faster than the 10-minute signal fallback.
+_SANDBOX_CAPACITY_PAUSE_PATCH = "agent-fix-sandbox-capacity-pause-v1"
 # Fixes started before ended-signal wake replay with the legacy 120-second watch tick.
 _ENDED_SIGNAL_PATCH = "agent-fix-ended-signal-v1"
 _LEGACY_WATCH_TICK_SECONDS = 120
@@ -192,7 +194,15 @@ class AgentFixWorkflow:
                 await self._close(input, "failed", "fix_sandbox_failed", _cause(exc))
                 return Observation.ENDED
             if launch.observation == Observation.WAITING:
-                await self._wait_for_slot()
+                if launch.capacity_wait and workflow.patched(
+                    _SANDBOX_CAPACITY_PAUSE_PATCH
+                ):
+                    if workflow.patched(_ENDED_SIGNAL_PATCH):
+                        await self._wait_watch(_WATCH_PAUSE, segment=input.segment)
+                    else:
+                        await self._wait(_WATCH_PAUSE)
+                else:
+                    await self._wait_for_slot()
                 if (
                     workflow.patched(_ENDED_SIGNAL_PATCH)
                     and self._is_ended(input.segment)

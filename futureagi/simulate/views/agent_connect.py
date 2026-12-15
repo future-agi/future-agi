@@ -106,6 +106,7 @@ def _with_connected(scan: AgentScan, agents: list) -> list:
                 "required_env_choices": user_env_choices(
                     found.get("required_env_choices") or (), required_env_names
                 ),
+                "instrumentation": found.get("instrumentation") or "none",
                 "entry_options": clean_entry_options(found.get("entry_options")),
                 "connected_agent_id": (
                     connected[0].id if connected is not None else None

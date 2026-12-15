@@ -17,6 +17,29 @@ describe("frameworkLabel", () => {
     expect(frameworkLabel({ name: "vercel_ai" })).toBe("Vercel AI SDK");
     expect(frameworkLabel({ name: "mastra" })).toBe("Mastra");
   });
+
+  it("formats LangGraph and LangChain as .js for JS/TS entries while preserving version and Python labels", () => {
+    expect(frameworkLabel({ name: "langgraph" }, "src/main.ts")).toBe(
+      "LangGraph.js",
+    );
+    expect(frameworkLabel({ name: "langchain" }, "src/main.js")).toBe(
+      "LangChain.js",
+    );
+    expect(
+      frameworkLabel({ name: "langgraph", version: "0.2.5" }, "SRC/MAIN.TSX"),
+    ).toBe("LangGraph.js 0.2.5");
+    expect(frameworkLabel({ name: "langchain" }, "agent.mjs")).toBe(
+      "LangChain.js",
+    );
+    expect(frameworkLabel({ name: "langgraph" }, "main.py")).toBe("LangGraph");
+    expect(frameworkLabel({ name: "langgraph" })).toBe("LangGraph");
+    expect(frameworkLabel({ name: "openai_agents" }, "src/main.ts")).toBe(
+      "OpenAI Agents SDK",
+    );
+    expect(frameworkLabel({ name: "unknown" }, "src/main.ts")).toBe(
+      "Couldn't tell the framework",
+    );
+  });
 });
 
 describe("connectorLabel", () => {

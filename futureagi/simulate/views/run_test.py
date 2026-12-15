@@ -174,6 +174,7 @@ from simulate.services.call_rerun import (
     closed_attempt_metadata,
     has_active_eval_only_claim,
     has_newer_eval_stamp,
+    hide_earlier_call_logs,
     restore_eval_only_rerun_state,
     stage_eval_only_calls_locked,
 )
@@ -287,6 +288,7 @@ from tfc.utils.api_serializers import (
     ApiTextErrorResponseSerializer,
     EmptyRequestSerializer,
 )
+from tfc.utils.base_viewset import limit_to_readable_workspace
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -391,6 +393,18 @@ def _filter_run_test_list(
     if agent_type == AgentDefinition.AgentTypeChoices.TEXT:
         predicate |= Q(source_type=RunTest.SourceTypes.PROMPT)
     return queryset.filter(predicate)
+
+
+def _readable_run_tests(request, organization):
+    return limit_to_readable_workspace(
+        RunTest.objects.filter(
+            run_test_workspace_filter(request),
+            organization=organization,
+            deleted=False,
+        ),
+        request,
+        organization=organization,
+    )
 
 
 def _run_test_read_queryset(queryset):
@@ -755,7 +769,7 @@ class RunTestListView(APIView):
             query_data = request.validated_query_data
             summary = query_data.get("summary", False)
             run_tests = _filter_run_test_list(
-                RunTest.objects.filter(organization=user_organization, deleted=False),
+                _readable_run_tests(request, user_organization),
                 query_data,
             )
             run_tests = (
@@ -1027,10 +1041,10 @@ class RunTestDetailView(APIView):
             )
 
             run_test = get_object_or_404(
-                _run_test_read_queryset(RunTest.objects),
+                _run_test_read_queryset(
+                    _readable_run_tests(request, user_organization)
+                ),
                 id=run_test_id,
-                organization=user_organization,
-                deleted=False,
             )
 
             serializer = RunTestSerializer(run_test)
@@ -1658,7 +1672,8 @@ class TestExecutionStatusView(APIView):
 
             # Get the run test
             get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
             test_executor = TestExecutor(initialize_voice_service=False)
 
@@ -1826,7 +1841,29 @@ class TestExecutionCancelView(APIView):
         ).first()
         if hosted_job is not None:
             reason = "user_canceled"
-            request_cancellation(hosted_job, reason)
+            was_waiting = (
+                hosted_job.state == HostedHarnessJob.State.WAITING_FOR_CAPACITY
+            )
+            canceled_job = request_cancellation(hosted_job, reason)
+            if canceled_job.state == HostedHarnessJob.State.CANCELED:
+                if (
+                    was_waiting
+                    or canceled_job.cancel_confirmed_by
+                    == HostedHarnessJob.CancelConfirmation.SANDBOX_ABSENT
+                ):
+                    try:
+                        cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
+                    except Exception:
+                        logger.warning(
+                            "hosted simulation waiting workflow cancel signal failed job=%s",
+                            hosted_job.id,
+                            exc_info=True,
+                        )
+                return {
+                    "success": True,
+                    "message": "Hosted simulation cancelled",
+                    "test_execution_id": test_execution_id,
+                }
             try:
                 cancel_hosted_harness_gateway_workflow(str(hosted_job.id))
             except Exception:
@@ -2002,7 +2039,7 @@ class RunTestAPIView(APIView):
             query_data = request.validated_query_data
             summary = query_data.get("summary", False)
             run_tests = _filter_run_test_list(
-                RunTest.objects.filter(organization=user_organization, deleted=False),
+                _readable_run_tests(request, user_organization),
                 query_data,
             )
             run_tests = (
@@ -2680,7 +2717,8 @@ class RunTestCallExecutionsView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get query parameters for call executions
@@ -3220,16 +3258,32 @@ class TestExecutionDetailView(APIView):
                 .prefetch_related("transcripts", "snapshots", "chat_messages")
             ).order_by("created_at")
 
+            run_organization_id = test_execution.run_test.organization_id
             # ``all_objects``: an eval removed from the environment keeps its
             # stored verdicts and its column on this surface, marked rather
             # than hidden. ``select_related`` covers the template reads in
             # ``build_eval_column`` and in the row serializer's
-            # ``template_type`` lookup.
-            all_eval_configs = list(
+            # ``template_type`` lookup. Bindings to another organization's
+            # template are excluded regardless of soft-delete state so their
+            # template config is never exposed by the run grid.
+            from simulate.utils.test_execution_utils import (
+                eval_template_visible_to_organization,
+            )
+
+            raw_eval_configs = list(
                 SimulateEvalConfig.all_objects.filter(
                     run_test=test_execution.run_test
                 ).select_related("eval_template")
             )
+            all_eval_configs: list[SimulateEvalConfig] = []
+            hidden_eval_ids: set[str] = set()
+            for config in raw_eval_configs:
+                if eval_template_visible_to_organization(
+                    config.eval_template, run_organization_id
+                ):
+                    all_eval_configs.append(config)
+                else:
+                    hidden_eval_ids.add(str(config.id))
             all_eval_configs_map = {
                 str(config.id): config for config in all_eval_configs
             }
@@ -3257,6 +3311,12 @@ class TestExecutionDetailView(APIView):
             evaluated_eval_ids, harness_eval_outputs = collect_execution_eval_outputs(
                 test_execution
             )
+            if hidden_eval_ids:
+                harness_eval_outputs = {
+                    k: v
+                    for k, v in harness_eval_outputs.items()
+                    if str(k) not in hidden_eval_ids
+                }
 
             # Repair column_order in memory (never writes on GET)
             repair_execution_column_order(
@@ -3267,6 +3327,7 @@ class TestExecutionDetailView(APIView):
                 agent_type=agent_type,
                 evaluated_eval_ids=evaluated_eval_ids,
                 harness_eval_outputs=harness_eval_outputs,
+                organization_id=run_organization_id,
             )
             column_order = test_execution.execution_metadata.get("column_order") or []
 
@@ -3533,19 +3594,19 @@ class PerformanceSummaryView(APIView):
 
             stats = call_executions.aggregate(
                 total=Count("id"),
-                completed=Count("id", filter=Q(status="completed")),
                 failed=Count("id", filter=Q(status="failed")),
             )
             total_test_runs = stats["total"]
-            completed_calls = stats["completed"]
             failed_calls = stats["failed"]
 
-            # Calculate pass rate (completed calls / total calls)
-            pass_rate = (
-                round((completed_calls / total_test_runs * 100), 1)
-                if total_test_runs > 0
-                else 0
-            )
+            # Passed over scored calls, as the run page, the runs list and v3
+            # analytics read it; 0 when no call was scored (the metrics
+            # serializer takes no null).
+            _, _, graded, _ = run_verdict_summaries([test_execution])
+            graded_pass_rate: float | None = graded[test_execution.id][
+                "graded_pass_rate"
+            ]
+            pass_rate = graded_pass_rate if graded_pass_rate is not None else 0
 
             # Calculate latest fail rate (failed calls / total calls)
             latest_fail_rate = (
@@ -3965,7 +4026,8 @@ class RunTestAnalyticsView(APIView):
 
             # Get the run test
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get all test executions for this run test, ordered by creation time
@@ -5382,7 +5444,8 @@ class RunTestScenariosView(APIView):
 
             # Get the run test and verify it belongs to the user's organization
             run_test = get_object_or_404(
-                RunTest, id=run_test_id, organization=user_organization, deleted=False
+                _readable_run_tests(request, user_organization),
+                id=run_test_id,
             )
 
             # Get search query parameter
@@ -6334,6 +6397,35 @@ class RunTestExecutionsView(APIView):
             execution_data = []
             stops = stop_summaries(test_execution.id for test_execution in page_list)
             unfinished, reasons = unfinished_and_status_reasons(page_list)
+            live_exec_ids = [
+                te.id
+                for te in page_list
+                if te.status
+                in {
+                    TestExecution.ExecutionStatus.PENDING,
+                    TestExecution.ExecutionStatus.RUNNING,
+                }
+            ]
+            capacity_queues: dict[str, dict] = {}
+            if live_exec_ids:
+                from simulate.models import HostedHarnessJob
+                from simulate.services.sandbox_admission import (
+                    batch_capacity_queue_summaries,
+                )
+
+                waiting_job_map = dict(
+                    HostedHarnessJob.no_workspace_objects.filter(
+                        test_execution_id__in=live_exec_ids,
+                        state=HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+                    ).values_list("test_execution_id", "id")
+                )
+                if waiting_job_map:
+                    by_job = batch_capacity_queue_summaries(waiting_job_map.values())
+                    capacity_queues = {
+                        str(te_id): by_job[str(job_id)]
+                        for te_id, job_id in waiting_job_map.items()
+                        if str(job_id) in by_job
+                    }
 
             for test_execution in page_list:
                 # Use annotated values instead of querying
@@ -6524,6 +6616,7 @@ class RunTestExecutionsView(APIView):
                         "stop": stops.get(str(test_execution.id)),
                         "unfinished": unfinished.get(test_execution.id),
                         "status_reason": reasons.get(test_execution.id),
+                        "capacity_queue": capacity_queues.get(str(test_execution.id)),
                         "run_number": run_numbers.get(test_execution.id),
                         "default_baseline": baselines.get(str(test_execution.id)),
                     }
@@ -6631,11 +6724,8 @@ class CSVExportView(APIView):
             if export_type == "runtest":
                 # Export RunTest data
                 run_test = get_object_or_404(
-                    RunTest,
-                    run_test_workspace_filter(request),
+                    _readable_run_tests(request, user_organization),
                     id=item_id,
-                    organization=user_organization,
-                    deleted=False,
                 )
 
                 # Get all call executions for all test executions of this run test
@@ -8732,6 +8822,8 @@ class TestExecutionRerunView(APIView):
                     CallTranscript.objects.filter(
                         call_execution_id__in=call_ids_to_delete_transcripts
                     ).delete()
+                    # The earlier attempt's log: hidden, not removed.
+                    hide_earlier_call_logs(call_ids_to_delete_transcripts)
 
                 if snapshots_to_create:
                     CallExecutionSnapshot.objects.bulk_create(

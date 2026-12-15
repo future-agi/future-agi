@@ -1823,6 +1823,7 @@ def repair_execution_column_order(
     agent_type: str,
     evaluated_eval_ids: set[str],
     harness_eval_outputs: dict[str, dict[str, Any]],
+    organization_id: Any = None,
 ) -> bool:
     """Repair ``test_execution.execution_metadata["column_order"]`` in memory.
 
@@ -1836,6 +1837,11 @@ def repair_execution_column_order(
         DEFAULT_VOICE_SIM_COL,
         LEGACY_SIM_COLUMN_ID_MAP,
     )
+
+    if organization_id is None:
+        organization_id = getattr(
+            getattr(test_execution, "run_test", None), "organization_id", None
+        )
 
     if not isinstance(test_execution.execution_metadata, dict):
         test_execution.execution_metadata = {}
@@ -1871,7 +1877,9 @@ def repair_execution_column_order(
             default_columns = copy.deepcopy(DEFAULT_CHAT_SIM_COL)
 
         for eval_config in eval_configs:
-            default_columns.append(build_eval_column(eval_config))
+            default_columns.append(
+                build_eval_column(eval_config, organization_id=organization_id)
+            )
 
         default_column_ids = {
             col.get("id")
@@ -1933,6 +1941,7 @@ def repair_execution_column_order(
         eval_configs=all_eval_configs,
         evaluated_eval_ids=evaluated_eval_ids,
         harness_eval_outputs=harness_eval_outputs,
+        organization_id=organization_id,
     )
     if eval_columns_changed:
         test_execution.execution_metadata["column_order"] = column_order

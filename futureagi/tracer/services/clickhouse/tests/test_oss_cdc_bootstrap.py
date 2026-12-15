@@ -92,7 +92,7 @@ MIGRATION_NAMES = (
     "cdc_001_catalog_target_fields.sql",
     "cdc_002_usage_eval_fields.sql",
     "cdc_003_agent_definition_fields.sql",
-    "cdc_004_call_execution_surface_measurement_status.sql",
+    "cdc_004_call_execution_fields.sql",
     "cdc_005_eval_logger_retry_fields.sql",
 )
 # Deliberately synthetic transport headers, NOT claimed ClickHouse inference of
@@ -137,7 +137,15 @@ def offline(monkeypatch):
 
 
 def _sql(tokens):
-    return " ".join(tokens)
+    return " ".join(
+        f"`{token}`"
+        if "." in token
+        and len(token) > 1
+        and not token.startswith("'")
+        and not token.replace(".", "", 1).isdigit()
+        else token
+        for token in tokens
+    )
 
 
 class MemoryClient:
@@ -703,6 +711,29 @@ def test_native_prerequisite_missing_or_wrong_refuses_before_any_write(name, mis
     assert client.writes == []
 
 
+def test_native_spans_with_028_environment_release_defaults_is_accepted():
+    # A spans table bootstrapped before 039 keeps the 028 constant defaults;
+    # the CDC preflight inspects it as a native prerequisite and accepts it.
+    expected = run(MemoryClient())
+    client = MemoryClient()
+    client.columns["spans"]["environment"] = (
+        "LowCardinality(String)",
+        "DEFAULT",
+        "'default'",
+    )
+    client.columns["spans"]["release"] = ("LowCardinality(String)", "DEFAULT", "''")
+    assert run(client) == expected
+
+
+@pytest.mark.parametrize("column", ["environment", "release"])
+def test_native_spans_environment_release_other_defaults_refuse(column):
+    client = MemoryClient()
+    client.columns["spans"][column] = ("LowCardinality(String)", "DEFAULT", "'x'")
+    with pytest.raises(core.BootstrapError, match=f"spans.{column}"):
+        run(client)
+    assert client.writes == []
+
+
 @pytest.mark.parametrize("name", DEPENDENT_NAMES)
 def test_existing_dependent_mismatch_blocks_every_missing_landing_create(name):
     client = MemoryClient()
@@ -955,6 +986,8 @@ def test_native_spans_final_overrides_remain_tied_to_packaged_definitions():
         "013_attributes_extra_as_string.sql",
         "014_peerdb_is_deleted_back_compat.sql",
         "015_traces_and_trace_dict.sql",
+        "028_environment_release.sql",
+        "039_environment_release_default_expr_and_indexes.sql",
     ):
         statements.extend(apply_schema.split_statements((root / name).read_text()))
     # Independent source check: each final override declaration occurs in a

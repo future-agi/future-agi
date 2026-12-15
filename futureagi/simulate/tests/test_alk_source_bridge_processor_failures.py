@@ -18,6 +18,8 @@ from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.hosted_sandbox import SandboxProviderError
 from simulate.tests.sandbox_reads import Oversized, Read, reading_exec
 
+pytestmark = pytest.mark.django_db
+
 PAYLOAD = {"version": "environment-sources.request.v1", "operation": "prepare"}
 RESPONSE_PATH = "/work/source-response.json"
 GOOD_RESPONSE = json.dumps(

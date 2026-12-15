@@ -29,7 +29,7 @@ import (
 // stays as it was; an event with no credential comes back unchanged.
 func redactAssistantsRelayFrame(ev streaming.Event) streaming.Event {
 	if hasBareCR(ev.Raw) || !assistantsObjectData(ev.Data()) {
-		return streaming.RedactEvent(ev)
+		return streaming.RedactErrorEvent(ev)
 	}
 	ev = redactNonDataLines(ev)
 	data := ev.Data()
@@ -94,7 +94,7 @@ func redactNonDataLines(ev streaming.Event) streaming.Event {
 		}
 		line := ev.Raw[start:end]
 		if !bytes.HasPrefix(bytes.TrimRight(line, "\r\n"), []byte("data:")) {
-			if redacted := streaming.RedactEvent(streaming.Event{Raw: line}).Raw; !bytes.Equal(redacted, line) {
+			if redacted := streaming.RedactErrorEvent(streaming.Event{Raw: line}).Raw; !bytes.Equal(redacted, line) {
 				out = append(out, ev.Raw[copied:start]...)
 				out = append(out, redacted...)
 				copied = end

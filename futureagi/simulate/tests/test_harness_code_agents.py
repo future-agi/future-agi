@@ -278,7 +278,12 @@ class TestCodeAgentFit:
         assert started == [northwind.id]
 
     def test_fit_check_on_stored_document_without_contract_starts_reading(
-        self, auth_client, suite, northwind, monkeypatch
+        self,
+        auth_client,
+        suite,
+        northwind,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
     ):
         from simulate.services import agent_contracts
         from simulate.tasks import harness_agent_versions as version_tasks
@@ -290,19 +295,20 @@ class TestCodeAgentFit:
         monkeypatch.setattr(
             version_tasks,
             "schedule_agent_contract_reading",
-            lambda version_id: started.append(version_id),
+            lambda version_id, **_kw: started.append(str(version_id)),
         )
-        response = auth_client.post(
-            "/simulate/api/harness-releases/fit/",
-            {"suite_id": str(suite.id), "agent_version_id": str(northwind.id)},
-            format="json",
-        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/simulate/api/harness-releases/fit/",
+                {"suite_id": str(suite.id), "agent_version_id": str(northwind.id)},
+                format="json",
+            )
         assert response.status_code == 409, response.content
         body = response.json()
-        assert body["error"] == "agent_tools_unavailable"
+        assert body["error"] == "agent_reading_pending"
         assert "reading" in body["message"].lower()
         assert "definition tab" not in body["message"].lower()
-        assert started == [northwind.id]
+        assert started == [str(northwind.id)]
 
     def test_fit_check_with_stored_contract_having_no_tools_does_not_restart_reading(
         self, northwind, monkeypatch
@@ -321,9 +327,7 @@ class TestCodeAgentFit:
             "schedule_agent_contract_reading",
             lambda version_id: started.append(version_id),
         )
-        with pytest.raises(HostedHarnessError) as refused:
-            agent_of(northwind)
-        assert refused.value.code == "agent_tools_unavailable"
+        assert agent_of(northwind)["tools"] == []
         assert started == []
 
     def test_stored_document_without_contract_counts_as_unread_for_code_version(

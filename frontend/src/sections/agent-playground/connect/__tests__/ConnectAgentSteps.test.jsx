@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "src/utils/test-utils";
+import { fireEvent, render, screen } from "src/utils/test-utils";
 import { AgentDetails, FoundAgents } from "../ConnectAgentSteps";
 
 vi.mock(
@@ -202,5 +202,52 @@ describe("FoundAgents tool count display", () => {
       "about 0 tools · 1 prompt file · high confidence",
     );
     expect(card).not.toHaveTextContent("tools not counted yet");
+  });
+});
+
+describe("FoundAgents", () => {
+  it("renders LangGraph.js for a TypeScript entry and matches it in search", () => {
+    const agents = [
+      {
+        name: "recruiting-screener",
+        subfolder: "",
+        entry: "src/main.ts",
+        framework: { name: "langgraph", version: null, label: null },
+        confidence: "high",
+        estimates: { tools: 6, prompt_files: 0 },
+      },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        name: `py-agent-${i}`,
+        subfolder: `agents/py_${i}`,
+        entry: `agents/py_${i}/main.py`,
+        framework: { name: "langgraph", version: null, label: null },
+        confidence: "high",
+        estimates: { tools: 1, prompt_files: 0 },
+      })),
+    ];
+
+    render(
+      <FoundAgents
+        scan={{ status: "found", agents }}
+        picked={null}
+        onPick={vi.fn()}
+        onManual={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("found-agent-recruiting-screener")).toHaveTextContent(
+      "LangGraph.js",
+    );
+    expect(screen.getByTestId("found-agent-py-agent-0")).not.toHaveTextContent(
+      "LangGraph.js",
+    );
+
+    fireEvent.change(screen.getByLabelText("Search the agents found"), {
+      target: { value: "langgraph.js" },
+    });
+    expect(
+      screen.getByTestId("found-agent-recruiting-screener"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("found-agent-py-agent-0")).toBeNull();
   });
 });

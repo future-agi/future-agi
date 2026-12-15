@@ -225,7 +225,7 @@ class TestKeyUseStaysWithItsOrg:
         count = ingest_request_logs(
             [
                 {
-                    **_entry("both-keys"),
+                    **_entry("both-keys", org=organization),
                     "auth_key_id": "key-owner",
                     "api_key_id": "key-other",
                 }
@@ -241,7 +241,9 @@ class TestKeyUseStaysWithItsOrg:
 
     @pytest.mark.parametrize("field", ["auth_key_id", "api_key_id"])
     def test_either_key_field_marks_its_key_used(self, organization, field):
-        count = ingest_request_logs([{**_entry("one-key"), field: "key-owner"}])
+        count = ingest_request_logs(
+            [{**_entry("one-key", org=organization), field: "key-owner"}]
+        )
 
         assert count == 1
         assert _last_used("key-owner") is not None
@@ -253,7 +255,9 @@ class TestKeyUseStaysWithItsOrg:
             key.update(organization=other_org)
 
         with patch(_DISPATCH_WEBHOOKS, move_key):
-            count = ingest_request_logs([_entry("moved-key", "key-owner")])
+            count = ingest_request_logs(
+                [_entry("moved-key", "key-owner", org=organization)]
+            )
 
         assert count == 1
         assert _stored_orgs() == {"moved-key": organization.id}
@@ -269,8 +273,11 @@ class TestKeyIdsThatAreNotText:
     ):
         count = ingest_request_logs(
             [
-                {**_entry("owner-1", "key-owner"), "api_key_id": second},
-                _entry("other-1", "key-other"),
+                {
+                    **_entry("owner-1", "key-owner", org=organization),
+                    "api_key_id": second,
+                },
+                _entry("other-1", "key-other", org=other_org),
             ]
         )
 
@@ -297,7 +304,7 @@ class TestKeyIdsThatAreNotText:
                     "api_key_id": key_id,
                     "metadata": {"org_id": str(organization.id)},
                 },
-                _entry("other-1", "key-other"),
+                _entry("other-1", "key-other", org=other_org),
             ]
         )
 
@@ -323,7 +330,9 @@ class TestKeyIdsThatAreNotText:
         if second is not None:
             entry["api_key_id"] = second
 
-        count = ingest_request_logs([entry, _entry("owner-1", "key-owner")])
+        count = ingest_request_logs(
+            [entry, _entry("owner-1", "key-owner", org=organization)]
+        )
 
         assert count == 1
         assert _stored_orgs() == {"owner-1": organization.id}
@@ -331,7 +340,13 @@ class TestKeyIdsThatAreNotText:
 
     def test_an_empty_served_key_id_passes_over_to_the_other_field(self, organization):
         count = ingest_request_logs(
-            [{**_entry("empty-first"), "auth_key_id": "", "api_key_id": "key-owner"}]
+            [
+                {
+                    **_entry("empty-first", org=organization),
+                    "auth_key_id": "",
+                    "api_key_id": "key-owner",
+                }
+            ]
         )
 
         assert count == 1
@@ -342,7 +357,9 @@ class TestKeyIdsThatAreNotText:
         malformed = {**_entry("not-text"), "auth_key_id": 0}
 
         with capture_logs() as logs:
-            count = ingest_request_logs([malformed, _entry("owner-1", "key-owner")])
+            count = ingest_request_logs(
+                [malformed, _entry("owner-1", "key-owner", org=organization)]
+            )
 
         assert count == 1
         events = [log["event"] for log in logs]

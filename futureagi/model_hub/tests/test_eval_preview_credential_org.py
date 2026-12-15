@@ -433,9 +433,17 @@ def test_compare_preview_uses_request_org_credentials_and_billing(
         env.org_b.id,
         env.org_b.id,
     ]
+    assert [call["workspace"].id for call in env.usage_calls] == [
+        env.ws_b.id,
+        env.ws_b.id,
+    ]
     assert [call["organization_id"] for call in env.gt_calls] == [
         env.org_b.id,
         env.org_b.id,
+    ]
+    assert [call["workspace_id"] for call in env.gt_calls] == [
+        env.ws_b.id,
+        env.ws_b.id,
     ]
 
 

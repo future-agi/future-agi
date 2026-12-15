@@ -2270,14 +2270,22 @@ class CellErrorLocalizerView(APIView):
 
             org = getattr(request, "organization", None) or request.user.organization
 
+            from model_hub.utils.workspace_scope import request_workspace_filter
+
             try:
-                cell = Cell.objects.select_related("column", "row", "dataset").get(
-                    id=cell_id, deleted=False
+                cell = (
+                    Cell.objects.select_related("column", "row", "dataset")
+                    .filter(
+                        request_workspace_filter(
+                            request, field_name="column__dataset__workspace"
+                        ),
+                        id=cell_id,
+                        deleted=False,
+                        column__dataset__organization=org,
+                    )
+                    .get()
                 )
             except Cell.DoesNotExist:
-                return self._gm.not_found("Cell not found.")
-
-            if cell.dataset and cell.dataset.organization_id != org.id:
                 return self._gm.not_found("Cell not found.")
 
             column = cell.column
@@ -3803,22 +3811,13 @@ class EvalTemplateDetailView(APIView):
         )
 
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-
+            # System evals are visible to all; user evals only to the caller's
+            # organization and active workspace.
             try:
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=template_id, deleted=False
+                template: EvalTemplate = _get_accessible_eval_template_for_request(
+                    template_id, request
                 )
             except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found.")
-
-            # Check access: system evals are visible to all, user evals only to their org
-            if (
-                template.owner == OwnerChoices.USER.value
-                and template.organization_id != organization.id
-            ):
                 return self._gm.not_found("Eval template not found.")
 
             # Get actual version info
@@ -4374,6 +4373,59 @@ class EvalTemplateUpdateView(APIView):
                     if template.config is None:
                         template.config = {}
                     template.config["messages"] = req.messages
+                    if req.instructions is None:
+                        # Recompute required_keys when only messages changed,
+                        # combining existing instructions with the new messages.
+                        _AUTO_CTX_ROOTS = {"row", "span", "trace", "session", "call"}
+                        _AUTO_CTX_ROOT_TO_FLAG = {
+                            "row": "full_row",
+                            "span": "span_context",
+                            "trace": "trace_context",
+                            "session": "session_context",
+                            "call": "call_context",
+                        }
+                        existing_instructions = (
+                            template.config.get("rule_prompt")
+                            or template.criteria
+                            or ""
+                        )
+                        _all_text = [existing_instructions]
+                        for msg in req.messages:
+                            if isinstance(msg, dict) and isinstance(
+                                msg.get("content"), str
+                            ):
+                                _all_text.append(msg["content"])
+                        _combined_text = "\n".join(t for t in _all_text if t)
+                        if template_format == "jinja":
+                            from model_hub.utils.jinja_variables import (
+                                extract_jinja_variables,
+                            )
+
+                            _raw_vars = []
+                            for t in _all_text:
+                                if t.strip():
+                                    _raw_vars.extend(extract_jinja_variables(t))
+                            _raw_vars = list(set(_raw_vars))
+                        else:
+                            _raw_vars = re.findall(
+                                r"\{\{\s*([^{}]+?)\s*\}\}", _combined_text
+                            )
+                            _raw_vars = [v.strip() for v in _raw_vars]
+                        _auto_flags = {}
+                        _filtered = []
+                        for v in _raw_vars:
+                            head = v.split(".", 1)[0].strip()
+                            if head in _AUTO_CTX_ROOTS:
+                                _auto_flags[_AUTO_CTX_ROOT_TO_FLAG[head]] = True
+                            else:
+                                _filtered.append(v)
+                        template.config["required_keys"] = sorted(set(_filtered))
+                        if _auto_flags:
+                            di = template.config.get("data_injection") or {}
+                            di.update(_auto_flags)
+                            di.pop("variables_only", None)
+                            di.pop("variablesOnly", None)
+                            template.config["data_injection"] = di
 
                 if req.few_shot_examples is not None:
                     if template.config is None:
@@ -4537,24 +4589,11 @@ class EvalTemplateVersionListView(APIView):
         from model_hub.types import EvalVersionItem, EvalVersionListResponse
 
         try:
-            organization = (
-                getattr(request, "organization", None) or request.user.organization
-            )
-
-            # Verify template exists and user has access
+            # Verify template exists and the caller's organization and active
+            # workspace can see it
             try:
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=template_id, deleted=False
-                )
+                _get_accessible_eval_template_for_request(template_id, request)
             except EvalTemplate.DoesNotExist:
-                return self._gm.not_found("Eval template not found.")
-
-            # Check org access for user evals
-            if (
-                template.owner == OwnerChoices.USER.value
-                and template.organization_id
-                and template.organization_id != organization.id
-            ):
                 return self._gm.not_found("Eval template not found.")
 
             versions = (
@@ -7582,8 +7621,8 @@ class TraceEvalView(APIView):
                 return self._gm.bad_request(format_request_error(e))
 
             try:
-                template = EvalTemplate.no_workspace_objects.get(
-                    id=template_id, deleted=False
+                template = _get_accessible_eval_template_for_request(
+                    template_id, request
                 )
             except EvalTemplate.DoesNotExist:
                 return self._gm.not_found("Eval template not found.")
@@ -9175,21 +9214,35 @@ class TestEvaluationTemplateAPIView(APIView):
         from tfc.ee_gates import ee_model_gate_for_template
 
         validated_data = request.validated_data
+        template_type = validated_data.get("template_type", None)
+        gate_eval_type = (
+            "code"
+            if template_type == EvalTemplateType.FUNCTION.value
+            else validated_data.get("eval_type")
+        )
         gate = ee_model_gate_for_template(
             validated_data.get("model"),
             template_id=validated_data.get("template_id"),
-            eval_type=validated_data.get("eval_type"),
+            eval_type=gate_eval_type,
         )
         if gate is not None:
             return gate
 
         try:
-            template_type = validated_data.get("template_type", None)
-            mappings = validated_data["config"].get("mapping", {})
+            raw_config = validated_data.get("config")
+            if not isinstance(raw_config, dict):
+                return self._gm.bad_request("config must be a JSON object.")
+            mappings = raw_config.get("mapping", {})
+            if not isinstance(mappings, dict):
+                mappings = {}
             input_data_types = validated_data.get("input_data_types", {})
             model = validated_data.get("model", None)
-            config = validated_data.get("config", {})
-            org = getattr(request, "organization", None) or request.user.organization
+            config = raw_config
+            org = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            if org is None:
+                return self._gm.bad_request("Organization is required.")
             workspace = getattr(request, "workspace", None)
             eval_template = None
 

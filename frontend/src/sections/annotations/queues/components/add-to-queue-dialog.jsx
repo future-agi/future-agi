@@ -29,6 +29,7 @@ import {
 } from "src/api/annotation-queues/annotation-queues";
 import CreateQueueDrawer from "../create-queue-drawer";
 import { canViewerAddItemsToQueue } from "../constants";
+import { formatAddItemError } from "../items/add-items-results";
 
 const PAGE_SIZE = 8;
 
@@ -147,10 +148,11 @@ export default function AddToQueueDialog({
           { variant: "info" },
         );
       }
+      const firstError = formatAddItemError(errors[0]);
       if (added === 0 && duplicates === 0 && errors.length > 0) {
         // Backend returned 200 but resolution failed — surface the
         // real reason instead of pretending the add succeeded.
-        enqueueSnackbar(`Couldn't add to ${queue.name}: ${errors[0]}`, {
+        enqueueSnackbar(`Couldn't add to ${queue.name}: ${firstError}`, {
           variant: "error",
         });
       } else if (added === 0 && duplicates > 0) {
@@ -164,7 +166,7 @@ export default function AddToQueueDialog({
       } else if (added > 0 && (duplicates > 0 || errors.length > 0)) {
         const details = [];
         if (duplicates > 0) details.push(`${duplicates} already in queue`);
-        if (errors.length > 0) details.push(errors[0]);
+        if (errors.length > 0 && firstError) details.push(firstError);
         enqueueSnackbar(
           `${added} ${label.toLowerCase()}${plural(added)} added to ${queue.name} · ${details.join(" · ")}`,
           { variant: "info" },

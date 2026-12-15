@@ -879,7 +879,10 @@ def test_ip_classification_matches_backend_ssrf_guard():
     )
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except ModuleNotFoundError as exc:
+        pytest.skip(f"backend dependency not present in standalone layout: {exc}")
 
     sample_addresses = [
         "8.8.8.8",

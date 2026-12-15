@@ -122,8 +122,9 @@ On a fresh install (no volumes of this Compose project yet) `./bin/install`
 fills every key below that is empty or still a `CHANGEME-` placeholder with a
 random value and writes it to `.env`. It keeps configured values. On an
 existing install it fills only `INTEGRATION_ENCRYPTION_KEY`,
-`AGENTCC_WEBHOOK_SECRET`, `SQL_WORKBENCH_CH_PASSWORD` and, on Standalone,
-`REDIS_PASSWORD`. It warns about the rest if they are unset.
+`AGENTCC_WEBHOOK_SECRET`, `CODE_EXECUTOR_API_TOKEN`,
+`SQL_WORKBENCH_CH_PASSWORD` and, on Standalone, `REDIS_PASSWORD`. It warns
+about the rest if they are unset.
 `--wipe-volumes` and `./bin/uninstall --wipe-data` make the next install fresh
 again, and a value already in `.env` is kept even then.
 
@@ -185,6 +186,12 @@ what breaks.
     default = { S = "a random one on every start", D = "empty, and the app refuses the gateway's request logs, so the gateway's logs and analytics stay empty" }
     setups = ["S", "D", "H"]
     text = "Shared secret the LLM gateway sends its request logs to the app with. Both read it on start, so it can change at any time. Helm: `secrets.agentccWebhookSecret` when set, else the key of that name in `secrets.existingSecret` when that is set, else generated."
+
+    [[part.section.row]]
+    keys = ["CODE_EXECUTOR_API_TOKEN"]
+    default = { S = "a random one on every start for the built-in sandbox; with the `sandbox` profile empty, and the nsjail sandbox refuses every code eval", D = "empty, and `code-executor` refuses every code eval (`CODE_EXECUTOR_API_TOKEN is not set on the code executor`)" }
+    setups = ["S", "D", "H"]
+    text = "Bearer token `code-executor` requires on every run; the backend and the workers send it. Set the same value for all of them: both read it on start, so it can change at any time. An install updated with `./bin/update` keeps working only once it is set: run `./bin/install` again, or add it to `.env` (`deploy/.env.production` for a production install) and run `docker compose up -d`. Helm: generated in the chart's Secret, or the key of that name in `secrets.existingSecret` when that is set (optional: without it the pods start and code evals are refused)."
 
     [[part.section.row]]
     keys = ["GATEWAY_POOL_MASTER_KEY"]
@@ -612,6 +619,42 @@ keeps its default below, so parallelism stays off until you turn it on.
     text = "`daytona` or `e2b`. Any other value is refused."
 
     [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT"]
+    default = "`100`"
+    setups = ["S", "D", "H"]
+    text = "Configured provider concurrent sandbox limit across the platform. Set the same value in shared backend common env on every pod that admits sandboxes (API pods for RL and chat, `default` worker pods for reconciliation and RL boot, and `simulation_runner` worker pods for hosted jobs, Epoch, reading, and chat). Verify written E2B contract concurrent and create-rate limits before setting in production. Must be a positive integer."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT"]
+    default = "`10`"
+    setups = ["S", "D", "H"]
+    text = "Percentage headroom (`0`..`50`) held back below `HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT`. Effective ceiling is `max(1, limit * (100 - pct) // 100)`. Must match across all admitting backend and worker pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT"]
+    default = "`5`"
+    setups = ["S", "D", "H"]
+    text = "Per-organization concurrent hosted job cap. On Future AGI Cloud it applies only where no `max_hosted_sandbox_jobs` plan entitlement is set. Must be a positive integer and match across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS"]
+    default = "`5`, `15`"
+    setups = ["S", "D", "H"]
+    text = "Minimum (`position <= 5`) and maximum (`position > 5`) poll intervals in seconds while a hosted job waits for sandbox capacity. Both must be positive integers with `max >= min`, matching across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_MAX_WAIT_SECONDS"]
+    default = "`900`"
+    setups = ["S", "D", "H"]
+    text = "Maximum expected wait in seconds before a queued hosted run displays a plain-English long-wait notice (`capacity_queue.wait_exceeded = true`) and emits a deduplicated ops alert while staying queued unless canceled by the user. Must be a positive integer and match across all admitting pods."
+
+    [[part.section.row]]
+    keys = ["HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS"]
+    default = "`20`, `600`, `900`"
+    setups = ["S", "D", "H"]
+    text = "Thresholds and repeat cooldown (seconds) for deduplicated hosted sandbox queue-depth and oldest-wait ops alerts. Default `HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS` (`600`) intentionally precedes `HOSTED_SANDBOX_MAX_WAIT_SECONDS` (`900`) by 5 minutes for early ops warning; all three are independently tunable positive integers."
+
+    [[part.section.row]]
     keys = ["DAYTONA_API_KEY"]
     default = "empty"
     setups = ["S", "D", "H"]
@@ -640,6 +683,12 @@ keeps its default below, so parallelism stays off until you turn it on.
     default = "empty"
     setups = ["S", "D", "H"]
     text = "E2B API key."
+
+    [[part.section.row]]
+    keys = ["E2B_DOMAIN"]
+    default = "empty"
+    setups = ["S", "D", "H"]
+    text = "Optional E2B API domain for a self-hosted or E2B-compatible deployment. Defaults to `e2b.app` when unset."
 
     [[part.section.row]]
     keys = ["ALK_E2B_TEMPLATE_REFERENCE", "ALK_E2B_TEMPLATE_BUILD_ID"]
@@ -2292,6 +2341,24 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
     text = "Extra trusted CSRF origins, comma-separated."
 
     [[part.section.row]]
+    keys = ["FI_REFRESH_COOKIE_SAMESITE"]
+    default = "`Lax`"
+    setups = ["S", "D", "H"]
+    text = "SameSite of the HttpOnly `fi_refresh` cookie that holds the UI's refresh token. `None` when the UI and the API are on different sites; it makes the cookie Secure, so the API needs HTTPS."
+
+    [[part.section.row]]
+    keys = ["FI_REFRESH_COOKIE_DOMAIN"]
+    default = "empty: the API host only"
+    setups = ["S", "D", "H"]
+    text = "Domain of the `fi_refresh` cookie, to share it between API hosts."
+
+    [[part.section.row]]
+    keys = ["FI_REFRESH_COOKIE_PATH"]
+    default = "empty: `/accounts/` as the browser requested it"
+    setups = ["S", "D", "H"]
+    text = "Path of the `fi_refresh` cookie, when a proxy in front of the API adds or removes a path prefix (`/api/accounts/`)."
+
+    [[part.section.row]]
     keys = ["API_SCHEMA_PUBLIC"]
     default = "`true` on self-hosted installs; `false` when `CLOUD_DEPLOYMENT` names a Future AGI Cloud region"
     setups = ["S", "D", "H"]
@@ -3150,6 +3217,28 @@ nothing. Change what they are derived from instead, or use a
     default = "the API (`http://127.0.0.1:8000` in S, `http://backend` in D), `AGENTCC_ADMIN_TOKEN`, `true`"
     setups = ["S", "D"]
     text = "The gateway loads the keys and org settings made in the UI from the app: on start, retrying while the app comes up, and then every minute (`AGENTCC_SYNC_INTERVAL`, on a gateway that reads it). It posts its request logs there too. Standalone starts its gateway after the bootstrap, so the app is up by then."
+
+  [[part.section]]
+  heading = "Omega gateway and Console (optional)"
+  body = '''
+Optional runtime settings for the **Agent infrastructure** (Omega Console,
+Deployments and Sandboxes) UI and nginx proxy. Layer
+`deploy/docker-compose.omega.standalone.yml` or
+`deploy/docker-compose.omega.distributed.yml` with `--profile omega` to run
+the `omega-gateway` sidecar; see `deploy/README.md`.
+'''
+
+    [[part.section.row]]
+    keys = ["VITE_OMEGA_CONSOLE", "VITE_OMEGA_CONSOLE_URL"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = 'Runtime UI toggle and optional Console iframe URL injected into `/config.js` on container start by `frontend/docker-entrypoint.sh` (no frontend image rebuild required). Leave `VITE_OMEGA_CONSOLE` empty to auto-detect from `GET /omega/api/healthz`; set `true`/`1` to force on or `false`/`0` to force off. Takes effect once the Omega UI ships; this release has none.'
+
+    [[part.section.row]]
+    keys = ["OMEGA_GATEWAY_UPSTREAM", "OMEGA_CONSOLE_UPSTREAM"]
+    default = "empty"
+    setups = ["S", "D"]
+    text = 'Optional nginx upstreams for `/omega/api/` and `/omega/console/`, as `http(s)://host[:port]` with no path (for example `http://omega-gateway:8088` and `http://omega-gateway:8089`). nginx resolves the host per request, so an upstream that is not running answers 502 on `/omega/*` without stopping the UI. When empty, nginx returns HTTP 200 JSON `{"live":false}` on `GET /omega/api/healthz` and HTTP 404 JSON on `/omega/api/*`. Automatically defaulted when layering `deploy/docker-compose.omega.standalone.yml` or `deploy/docker-compose.omega.distributed.yml`.'
 
 [[part]]
 heading = "Legacy and retired keys"

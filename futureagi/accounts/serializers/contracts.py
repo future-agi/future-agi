@@ -91,7 +91,9 @@ class LoginRequestSerializer(serializers.Serializer):
 
 
 class TokenRefreshRequestSerializer(serializers.Serializer):
-    refresh = serializers.CharField()
+    # The web app sends none: its refresh token is in the fi_refresh cookie
+    # (accounts/middleware/refresh_cookie.py).
+    refresh = serializers.CharField(required=False, allow_blank=True)
     recaptcha_response = serializers.CharField(required=False, allow_blank=True)
     localhost_bypass = serializers.BooleanField(required=False, default=False)
 

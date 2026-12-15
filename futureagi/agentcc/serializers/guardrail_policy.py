@@ -1,6 +1,7 @@
 import copy
 import uuid
 from collections.abc import Mapping
+from typing import Any
 
 import structlog
 from rest_framework import serializers
@@ -13,13 +14,18 @@ from agentcc.guardrail_config_validation import (
     guardrails_remediation_error,
     remediation_error,
 )
-from agentcc.guardrail_settings import ambiguous_check_names, same_destination
+from agentcc.guardrail_settings import (
+    DESTINATION_FINGERPRINT_KEY,
+    ambiguous_check_names,
+    destination_fingerprint,
+    destination_fingerprint_matches,
+    same_destination,
+)
 from agentcc.models import AgentccAPIKey
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.outbound_settings import (
     ENCRYPTED_SENTINEL,
-    SENSITIVE_KEYS,
     guardrail_env_reference_error,
     guardrail_settings_error,
 )
@@ -32,14 +38,62 @@ logger = structlog.get_logger(__name__)
 _ORG_CONFIG_EDITOR_CONTEXT = object()
 
 
+def _is_secret_key(key):
+    from agentcc.services.org_config_secrets import _is_guardrail_secret_key
+
+    return _is_guardrail_secret_key(key)
+
+
+def _extract_mapping_secrets(mapping, check_secrets):
+    stack = [(mapping, "")]
+    while stack:
+        current, prefix = stack.pop()
+        for key in list(current.keys()):
+            value = current[key]
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                stack.append((value, path))
+            elif _is_secret_key(key) and value and value != ENCRYPTED_SENTINEL:
+                check_secrets[path] = value
+                current[key] = ENCRYPTED_SENTINEL
+
+
+def _collect_sentinel_paths(mapping):
+    paths = set()
+    stack = [(mapping, "")]
+    while stack:
+        current, prefix = stack.pop()
+        for key, value in current.items():
+            path = f"{prefix}.{key}" if prefix else key
+            if isinstance(value, dict):
+                stack.append((value, path))
+            elif _is_secret_key(key) and value == ENCRYPTED_SENTINEL:
+                paths.add(path)
+    return paths
+
+
+def _lookup_secret_path(secret_bucket, path):
+    if not isinstance(secret_bucket, dict):
+        return False, None
+    if path in secret_bucket:
+        return True, secret_bucket[path]
+    current = secret_bucket
+    for part in path.split("."):
+        if not isinstance(current, dict) or part not in current:
+            return False, None
+        current = current[part]
+    return True, current
+
+
 def _extract_secrets(checks):
     """
-    Extract sensitive values from check configs.
+    Extract sensitive values from check configs (including nested dicts and
+    name-matched credential keys).
 
     Returns:
         (sanitized_checks, secrets_map)
         sanitized_checks: checks with sensitive values replaced by sentinel
-        secrets_map: {check_name: {key: real_value, ...}}
+        secrets_map: {check_name: {dotted_key: real_value, ...}}
     """
     sanitized = copy.deepcopy(checks)
     secrets = {}
@@ -49,26 +103,24 @@ def _extract_secrets(checks):
         name = check.get("name")
         if not name:
             continue
-        check_secrets = {}
+        check_secrets: dict[str, Any] = {}
         cfg = check.get("config")
         if isinstance(cfg, dict):
-            for key in list(cfg.keys()):
-                if (
-                    key in SENSITIVE_KEYS
-                    and cfg[key]
-                    and cfg[key] != ENCRYPTED_SENTINEL
-                ):
-                    check_secrets[key] = cfg[key]
-                    cfg[key] = ENCRYPTED_SENTINEL
+            _extract_mapping_secrets(cfg, check_secrets)
         for key in list(check.keys()):
+            if key == "config":
+                continue
+            value = check[key]
             if (
-                key in SENSITIVE_KEYS
-                and check[key]
-                and check[key] != ENCRYPTED_SENTINEL
+                _is_secret_key(key)
+                and value
+                and value != ENCRYPTED_SENTINEL
+                and not isinstance(value, dict)
             ):
-                check_secrets[key] = check[key]
+                check_secrets[key] = value
                 check[key] = ENCRYPTED_SENTINEL
         if check_secrets:
+            check_secrets[DESTINATION_FINGERPRINT_KEY] = destination_fingerprint(cfg)
             secrets[name] = check_secrets
     return sanitized, secrets
 
@@ -605,18 +657,41 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                     continue
                 if not same_destination(cfg, saved.get(name)):
                     continue
-                for key, value in cfg.items():
-                    if key in SENSITIVE_KEYS and value == ENCRYPTED_SENTINEL:
-                        preserve.setdefault(name, set()).add(key)
+                if name in existing_secrets and not destination_fingerprint_matches(
+                    cfg, existing_secrets[name]
+                ):
+                    continue
+                preserved = _collect_sentinel_paths(cfg)
+                for key, value in check.items():
+                    if (
+                        key != "config"
+                        and _is_secret_key(key)
+                        and value == ENCRYPTED_SENTINEL
+                    ):
+                        preserved.add(key)
+                if preserved:
+                    preserve.setdefault(name, set()).update(preserved)
 
             sanitized, new_secrets = _extract_secrets(checks)
+            by_name_cfg = {
+                check.get("name"): check.get("config")
+                for check in checks
+                if isinstance(check, dict) and check.get("name")
+            }
 
             for name, keys in preserve.items():
+                existing_bucket = existing_secrets.get(name)
                 for key in keys:
-                    if name in existing_secrets and key in existing_secrets[name]:
-                        new_secrets.setdefault(name, {})[key] = existing_secrets[name][
-                            key
-                        ]
+                    found, existing_val = _lookup_secret_path(existing_bucket, key)
+                    if found:
+                        new_secrets.setdefault(name, {})[key] = existing_val
+                if (
+                    name in new_secrets
+                    and DESTINATION_FINGERPRINT_KEY not in new_secrets[name]
+                ):
+                    new_secrets[name][DESTINATION_FINGERPRINT_KEY] = (
+                        destination_fingerprint(by_name_cfg.get(name))
+                    )
 
             validated_data["checks"] = sanitized
             instance.encrypted_check_configs = (

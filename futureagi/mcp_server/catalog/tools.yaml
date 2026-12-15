@@ -51,7 +51,7 @@ tools:
     access: write
   - name: run_dataset_evals
     group: datasets
-    description: Start the configured evaluations for a dataset.
+    description: Start the configured evaluations for a dataset. To retry only failed cells, set failed_only to true and supply the required experiment_id.
     operation: {method: POST, path: "/model-hub/develops/{dataset_id}/start_evals_process/"}
     access: write
     open_world: true
@@ -365,6 +365,7 @@ tools:
     access: read
     pagination:
       limit: {maximum: 100}
+      page_size: {maximum: 100}
   - name: get_annotation_item_detail
     group: annotations
     description: Return everything needed to annotate one queue item; reserve=true acquires an editing reservation for the caller. Includes its source content, the queue instructions, every label with its settings (the allowed values a submitted value must match), any annotations already recorded, and the next/previous item ids. Call this before submit_annotation; the label settings are not available anywhere else.

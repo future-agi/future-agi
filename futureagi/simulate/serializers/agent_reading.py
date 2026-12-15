@@ -11,6 +11,7 @@ from tfc.utils.serializer_fields import JsonValueField
 
 AGENT_SCAN_SCHEMA = "futureagi.agent-scan.v1"
 MAX_AGENTS = 50
+INSTRUMENTATION_NAMES = ("traceai", "opentelemetry", "none")
 FRAMEWORK_NAMES = (
     "langchain",
     "langgraph",
@@ -327,6 +328,11 @@ class FoundAgentSerializer(serializers.Serializer):
         child=serializers.CharField(max_length=32), required=False
     )
     structured_evidence = JsonValueField(required=False, allow_null=True)
+    instrumentation = serializers.ChoiceField(
+        choices=INSTRUMENTATION_NAMES,
+        required=False,
+        default="none",
+    )
 
 
 class ScanErrorSerializer(serializers.Serializer):

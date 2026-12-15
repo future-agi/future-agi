@@ -187,6 +187,16 @@ def source_review_tasks_inline(request, monkeypatch):
         monkeypatch.setattr(task, "apply_async", run_inline(task))
 
 
+@pytest.fixture(autouse=True)
+def _clear_sandbox_provider_cooldown():
+    """Prevent provider rate-limit cooldown written in one test from leaking into the next."""
+    from simulate.services import sandbox_admission
+
+    sandbox_admission.clear_provider_cooldown()
+    yield
+    sandbox_admission.clear_provider_cooldown()
+
+
 @pytest.fixture
 def signed_in_client(user, workspace):
     """API client carrying the user's own sign-in, as the web app sends it.

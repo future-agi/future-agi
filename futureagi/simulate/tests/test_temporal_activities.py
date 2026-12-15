@@ -3876,7 +3876,7 @@ class TestVerifiedClientCallData:
             fetch_verified_client_call_data,
         )
 
-        # Ranking two candidates, one without an artifact, finds no match.
+        # Ranking two candidates, one with a null artifact, no longer fails.
         started = "2026-01-01T00:00:00Z"
         candidates = [
             {"id": "a", "type": "inboundPhoneCall", "startedAt": started},
@@ -3914,7 +3914,9 @@ class TestVerifiedClientCallData:
             match = VapiService(api_key="customer-key")._find_customer_vapi_call_id(
                 "customer-key", "customer-assistant", ours
             )
-        assert match is None
+        # A candidate whose artifact is null is scored like one without an
+        # artifact instead of failing the whole search: the best match wins.
+        assert match == "a"
 
         # A leg without an artifact is reported as a failed enrichment.
         http = _VapiHttp(_vapi_response(200, {"id": "sip-call", "artifact": None}))
@@ -4241,13 +4243,14 @@ class TestRecordingIdentityPerRun:
         # The observability (and Retell, Bland) callers pass no call id.
         storage = _StoredObjects()
         response = MagicMock()
+        response.content = b"audio"
         response.iter_content.return_value = [b"audio"]
         with ExitStack() as stack:
             for active in storage.patches():
                 stack.enter_context(active)
             stack.enter_context(
                 patch(
-                    "simulate.temporal.utils.async_storage.requests.get",
+                    "simulate.temporal.utils.async_storage.safe_fetch",
                     return_value=response,
                 )
             )

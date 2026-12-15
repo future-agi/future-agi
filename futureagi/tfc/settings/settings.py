@@ -1753,6 +1753,60 @@ if RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT > 100:
     raise ImproperlyConfigured(
         "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT must not exceed 100"
     )
+
+
+def _sandbox_int_range(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"{name} must be a whole number between {minimum} and {maximum}, not {value!r}"
+        ) from exc
+    if number < minimum or number > maximum:
+        raise ImproperlyConfigured(
+            f"{name} must be between {minimum} and {maximum}, not {value!r}"
+        )
+    return number
+
+
+HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = _rl_positive_int(
+    "HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT", 100
+)
+HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = _sandbox_int_range(
+    "HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT", 10, minimum=0, maximum=50
+)
+HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT", 5
+)
+HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", 5
+)
+HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS", 15
+)
+if HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS < HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS must be >= HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS"
+    )
+HOSTED_SANDBOX_MAX_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_WAIT_SECONDS", 900
+)
+HOSTED_SANDBOX_ALERT_QUEUE_LENGTH = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", 20
+)
+HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", 600
+)
+HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS", 900
+)
 # Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
 # organization's own environment. policy_only on a ready release is never gated.
 RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)
@@ -2854,3 +2908,15 @@ _validate_skills_limits()
 # created identities default to protected production. Admin opt-in is audited.
 # System keys retain published reads/unprotected pushes, but never inherit the
 # authenticator's synthetic user's private drafts/jobs or protected privileges.
+
+# The browser's refresh-token cookie: see tfc/settings/refresh_cookie.py.
+from . import refresh_cookie as _refresh_cookie  # noqa: E402
+
+MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
+# One header more than the fixed-length tuple above, hence the ignore.
+CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+(
+    FI_REFRESH_COOKIE_SAMESITE,
+    FI_REFRESH_COOKIE_DOMAIN,
+    FI_REFRESH_COOKIE_PATH,
+) = _refresh_cookie.refresh_cookie_options()

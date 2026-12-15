@@ -6,6 +6,7 @@ Implements the OAuthAuthorizationServerProvider protocol using Django cache
 
 import base64
 import hashlib
+import json
 import secrets
 import time
 from contextvars import ContextVar
@@ -56,6 +57,11 @@ REVOKED_GRANT_PREFIX = "mcp_oauth_revoked_grant:"
 # Records a refresh token consumed by rotation, keyed by its hash, so /revoke
 # can still find an older token of a grant and end the whole family.
 SPENT_REFRESH_PREFIX = "mcp_oauth_spent_refresh:"
+# Per-principal grant indexes written at mint so deactivation/revocation deletes
+# active refresh and access cache entries without scanning keys.
+USER_GRANTS_INDEX_PREFIX = "mcp_oauth_user_grants:"
+USER_ORG_GRANTS_INDEX_PREFIX = "mcp_oauth_user_org_grants:"
+ORG_GRANTS_INDEX_PREFIX = "mcp_oauth_org_grants:"
 
 # TTLs (seconds)
 CLIENT_TTL = 30 * 24 * 3600  # 30 days
@@ -71,13 +77,16 @@ registration_source: ContextVar[str | None] = ContextVar(
 )
 
 
-def _principal_is_active(user_id, organization_id) -> bool:
-    """Whether a token's user is still active and still a member of the
-    token's organization. Tokens outlive both, so a refresh checks."""
+def _principal_is_active(
+    user_id, organization_id, session_hash: str | None = None
+) -> bool:
+    """Whether a token's user is still active, still a member of the token's
+    organization, and still holds the session auth hash bound to the grant."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
     from accounts.models.user import User
+    from mcp_server.oauth_utils import session_hash_matches
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -85,6 +94,8 @@ def _principal_is_active(user_id, organization_id) -> bool:
     except (ValueError, ValidationError):
         return False
     if user is None or not user.is_active or organization is None:
+        return False
+    if not session_hash_matches(user, session_hash):
         return False
     return user.get_membership_level(organization) is not None
 
@@ -144,13 +155,14 @@ def _grant_connection(
     organization_id,
     workspace_id=None,
     *,
+    session_hash: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
     issued_at=None,
 ) -> tuple[str, str, str | None] | None:
-    """Verify an authorization code's principal, workspace and connection,
-    returning (connection_id, connection_generation, api_key_id) or None."""
+    """Verify an authorization code's principal, session hash, workspace and
+    connection, returning (connection_id, connection_generation, api_key_id) or None."""
     from django.core.exceptions import ValidationError
 
     from accounts.models.organization import Organization
@@ -160,6 +172,7 @@ def _grant_connection(
         ensure_connection_generation,
         resolve_accessible_workspace,
     )
+    from mcp_server.oauth_utils import session_hash_matches
 
     try:
         user = User.objects.filter(id=user_id).first()
@@ -167,6 +180,8 @@ def _grant_connection(
     except (ValueError, ValidationError):
         return None
     if user is None or not user.is_active or organization is None:
+        return None
+    if not session_hash_matches(user, session_hash):
         return None
     if user.get_membership_level(organization) is None:
         return None
@@ -198,14 +213,16 @@ def _principal_is_active_on_fresh_connection(
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
+    *,
+    session_hash: str | None = None,
 ) -> bool:
-    """Run the account, workspace and connection check with the connection
-    handling Django's request cycle would give it. The OAuth app is served
-    outside that cycle, so without this a connection the database has dropped
-    is reused and fails."""
+    """Run the account, session hash, workspace and connection check with the
+    connection handling Django's request cycle would give it. The OAuth app is
+    served outside that cycle, so without this a connection the database has
+    dropped is reused and fails."""
     close_old_connections()
     try:
-        if not _principal_is_active(user_id, organization_id):
+        if not _principal_is_active(user_id, organization_id, session_hash):
             return False
         return _workspace_and_connection_is_active(
             user_id,
@@ -224,19 +241,21 @@ def _grant_connection_on_fresh_connection(
     organization_id,
     workspace_id=None,
     *,
+    session_hash: str | None = None,
     connection_id=None,
     connection_generation=None,
     api_key_id=None,
     issued_at=None,
 ) -> tuple[str, str, str | None] | None:
-    """Run the authorization-code principal and connection check on a fresh DB
-    connection."""
+    """Run the authorization-code principal, session hash and connection check on
+    a fresh DB connection."""
     close_old_connections()
     try:
         return _grant_connection(
             user_id,
             organization_id,
             workspace_id,
+            session_hash=session_hash,
             connection_id=connection_id,
             connection_generation=connection_generation,
             api_key_id=api_key_id,
@@ -386,6 +405,7 @@ class FutureAGIAuthorizationCode(AuthorizationCode):
     user_id: str
     organization_id: str
     workspace_id: str | None = None
+    session_hash: str | None = None
     connection_id: str | None = None
     connection_generation: str | None = None
     api_key_id: str | None = None
@@ -422,6 +442,7 @@ class FutureAGIRefreshToken(RefreshToken):
     # tokens issued before pairs were recorded.
     access_token_hash: str | None = None
     access_expires_at: int | None = None
+    session_hash: str | None = None
     # Shared identifier for the grant family across refresh rotations.
     grant_id: str | None = None
     # Set when loaded from a spent-token record: the token was already
@@ -466,6 +487,132 @@ def _store_token_pair(
     cache.set(
         f"{ACCESS_PREFIX}{access.token}", access.model_dump(mode="json"), ACCESS_TTL
     )
+    _index_token_pair(access, refresh)
+
+
+def _raw_redis_client():
+    client = getattr(cache, "client", None)
+    if client is None or not hasattr(client, "get_client"):
+        return None
+    try:
+        return client.get_client()
+    except (
+        AttributeError,
+        NotImplementedError,
+        RuntimeError,
+        ConnectionError,
+        OSError,
+    ):
+        return None
+
+
+def _grant_index_add(key: str, member: str, ttl: int) -> None:
+    redis_client = _raw_redis_client()
+    if redis_client is not None and hasattr(cache, "make_key"):
+        redis_key = cache.make_key(key)
+        pipe = redis_client.pipeline()
+        pipe.sadd(redis_key, member)
+        pipe.expire(redis_key, ttl)
+        pipe.execute()
+        return
+    existing = cache.get(key)
+    members = set(existing) if isinstance(existing, (list, set, tuple)) else set()
+    members.add(member)
+    cache.set(key, list(members), ttl)
+
+
+def _grant_index_pop_all(key: str) -> list[str]:
+    redis_client = _raw_redis_client()
+    if redis_client is not None and hasattr(cache, "make_key"):
+        redis_key = cache.make_key(key)
+        pipe = redis_client.pipeline()
+        pipe.smembers(redis_key)
+        pipe.delete(redis_key)
+        raw_members, _ = pipe.execute()
+        return [
+            m.decode("utf-8") if isinstance(m, bytes) else str(m)
+            for m in (raw_members or ())
+        ]
+    existing = cache.get(key)
+    cache.delete(key)
+    if isinstance(existing, (list, set, tuple)):
+        return [str(m) for m in existing]
+    return []
+
+
+def _index_token_pair(
+    access: FutureAGIAccessToken, refresh: FutureAGIRefreshToken | None
+) -> None:
+    entry = json.dumps(
+        {
+            "grant_id": access.grant_id or (refresh.grant_id if refresh else None),
+            "access_key": f"{ACCESS_PREFIX}{access.token}",
+            "access_hash": _access_token_hash(access.token),
+            "access_expires_at": access.expires_at,
+            "refresh_key": (
+                f"{REFRESH_PREFIX}{refresh.token}" if refresh is not None else None
+            ),
+            "refresh_hash": (
+                _refresh_token_hash(refresh.token) if refresh is not None else None
+            ),
+            "user_id": str(access.user_id),
+            "organization_id": str(access.organization_id),
+        },
+        sort_keys=True,
+    )
+    index_ttl = max(REFRESH_TTL, ACCESS_TTL)
+    _grant_index_add(f"{USER_GRANTS_INDEX_PREFIX}{access.user_id}", entry, index_ttl)
+    _grant_index_add(
+        f"{USER_ORG_GRANTS_INDEX_PREFIX}{access.user_id}:{access.organization_id}",
+        entry,
+        index_ttl,
+    )
+    _grant_index_add(
+        f"{ORG_GRANTS_INDEX_PREFIX}{access.organization_id}", entry, index_ttl
+    )
+
+
+def purge_indexed_oauth_grants(
+    *, user_id: object | None = None, organization_id: object | None = None
+) -> int:
+    """Delete and revoke all indexed SDK OAuth grants for a user and/or org."""
+    if user_id is not None and organization_id is not None:
+        index_key = f"{USER_ORG_GRANTS_INDEX_PREFIX}{user_id}:{organization_id}"
+    elif user_id is not None:
+        index_key = f"{USER_GRANTS_INDEX_PREFIX}{user_id}"
+    elif organization_id is not None:
+        index_key = f"{ORG_GRANTS_INDEX_PREFIX}{organization_id}"
+    else:
+        return 0
+
+    raw_entries = _grant_index_pop_all(index_key)
+    revoked = 0
+    for raw in raw_entries:
+        try:
+            item = json.loads(raw)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            logger.warning("mcp_oauth_grant_index_corrupt_entry", index_key=index_key)
+            continue
+        grant_id = item.get("grant_id")
+        access_key = item.get("access_key")
+        access_hash = item.get("access_hash")
+        access_expires_at = item.get("access_expires_at")
+        refresh_key = item.get("refresh_key")
+        refresh_hash = item.get("refresh_hash")
+
+        if refresh_key:
+            cache.delete(refresh_key)
+        if refresh_hash:
+            _mark_refresh_hash_revoked(refresh_hash)
+        if access_key:
+            cache.delete(access_key)
+        if access_hash:
+            cache.delete(_access_hash_key(access_hash))
+            _mark_access_hash_revoked(access_hash, access_expires_at)
+        if grant_id:
+            _mark_grant_revoked(grant_id, access_expires_at)
+        revoked += 1
+    return revoked
 
 
 def _without_disallowed_redirect_uris(
@@ -617,6 +764,7 @@ class FutureAGIOAuthProvider:
             user_id=str(user.id),
             organization_id=str(org.id),
             workspace_id=str(workspace.id) if workspace else None,
+            session_hash=user.get_session_auth_hash(),
         )
 
         await sync_to_async(cache.set)(
@@ -712,6 +860,7 @@ class FutureAGIOAuthProvider:
                 authorization_code.user_id,
                 authorization_code.organization_id,
                 authorization_code.workspace_id,
+                session_hash=authorization_code.session_hash,
                 connection_id=authorization_code.connection_id,
                 connection_generation=authorization_code.connection_generation,
                 api_key_id=authorization_code.api_key_id,
@@ -762,6 +911,7 @@ class FutureAGIOAuthProvider:
                 error_description="authorization code already used",
             )
 
+        session_hash = authorization_code.session_hash
         grant_id = secrets.token_urlsafe(32)
 
         # Generate access token
@@ -771,6 +921,7 @@ class FutureAGIOAuthProvider:
             workspace_id=authorization_code.workspace_id,
             client_id=authorization_code.client_id,
             scope=authorization_code.scopes,
+            session_hash=session_hash,
             grant_id=grant_id,
             connection_id=connection_id,
             connection_generation=connection_generation,
@@ -787,6 +938,10 @@ class FutureAGIOAuthProvider:
                 org_id=authorization_code.organization_id,
                 client_id=authorization_code.client_id,
                 scope=authorization_code.scopes,
+                session_hash=session_hash,
+                connection_id=connection_id,
+                connection_generation=connection_generation,
+                api_key_id=api_key_id,
             )
 
         # Store access token metadata in cache. Each record carries the shared
@@ -827,6 +982,7 @@ class FutureAGIOAuthProvider:
                 api_key_id=api_key_id,
                 access_token_hash=_access_token_hash(access_token_str),
                 access_expires_at=access_data.expires_at,
+                session_hash=session_hash,
                 grant_id=grant_id,
             )
         await sync_to_async(_store_token_pair)(access_data, refresh_data)
@@ -955,7 +1111,17 @@ class FutureAGIOAuthProvider:
         refresh_token: FutureAGIRefreshToken,
         scopes: list[str],
     ) -> OAuthToken:
-        from mcp_server.oauth_utils import generate_oauth_token, generate_refresh_token
+        from mcp_server.oauth_utils import (
+            decrypt_oauth_token,
+            generate_oauth_token,
+            generate_refresh_token,
+        )
+
+        token_session_hash = refresh_token.session_hash
+        if token_session_hash is None:
+            rt_payload = await sync_to_async(decrypt_oauth_token)(refresh_token.token)
+            if isinstance(rt_payload, dict):
+                token_session_hash = rt_payload.get("session_hash")
 
         if refresh_token.spent:
             logger.warning(
@@ -991,6 +1157,7 @@ class FutureAGIOAuthProvider:
                 refresh_token.connection_id,
                 refresh_token.connection_generation,
                 refresh_token.api_key_id,
+                session_hash=token_session_hash,
             )
         except (DatabaseError, InterfaceError) as e:
             logger.error(
@@ -1063,6 +1230,7 @@ class FutureAGIOAuthProvider:
             workspace_id=refresh_token.workspace_id,
             client_id=refresh_token.client_id,
             scope=effective_scopes,
+            session_hash=token_session_hash,
             grant_id=grant_id,
             connection_id=refresh_token.connection_id,
             connection_generation=refresh_token.connection_generation,
@@ -1076,6 +1244,10 @@ class FutureAGIOAuthProvider:
             org_id=refresh_token.organization_id,
             client_id=refresh_token.client_id,
             scope=effective_scopes,
+            session_hash=token_session_hash,
+            connection_id=refresh_token.connection_id,
+            connection_generation=refresh_token.connection_generation,
+            api_key_id=refresh_token.api_key_id,
         )
 
         # Store new access token, paired with the new refresh token
@@ -1108,6 +1280,7 @@ class FutureAGIOAuthProvider:
             api_key_id=refresh_token.api_key_id,
             access_token_hash=_access_token_hash(access_token_str),
             access_expires_at=access_data.expires_at,
+            session_hash=token_session_hash,
             grant_id=grant_id,
         )
         # Re-check grant revocation before storing the rotated pair in case an

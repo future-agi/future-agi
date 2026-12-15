@@ -8,7 +8,11 @@ import structlog
 from django.conf import settings
 from jinja2.sandbox import SandboxedEnvironment
 
-from agentic_eval.core.llm.completion_result import EmptyCompletionError, is_blank
+from agentic_eval.core.llm.completion_result import (
+    EmptyCompletionError,
+    ProviderRequestRefusalError,
+    is_blank,
+)
 from agentic_eval.core.llm.llm import LLM
 from agentic_eval.core.utils.jinja_utils import (
     PLACEHOLDER_PATTERN,
@@ -725,14 +729,14 @@ class CustomPromptEvaluator(LLM):
                 check_internet=self.check_internet,
                 has_few_shot=bool(self._few_shot_examples),
                 rendered_prompt_length=len(rendered_prompt) if rendered_prompt else 0,
-                exc_info=True,
+                exc_info=not isinstance(e, ProviderRequestRefusalError),
             )
             try:
                 from ee.turing.client import ModalityNotSupportedError
             except ImportError:
                 ModalityNotSupportedError = Exception
 
-            if isinstance(e, ModalityNotSupportedError):
+            if isinstance(e, (ModalityNotSupportedError, ProviderRequestRefusalError)):
                 raise
             managed_error_cls: type[BaseException] | None = None
             try:

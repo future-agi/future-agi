@@ -20,6 +20,7 @@ import { usePostLoginPath } from "src/hooks/useDeploymentMode";
 import { useSnackbar } from "src/components/snackbar";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
+import { clearRefreshCredential } from "../context/jwt/refresh-credential";
 
 // ----------------------------------------------------------------------
 
@@ -70,6 +71,9 @@ function Container({ children }) {
     if (!authenticated) {
       if (sso_token) {
         localStorage.setItem("accessToken", sso_token);
+        // An SSO session has no refresh token: a cookie left by an earlier
+        // sign-in must not renew it.
+        clearRefreshCredential();
 
         if (isNewOAuthUser) {
           localStorage.setItem("isNewOAuthSignup", "1");
@@ -237,12 +241,20 @@ function Container({ children }) {
     const initial = localStorage.getItem("initial-render");
 
     if (initial !== "done") {
-      // If user has an organization_role, they're already part of an org (invited or owner)
-      // Skip onboarding and go straight to dashboard
-      if (user?.organization_role) {
-        router.replace(postLoginPath);
-      } else {
-        router.replace("/dashboard/get-started");
+      const currentPathname = window.location.pathname;
+      const isLandingRoute =
+        currentPathname === "/" ||
+        currentPathname === "/dashboard" ||
+        currentPathname === "/dashboard/" ||
+        currentPathname === "/dashboard/get-started";
+      if (isLandingRoute) {
+        // If user has an organization_role, they're already part of an org (invited or owner)
+        // Skip onboarding and go straight to dashboard
+        if (user?.organization_role) {
+          router.replace(postLoginPath);
+        } else {
+          router.replace("/dashboard/get-started");
+        }
       }
       localStorage.setItem("initial-render", "done");
       localStorage.removeItem("redirectUrl");

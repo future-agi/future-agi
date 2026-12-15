@@ -573,9 +573,6 @@ func (ks *KeyStore) CreateExpiring(name, owner string, models, providers []strin
 }
 
 func (ks *KeyStore) create(name, owner string, models, providers []string, metadata map[string]string, enforcementMode string, expiresAt *time.Time) (*APIKey, string) {
-	if ks.controlPlane && !personMetadata(metadata) {
-		return nil, ""
-	}
 	// Own the authority map: the caller cannot mutate it after Create.
 	ownedMetadata := make(map[string]string, len(metadata))
 	for name, value := range metadata {
@@ -588,6 +585,13 @@ func (ks *KeyStore) create(name, owner string, models, providers []string, metad
 
 	ks.mu.Lock()
 	defer ks.mu.Unlock()
+
+	// In control-plane mode, require org_id and user_id unless the store has
+	// applied a pre-733 key list and has not yet latched 733 semantics.
+	// Checked under ks.mu so a concurrent 733 sync cannot race with Create.
+	if ks.controlPlane && (!ks.pre733 || ks.latched733) && !personMetadata(metadata) {
+		return nil, ""
+	}
 
 	id := newKeyID()
 	for ks.byID[id] != nil {

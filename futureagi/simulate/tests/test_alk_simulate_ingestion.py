@@ -3801,6 +3801,30 @@ _LONGEST_CALL_SECONDS = 10800
 _LONGEST_CALL_MS = 10_800_000
 
 
+def _spanning(seconds, ended_at=None):
+    """A result with no duration of its own, timed to span ``seconds``."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    ended_at = ended_at or timezone.now()
+    return {
+        "status": "completed",
+        "transcript": _transcript_payload(),
+        "started_at": (ended_at - timedelta(seconds=seconds)).isoformat(),
+        "ended_at": ended_at.isoformat(),
+    }
+
+
+def _turn_ending_at(end_time_ms):
+    return {
+        "speaker_role": "user",
+        "content": "Thank you, that is all.",
+        "start_time_ms": 0,
+        "end_time_ms": end_time_ms,
+    }
+
+
 def _platform_voice_call(run_test, scenario):
     """A voice call the platform places itself, queued and not yet started."""
     execution = SimTestExecution.objects.create(
@@ -3935,7 +3959,8 @@ class TestPerCallRoutesReachRunnerCalls:
         call = CallExecution.objects.get(id=call_ids[0])
         assert call.status == CallExecution.CallStatus.COMPLETED
         assert call.recording_url == "https://storage.example.com/recording.wav"
-        assert call.duration_seconds == 1
+        # Billed to the transcript's end, longer than the reported second.
+        assert call.duration_seconds == 15
 
     def test_an_api_key_caller_finds_no_call_the_platform_reruns(
         self, user, organization, workspace, run_test
@@ -4084,31 +4109,29 @@ class TestPerCallRoutesReachRunnerCalls:
     def test_the_internal_runner_still_reaches_a_native_call(
         self, api_client, run_test, scenario
     ):
-        from django.test import override_settings
+        from datetime import timedelta
 
         call = _platform_voice_call(run_test, scenario)
-        call_base = f"{ALK_BASE}/call-executions/{call.id}"
-        api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {_INTERNAL_SECRET}")
+        ongoing_at = _internal_ping(api_client, call)
 
         with (
-            override_settings(INTERNAL_API_SECRET=_INTERNAL_SECRET),
             patch("simulate.services.test_executor.TestExecutor._deduct_call_cost"),
+            # The call ran a minute after the ping, longer than its duration.
+            patch(
+                "simulate.services.alk_simulate_ingestion._billing_now",
+                return_value=ongoing_at + timedelta(seconds=60),
+            ),
         ):
-            status = api_client.patch(
-                f"{call_base}/status/", {"status": "ongoing"}, format="json"
-            )
-            result = api_client.patch(
-                f"{call_base}/result/",
+            result = _internal_result(
+                api_client,
+                call,
                 {
                     "status": "completed",
                     "transcript": _transcript_payload(),
                     "duration_seconds": 15,
                 },
-                format="json",
             )
 
-        assert status.status_code == 200, status.content
-        assert status.json()["result"]["updated"] is True
         assert result.status_code == 200, result.content
         call.refresh_from_db()
         assert call.status == CallExecution.CallStatus.COMPLETED
@@ -4155,8 +4178,6 @@ class TestPerCallRoutesReachRunnerCalls:
     def test_a_time_span_longer_than_the_longest_call_is_refused(
         self, auth_client, run_test
     ):
-        from datetime import timedelta
-
         from django.utils import timezone
 
         _, call_ids = _start_and_batch(auth_client, run_test)
@@ -4165,20 +4186,11 @@ class TestPerCallRoutesReachRunnerCalls:
         ended_at = timezone.now()
         before = _finished_call_snapshot(call)
 
-        def _spanning(seconds):
-            """A result with no duration of its own, timed to span ``seconds``."""
-            return {
-                "status": "completed",
-                "transcript": _transcript_payload(),
-                "started_at": (ended_at - timedelta(seconds=seconds)).isoformat(),
-                "ended_at": ended_at.isoformat(),
-            }
-
         with patch(
             "simulate.services.test_executor.TestExecutor._deduct_call_cost"
         ) as deduct:
             over = auth_client.patch(
-                endpoint, _spanning(_LONGEST_CALL_SECONDS + 1), format="json"
+                endpoint, _spanning(_LONGEST_CALL_SECONDS + 1, ended_at), format="json"
             )
             assert over.status_code == 400, over.content
             deduct.assert_not_called()
@@ -4186,7 +4198,7 @@ class TestPerCallRoutesReachRunnerCalls:
             assert call.started_at is None
 
             at_limit = auth_client.patch(
-                endpoint, _spanning(_LONGEST_CALL_SECONDS), format="json"
+                endpoint, _spanning(_LONGEST_CALL_SECONDS, ended_at), format="json"
             )
 
         assert at_limit.status_code == 200, at_limit.content
@@ -4243,14 +4255,6 @@ class TestPerCallRoutesReachRunnerCalls:
         _, call_ids = _start_and_batch(auth_client, run_test)
         call = CallExecution.objects.get(id=call_ids[0])
         endpoint = f"{ALK_BASE}/call-executions/{call.id}/result/"
-
-        def _turn_ending_at(end_time_ms):
-            return {
-                "speaker_role": "user",
-                "content": "Thank you, that is all.",
-                "start_time_ms": 0,
-                "end_time_ms": end_time_ms,
-            }
 
         before = _finished_call_snapshot(call)
 
@@ -4332,6 +4336,435 @@ class TestPerCallRoutesReachRunnerCalls:
         assert retry.json()["result"]["eval_dispatched"] is False
         deduct.assert_not_called()
         assert _finished_call_snapshot(call) == before
+
+
+# ---------------------------------------------------------------------------
+# The billed voice duration: the longest of what the result, its times and its
+# transcript show; the internal runner's held to the time since its ping
+# ---------------------------------------------------------------------------
+
+_DEDUCT = "simulate.services.test_executor.TestExecutor._deduct_call_cost"
+_THIRTY_MINUTES = 1800
+
+
+def _internal_ping(api_client, call):
+    """The hosted runner's case-started ping; returns the stamp it left."""
+    from django.test import override_settings
+    from django.utils.dateparse import parse_datetime
+
+    api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {_INTERNAL_SECRET}")
+    with override_settings(INTERNAL_API_SECRET=_INTERNAL_SECRET):
+        status = api_client.patch(
+            f"{ALK_BASE}/call-executions/{call.id}/status/",
+            {"status": "ongoing"},
+            format="json",
+        )
+    assert status.status_code == 200, status.content
+    assert status.json()["result"]["updated"] is True
+    call.refresh_from_db()
+    return parse_datetime(call.call_metadata["alk_ongoing_at"])
+
+
+def _internal_result(api_client, call, body):
+    from django.test import override_settings
+
+    api_client.credentials(HTTP_AUTHORIZATION=f"Bearer {_INTERNAL_SECRET}")
+    with override_settings(INTERNAL_API_SECRET=_INTERNAL_SECRET):
+        return api_client.patch(
+            f"{ALK_BASE}/call-executions/{call.id}/result/", body, format="json"
+        )
+
+
+@pytest.mark.integration
+@pytest.mark.api
+@pytest.mark.django_db
+class TestBilledVoiceDuration:
+    def test_an_sdk_run_reported_after_the_call_bills_its_whole_length(
+        self, auth_client, run_test
+    ):
+        # The SDK runs the call first, then starts the execution, claims and
+        # reports it moments apart; the server clock saw none of the call.
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        endpoint = f"{ALK_BASE}/call-executions/{call_ids[0]}/result/"
+        body = {
+            "status": "completed",
+            "duration_seconds": _THIRTY_MINUTES,
+            **_spanning(_THIRTY_MINUTES),
+            "transcript": [_turn_ending_at(_THIRTY_MINUTES * 1000)],
+            "result_digest": "sha256:" + "e" * 64,
+        }
+
+        with patch(_DEDUCT) as deduct:
+            first = auth_client.patch(endpoint, body, format="json")
+            retry = auth_client.patch(endpoint, body, format="json")
+
+        assert first.status_code == 200, first.content
+        assert retry.status_code == 200, retry.content
+        assert deduct.call_count == 1
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.duration_seconds == _THIRTY_MINUTES
+        assert "alk_reported_duration_seconds" not in call.call_metadata
+
+    @pytest.mark.parametrize("reported", [0, None])
+    def test_a_transcript_longer_than_the_reported_duration_is_billed(
+        self, auth_client, run_test, reported
+    ):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        body = {
+            "status": "completed",
+            "transcript": [_turn_ending_at(_THIRTY_MINUTES * 1000)],
+        }
+        if reported is not None:
+            body["duration_seconds"] = reported
+
+        with patch(_DEDUCT) as deduct:
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                body,
+                format="json",
+            )
+
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.duration_seconds == _THIRTY_MINUTES
+        if reported is None:
+            assert "alk_reported_duration_seconds" not in call.call_metadata
+        else:
+            assert call.call_metadata["alk_reported_duration_seconds"] == reported
+
+    @pytest.mark.parametrize(
+        ("reported", "gap", "accepted"),
+        [(1, _THIRTY_MINUTES - 1, False), (1800, 6, False), (1800, 5, True)],
+    )
+    def test_an_sdk_duration_must_match_its_start_and_end_times(
+        self, auth_client, run_test, reported, gap, accepted
+    ):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        before = _finished_call_snapshot(call)
+
+        with patch(_DEDUCT) as deduct:
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call.id}/result/",
+                {
+                    "status": "completed",
+                    "duration_seconds": reported,
+                    **_spanning(reported + gap),
+                    "transcript": _transcript_payload(),
+                    "result_digest": "sha256:" + "f" * 64,
+                },
+                format="json",
+            )
+
+        if not accepted:
+            assert resp.status_code == 400, resp.content
+            deduct.assert_not_called()
+            assert _finished_call_snapshot(call) == before
+            assert "alk_result_digest" not in call.call_metadata
+            return
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+        call.refresh_from_db()
+        assert call.duration_seconds == reported + gap
+
+    def test_an_internal_duration_off_its_times_bills_the_times(
+        self, api_client, run_test, scenario
+    ):
+        execution = _hosted_runner_execution(run_test, scenario)
+        call = CallExecution.objects.get(test_execution=execution)
+
+        with patch(_DEDUCT) as deduct:
+            resp = _internal_result(
+                api_client,
+                call,
+                {
+                    "status": "completed",
+                    "duration_seconds": 1,
+                    **_spanning(_THIRTY_MINUTES),
+                    "transcript": _transcript_payload(),
+                },
+            )
+
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+        call.refresh_from_db()
+        assert call.duration_seconds == _THIRTY_MINUTES
+        assert call.call_metadata["alk_reported_duration_seconds"] == 1
+
+    def test_a_transcript_with_no_times_keeps_the_reported_duration(
+        self, auth_client, run_test
+    ):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        untimed = [
+            {**turn, "start_time_ms": 0, "end_time_ms": 0}
+            for turn in _transcript_payload()
+        ]
+
+        with patch(_DEDUCT) as deduct:
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                {"status": "completed", "duration_seconds": 60, "transcript": untimed},
+                format="json",
+            )
+
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.duration_seconds == 60
+
+    def test_an_unanswered_call_bills_nothing(self, auth_client, run_test):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+
+        with patch(_DEDUCT) as deduct:
+            resp = auth_client.patch(
+                f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+                {"status": "failed", "ended_reason": "no-answer"},
+                format="json",
+            )
+
+        assert resp.status_code == 200, resp.content
+        deduct.assert_not_called()
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.duration_seconds is None
+        assert "alk_reported_duration_seconds" not in call.call_metadata
+
+    @pytest.mark.parametrize(
+        ("elapsed", "reported", "billed"),
+        [
+            # Held to the time since the ping, with a few seconds' leeway.
+            (60, _THIRTY_MINUTES, 65),
+            # Never past the longest call, however long since the ping.
+            (5 * 3600, 20_000, _LONGEST_CALL_SECONDS),
+            # Within the time since the ping, taken as reported.
+            (_THIRTY_MINUTES, _THIRTY_MINUTES, _THIRTY_MINUTES),
+        ],
+    )
+    def test_the_internal_runner_s_duration_is_held_to_the_time_since_its_ping(
+        self, api_client, run_test, scenario, elapsed, reported, billed
+    ):
+        from datetime import timedelta
+
+        execution = _hosted_runner_execution(run_test, scenario)
+        call = CallExecution.objects.get(test_execution=execution)
+        ongoing_at = _internal_ping(api_client, call)
+
+        with (
+            patch(_DEDUCT) as deduct,
+            patch(
+                "simulate.services.alk_simulate_ingestion._billing_now",
+                return_value=ongoing_at + timedelta(seconds=elapsed),
+            ),
+        ):
+            resp = _internal_result(
+                api_client,
+                call,
+                {
+                    "status": "completed",
+                    "duration_seconds": reported,
+                    "transcript": _transcript_payload(),
+                },
+            )
+
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+        call.refresh_from_db()
+        assert call.duration_seconds == billed
+        if billed != reported:
+            assert call.call_metadata["alk_reported_duration_seconds"] == reported
+
+    def test_a_caller_cannot_set_the_billing_bounds(
+        self, auth_client, run_test, simulator_agent
+    ):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+
+        resp = auth_client.patch(
+            f"{ALK_BASE}/call-executions/{call_ids[0]}/result/",
+            {
+                "status": "completed",
+                "transcript": _transcript_payload(),
+                "duration_seconds": 15,
+                "call_metadata": {
+                    "alk_ongoing_at": "2000-01-01T00:00:00+00:00",
+                    "alk_reported_duration_seconds": 1,
+                    "max_call_duration_in_minutes": 999,
+                    "kept": True,
+                },
+            },
+            format="json",
+        )
+
+        assert resp.status_code == 200, resp.content
+        metadata = CallExecution.objects.get(id=call_ids[0]).call_metadata
+        assert metadata["kept"] is True
+        assert "alk_ongoing_at" not in metadata
+        assert "alk_reported_duration_seconds" not in metadata
+        assert (
+            metadata["max_call_duration_in_minutes"]
+            == simulator_agent.max_call_duration_in_minutes
+        )
+
+    def test_the_ping_stamps_a_voice_call_once(self, auth_client, run_test):
+        _, call_ids = _start_and_batch(auth_client, run_test)
+        call = CallExecution.objects.get(id=call_ids[0])
+        status_url = f"{ALK_BASE}/call-executions/{call.id}/status/"
+
+        first = auth_client.patch(status_url, {"status": "ongoing"}, format="json")
+        assert first.json()["result"]["updated"] is True
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.ONGOING
+        stamp = call.call_metadata["alk_ongoing_at"]
+
+        # Back to PENDING without a rerun: the first stamp stays.
+        CallExecution.objects.filter(id=call.id).update(
+            status=CallExecution.CallStatus.PENDING
+        )
+        again = auth_client.patch(status_url, {"status": "ongoing"}, format="json")
+        assert again.json()["result"]["updated"] is True
+        call.refresh_from_db()
+        assert call.call_metadata["alk_ongoing_at"] == stamp
+
+        # A late ping on a finished call changes nothing.
+        CallExecution.objects.filter(id=call.id).update(
+            status=CallExecution.CallStatus.COMPLETED
+        )
+        late = auth_client.patch(status_url, {"status": "ongoing"}, format="json")
+        assert late.status_code == 200, late.content
+        assert late.json()["result"]["updated"] is False
+        call.refresh_from_db()
+        assert call.status == CallExecution.CallStatus.COMPLETED
+        assert call.call_metadata["alk_ongoing_at"] == stamp
+
+    def test_an_internal_repatch_after_billing_keeps_the_billed_duration(
+        self, api_client, run_test, scenario
+    ):
+        execution = _hosted_runner_execution(run_test, scenario)
+        call = CallExecution.objects.get(test_execution=execution)
+
+        with patch(_DEDUCT) as deduct:
+            first = _internal_result(
+                api_client,
+                call,
+                {
+                    "status": "completed",
+                    "duration_seconds": 15,
+                    "transcript": _transcript_payload(),
+                },
+            )
+            second = _internal_result(
+                api_client,
+                call,
+                {"status": "completed", "duration_seconds": _THIRTY_MINUTES},
+            )
+
+        assert first.status_code == 200, first.content
+        assert second.status_code == 200, second.content
+        assert deduct.call_count == 1
+        call.refresh_from_db()
+        assert call.duration_seconds == 15
+        assert call.call_metadata["cost_deducted"] is True
+
+    def test_a_rerun_drops_the_billing_bounds(self, auth_client, run_test):
+        from simulate.services.call_rerun import closed_attempt_metadata
+        from simulate.views.run_test import _reset_for_hosted_rerun
+
+        te_id, call_ids = _start_and_batch(auth_client, run_test)
+        execution = SimTestExecution.objects.get(id=te_id)
+        call = CallExecution.objects.get(id=call_ids[0])
+        bounds = {
+            "alk_ongoing_at": "2026-01-01T00:00:00+00:00",
+            "alk_reported_duration_seconds": 1,
+        }
+        CallExecution.objects.filter(id=call.id).update(
+            status=CallExecution.CallStatus.COMPLETED,
+            call_metadata={**call.call_metadata, **bounds},
+        )
+        call.refresh_from_db()
+
+        kept = closed_attempt_metadata(
+            call.call_metadata,
+            call_id=call.id,
+            snapshot_id=uuid.uuid4(),
+            ending=None,
+            clear_metadata=False,
+        )
+        assert not set(bounds) & set(kept)
+
+        _reset_for_hosted_rerun(execution, call)
+        call.refresh_from_db()
+        assert not set(bounds) & set(call.call_metadata)
+
+    def test_an_internal_transcript_past_the_longest_call_is_clamped(
+        self, api_client, run_test, scenario
+    ):
+        execution = _hosted_runner_execution(run_test, scenario)
+        call = CallExecution.objects.get(test_execution=execution)
+
+        with patch(_DEDUCT) as deduct:
+            resp = _internal_result(
+                api_client,
+                call,
+                {
+                    "status": "completed",
+                    "transcript": [_turn_ending_at(_LONGEST_CALL_MS * 2)],
+                },
+            )
+
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+        call.refresh_from_db()
+        assert call.duration_seconds == _LONGEST_CALL_SECONDS
+
+    def test_a_repatch_without_a_duration_keeps_the_stored_one(
+        self, api_client, run_test, scenario
+    ):
+        execution = _hosted_runner_execution(run_test, scenario)
+        call = CallExecution.objects.get(test_execution=execution)
+        # Not charged yet: the first result's charge did not go through.
+        CallExecution.objects.filter(id=call.id).update(
+            duration_seconds=_THIRTY_MINUTES
+        )
+
+        with patch(_DEDUCT) as deduct:
+            resp = _internal_result(
+                api_client,
+                call,
+                {"status": "completed", "transcript": _transcript_payload()},
+            )
+
+        assert resp.status_code == 200, resp.content
+        assert deduct.call_count == 1
+        call.refresh_from_db()
+        assert call.duration_seconds == _THIRTY_MINUTES
+
+    def test_a_text_call_is_left_as_it_was(self, auth_client, text_run_test):
+        _, call_ids = _start_and_batch(auth_client, text_run_test)
+        call_base = f"{ALK_BASE}/call-executions/{call_ids[0]}"
+
+        with patch(_DEDUCT):
+            ping = auth_client.patch(
+                f"{call_base}/status/", {"status": "ongoing"}, format="json"
+            )
+            resp = auth_client.patch(
+                f"{call_base}/result/",
+                {
+                    "status": "completed",
+                    "duration_seconds": 1,
+                    **_spanning(_THIRTY_MINUTES),
+                    "transcript": [
+                        {"speaker_role": "user", "content": "Where is my order?"},
+                        {"speaker_role": "assistant", "content": "It ships today."},
+                    ],
+                },
+                format="json",
+            )
+
+        assert ping.json()["result"]["updated"] is True
+        assert resp.status_code == 200, resp.content
+        call = CallExecution.objects.get(id=call_ids[0])
+        assert call.duration_seconds == 1
+        assert "alk_ongoing_at" not in call.call_metadata
+        assert "alk_reported_duration_seconds" not in call.call_metadata
 
 
 # ---------------------------------------------------------------------------
@@ -4657,7 +5090,7 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
         storage.put_object.assert_not_called()
         assert _finished_call_snapshot(call) == before
 
-    def test_the_internal_runner_s_duration_is_taken_as_reported(
+    def test_the_internal_runner_s_duration_is_held_to_the_longest_call(
         self, api_client, run_test, scenario
     ):
         from django.test import override_settings
@@ -4686,7 +5119,11 @@ class TestBatchesAndHarnessCallsReachTheirOwner:
         assert deduct.call_count == 1
         call.refresh_from_db()
         assert call.status == CallExecution.CallStatus.COMPLETED
-        assert call.duration_seconds == _LONGEST_CALL_SECONDS + 1
+        assert call.duration_seconds == _LONGEST_CALL_SECONDS
+        assert (
+            call.call_metadata["alk_reported_duration_seconds"]
+            == _LONGEST_CALL_SECONDS + 1
+        )
 
     @pytest.mark.parametrize("route", ["result", "recording", "status"])
     def test_a_hand_over_as_the_row_is_locked_is_seen_by_the_write(

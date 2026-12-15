@@ -333,6 +333,13 @@ class MCPConnector(BaseModel):
     oauth_token_expires_at = models.DateTimeField(null=True, blank=True)
     oauth_code_verifier = models.CharField(max_length=200, blank=True, default="")
     oauth_state = models.CharField(max_length=200, blank=True, default="")
+    oauth_initiated_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     is_active = models.BooleanField(default=True)
     is_verified = models.BooleanField(default=False)
@@ -384,6 +391,7 @@ class MCPConnector(BaseModel):
         self.oauth_token_expires_at = None
         self.oauth_code_verifier = ""
         self.oauth_state = ""
+        self.oauth_initiated_by = None
         self.oauth_client_id = ""
         self.oauth_client_secret = ""
         self.oauth_server_metadata = {}
@@ -393,6 +401,7 @@ class MCPConnector(BaseModel):
             "oauth_token_expires_at",
             "oauth_code_verifier",
             "oauth_state",
+            "oauth_initiated_by",
             "oauth_client_id",
             "oauth_client_secret",
             "oauth_server_metadata",

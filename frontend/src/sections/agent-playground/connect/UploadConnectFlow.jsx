@@ -595,6 +595,7 @@ export default function UploadConnectFlow({
         <ConnectTracingProjectLine
           agentName={name}
           agentKind="code"
+          instrumentation={manual ? "none" : picked?.instrumentation || "none"}
           value={tracingProject}
           onChange={(next) => {
             setTracingProject(next);

@@ -493,7 +493,7 @@ func (h *Handlers) handleResponseNonStream(ctx context.Context, w http.ResponseW
 		// that is not a response is the upstream's error: it is stored and
 		// served with its URL credentials removed.
 		respBody = redactResponsesBody(respBody)
-		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, true) == nil
+		stored = h.rememberResponseErr(ctx, respBody, ownerOrgID, continuation, true, false) == nil
 		if !stored {
 			respBody = markResponseNotStored(respBody)
 		}
@@ -839,6 +839,9 @@ relay:
 	// Keep post-plugin settlement alive after a client leaves, including when
 	// this answer is not held. Held answers also finish their blocking checks.
 	if ctx.Err() != nil {
+		if !ended {
+			markClientCancelled(ctx, rc)
+		}
 		ctx = context.WithoutCancel(ctx)
 	}
 	closeStream()

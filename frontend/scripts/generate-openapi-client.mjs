@@ -238,6 +238,8 @@ const AGENT_FIX_ISSUE_NULLABLE_REFS = {
   AgentFixRecheckSpec: [],
   AgentFixRecheckPreview: [],
   AgentFixNotify: [],
+  // An undecided design has no agent_type yet.
+  AgentFixListEnvironment: [],
   AgentFixDisposition: [],
   AgentFixCandidate: ["verdict"],
   AgentFixCandidateDetail: ["verdict"],
@@ -393,6 +395,9 @@ const NULLABLE_REFS = {
   ManagedSettingItem: ["last_plan"],
   // SDK URLs are null on Future AGI Cloud, where the SDK defaults apply.
   DeploymentInfoResult: ["sdk_urls"],
+  // RL access attempts: a "train my model" episode has no trainer session, and an
+  // attempt still running has no reward, end or grading yet.
+  RlAccessSession: [],
 };
 
 function hasNullableFields(name) {
