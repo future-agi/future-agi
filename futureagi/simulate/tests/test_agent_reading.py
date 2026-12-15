@@ -706,3 +706,40 @@ def test_scan_body_of_a_report_without_entry_options_answers_none(monkeypatch):
 
     assert body["agents"][0]["entry_options"] == []
     assert body["agents"][0]["entry"] == "agents/support/main.py"
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [
+        (401, "provider_refused"),
+        (403, "provider_refused"),
+        (429, "provider_busy"),
+        (500, "provider_busy"),
+        (501, "provider_busy"),
+        (503, "provider_busy"),
+        (599, "provider_busy"),
+        (400, None),
+        (404, None),
+        (408, None),
+        (409, None),
+        (425, None),
+        (99, None),
+        (600, None),
+        (True, None),
+        ("429", None),
+        (None, None),
+    ],
+)
+def test_the_provider_failure_kind_follows_the_retry_rule(status, kind):
+    from simulate.services.agent_reading import gateway_failure_kind
+
+    assert gateway_failure_kind(status) == kind
+
+
+@pytest.mark.parametrize("status", [401, 403, 408, 409, 425, 429, 500, 501, 503, 599])
+def test_a_status_has_a_kind_exactly_when_the_reading_stays_retryable(status):
+    from simulate.services.agent_reading import gateway_failure_kind
+
+    reading = collect_reading(_sandbox({FAILURE_FILE: _model_error(status)}))
+
+    assert (gateway_failure_kind(status) is not None) is reading.failure["retryable"]
