@@ -30,7 +30,7 @@ const resultOf = (response) => response?.data?.result;
 export function useTrackTopic() {
   return useMutation({
     mutationFn: async (body) =>
-      resultOf(await axios.post(apiPath(TRACK_PATH), body)),
+      resultOf(await axios.post(apiPath("/tracer/topics/track/"), body)),
     meta: { errorHandled: true },
   });
 }
@@ -48,7 +48,7 @@ export function useTrackedCategories(
     queryKey: trackKeys.tracked(projectId, configId),
     queryFn: async ({ signal }) => {
       const result = resultOf(
-        await axios.get(apiPath(TRACK_PATH), {
+        await axios.get(apiPath("/tracer/topics/track/"), {
           params: { project_id: projectId, config_id: configId },
           signal,
         }),

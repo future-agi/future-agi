@@ -200,6 +200,34 @@ describe("Explain a number, with Topics on", () => {
     );
   });
 
+  it("reads no topics for the map-only lens or a lens that is switched off", async () => {
+    state.config = {
+      data: {
+        ...LIVE.data,
+        lenses: [
+          ...LIVE.data.lenses,
+          { id: "did", name: "What the AI did", map_only: true },
+          { id: "feel", name: "How users feel", enabled: false },
+        ],
+      },
+      isLoading: false,
+    };
+    renderDialog();
+    fireEvent.mouseDown(combobox("Scope"));
+    await waitFor(() =>
+      expect(optionNames()).toEqual([
+        "Whole project",
+        "Refund status",
+        "Slow answers",
+      ]),
+    );
+    const lenses = vi.mocked(readLiveTopics).mock.calls.map(([, p]) => p.lens);
+    expect(lenses).not.toContain("did");
+    expect(lenses).not.toContain("feel");
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).queryByText("What the AI did")).toBeNull();
+  });
+
   it("explains a topic on its lens's own measures, in the project's words", async () => {
     renderDialog();
     await pickTopic("Refund status");

@@ -28,10 +28,10 @@
     },
     {
       "image": "futureagi/standalone",
-      "budget_mb": 619,
+      "budget_mb": 625,
       "projected_mb": 573,
-      "measured_mb": 601.9,
-      "note": "PR #3577: 549 + 50 MB, inherited once from the slim backend's Parquet/SQL dependencies (run 39617644021: amd64 573.0 MB, arm64 554.0 MB). Security & Django 5.2.20 refresh (PR #9383, CI run 48943683291): measured amd64 601.9 MB, arm64 582.8 MB, within the 619 MB budget."
+      "measured_mb": 619.0,
+      "note": "PR #3577: 549 + 50 MB, inherited once from the slim backend's Parquet/SQL dependencies (run 39617644021: amd64 573.0 MB, arm64 554.0 MB). Security & Django 5.2.20 refresh (PR #9383, CI run 48943683291): measured amd64 601.9 MB, arm64 582.8 MB, within the 619 MB budget. Insights hub (PR #10230, CI run 49476864106): measured amd64 619.0 MB against dev's 618.1 MB (dev push run 49474594777); the hub adds 0.6 MB to the slim backend and 0.3 MB to the frontend; budget moves 619 -> 625 MB, about 1% headroom."
     },
     {
       "image": "futureagi/frontend",

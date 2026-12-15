@@ -46,7 +46,13 @@ const WHOLE_PROJECT = "project";
 
 const isText = (value) => typeof value === "string" && value.trim() !== "";
 const listOf = (value) => (Array.isArray(value) ? value : []);
-const isLens = (lens) => isText(lens?.id) && isText(lens?.name);
+// A lens the live overview reads: switched on, and not the map-only lens
+// (What the AI did), which the overview refuses.
+const isLens = (lens) =>
+  isText(lens?.id) &&
+  isText(lens?.name) &&
+  lens.enabled !== false &&
+  !lens.map_only;
 
 // A topic's value in the Scope list: its lens and its id.
 const topicValue = (lens, topicId) => `topic:${lens}:${topicId}`;
