@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/pii"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
@@ -58,7 +60,7 @@ func projectionR3Server(t *testing.T, stage, mode, reply string) (*Server, *atom
 		mode = "enforce"
 	}
 	org := routeR2Org(routeR2Policy(mode, "block", check, nil))
-	org.FailOpen = failOpen
+	org.FailOpen = boolPtr(failOpen)
 	store.Set("org-r2", &tenant.OrgConfig{Guardrails: org})
 	gr := guardrails.NewEngine(cfg.Guardrails, nil)
 	factory := func(name string, c map[string]interface{}) guardrails.Guardrail {
@@ -73,6 +75,13 @@ func projectionR3Server(t *testing.T, stage, mode, reply string) (*Server, *atom
 	}
 	keys := auth.NewKeyStore(cfg.Auth)
 	srv := New(cfg, "", registry, pipeline.NewEngine(authplugin.New(keys, true), guardrails.NewPlugin(gr, nil, factory, nil, store)), keys, gr, nil, nil, testModelDBPtr(), store, nil)
+	var priorBinding string
+	if p, ok := registry.GetProvider("openai"); ok {
+		if bp, ok := p.(providers.ResponsesBindingProvider); ok {
+			priorBinding = bp.ResponsesBinding(context.Background())
+		}
+	}
+	srv.handlers.responsesStore.PutWithRefresh("prior", "org-r2", priorBinding, []byte(`{"id":"prior","object":"response","status":"completed"}`), nil)
 	srv.ready.Store(true)
 	return srv, calls
 }
@@ -110,7 +119,7 @@ func TestProjectionR3IncompleteInputs(t *testing.T) {
 					case "/v1/messages":
 						srv.handlers.AnthropicMessages(w, r)
 					case "/v1/responses":
-						srv.handlers.CreateResponse(w, r)
+						middleware.KeyAuth(srv.keyStore, true, nil)(http.HandlerFunc(srv.handlers.CreateResponse)).ServeHTTP(w, r)
 					default:
 						r.URL.RawQuery = "model_action=gemini-3.8-flash:generateContent"
 						srv.handlers.GenAIHandler(w, r)
@@ -167,7 +176,7 @@ func TestProjectionR3IncompleteOutputs(t *testing.T) {
 					case "/v1/messages":
 						srv.handlers.AnthropicMessages(w, r)
 					case "/v1/responses":
-						srv.handlers.CreateResponse(w, r)
+						middleware.KeyAuth(srv.keyStore, true, nil)(http.HandlerFunc(srv.handlers.CreateResponse)).ServeHTTP(w, r)
 					default:
 						r.URL.RawQuery = "model_action=gemini-3.8-flash:generateContent"
 						srv.handlers.GenAIHandler(w, r)
@@ -216,7 +225,7 @@ func TestProjectionR3SafeTextAndInputOnlyStreams(t *testing.T) {
 							req.URL.RawQuery = "model_action=gemini-3.8-flash:" + action
 							srv.handlers.GenAIHandler(w, req)
 						case rt.name == "responses":
-							srv.handlers.CreateResponse(w, req)
+							middleware.KeyAuth(srv.keyStore, true, nil)(http.HandlerFunc(srv.handlers.CreateResponse)).ServeHTTP(w, req)
 						default:
 							srv.handlers.ChatCompletion(w, req)
 						}

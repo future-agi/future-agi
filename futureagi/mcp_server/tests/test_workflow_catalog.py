@@ -16,6 +16,7 @@ from mcp_server.tool_generation import ToolGenerationError, generate_tool_manife
 ROOT = Path(__file__).resolve().parents[3]
 CONTRACT = ROOT / "api_contracts/openapi/swagger.json"
 CATALOG = Path(__file__).resolve().parents[1] / "catalog/tools.yaml"
+MANIFEST = Path(__file__).resolve().parents[1] / "catalog/tools.generated.json"
 
 OPERATIONS = [
     (
@@ -49,6 +50,18 @@ OPERATIONS = [
     ("get_prompt_run", "GET", "/model-hub/prompt-templates/{id}/get-run-status/"),
     ("create_agent", "POST", "/simulate/agent-definitions/create/"),
     ("update_agent", "PUT", "/simulate/agent-definitions/{agent_id}/edit/"),
+    ("archive_agent", "DELETE", "/simulate/agent-definitions/{agent_id}/delete/"),
+    ("list_integration_connections", "GET", "/integrations/connections/"),
+    (
+        "list_source_repositories",
+        "GET",
+        "/integrations/connections/{connection_id}/repositories/",
+    ),
+    (
+        "list_source_branches",
+        "GET",
+        "/integrations/connections/{connection_id}/repositories/{repository_id}/branches/",
+    ),
     ("connect_agent", "POST", "/simulate/agents/connect/"),
     (
         "change_agent_version",
@@ -237,7 +250,12 @@ def test_workflow_tools_reuse_existing_operations(name, method, path):
     assert tool.is_available()
     concrete = path
     for field in tool.request["parameters"]["path"]:
-        value = uuid4().hex if field == "edit_id" else str(uuid4())
+        if field == "edit_id":
+            value = uuid4().hex
+        elif field == "repository_id":
+            value = "12345"
+        else:
+            value = str(uuid4())
         concrete = concrete.replace("{" + field + "}", value)
     match = resolve(concrete)
     view = match.func
@@ -500,6 +518,25 @@ def test_agent_versions_are_made_through_the_version_engine():
         "create_environment",
     ):
         assert retired not in entries
+
+
+def test_a_registered_agent_is_described_as_buildable_once_connected():
+    generated = {
+        tool["name"]: tool["description"]
+        for tool in generate_tool_manifest(CONTRACT, CATALOG)["tools"]
+    }
+    served = {
+        tool["name"]: tool["description"]
+        for tool in json.loads(MANIFEST.read_text())["tools"]
+    }
+    register, build = generated["create_agent"], generated["create_environment_build"]
+
+    for name in ("create_agent", "create_environment_build"):
+        assert served[name] == generated[name], name
+    assert "cannot be built into a test environment" not in register
+    assert "agent version body once get_build_preflight is ok" in register
+    assert "version_not_buildable" in register
+    assert "or with create_agent" in build
 
 
 SHARED_OPERATIONS = {

@@ -52,12 +52,17 @@ type restartMeter struct {
 	mu   sync.Mutex
 	orgs []string
 	deny string
+	// down: this org's quota check gets no answer from the quota backend.
+	down string
 }
 
 func (m *restartMeter) CheckUsage(_ context.Context, org, _ string, _ int64) auth.CheckResult {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.orgs = append(m.orgs, org)
+	if org == m.down {
+		return auth.CheckResult{Unavailable: true, Reason: "test quota backend down"}
+	}
 	return auth.CheckResult{Allowed: org != m.deny, Reason: "test quota"}
 }
 
@@ -82,10 +87,10 @@ func restartResult(org, ws string, sandbox bool) *auth.ResolveResult {
 // real Authenticator. No client-side retry, sleeps or cache timing assumptions.
 func TestProjectAuthRestartTransportParity(t *testing.T) {
 	for _, transport := range []string{"http-proto", "http-json", "http-gzip", "http-basic", "grpc"} {
-		for _, change := range []string{"replace", "org", "workspace", "to-sandbox", "from-sandbox", "partial-mutation", "all-dropped", "revoked", "invalid-scope", "churn", "quota"} {
+		for _, change := range []string{"replace", "org", "workspace", "to-sandbox", "from-sandbox", "partial-mutation", "all-dropped", "revoked", "invalid-scope", "churn", "quota", "quota-unavailable"} {
 			t.Run(transport+"/"+change, func(t *testing.T) {
 				wantOrg, wantWS := routeOrg, routeWorkspace
-				if change == "org" || change == "quota" {
+				if change == "org" || change == "quota" || change == "quota-unavailable" {
 					wantOrg = calOrg
 				}
 				if change == "workspace" {
@@ -116,6 +121,9 @@ func TestProjectAuthRestartTransportParity(t *testing.T) {
 				usage, meter := &routeUsage{}, &restartMeter{}
 				if change == "quota" {
 					meter.deny = wantOrg
+				}
+				if change == "quota-unavailable" {
+					meter.down = wantOrg
 				}
 				var calls atomic.Int32
 				var firstDeadline time.Time
@@ -180,6 +188,8 @@ func TestProjectAuthRestartTransportParity(t *testing.T) {
 					want = codes.Unavailable
 				case "quota":
 					want = codes.ResourceExhausted
+				case "quota-unavailable":
+					want = codes.Unavailable
 				}
 				if code != want {
 					t.Fatalf("request after auth change: got %s want %s", code, want)

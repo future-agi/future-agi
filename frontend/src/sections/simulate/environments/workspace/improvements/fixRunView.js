@@ -13,6 +13,12 @@ import {
   isVerifyChange,
   verifyTitle,
 } from "src/api/simulate-environments/verifyChange";
+import {
+  formatRunCredits,
+  formatRunCreditsWithUnit,
+} from "src/api/simulate-environments/runCost";
+
+import { paths } from "src/routes/paths";
 
 import { mustPassScenarioKeys } from "./scenarioOutcomes";
 
@@ -28,6 +34,7 @@ export const STATE_LABEL = {
   no_improvement: "No safe improvement",
   not_reproduced: "Could not reproduce",
   out_of_budget: "Stopped at budget",
+  out_of_time: "Stopped at time limit",
   stopped: "Stopped",
   failed: "Failed",
   too_few_cases: "Too few failing scenarios",
@@ -63,6 +70,30 @@ export function formatTimeRemaining(seconds) {
   if (seconds < 60) return "Under a minute left";
   const mins = Math.max(1, Math.round(seconds / 60));
   return `About ${formatMinutes(mins)} left`;
+}
+
+export function formatWaitTime(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "Est. <1 min wait";
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `Est. ~${formatMinutes(mins)} wait`;
+}
+
+export function queueBanner(fix) {
+  if (fix?.state !== "queued") return null;
+  const queue = fix.queue || null;
+  const headline =
+    queue?.position === 1
+      ? "Next in line"
+      : queue?.position
+        ? `Queued · #${queue.position} in line`
+        : "Queued";
+  const subline =
+    queue?.reason === "org_limit"
+      ? "Waiting for one of your running epochs to finish."
+      : "Waiting for platform capacity. Your epoch starts automatically when a slot opens.";
+  const wait = formatWaitTime(queue?.estimated_wait_seconds);
+  return { headline, subline, wait };
 }
 
 export const dispositionLabel = (fix) => {
@@ -223,8 +254,7 @@ export const pts = (rate) => Math.round((rate[1] - rate[0]) * 100);
 // A rate pools every repeat, so it is not a count of scenarios: the Scenarios tab has those.
 const rateChange = ([before, after]) => `${pct(before)}% → ${pct(after)}%`;
 
-export const formatCredits = (n) =>
-  `${Number(n ?? 0).toLocaleString("en-US")} credits`;
+export const formatCredits = (n) => formatRunCreditsWithUnit(n ?? 0);
 
 export function formatMinutes(total) {
   const h = Math.floor(total / 60);
@@ -246,12 +276,38 @@ export const fixName = (fix) => {
   return fix.number == null ? "Epoch" : `Epoch ${fix.number}`;
 };
 
+const isPositiveInt = (value) =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1;
+
+/**
+ * Sequential 1-based display number for a candidate, preferring server ``display_number``.
+ * @param {{ id?: string, attempt?: number, display_number?: number } | null | undefined} candidate
+ * @param {readonly { id?: string, attempt?: number, display_number?: number }[] | null | undefined} [allCandidates]
+ * @returns {number | undefined}
+ */
+export function candidateNumber(candidate, allCandidates) {
+  if (!candidate) return undefined;
+  if (isPositiveInt(candidate.display_number)) return candidate.display_number;
+  if (Array.isArray(allCandidates) && allCandidates.length > 0) {
+    const ordered = [...allCandidates].sort(
+      (a, b) => (a?.attempt ?? 0) - (b?.attempt ?? 0),
+    );
+    const index = ordered.findIndex(
+      (one) =>
+        one === candidate ||
+        (candidate.id != null && one?.id != null
+          ? one.id === candidate.id
+          : candidate.attempt != null && one?.attempt === candidate.attempt),
+    );
+    if (index >= 0) return index + 1;
+  }
+  return candidate.attempt;
+}
+
 // Primary ship CTA label: names the winning candidate, or falls back to "Ship winner".
 export const shipLabel = (fix) => {
-  const winner = winnerOf(fix);
-  return winner?.attempt != null
-    ? `Ship Candidate ${winner.attempt}`
-    : "Ship winner";
+  const num = candidateNumber(winnerOf(fix), fix.candidates);
+  return num != null ? `Ship Candidate ${num}` : "Ship winner";
 };
 
 export function identityLine(fix) {
@@ -310,19 +366,17 @@ export const winnerOf = (fix) =>
 export const finalistOf = (fix) =>
   [...(fix.candidates || [])].reverse().find((c) => c.outcome === "finalist");
 
-// A regular Epoch is ready to ship when it finished with a verified winner
-// (including out_of_budget when a winner was already proven before the cap hit).
-// A Verify a change chain keeps an earlier attempt's winner shippable even if a
-// later attempt ended in no_improvement / failed / stopped.
+// A non-outside Epoch is ready to ship once it finished with a proven winner,
+// even if a later resumed segment ended stopped, failed, or with no_improvement.
+// Outside attempts ship only when ready.
 export const isReadyToShip = (fix) =>
   Boolean(winnerOf(fix)) &&
-  (fix.state === "ready" ||
-    (fix.state === "out_of_budget" && !isOutsideAttempt(fix)) ||
-    (isVerifyChange(fix) && !FIX_LIVE_STATES.has(fix.state)));
+  !FIX_LIVE_STATES.has(fix.state) &&
+  (fix.state === "ready" || !isOutsideAttempt(fix));
 
 export const displayState = (fix) =>
-  fix.state === "out_of_budget"
-    ? "out_of_budget"
+  fix.state === "out_of_budget" || fix.state === "out_of_time"
+    ? fix.state
     : isReadyToShip(fix)
       ? "ready"
       : fix.state;
@@ -380,6 +434,8 @@ function attemptEndingText(fix) {
       return "The run's failing cases did not fail often enough on the current version to check a fix. Nothing changed.";
     case "out_of_budget":
       return `This attempt reached its budget. Nothing changed. ${submitAgain}`;
+    case "out_of_time":
+      return `This attempt ran out of its time limit. Nothing changed. ${submitAgain}`;
     case "stopped":
       return "You stopped this attempt. Nothing changed.";
     case "failed":
@@ -418,24 +474,39 @@ export function endingText(fix) {
   const code = fix.failure?.code;
   if (fix.state === "not_reproduced")
     return "The chosen scenarios did not fail often enough on the current version to fix. Check that they still show the failure, then run a new epoch.";
-  if (fix.state === "out_of_budget") {
+  if (fix.state === "out_of_budget" || fix.state === "out_of_time") {
+    const isTime = fix.state === "out_of_time";
     const stopped = fix.report?.stopped_at_budget;
     const progress = stopped
       ? `after trying ${stopped.tried} of ${stopped.of} candidates`
       : whenEnded(fix);
+    const reason = isTime ? "at the time limit" : "at the budget";
+    const ranOut = isTime ? "time limit ran out" : "budget ran out";
+    const continuableAction = isTime
+      ? "Extend the time limit"
+      : "Raise the budget";
+    const newEpochAction = isTime
+      ? "Run a new epoch with a longer time limit"
+      : "Run a new epoch with a larger budget";
     const finalist = finalistOf(fix);
     if (finalist) {
-      return `Stopped at the budget ${progress}. Candidate ${finalist.attempt} passed its screens, but was not verified on held-back and must-pass scenarios before the budget ran out. ${fix.continuable ? "Raise the budget to finish checking it." : "Run a new epoch with a larger budget to verify it."}`;
+      return `Stopped ${reason} ${progress}. Candidate ${candidateNumber(finalist, fix.candidates)} passed its screens, but was not verified on held-back and must-pass scenarios before the ${ranOut}. ${fix.continuable ? `${continuableAction} to finish checking it.` : `${newEpochAction} to verify it.`}`;
     }
     if (fix.continuable) {
-      return `Stopped at the budget ${progress}. Nothing changed. Raise the budget to continue this epoch, or run a new epoch.`;
+      return `Stopped ${reason} ${progress}. Nothing changed. ${continuableAction} to continue this epoch, or run a new epoch.`;
     }
-    return `Stopped at the budget ${progress}. Nothing changed. Run a new epoch with a larger budget.`;
+    return `Stopped ${reason} ${progress}. Nothing changed. ${newEpochAction}.`;
   }
   if (fix.state === "stopped")
     return `You stopped this epoch ${whenEnded(fix)}. Nothing changed.`;
-  if (fix.state === "too_few_cases")
+  if (fix.state === "too_few_cases") {
+    if (ranVariations(fix)) {
+      return fix.failure?.message
+        ? sentence(fix.failure.message)
+        : "The epoch wrote variations and still found too few failing scenarios to fix. Add more failing scenarios to the environment or run again.";
+    }
     return "The run had too few failing scenarios to fix. Pick more failing scenarios, or let the epoch write variations of them.";
+  }
   if (fix.state !== "failed") return null;
   if (code === "fix_patch_conflict") {
     const files = fix.failure?.conflicting_files || [];
@@ -446,11 +517,15 @@ export function endingText(fix) {
     return `This epoch ran out of its time limit ${whenEnded(fix)}. Nothing changed. Run a new epoch with a longer time limit.`;
   // A failed epoch can be retried once; after that, the next one starts from the run. A
   // retry takes it once it started: one that never started leaves it, and offers it too.
-  const next = "Run a new epoch from the run's Debug failures";
-  let again = `It was retried once already. ${next}`;
+  // When the ending card carries the "Run Epoch again" button, drop the Debug failures clause.
+  const hasAction = Boolean(fix.issue || fix.source_run_id);
+  const next = hasAction
+    ? ""
+    : ". Run a new epoch from the run's Debug failures";
+  let again = `It was retried once already${next}`;
   if (fix.retryable) again = "Retry it";
   else if (fix.retried_from_id && fix.started_at)
-    again = `This epoch was the retry. ${next}`;
+    again = `This epoch was the retry${next}`;
   if (code === "fix_queue_timeout")
     return `Too many epochs were running, so this one could not start. Nothing changed. ${again}${fix.retryable ? " in a few minutes" : ""}.`;
   if (!code || OUR_FAILURES.has(code))
@@ -872,6 +947,8 @@ const rejectedTrials = (fix) =>
     .filter((c) => c.outcome === "rejected")
     .map((c) => ({
       attempt: c.attempt,
+      displayNumber: candidateNumber(c, fix.candidates),
+      candidate: c,
       check: (c.verdict?.tiers || []).find((t) => t.status === "failed"),
     }))
     .filter((r) => r.check)
@@ -889,7 +966,7 @@ export function noSafeHeadline(fix) {
   const each = trials
     .map(
       (t, i) =>
-        `Candidate ${t.attempt}${i === 0 ? " stopped" : ""} at “${checkLabel(t.check.name, fix.request)}”`,
+        `Candidate ${t.displayNumber}${i === 0 ? " stopped" : ""} at “${checkLabel(t.check.name, fix.request)}”`,
     )
     .join(", ");
   return `No safe improvement: no candidate passed every check (${each}).`;
@@ -899,19 +976,16 @@ export function noSafeHeadline(fix) {
 // from its verdict's own numbers.
 export function noSafeNumbers(fix) {
   return {
-    trials: rejectedTrials(fix).map((t) => {
-      const candidate = fix.candidates.find((c) => c.attempt === t.attempt);
-      return {
-        attempt: t.attempt,
-        label: checkLabel(t.check.name, fix.request),
-        detail: tierLine(
-          t.check,
-          candidate?.verdict,
-          candidate?.wording,
-          fix.request,
-        ),
-      };
-    }),
+    trials: rejectedTrials(fix).map((t) => ({
+      attempt: t.displayNumber,
+      label: checkLabel(t.check.name, fix.request),
+      detail: tierLine(
+        t.check,
+        t.candidate?.verdict,
+        t.candidate?.wording,
+        fix.request,
+      ),
+    })),
   };
 }
 
@@ -989,8 +1063,13 @@ function groupLabel(id, fix, live) {
 function candidateResult(c, group, fix, live) {
   if (["winner", "finalist", "pending"].includes(group))
     return { result: outcomeLabel(group, live), broke: false };
-  if (group === "rejected")
-    return { result: oldVerdictLine(c.verdict), broke: false };
+  if (group === "rejected") return { result: "", broke: false };
+  if (group === "target" || group === "held-back") {
+    return {
+      result: rateLine(null, failedTierOf(c)?.status === "passed"),
+      broke: false,
+    };
+  }
   // The server's words for what it broke, as the pull request says them.
   if (group === "must-pass")
     return { result: c.wording?.must_pass || "", broke: true };
@@ -1014,6 +1093,7 @@ export function candidateGroups(fix) {
       {
         id: c.id,
         attempt: c.attempt,
+        displayNumber: candidateNumber(c, fix.candidates),
         // What its patch changes, from the server; the engine's note on its last
         // round is not the whole change. Verify-change candidates name the checked version.
         changes:
@@ -1028,7 +1108,9 @@ export function candidateGroups(fix) {
         target: Array.isArray(target)
           ? { score: pct(target[1]), delta: pts(target) }
           : null,
-        held: Array.isArray(held) ? rateChange(held) : null,
+        held: Array.isArray(held)
+          ? { score: pct(held[1]), delta: pts(held) }
+          : null,
         ...candidateResult(c, id, fix, live),
       },
     ]);
@@ -1076,6 +1158,7 @@ const SPENT_ON = {
   stopped: " before it stopped",
   failed: " before it stopped",
   out_of_budget: " before it stopped",
+  out_of_time: " before it stopped",
   not_reproduced: " on this check",
   too_few_cases: " reproducing the failing scenarios",
 };
@@ -1118,6 +1201,33 @@ function searchCount(plan, candidates) {
 const keptVariations = (fix) =>
   Object.keys(fix.request?.variation_parents || {}).length;
 
+export const ranVariations = (fix) =>
+  Boolean(
+    fix?.failure?.code === "fix_variations_none" ||
+      fix?.check_runs?.some((r) => r.label === "variations") ||
+      keptVariations(fix) > 0 ||
+      /wrote (?:no usable|\d+) variation/i.test(fix?.failure?.message || ""),
+  );
+
+export function checkRunHref(fix, label) {
+  const run = [...(fix?.check_runs || [])]
+    .reverse()
+    .find((check) => check.label === label);
+  return fix?.environment_id && run?.run_id && run?.test_execution_id
+    ? paths.dashboard.simulate.environments.execution(
+        fix.environment_id,
+        run.run_id,
+        run.test_execution_id,
+      )
+    : null;
+}
+
+function formatElapsedMinutes(seconds) {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return null;
+  if (seconds < 60) return "under 1 min elapsed";
+  return `${formatMinutes(Math.floor(seconds / 60))} elapsed`;
+}
+
 const hasVariations = (fix) =>
   fix.step === "variations" ||
   !!fix.request?.variations_pending ||
@@ -1125,6 +1235,37 @@ const hasVariations = (fix) =>
 
 function variationLines(fix) {
   const { request } = fix;
+  const progress = fix.variations_progress;
+  if (progress) {
+    const elapsed = formatElapsedMinutes(progress.elapsed_seconds);
+    if (progress.phase === "writing") {
+      const drafted =
+        progress.target_count > 0
+          ? Math.min(progress.submitted_count, progress.target_count)
+          : progress.submitted_count;
+      const counts =
+        progress.target_count > 0
+          ? `Writing variations · ${drafted} of ${progress.target_count} drafted`
+          : drafted > 0
+            ? `Writing variations · ${drafted} drafted`
+            : "Writing variations";
+      return elapsed ? [counts, elapsed] : [counts];
+    }
+    const versionSuffix =
+      fix.agent?.version_number != null
+        ? ` on v${fix.agent.version_number}`
+        : "";
+    const primary =
+      progress.check_total > 0
+        ? `Checking ${progress.checked_count} of ${progress.check_total} scenarios${versionSuffix}`
+        : `Starting variation check${versionSuffix}`;
+    const written =
+      progress.written_count > 0
+        ? `Wrote ${progress.written_count} ${progress.written_count === 1 ? "variation" : "variations"}`
+        : null;
+    const sub = [written, elapsed].filter(Boolean).join(" · ");
+    return sub ? [primary, sub] : [primary];
+  }
   if (request.variations_pending) {
     return [
       `Writes variations of the ${request.target_scenario_keys.length} failing cases, then keeps those the current version also fails`,
@@ -1328,7 +1469,7 @@ export function heldToRows(fix) {
       ? [
           {
             label: "Spent",
-            value: `${Number(fix.spent_credits ?? 0).toLocaleString("en-US")} of ${formatCredits(request.budget_credits)}`,
+            value: `${formatRunCredits(fix.spent_credits ?? 0)} of ${formatCredits(request.budget_credits)}`,
           },
         ]
       : []),

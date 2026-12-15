@@ -338,6 +338,25 @@ describe("useCallListNavigation", () => {
     expect(last.result.current.hasNext).toBe(false);
   });
 
+  it("steps rows from a scenario's other trial and leaves the open trial's row unread", async () => {
+    axios.get.mockImplementation((_url, { params }) => {
+      const data = pageData(params.page);
+      data.results[1].trials = [
+        { trial_index: 1, call_id: "c2", outcome: "passed" },
+        { trial_index: 2, call_id: "c2-t2", outcome: "failed" },
+      ];
+      return Promise.resolve({ data });
+    });
+    const { result, onStep } = setup({ callId: "c2-t2" });
+    await waitFor(() => expect(result.current.hasNext).toBe(true));
+    expect(result.current.hasPrev).toBe(false);
+    expect(result.current.openRow).toBeNull();
+    act(() => result.current.onNext());
+    expect(onStep).toHaveBeenCalledWith(
+      expect.objectContaining({ task: expect.objectContaining({ id: "c1" }) }),
+    );
+  });
+
   it("disables both arrows when the call isn't on the table's page", async () => {
     const { result } = setup({ callId: "c9" });
     await waitFor(() => expect(axios.get).toHaveBeenCalled());

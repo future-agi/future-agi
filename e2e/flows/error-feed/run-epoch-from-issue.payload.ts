@@ -108,6 +108,8 @@ export function issuePlan(clusterId: string, withEnvironment: boolean): Json {
       falsifier:
         "Out-of-window refunds still succeed after checking delivery date.",
     },
+    // No root-cause analysis yet: the plan keeps the grouping suggestion.
+    rca_fix: null,
     fit_warnings: [],
   };
 }
@@ -172,6 +174,7 @@ export function issueJob(ids: Ids, phase: IssuePhase): Json {
             step: "done",
             failure_code: null,
             retryable: false,
+            continuable: false,
             limited_validation: false,
             pull_request_url: null,
           }
@@ -401,4 +404,5 @@ export const RUN_BODY: Json = {
   budget_credits: 1500,
   reply_latency_margin_pct: 25,
   cost_margin_pct: 25,
+  notify_me: true,
 };

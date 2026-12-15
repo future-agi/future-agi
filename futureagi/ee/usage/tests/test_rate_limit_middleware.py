@@ -160,8 +160,13 @@ class TestRateLimitMiddlewareAuth:
 
 
 class TestRateLimitMiddlewareFailure:
-    def test_allows_when_import_fails(self, middleware, rf, mock_user, mock_org):
+    def test_allows_when_import_fails(
+        self, middleware, rf, mock_user, mock_org, monkeypatch
+    ):
+        import ee.usage.services as usage_services
+
         request = _make_request(rf, user=mock_user, org=mock_org)
+        monkeypatch.delattr(usage_services, "rate_limiter", raising=False)
         with patch.dict("sys.modules", {"ee.usage.services.rate_limiter": None}):
             response = middleware(request)
             assert response.status_code == 200

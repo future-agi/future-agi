@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import uuid
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -38,7 +39,15 @@ pytestmark = pytest.mark.django_db
 START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
 AUTHORED = "simulate.services.hosted_harness_gateway.authored_contract"
 BASE_URL = "https://platform.example.com"
-READ = {**copy.deepcopy(CONTRACT), "reading_inputs": {"commit": "a" * 40}}
+# A version-1 record, as the sandbox's reading writes it beside the contract.
+RECORD = {
+    "version": 1,
+    "source": {"kind": "github", "repository": "acme/agent", "commit_sha": "a" * 40},
+    "subfolder": "",
+    "evals_sha256": hashlib.sha256(b"[]").hexdigest(),
+    "generic_harness_v1": True,
+}
+READ = {**copy.deepcopy(CONTRACT), "reading_inputs": RECORD}
 
 
 class _Storage(_RealisticStorage):
@@ -130,7 +139,13 @@ class TestTwoEnvironmentsOnOneVersion:
         self, user, workspace, storage, version
     ):
         waiting = _reviewed(user, workspace, version)
-        reread = {**copy.deepcopy(READ), "reading_inputs": {"commit": "b" * 40}}
+        reread = {
+            **copy.deepcopy(READ),
+            "reading_inputs": {
+                **RECORD,
+                "source": {**RECORD["source"], "commit_sha": "b" * 40},
+            },
+        }
         assert store_version_contract(
             organization_id=user.organization_id,
             agent_version_id=version.id,

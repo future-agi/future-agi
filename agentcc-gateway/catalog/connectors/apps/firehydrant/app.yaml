@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "firehydrant"
+version: "1.0.0"
+name: "FireHydrant"
+description: "Coordinate FireHydrant incident response, service catalogs, automated runbooks, and retrospectives."
+vendor:
+  name: "FireHydrant"
+  domains:
+    - "firehydrant.com"
+    - "firehydrant.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "incident-management"
+  - "sre"
+  - "observability"
+tags:
+  - "firehydrant"
+  - "runbooks"
+  - "incidents"
+  - "catalog"
+docsUrl: "https://developers.firehydrant.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.firehydrant.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

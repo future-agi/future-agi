@@ -8,7 +8,6 @@ from io import BytesIO
 from math import ceil
 from typing import Any
 
-import requests
 import structlog
 import tiktoken
 from django.contrib.auth import get_user_model  # Importing the custom user model
@@ -71,6 +70,18 @@ EVALUATOR_CALLS = [
     APICallTypeChoices.PROTECT_EVALUATOR.value,
     APICallTypeChoices.PROTECT_FLASH_EVALUATOR.value,
 ]
+
+# Plans whose eval calls get the paid eval limits: the rate limits seeded for
+# the custom subscription tier (rate_limit_entries below), not the free-tier
+# caps of their legacy tier. Enterprise and Custom skip the limiter instead.
+PAID_PLANS_WITH_PAID_EVAL_LIMITS = frozenset(
+    {
+        PlanChoices.PAYG.value,
+        PlanChoices.BOOST.value,
+        PlanChoices.SCALE.value,
+    }
+)
+PAID_PLAN_EVAL_LIMIT_TIER = SubscriptionTierChoices.CUSTOM.value
 
 # Evaluators that run on the org's own provider key. The provider enforces its
 # own limits on that key, so these get no per-call rate limit on any plan; free
@@ -1065,11 +1076,24 @@ def create_organization_subscription_if_not_exists(organization):
     ).first()
     if organization_subscription is None:
         # This is a new organization
-        wallet_refill_amount = SubscriptionTier.objects.get(
-            name=SubscriptionTierChoices.FREE.value
-        ).wallet_refill_amount
-        subscription_tier = SubscriptionTier.objects.get(
-            name=SubscriptionTierChoices.FREE.value
+        subscription_tier, _ = SubscriptionTier.objects.get_or_create(
+            name=SubscriptionTierChoices.FREE.value,
+            defaults={
+                "description": "Free Tier",
+                "wallet_refill_amount": 5,
+                "stripe_price_id": "",
+                "stripe_price_ids_all": [],
+            },
+        )
+        wallet_refill_amount = subscription_tier.wallet_refill_amount
+        # Additional organizations created by an existing user skip one-time
+        # signup promo credits (anti-farming), while still receiving a valid
+        # default Free/Developer OrganizationSubscription so billing/upgrade
+        # and payment-method flows work.
+        initial_wallet_balance = (
+            0
+            if getattr(organization, "_skip_signup_credit", False)
+            else wallet_refill_amount
         )
         (
             organization_subscription,
@@ -1079,7 +1103,7 @@ def create_organization_subscription_if_not_exists(organization):
             defaults={
                 "subscription_tier": subscription_tier,
                 "wallet_refill_amount": wallet_refill_amount,
-                "wallet_balance": wallet_refill_amount,
+                "wallet_balance": initial_wallet_balance,
                 "deleted": False,
             },
         )
@@ -1113,6 +1137,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
         organization_subscription = OrganizationSubscription.objects.filter(
             organization=organization
         ).first()
+        plan = organization_subscription.plan if organization_subscription else None
 
         # RateLimit.*_limit is PositiveIntegerField, so unlimited can't be
         # stored — bypass for plans billing.yaml grants -1.
@@ -1133,6 +1158,29 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             APICallTypeChoices.SYNTHETIC_DATA_GENERATION.value,
             APICallTypeChoices.ERROR_LOCALIZER.value,
         ]
+
+        # Eval limits follow the current plan, read from the subscription row
+        # on every call (nothing cached), so an upgrade or a downgrade applies
+        # to the next call. Paid plans use the paid eval limits; every other
+        # plan keeps the limits of its legacy subscription tier.
+        if plan in PAID_PLANS_WITH_PAID_EVAL_LIMITS and api_call_type in (
+            *eval_calls,
+            *EVALUATOR_CALLS,
+        ):
+            paid_tier = SubscriptionTier.objects.filter(
+                name=PAID_PLAN_EVAL_LIMIT_TIER
+            ).first()
+            if paid_tier is None:
+                # Fails open (the call is not limited), so it is logged at
+                # error level to be alerted on. The usage code has no metrics
+                # helper; the error log is the signal.
+                logger.error(
+                    "paid_eval_limit_tier_missing",
+                    plan=plan,
+                    organization_id=str(organization.id),
+                )
+                return False, {}
+            subscription_tier = paid_tier
 
         # Evals share one budget, but retain the originally requested type in
         # the response metadata and rate-limit log.
@@ -1164,6 +1212,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                 "no_rate_limit_found",
                 api_call_type=limited_type,
                 subscription_tier=subscription_tier.name,
+                plan=plan,
                 organization_id=str(organization.id),
             )
             return False, {}
@@ -1182,7 +1231,8 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
             ("month", "monthly", timedelta(days=30), rate_limit.month_limit),
         )
         now = timezone.now()
-        counted_calls = APICallLog.objects.exclude(source=FIX_CHECK_RUN_EVAL_SOURCE)
+        # Deleting a log must not return budget that was already used.
+        counted_calls = APICallLog.all_objects.exclude(source=FIX_CHECK_RUN_EVAL_SOURCE)
         type_filter: dict[str, Any]
         if api_call_type in eval_calls:
             type_filter = {"api_call_type__name__in": eval_calls}
@@ -1208,7 +1258,7 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
 
             reset_at: datetime | None = None
             # The (count - limit)-th oldest call is the one that must leave
-            # before one new call is admitted.  A missing row means a race or
+            # before one new call is admitted. A missing row means a race or
             # database inconsistency; keep the denial but do not guess.
             try:
                 oldest_required = list(
@@ -1217,9 +1267,6 @@ def check_if_api_call_is_rate_limited(organization, api_call_type, source=None):
                     ]
                 )
             except DatabaseError:
-                # Counting already established the denial. A failed timestamp
-                # lookup must not turn it into an allowed call or a guessed
-                # retry time.
                 logger.warning("api_rate_limit_reset_unavailable", window=window)
                 oldest_required = []
             if oldest_required:
@@ -1585,6 +1632,10 @@ def log_and_deduct_cost_for_resource_request(
                     request_status, detail = check_if_row_limit_reached(
                         organization, config.get("total_rows")
                     )
+                    if not request_status and detail.get("unverified"):
+                        # Limit check failed transiently: refuse with 503 without
+                        # logging a resource-limit hit or sending an upgrade alert.
+                        return None
                 case APICallTypeChoices.KNOWLEDGE_BASE.value:
                     request_status, detail = check_if_kb_creation_is_allowed(
                         organization
@@ -1926,6 +1977,9 @@ def deduct_cost_for_request(
         # Free tier limits are enforced by check_usage() in metering.py.
         # Always allow the action; usage tracking handles billing.
         status = APICallStatusChoices.PROCESSING.value
+        # A model endpoint's own token count (input_tokens on a prompt run) is
+        # shown only; it never feeds a charge. If this recorded cost is ever
+        # billed, it is priced on the platform's own count, decided then.
         deducted_cost = 0
 
         # --- Legacy wallet check (deprecated) ---
@@ -2076,7 +2130,16 @@ def count_image_tokens(image_url):
     tokens = 876
 
     try:
-        response = requests.get(image_url, timeout=30)
+        from tfc.utils.ssrf_guard import safe_fetch
+
+        response = safe_fetch(
+            image_url,
+            method="GET",
+            timeout=30,
+            total_timeout=30,
+            max_bytes=50 * 1024 * 1024,
+        )
+        response.raise_for_status()
         image = Image.open(BytesIO(response.content))
         image_width, image_height = image.size
         area = image_width * image_height
@@ -2128,12 +2191,19 @@ def count_tiktoken_tokens(input_string, input_image_urls=None):
 
 
 def create_usage_entries():
-    insert_subscription_tier_entries(subscription_tier_entries)
-    insert_api_call_type_entries(api_call_type_entries)
-    insert_resource_type_entries(resource_type_choices)
-    insert_rate_limit_entries(rate_limit_entries)
-    insert_resource_limit_entries(resource_limit_entries)
-    insert_pricing_entries(pricing_entries)
+    from tfc.middleware.workspace_context import restored_workspace_context
+
+    # Global usage seed rows (organization=None) must never inherit an ambient
+    # request or test organization/workspace via pre_save/post_save signals.
+    with restored_workspace_context(
+        workspace=None, organization=None, user=None, no_workspace_access=False
+    ):
+        insert_subscription_tier_entries(subscription_tier_entries)
+        insert_api_call_type_entries(api_call_type_entries)
+        insert_resource_type_entries(resource_type_choices)
+        insert_rate_limit_entries(rate_limit_entries)
+        insert_resource_limit_entries(resource_limit_entries)
+        insert_pricing_entries(pricing_entries)
 
 
 def check_if_user_creation_is_allowed(organization, config):
@@ -2224,7 +2294,10 @@ def check_if_dataset_creation_is_allowed(organization, config=None):
 
 
 def check_if_row_limit_reached(organization, row_count):
-    pass
+    # Self-hosted (OSS/EE) installs do not enforce SaaS Free-tier row caps
+    # (matching Entitlements.can_create and check_if_dataset_creation_is_allowed).
+    if not DeploymentMode.is_cloud():
+        return True, {}
 
     try:
         create_organization_subscription_if_not_exists(organization)
@@ -2266,10 +2339,7 @@ def check_if_row_limit_reached(organization, row_count):
         logger.exception(
             f"Error checking total number of rows per dataset allowed: {str(e)}"
         )
-        detail = {}
-        detail["resource_name"] = ResourceTypeChoices.ROWS.value
-        detail["limit"] = 0
-        return False, detail
+        return False, {"unverified": True}
 
 
 # This function is used for OBSERVE Projects
@@ -2613,6 +2683,9 @@ def check_audio_in_mappings(config):
     """
     try:
         if not config or "mappings" not in config:
+            return False, 0.0
+        if config.get("inputs_as_text"):
+            # The meter reads this caller's inputs as text.
             return False, 0.0
 
         mappings = config["mappings"]

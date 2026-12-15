@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "instapage"
+version: "1.0.0"
+name: "Instapage"
+description: "Post-click landing page platform connecting paid ad groups to personalized A/B experiences."
+vendor:
+  name: "Instapage"
+  domains:
+    - "instapage.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "landing-pages"
+  - "conversion-optimization"
+  - "paid-search"
+tags:
+  - "landing-pages"
+  - "admap"
+  - "ab-tests"
+  - "leads"
+docsUrl: "https://help.instapage.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.instapage.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

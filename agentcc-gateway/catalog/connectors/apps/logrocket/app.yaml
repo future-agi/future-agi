@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "logrocket"
+version: "1.0.0"
+name: "LogRocket"
+description: "Session replay, Galileo UX frustration alerts, and frontend conversion analytics."
+vendor:
+  name: "LogRocket"
+  domains:
+    - "logrocket.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "session-replay"
+  - "product-analytics"
+  - "ux-analytics"
+tags:
+  - "logrocket"
+  - "replays"
+  - "funnels"
+  - "galileo"
+docsUrl: "https://docs.logrocket.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.logrocket.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

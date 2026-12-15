@@ -26,6 +26,7 @@ from tracer.utils.monitor import (
     MONITOR_CH_SETTINGS,
     build_monitor_ch_builder,
     get_interval_kind,
+    percentage_change_threshold,
 )
 
 logger = structlog.get_logger(__name__)
@@ -230,31 +231,21 @@ def get_static_metric_graph_data(
         raise
 
 
-def _calculate_std_dev(data: list[float]) -> float:
-    """Sample standard deviation (parity with the alert-bar contract)."""
-    n = len(data)
-    if n < 2:
-        return 0.0
-    mean = sum(data) / n
-    variance = sum((x - mean) ** 2 for x in data) / (n - 1)
-    return math.sqrt(variance)
-
-
 def _bucket_status(
     monitor: UserAlertMonitor,
     current_value: float,
     historical_mean: float,
-    historical_stddev: float,
     sign: int,
 ) -> str:
-    """critical/warning/healthy for a bucket against a mean/stddev band."""
+    """critical/warning/healthy for a bucket against the same percentage-of-mean
+    thresholds the evaluator uses (a zero mean gives a threshold of zero)."""
     warning_percent = monitor.warning_threshold_value or 0
     critical_percent = monitor.critical_threshold_value or 0
-    critical_threshold = historical_mean + sign * historical_stddev * (
-        1 + critical_percent / 100.0
+    critical_threshold = percentage_change_threshold(
+        historical_mean, critical_percent, sign
     )
-    warning_threshold = historical_mean + sign * historical_stddev * (
-        1 + warning_percent / 100.0
+    warning_threshold = percentage_change_threshold(
+        historical_mean, warning_percent, sign
     )
     if monitor.critical_threshold_value is not None and _compare(
         current_value, monitor.threshold_operator, critical_threshold
@@ -299,9 +290,7 @@ def _process_percentage_change_buckets(
         current_timestamp = _ensure_timezone_aware(current_timestamp)
 
         if eval_band is not None:
-            status = _bucket_status(
-                monitor, current_value, eval_band[0], eval_band[1], sign
-            )
+            status = _bucket_status(monitor, current_value, eval_band[0], sign)
         else:
             while (
                 historical_window
@@ -320,7 +309,6 @@ def _process_percentage_change_buckets(
                     monitor,
                     current_value,
                     sum(historical_values) / len(historical_values),
-                    _calculate_std_dev(historical_values),
                     sign,
                 )
 

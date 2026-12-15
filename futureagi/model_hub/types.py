@@ -62,6 +62,7 @@ class EvalListItem(BaseModel):
 
     id: str
     name: str
+    display_name: str | None = None
     template_type: Literal["single", "composite"]
     eval_type: Literal["llm", "code", "agent"]
     output_type: Literal["pass_fail", "percentage", "deterministic"]
@@ -187,6 +188,7 @@ class EvalDetailResponse(BaseModel):
     created_by_name: str = ""
     version_count: int = 1
     current_version: str = "V1"
+    has_unsaved_changes: bool = False
     tags: list[str] = Field(default_factory=list)
     check_internet: bool = False
     error_localizer_enabled: bool = False
@@ -236,6 +238,7 @@ class EvalUpdateRequest(BaseModel):
     error_localizer_enabled: bool | None = None
     # Draft → publish
     publish: bool | None = None
+    is_draft: bool = False
     # Template format
     template_format: Literal["mustache", "jinja"] | None = None
 
@@ -272,6 +275,7 @@ class PlaygroundEvalResponse(BaseModel):
     log_id: Optional[str] = None
     ground_truth_examples: Optional[list] = None
     warnings: Optional[list] = None
+    ran_working_copy: bool = False
 
 
 # =============================================================================
@@ -298,12 +302,12 @@ class EvalVersionItem(BaseModel):
     output_type_normalized: str | None = None
     pass_threshold: float | None = None
     choice_scores: dict | None = None
-    error_localizer_enabled: bool = False
+    error_localizer_enabled: bool | None = None
+    multi_choice: bool | None = None
     eval_tags: list = Field(default_factory=list)
     # Derived from config_snapshot for FE label rendering.
     choices: list = Field(default_factory=list)
     choices_map: dict = Field(default_factory=dict)
-    multi_choice: bool = False
 
 
 class EvalVersionListResponse(BaseModel):

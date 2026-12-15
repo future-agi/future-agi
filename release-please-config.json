@@ -3,6 +3,7 @@
   "include-component-in-tag": false,
   "include-v-in-tag": true,
   "pull-request-title-pattern": "chore(main): release ${version}",
+  "skip-changelog": true,
   "changelog-sections": [
     {
       "type": "feat",
@@ -57,6 +58,14 @@
         {
           "type": "generic",
           "path": "CITATION.cff"
+        },
+        {
+          "type": "generic",
+          "path": "docker-compose.yml"
+        },
+        {
+          "type": "generic",
+          "path": "docker-compose.distributed.yml"
         }
       ]
     }

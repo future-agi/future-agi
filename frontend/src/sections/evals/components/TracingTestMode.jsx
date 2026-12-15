@@ -554,6 +554,7 @@ const TracingTestMode = React.forwardRef(
       // one's resolver is audited.
       allowCustomFieldPath = false,
       taskMapping = false,
+      useWorkingCopy = false,
     },
     ref,
   ) => {
@@ -1846,6 +1847,7 @@ const TracingTestMode = React.forwardRef(
           : await axios.post(endpoints.develop.eval.evalPlayground, {
               template_id: tid,
               ...(model ? { model } : {}),
+              ...(useWorkingCopy ? { use_working_copy: true } : {}),
               error_localizer: errorLocalizerEnabled,
               config: {
                 ...(runConfig ? { run_config: runConfig } : {}),
@@ -1909,6 +1911,7 @@ const TracingTestMode = React.forwardRef(
       codeParams,
       runConfig,
       model,
+      useWorkingCopy,
     ]);
 
     useImperativeHandle(
@@ -2720,6 +2723,7 @@ TracingTestMode.propTypes = {
   localFilters: PropTypes.array,
   allowCustomFieldPath: PropTypes.bool,
   taskMapping: PropTypes.bool,
+  useWorkingCopy: PropTypes.bool,
 };
 
 export default TracingTestMode;

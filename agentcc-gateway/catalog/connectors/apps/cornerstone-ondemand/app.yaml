@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cornerstone-ondemand"
+version: "1.0.0"
+name: "Cornerstone OnDemand"
+description: "Enterprise learning management, compliance curricula, and workforce skills tracking."
+vendor:
+  name: "Cornerstone OnDemand"
+  domains:
+    - "cornerstoneondemand.com"
+    - "csod.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "lms"
+  - "talent-development"
+  - "compliance-training"
+tags:
+  - "cornerstone"
+  - "csod"
+  - "lms"
+  - "training"
+docsUrl: "https://help.csod.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.csod.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

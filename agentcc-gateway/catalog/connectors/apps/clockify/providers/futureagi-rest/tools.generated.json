@@ -1,0 +1,1574 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.clockify.me/openapi.json",
+    "sha256": "9fec977a3523b22b7828b3c7eb616c759044ffa90e4b50da371fa6a05f664e5f"
+  },
+  "tools": [
+    {
+      "name": "get_current_user",
+      "title": "Get the current user",
+      "description": "Get the user the API key belongs to, with the user id, email, default workspace and active workspace. The user id is needed by list_user_time_entries.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "include-memberships": {
+            "type": "boolean",
+            "description": "If set to true, memberships will be included.",
+            "default": false,
+            "examples": [
+              true
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_workspaces",
+      "title": "List workspaces",
+      "description": "List the workspaces the user belongs to, with their ids and names. Call it first: most other tools need a workspaceId.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "type": "string",
+            "enum": [
+              "WORKSPACE_ADMIN",
+              "OWNER",
+              "TEAM_MANAGER",
+              "PROJECT_MANAGER"
+            ],
+            "description": "If provided, you'll get a filtered list of workspaces where you have any of the specified roles. Owners are not counted as admins when filtering."
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "get_workspace",
+      "title": "Get a workspace",
+      "description": "Get one workspace by id, with its settings and plan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_users",
+      "title": "List workspace users",
+      "description": "List the users of a workspace, with ids, names, emails and status.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "email": {
+            "type": "string",
+            "description": "If provided, you'll get a filtered list of users that contain the provided string in their email address.",
+            "default": "",
+            "examples": [
+              "mail@example.com"
+            ]
+          },
+          "project-id": {
+            "type": "string",
+            "examples": [
+              "21a687e29ae1f428e7ebe606"
+            ],
+            "description": "If provided, you'll get a list of users that have access to the project."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "ACTIVE",
+              "DECLINED",
+              "INACTIVE",
+              "ALL"
+            ],
+            "examples": [
+              "ACTIVE"
+            ],
+            "description": "If provided, you'll get a filtered list of users with the corresponding status."
+          },
+          "account-statuses": {
+            "type": "string",
+            "examples": [
+              "LIMITED"
+            ],
+            "description": "If provided, you'll get a filtered list of users with the corresponding account status filter. If not, this will only filter ACTIVE, PENDING_EMAIL_VERIFICATION, and NOT_REGISTERED Users."
+          },
+          "name": {
+            "type": "string",
+            "description": "If provided, you'll get a filtered list of users that contain the provided string in their name",
+            "default": "",
+            "examples": [
+              "John"
+            ]
+          },
+          "sort-column": {
+            "type": "string",
+            "enum": [
+              "ID",
+              "EMAIL",
+              "NAME",
+              "NAME_LOWERCASE",
+              "ACCESS",
+              "HOURLYRATE",
+              "COSTRATE"
+            ],
+            "examples": [
+              "ID"
+            ],
+            "description": "Sorting column criteria. Default value: EMAIL"
+          },
+          "sort-order": {
+            "type": "string",
+            "enum": [
+              "ASCENDING",
+              "DESCENDING"
+            ],
+            "examples": [
+              "ASCENDING"
+            ],
+            "description": "Sorting mode. Default value: ASCENDING"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page number.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "page-size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page size.",
+            "default": 50,
+            "minimum": 1,
+            "examples": [
+              50
+            ]
+          },
+          "memberships": {
+            "type": "string",
+            "enum": [
+              "ALL",
+              "NONE",
+              "WORKSPACE",
+              "PROJECT",
+              "USERGROUP"
+            ],
+            "examples": [
+              "WORKSPACE"
+            ],
+            "description": "If provided, you'll get all users along with workspaces, groups, or projects they have access to. Default value is NONE."
+          },
+          "include-roles": {
+            "type": "string",
+            "default": "false",
+            "description": "If you pass along includeRoles=true, you'll get each user's detailed manager role (including projects and members which they manage)"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "include-roles"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_projects",
+      "title": "List projects",
+      "description": "List the projects of a workspace. Filter by name, archived state or billable, and page with page and page-size.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Return projects whose name contains this text.",
+            "default": "",
+            "examples": [
+              "Software Development"
+            ]
+          },
+          "strict-name-search": {
+            "type": "boolean",
+            "description": "Flag to toggle on/off strict search mode. When set to true, search by name will only return projects whose name exactly matches the string value given for the 'name' parameter. When set to false, results will also include projects whose name contain the string value, but could be longer than the string value itself. For example, if there is a project with the name 'applications', and the search value is 'app', setting strict-name-search to true will not return that project in the results, whereas setting it to false will.",
+            "default": false
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "If provided and set to true, you'll only get archived projects. If omitted, you'll get both archived and non-archived projects.",
+            "default": false
+          },
+          "billable": {
+            "type": "boolean",
+            "description": "If provided and set to true, you'll only get billable projects. If omitted, you'll get both billable and non-billable projects.",
+            "default": false
+          },
+          "clients": {
+            "type": "array",
+            "description": "If provided, you'll get a filtered list of projects that contain clients which match any of the provided ids.",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "If provided, you'll get a filtered list of projects that contain clients which match any of the provided ids.",
+              "default": "",
+              "examples": [
+                "[\"5a0ab5acb07987125438b60f\",\"64c777ddd3fcab07cfbb210c\"]"
+              ]
+            }
+          },
+          "contains-client": {
+            "type": "boolean",
+            "description": "If set to true, you'll get a filtered list of projects that contain clients which match the provided id(s) in 'clients' field. If set to false, you'll get a filtered list of projects which do NOT contain clients that match the provided id(s) in 'clients' field.",
+            "default": true
+          },
+          "client-status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "ARCHIVED",
+              "ALL"
+            ],
+            "examples": [
+              "ACTIVE"
+            ],
+            "description": "Filters projects based on client status provided."
+          },
+          "users": {
+            "type": "array",
+            "description": "If provided, you'll get a filtered list of projects that contain users which match any of the provided ids.",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "If provided, you'll get a filtered list of projects that contain users which match any of the provided ids.",
+              "default": "",
+              "examples": [
+                "[\"5a0ab5acb07987125438b60f\",\"64c777ddd3fcab07cfbb210c\"]"
+              ]
+            }
+          },
+          "contains-user": {
+            "type": "boolean",
+            "description": "If set to true, you'll get a filtered list of projects that contain users which match the provided id(s) in 'users' field. If set to false, you'll get a filtered list of projects which do NOT contain users which match the provided id(s) in 'users' field.",
+            "default": true
+          },
+          "user-status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "ACTIVE",
+              "DECLINED",
+              "INACTIVE",
+              "ALL"
+            ],
+            "examples": [
+              "ALL"
+            ],
+            "description": "Filters projects based on user status provided."
+          },
+          "is-template": {
+            "type": "boolean",
+            "description": "Filters projects based on whether they are used as a template or not.",
+            "default": false
+          },
+          "sort-column": {
+            "type": "string",
+            "enum": [
+              "ID",
+              "NAME",
+              "CLIENT_NAME",
+              "DURATION",
+              "BUDGET",
+              "PROGRESS"
+            ],
+            "examples": [
+              "NAME"
+            ],
+            "description": "Sorts the results by the given column/field."
+          },
+          "sort-order": {
+            "type": "string",
+            "enum": [
+              "ASCENDING",
+              "DESCENDING"
+            ],
+            "examples": [
+              "ASCENDING"
+            ],
+            "description": "Sorting mode."
+          },
+          "hydrated": {
+            "type": "boolean",
+            "description": "If set to true, results will contain additional information about the project.",
+            "default": false
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page number.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "page-size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page size.",
+            "default": 50,
+            "minimum": 1,
+            "examples": [
+              50
+            ]
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "PUBLIC",
+              "PRIVATE"
+            ],
+            "examples": [
+              "PUBLIC"
+            ],
+            "description": "Valid set of string(s). If provided, you'll get a filtered list of projects that matches the provided access."
+          },
+          "expense-limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Represents the maximum number of expenses to fetch.",
+            "default": 20,
+            "examples": [
+              10
+            ]
+          },
+          "expense-date": {
+            "type": "string",
+            "description": "If provided, you will get expenses dated before the provided value in yyyy-MM-dd format.",
+            "default": "",
+            "examples": [
+              "2024-12-31"
+            ]
+          },
+          "userGroups": {
+            "type": "array",
+            "description": "If provided, you'll get a filtered list of projects that contain groups which match any of the provided ids.",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "If provided, you'll get a filtered list of projects that contain groups which match any of the provided ids.",
+              "default": "",
+              "examples": [
+                "[\"5a0ab5acb07987125438b60f\",\"64c777ddd3fcab07cfbb210c\"]"
+              ]
+            }
+          },
+          "contains-group": {
+            "type": "boolean",
+            "description": "If set to true, you'll get a filtered list of projects that contain groups which match the provided id(s) in 'userGroups' field. If set to false, you'll get a filtered list of projects which do NOT contain groups which match the provided id(s) in 'userGroups' field.",
+            "default": true
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "get_project",
+      "title": "Get a project",
+      "description": "Get one project by id, with its client, billing, estimate and memberships.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/projects/{projectId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "description": "The project id, from list_projects.",
+            "default": "",
+            "examples": [
+              "5b641568b07987035750505e"
+            ]
+          },
+          "hydrated": {
+            "type": "boolean",
+            "description": "If set to true, results will contain additional information about the project",
+            "default": false
+          },
+          "custom-field-entity-type": {
+            "type": "string",
+            "default": "TIMEENTRY",
+            "examples": [
+              "TIMEENTRY"
+            ],
+            "description": "If provided, you'll get a filtered list of custom fields that matches the provided string with the custom field entity type."
+          },
+          "expense-limit": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Represents the maximum number of expenses to fetch.",
+            "default": 20,
+            "examples": [
+              10
+            ]
+          },
+          "expense-date": {
+            "type": "string",
+            "description": "If provided, you will get expenses dated before the provided value in yyyy-MM-dd format.",
+            "default": "",
+            "examples": [
+              "2024-12-31"
+            ]
+          }
+        },
+        "required": [
+          "workspaceId",
+          "projectId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_clients",
+      "title": "List clients",
+      "description": "List the clients of a workspace, optionally filtered by name and archived state.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Return clients whose name contains this text.",
+            "default": "",
+            "examples": [
+              "Client X"
+            ]
+          },
+          "sort-column": {
+            "type": "string",
+            "description": "Column name that will be used as criteria for sorting results.",
+            "default": "NAME",
+            "examples": [
+              "NAME"
+            ]
+          },
+          "sort-order": {
+            "type": "string",
+            "default": "",
+            "examples": [
+              "ASCENDING"
+            ],
+            "description": "Sorting mode"
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page number.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "page-size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page size.",
+            "default": 50,
+            "minimum": 1,
+            "examples": [
+              50
+            ]
+          },
+          "archived": {
+            "type": "string",
+            "default": "",
+            "examples": [
+              false
+            ],
+            "description": "Filter whether to include archived clients or not."
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "get_client",
+      "title": "Get a client",
+      "description": "Get one client by id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/clients/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The client id, from list_clients.",
+            "default": "",
+            "examples": [
+              "44a687e29ae1f428e7ebe305"
+            ]
+          }
+        },
+        "required": [
+          "workspaceId",
+          "id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_tags",
+      "title": "List tags",
+      "description": "List the tags of a workspace, optionally filtered by name and archived state.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Return tags whose name contains this text.",
+            "default": "",
+            "examples": [
+              "feature_X"
+            ]
+          },
+          "strict-name-search": {
+            "type": "boolean",
+            "description": "Flag to toggle on/off strict search mode. When set to true, search by name will only return tags whose name exactly matches the string value given for the 'name' parameter. When set to false, results will also include tags whose name contain the string value, but could be longer than the string value itself. For example, if there is a tag with the name 'applications', and the search value is 'app', setting strict-name-search to true will not return that tag in the results, whereas setting it to false will.",
+            "default": false
+          },
+          "excluded-ids": {
+            "type": "string",
+            "description": "Represents a list of excluded ids"
+          },
+          "sort-column": {
+            "type": "string",
+            "enum": [
+              "ID",
+              "NAME"
+            ],
+            "examples": [
+              "NAME"
+            ],
+            "description": "Represents a column to be used as sorting criteria."
+          },
+          "sort-order": {
+            "type": "string",
+            "enum": [
+              "ASCENDING",
+              "DESCENDING"
+            ],
+            "examples": [
+              "ASCENDING"
+            ],
+            "description": "Represents a sorting mode."
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page number.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "page-size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page size.",
+            "default": 50,
+            "minimum": 1,
+            "examples": [
+              50
+            ]
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "Filters the result whether tags are archived or not.",
+            "default": false,
+            "examples": [
+              false
+            ]
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_tasks",
+      "title": "List tasks of a project",
+      "description": "List the tasks on one project, optionally only active ones or by name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/projects/{projectId}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "description": "The project id, from list_projects.",
+            "default": "",
+            "examples": [
+              "25b687e29ae1f428e7ebe123"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Return tasks whose name contains this text.",
+            "default": "",
+            "examples": [
+              "Bugfixing"
+            ]
+          },
+          "strict-name-search": {
+            "type": "boolean",
+            "description": "Flag to toggle on/off strict search mode. When set to true, search by name only will return tasks whose name exactly matches the string value given for the 'name' parameter. When set to false, results will also include tasks whose name contain the string value, but could be longer than the string value itself. For example, if there is a task with the name 'applications', and the search value is 'app', setting strict-name-search to true will not return that task in the results, whereas setting it to false will.",
+            "default": false
+          },
+          "is-active": {
+            "type": "boolean",
+            "description": "Filters search results whether task is active or not.",
+            "default": false
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page number.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "page-size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page size.",
+            "default": 50,
+            "minimum": 1,
+            "examples": [
+              50
+            ]
+          },
+          "sort-column": {
+            "type": "string",
+            "enum": [
+              "ID",
+              "NAME"
+            ],
+            "examples": [
+              "ID"
+            ],
+            "description": "Represents the column as criteria for sorting tasks."
+          },
+          "sort-order": {
+            "type": "string",
+            "enum": [
+              "ASCENDING",
+              "DESCENDING"
+            ],
+            "examples": [
+              "ASCENDING"
+            ],
+            "description": "Sorting mode."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "projectId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "get_task",
+      "title": "Get a task",
+      "description": "Get one task of a project by id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/projects/{projectId}/tasks/{taskId}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "description": "The project id, from list_projects.",
+            "default": "",
+            "examples": [
+              "25b687e29ae1f428e7ebe123"
+            ]
+          },
+          "taskId": {
+            "type": "string",
+            "description": "The task id, from list_tasks.",
+            "default": "",
+            "examples": [
+              "57a687e29ae1f428e7ebe107"
+            ]
+          }
+        },
+        "required": [
+          "workspaceId",
+          "projectId",
+          "taskId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_user_time_entries",
+      "title": "List a user's time entries",
+      "description": "List the time entries of one user in a workspace. Narrow with start and end (ISO 8601, for example 2026-11-01T00:00:00Z), project, task or tags, and page with page and page-size.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/user/{userId}/time-entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "userId": {
+            "type": "string",
+            "description": "The user id, from get_current_user or list_users.",
+            "default": "",
+            "examples": [
+              "5a0ab5acb07987125438b60f"
+            ]
+          },
+          "description": {
+            "type": "string",
+            "description": "Represents a term for searching time entries by description.",
+            "default": "",
+            "examples": [
+              "Description keywords"
+            ]
+          },
+          "start": {
+            "type": "string",
+            "description": "Only entries starting at or after this ISO 8601 time.",
+            "default": "",
+            "examples": [
+              "2020-01-01T00:00:00Z"
+            ]
+          },
+          "end": {
+            "type": "string",
+            "description": "Only entries ending at or before this ISO 8601 time.",
+            "default": "",
+            "examples": [
+              "2021-01-01T00:00:00Z"
+            ]
+          },
+          "project": {
+            "type": "string",
+            "description": "If provided, you'll get a filtered list of time entries that matches the provided string in their project id.",
+            "default": "",
+            "examples": [
+              "5b641568b07987035750505e"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "description": "If provided, you'll get a filtered list of time entries that matches the provided string in their task id.",
+            "default": "",
+            "examples": [
+              "64c777ddd3fcab07cfbb210c"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "description": "If provided, you'll get a filtered list of time entries that matches the provided string(s) in their tag id(s).",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "description": "If provided, you'll get a filtered list of time entries that matches the provided string(s) in their tag id(s).",
+              "default": "",
+              "examples": [
+                "[\"5e4117fe8c625f38930d57b7\",\"7e4117fe8c625f38930d57b8\"]"
+              ]
+            }
+          },
+          "project-required": {
+            "type": "boolean",
+            "description": "Flag to set whether to only get time entries which have a project.",
+            "default": false
+          },
+          "task-required": {
+            "type": "boolean",
+            "description": "Flag to set whether to only get time entries which have tasks.",
+            "default": false
+          },
+          "hydrated": {
+            "type": "boolean",
+            "description": "Flag to set whether to include additional information on time entries or not.",
+            "default": false
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page number.",
+            "default": 1,
+            "examples": [
+              1
+            ]
+          },
+          "page-size": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Page size.",
+            "default": 50,
+            "minimum": 1,
+            "examples": [
+              50
+            ]
+          },
+          "in-progress": {
+            "type": "string",
+            "default": "",
+            "description": "Flag to set whether to filter only in progress time entries."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "userId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "list_in_progress_time_entries",
+      "title": "List running timers",
+      "description": "List the time entries currently running in a workspace, across users.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/time-entries/status/in-progress"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces."
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32",
+            "default": 1,
+            "minimum": 1,
+            "description": "Page number, starting at 1."
+          },
+          "page-size": {
+            "type": "integer",
+            "format": "int32",
+            "default": 10,
+            "minimum": 1,
+            "maximum": 1000,
+            "description": "Entries per page."
+          }
+        },
+        "required": [
+          "workspaceId"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "get_time_entry",
+      "title": "Get a time entry",
+      "description": "Get one time entry by id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/workspaces/{workspaceId}/time-entries/{id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The time entry id, from list_user_time_entries.",
+            "default": "",
+            "examples": [
+              "64c777ddd3fcab07cfbb210c"
+            ]
+          },
+          "hydrated": {
+            "type": "boolean",
+            "description": "Flag to set whether to include additional information of a time entry or not.",
+            "default": false
+          }
+        },
+        "required": [
+          "workspaceId",
+          "id"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "create_time_entry",
+      "title": "Create a time entry",
+      "description": "Add a time entry for the API key's user. Give start as ISO 8601 UTC, for example 2026-11-20T09:00:00Z. Without end the entry is a running timer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspaceId}/time-entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Represents a start date in yyyy-MM-ddThh:mm:ssZ format.",
+                "examples": [
+                  "2020-01-01T00:00:00Z"
+                ]
+              },
+              "end": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Represents an end date in yyyy-MM-ddThh:mm:ssZ format.",
+                "examples": [
+                  "2021-01-01T00:00:00Z"
+                ]
+              },
+              "description": {
+                "type": "string",
+                "description": "Represents time entry description.",
+                "default": "",
+                "maxLength": 3000,
+                "examples": [
+                  "This is a sample time entry description."
+                ]
+              },
+              "projectId": {
+                "type": "string",
+                "description": "Represents a project identifier across the system.",
+                "default": "",
+                "examples": [
+                  "25b687e29ae1f428e7ebe123"
+                ]
+              },
+              "taskId": {
+                "type": "string",
+                "description": "Represents a task identifier across the system.",
+                "default": "",
+                "examples": [
+                  "54m377ddd3fcab07cfbb432w"
+                ]
+              },
+              "tagIds": {
+                "type": "array",
+                "description": "Represents a list of tag ids.",
+                "items": {
+                  "type": "string",
+                  "description": "Represents a list of tag ids.",
+                  "default": "",
+                  "examples": [
+                    "[\"321r77ddd3fcab07cfbb567y\",\"44x777ddd3fcab07cfbb88f\"]"
+                  ]
+                }
+              },
+              "billable": {
+                "type": "boolean",
+                "description": "Indicates whether a time entry is billable or not.",
+                "default": false
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "start"
+            ],
+            "description": "The time entry to add."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "create_project",
+      "title": "Create a project",
+      "description": "Add a project to a workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspaceId}/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Represents a project name.",
+                "default": "",
+                "minLength": 2,
+                "maxLength": 250,
+                "examples": [
+                  "Software Development"
+                ]
+              },
+              "clientId": {
+                "type": "string",
+                "description": "Represents client identifier across the system.",
+                "default": "",
+                "examples": [
+                  "9t641568b07987035750704"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "description": "Represents project note.",
+                "default": "",
+                "maxLength": 16384,
+                "examples": [
+                  "This is a sample note for the project."
+                ]
+              },
+              "color": {
+                "type": "string",
+                "description": "Color format ^#(?:[0-9a-fA-F]{6}){1}$. Explanation: A valid color code should start with '#' and consist of six hexadecimal characters, representing a color in hexadecimal format. Color value is in standard RGB hexadecimal format.",
+                "default": "",
+                "pattern": "^#(?:[0-9a-fA-F]{6}){1}$",
+                "examples": [
+                  "#000000"
+                ]
+              },
+              "billable": {
+                "type": "boolean",
+                "description": "Indicates whether project is billable or not.",
+                "default": false
+              },
+              "isPublic": {
+                "type": "boolean",
+                "description": "Indicates whether project is public or not.",
+                "default": false
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false,
+            "description": "The project to add."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "create_client",
+      "title": "Create a client",
+      "description": "Add a client to a workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspaceId}/clients"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Represents a client name.",
+                "default": "",
+                "minLength": 0,
+                "maxLength": 100,
+                "examples": [
+                  "Client X"
+                ]
+              },
+              "email": {
+                "type": "string",
+                "format": "email",
+                "description": "Represents a client email.",
+                "default": "",
+                "examples": [
+                  "clientx@example.com"
+                ]
+              },
+              "address": {
+                "type": "string",
+                "description": "Represents a client's address.",
+                "default": "",
+                "minLength": 0,
+                "maxLength": 3000,
+                "examples": [
+                  "Ground Floor, ABC Bldg., Palo Alto, California, USA 94020"
+                ]
+              },
+              "note": {
+                "type": "string",
+                "description": "Represents additional notes for the client.",
+                "default": "",
+                "minLength": 0,
+                "maxLength": 3000,
+                "examples": [
+                  "This is a sample note for the client."
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "description": "The client to add."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "create_tag",
+      "title": "Create a tag",
+      "description": "Add a tag to a workspace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspaceId}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Represents a tag name.",
+                "default": "",
+                "minLength": 0,
+                "maxLength": 100,
+                "examples": [
+                  "Sprint1"
+                ]
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "description": "The tag to add."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    },
+    {
+      "name": "create_task",
+      "title": "Create a task",
+      "description": "Add a task to a project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/workspaces/{workspaceId}/projects/{projectId}/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "The workspace id, from list_workspaces.",
+            "default": "",
+            "examples": [
+              "64a687e29ae1f428e7ebe303"
+            ]
+          },
+          "projectId": {
+            "type": "string",
+            "description": "The project id, from list_projects.",
+            "default": "",
+            "examples": [
+              "25b687e29ae1f428e7ebe123"
+            ]
+          },
+          "contains-assignee": {
+            "type": "boolean",
+            "description": "Flag to set whether task will have assignee or none.",
+            "default": true
+          },
+          "body": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "Represents task name.",
+                "default": "",
+                "minLength": 1,
+                "maxLength": 1000,
+                "examples": [
+                  "Bugfixing"
+                ]
+              },
+              "assigneeId": {
+                "type": "string",
+                "default": "",
+                "deprecated": true
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ACTIVE",
+                  "DONE",
+                  "ALL"
+                ],
+                "description": "Represents task status.",
+                "default": "",
+                "examples": [
+                  "DONE"
+                ]
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false,
+            "description": "The task to add."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "projectId",
+          "body"
+        ],
+        "additionalProperties": false,
+        "x-origin": "https://api.clockify.me"
+      }
+    }
+  ]
+}

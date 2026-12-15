@@ -292,6 +292,94 @@ async def test_evaluation_query_without_filters_binds_only_project_ids():
     assert "having" not in sql
 
 
+CREATED_AT_WINDOW = ["2026-01-01T10:00:00.000Z", "2026-01-01T12:00:00.000Z"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unbounded_filters",
+    [[], [_filter(None, "datetime", "between", CREATED_AT_WINDOW)]],
+    ids=["no-window", "window-without-column-id"],
+)
+async def test_evaluation_ctes_are_bounded_only_by_the_created_at_window(
+    unbounded_filters,
+):
+    run_name = _filter("run_name", "text", "contains", "checkout")
+    bounded = _charts_consumer(
+        [_filter("created_at", "datetime", "between", CREATED_AT_WINDOW), run_name]
+    )
+    unbounded = _charts_consumer([*unbounded_filters, run_name])
+
+    await bounded.send_evaluation_data()
+    await unbounded.send_evaluation_data()
+
+    sql, params = bounded.fetch_raw_data.await_args_list[0].args
+    plain_sql, plain_params = unbounded.fetch_raw_data.await_args_list[0].args
+    sql, plain_sql = " ".join(sql.split()), " ".join(plain_sql.split())
+    assert params == [*(["project-1", *CREATED_AT_WINDOW] * 5), "%checkout%"]
+    assert sql.count("%s") == len(params)
+    cte_bound = "WHERE project_id = %s AND os.created_at BETWEEN %s AND %s )"
+    span_bound = "WHERE os.project_id = %s AND os.created_at BETWEEN %s AND %s"
+    assert sql.count(cte_bound) == 3
+    assert sql.count(span_bound) == 2
+    # Without a created_at window the SQL is the same minus the bounds.
+    assert plain_params == [*(["project-1"] * 5), "%checkout%"]
+    stripped = sql.replace(" AND os.created_at BETWEEN %s AND %s", "")
+    assert stripped == plain_sql
+
+
+BROAD_CREATED_AT_WINDOW = ["2025-12-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("created_at_filters", "bounds", "values"),
+    [
+        (
+            [
+                _filter(
+                    "created_at",
+                    "datetime",
+                    "greater_than_or_equal",
+                    CREATED_AT_WINDOW[0],
+                ),
+                _filter("created_at", "datetime", "less_than", CREATED_AT_WINDOW[1]),
+            ],
+            "os.created_at >= %s AND os.created_at < %s",
+            CREATED_AT_WINDOW,
+        ),
+        (
+            [
+                _filter("created_at", "datetime", "between", BROAD_CREATED_AT_WINDOW),
+                _filter("created_at", "datetime", "between", CREATED_AT_WINDOW),
+            ],
+            "os.created_at BETWEEN %s AND %s AND os.created_at BETWEEN %s AND %s",
+            [*BROAD_CREATED_AT_WINDOW, *CREATED_AT_WINDOW],
+        ),
+    ],
+    ids=["paired-comparisons", "overlapping-ranges"],
+)
+async def test_evaluation_ctes_reuse_every_created_at_bound(
+    created_at_filters, bounds, values
+):
+    consumer = _charts_consumer(
+        [_filter("run_name", "text", "contains", "checkout"), *created_at_filters]
+    )
+
+    await consumer.send_evaluation_data()
+
+    sql, params = consumer.fetch_raw_data.await_args_list[0].args
+    sql = " ".join(sql.split())
+    # Each CTE and the outer WHERE apply every created_at predicate, with the
+    # operator it was sent with, and no other created_at predicate.
+    assert sql.count(f"project_id = %s AND {bounds}") == 5
+    assert sql.count("AND os.created_at") == 5 * len(created_at_filters)
+    assert params == [*(["project-1", *values] * 5), "%checkout%"]
+    assert sql.count("%s") == len(params)
+
+
 @pytest.mark.unit
 @pytest.mark.asyncio
 async def test_selected_evaluation_name_is_read_from_the_project():

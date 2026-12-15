@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "dagger-cloud"
+version: "1.0.0"
+name: "Dagger Cloud"
+description: "Inspect Dagger Cloud programmable container CI traces, Daggerverse modules, and engine caches."
+vendor:
+  name: "Dagger"
+  domains:
+    - "dagger.io"
+    - "dagger.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ci-cd"
+  - "containers"
+  - "devops"
+tags:
+  - "dagger"
+  - "traces"
+  - "pipelines"
+  - "modules"
+docsUrl: "https://docs.dagger.io/cloud/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dagger.io/cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

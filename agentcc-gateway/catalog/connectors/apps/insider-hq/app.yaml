@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "insider-hq"
+version: "1.0.0"
+name: "Insider"
+description: "Omnichannel customer growth platform unifying Architect journeys, web push, and personalization."
+vendor:
+  name: "Insider"
+  domains:
+    - "useinsider.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "omnichannel-marketing"
+  - "personalization"
+  - "growth"
+tags:
+  - "architect"
+  - "personalization"
+  - "web-push"
+  - "omnichannel"
+docsUrl: "https://academy.useinsider.com/docs/api-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://academy.useinsider.com/docs/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
