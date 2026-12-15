@@ -295,6 +295,11 @@ from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
 )
+from model_hub.utils.eval_list import (
+    ERRORED_EVAL_COLUMN_STATUSES,
+    get_errored_eval_cell_counts,
+    grid_eval_column_status,
+)
 from model_hub.utils.eval_reasons import (
     MIN_ROWS_FOR_CRITICAL_ISSUES,
     get_explanation_summary,
@@ -2262,13 +2267,6 @@ def calculate_column_avg_score(column_id):
     return avg_score
 
 
-from model_hub.utils.eval_list import (
-    ERRORED_EVAL_COLUMN_STATUSES,
-    get_errored_eval_cell_counts,
-    grid_eval_column_status,
-)
-
-
 class GetDatasetTableView(APIView):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated]
@@ -3274,9 +3272,7 @@ class GetDatasetTableView(APIView):
             ]
             if errored_eval_column_ids:
                 exact_checkpoint(before_statement=True)
-                eval_cell_counts = get_errored_eval_cell_counts(
-                    errored_eval_column_ids
-                )
+                eval_cell_counts = get_errored_eval_cell_counts(errored_eval_column_ids)
 
             if source_ids["run_prompter"] and not snapshot_bound:
                 exact_checkpoint(before_statement=True)

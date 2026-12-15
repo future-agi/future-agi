@@ -1265,9 +1265,7 @@ class DatasetExperimentsView(APIView):
             eval_cell_counts = {}
             if errored_eval_column_ids:
                 deadline.before_query()
-                eval_cell_counts = get_errored_eval_cell_counts(
-                    errored_eval_column_ids
-                )
+                eval_cell_counts = get_errored_eval_cell_counts(errored_eval_column_ids)
 
             # ── Build columnConfig for dataset_other_columns ──────────
             column_config = []
@@ -1373,10 +1371,7 @@ class DatasetExperimentsView(APIView):
                     "eval_template_id": eval_template_id,
                 }
                 cell_counts = eval_cell_counts.get(column.id)
-                if (
-                    col_status in ERRORED_EVAL_COLUMN_STATUSES
-                    and cell_counts
-                ):
+                if col_status in ERRORED_EVAL_COLUMN_STATUSES and cell_counts:
                     base_col_config_entry["metadata"] = {
                         "error_count": cell_counts["error"],
                         "cell_count": cell_counts["total"],
@@ -1603,10 +1598,7 @@ class DatasetExperimentsView(APIView):
                     if origin_type in ("evaluation", "evaluation_tags"):
                         col_config_entry["source_id"] = str(exp_dataset.id)
                         cell_counts = eval_cell_counts.get(column.id)
-                        if (
-                            col_status in ERRORED_EVAL_COLUMN_STATUSES
-                            and cell_counts
-                        ):
+                        if col_status in ERRORED_EVAL_COLUMN_STATUSES and cell_counts:
                             col_config_entry["metadata"] = {
                                 "error_count": cell_counts["error"],
                                 "cell_count": cell_counts["total"],
@@ -3635,7 +3627,7 @@ class AddExperimentEvalView(APIView):
             raw_mapping = (
                 raw_config.get("mapping") if isinstance(raw_config, dict) else None
             )
-            logger.info(f"CONFIG: {raw_config}")
+            logger.info("experiment_eval_config", config=raw_config)
             try:
                 _validate_experiment_eval_mapping_columns(
                     raw_mapping,

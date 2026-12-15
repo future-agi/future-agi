@@ -31,7 +31,6 @@ from model_hub.views.run_prompt import populate_placeholders
 from tfc.temporal import temporal_activity
 from tfc.utils.error_codes import get_error_message
 
-
 _EVAL_RESULT_SOURCES = frozenset(
     {
         SourceChoices.EVALUATION.value,

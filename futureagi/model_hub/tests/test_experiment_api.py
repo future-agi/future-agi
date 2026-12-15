@@ -1409,7 +1409,13 @@ class TestDatasetExperimentsView:
         assert cell_obj["metadata"]["token_count"] == 7
 
     def test_errored_experiment_eval_column_status_and_error_counts(
-        self, auth_client, organization, workspace, dataset, experiment, experiment_dataset
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        experiment,
+        experiment_dataset,
     ):
         """OME-2650 item 4: DatasetExperimentsView surfaces column Failed /
         PartialCompleted status plus error/total cell counts once an experiment
@@ -4283,6 +4289,8 @@ class TestExperimentDatasetStatusCascade:
             status=CellStatus.ERROR.value
         )
 
-        assert check_and_update_experiment_status(experiment_dataset.experiment_id) is True
+        assert (
+            check_and_update_experiment_status(experiment_dataset.experiment_id) is True
+        )
         col.refresh_from_db()
         assert col.status == StatusType.FAILED.value
