@@ -39,12 +39,15 @@ from model_hub.serializers.custom_models import (
     CustomAIModelSerializer,
     CustomAIModelsListSerializer,
 )
+from model_hub.services.custom_endpoint import CustomEndpointError
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.clickhouse import get_model_volume
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
     DISALLOWED_CREDENTIAL_FIELDS,
     MODEL_PROVIDER_MISMATCH,
+    MODEL_VALIDATION_FAILED,
+    CustomModelCredentialError,
     bedrock_api_keys,
     custom_model_credential_error,
     disallowed_credential_fields,
@@ -465,7 +468,9 @@ class CustomAIModelCreateView(APIView):
                 model_name=model_name, api_key=api_key_params, provider=model_provider
             )
             if isinstance(res, Exception):
-                return self._gm.bad_request(str(res))
+                if isinstance(res, (CustomModelCredentialError, CustomEndpointError)):
+                    return self._gm.bad_request(str(res))
+                return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
             if _org_model_name_exists(request, model_name):
                 return self._gm.bad_request(
@@ -884,11 +889,13 @@ class EditCustomModel(APIView):
                     )
 
                     if isinstance(res, Exception):
-                        return self._gm.bad_request(
-                            "Model_validation Failed. Please enter correct details."
-                        )
+                        if isinstance(
+                            res, (CustomModelCredentialError, CustomEndpointError)
+                        ):
+                            return self._gm.bad_request(str(res))
+                        return self._gm.bad_request(MODEL_VALIDATION_FAILED)
                 except Exception:
-                    return self._gm.bad_request("Model Validation failed.")
+                    return self._gm.bad_request(MODEL_VALIDATION_FAILED)
 
             if model_name != model.user_model_id and _org_model_name_exists(
                 request, model_name, exclude_id=model.id

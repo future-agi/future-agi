@@ -478,7 +478,7 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
                 "output_token_cost": 0,
                 "config_json": {
                     "key": "sk-local",
-                    "api_base": "http://llm.internal:8000/v1",
+                    "api_base": "https://llm.example.test/v1",
                 },
             },
             format="json",
@@ -1025,7 +1025,7 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "output_token_cost": 0.0,
             "config_json": {
                 "key": "not-needed",
-                "api_base": "http://localhost:8000/v1",
+                "api_base": "https://llm.example.test/v1",
             },
         }
 

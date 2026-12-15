@@ -16,12 +16,17 @@ Features:
 
 import json
 import time
+from contextlib import AsyncExitStack, ExitStack
 from typing import Any, Dict, List, Optional
 
 import litellm
 import structlog
 from asgiref.sync import sync_to_async
 
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
+)
 from model_hub.utils.websocket_manager import WebSocketManager
 from agentic_eval.core_evals.run_prompt.error_handler import (
     ErrorContext,
@@ -142,8 +147,13 @@ class LLMHandler(BaseModelHandler):
             return self._execute_custom_model(payload, start_time)
 
         response = None
-        with litellm_try_except():
-            response = litellm.completion(**payload, drop_params=True)
+        with (
+            litellm_try_except(),
+            guarded_litellm_client(
+                payload, provider=self.context.provider
+            ) as client_kwargs,
+        ):
+            response = litellm.completion(**payload, drop_params=True, **client_kwargs)
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -200,7 +210,12 @@ class LLMHandler(BaseModelHandler):
         # Note: litellm_try_except is a sync context manager, but we wrap just the call
         # since acompletion is atomic. For proper error handling, catch litellm exceptions.
         with litellm_try_except():
-            response = await litellm.acompletion(**payload, drop_params=True)
+            async with async_guarded_litellm_client(
+                payload, provider=self.context.provider
+            ) as client_kwargs:
+                response = await litellm.acompletion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -279,10 +294,16 @@ class LLMHandler(BaseModelHandler):
         thinking_started = False
         thinking_finished = False
 
+        guard_stack = ExitStack()
         try:
+            client_kwargs = guard_stack.enter_context(
+                guarded_litellm_client(payload, provider=self.context.provider)
+            )
             response = None
             with litellm_try_except():
-                response = litellm.completion(**payload, drop_params=True)
+                response = litellm.completion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
             for i, chunk in enumerate(response):
                 # Check for stop signal
@@ -353,6 +374,8 @@ class LLMHandler(BaseModelHandler):
                 last_sent_chunk_pos,
                 start_time,
             )
+        finally:
+            guard_stack.close()
 
         # Join all chunks efficiently at the end
         response_content = "".join(response_chunks)
@@ -426,8 +449,14 @@ class LLMHandler(BaseModelHandler):
         thinking_started = False
         thinking_finished = False
 
+        guard_stack = AsyncExitStack()
         try:
-            response = await litellm.acompletion(**payload, drop_params=True)
+            client_kwargs = await guard_stack.enter_async_context(
+                async_guarded_litellm_client(payload, provider=self.context.provider)
+            )
+            response = await litellm.acompletion(
+                **payload, drop_params=True, **client_kwargs
+            )
 
             async for chunk in response:
                 i += 1
@@ -508,6 +537,8 @@ class LLMHandler(BaseModelHandler):
                 last_sent_chunk_pos,
                 start_time,
             )
+        finally:
+            await guard_stack.aclose()
 
         # Join all chunks efficiently at the end
         response_content = "".join(response_chunks)

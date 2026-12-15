@@ -60,6 +60,7 @@ from model_hub.utils.custom_model_credentials import (
     vertex_sign_in_failed,
     vertex_token_exchange_error,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core.llm.audio_utils import (
@@ -2707,12 +2708,16 @@ class LLM:
                 check_litellm_payload_credentials(
                     payload, provider_str, org_credential=True
                 )
-                response = litellm.completion(
-                    **payload,
-                    num_retries=LITELLM_NUM_RETRIES,
-                    retry_strategy=LITELLM_RETRY_STRATEGY,
-                    drop_params=True,
-                )
+                with guarded_litellm_client(
+                    payload, provider=provider_str
+                ) as client_kwargs:
+                    response = litellm.completion(
+                        **payload,
+                        **client_kwargs,
+                        num_retries=LITELLM_NUM_RETRIES,
+                        retry_strategy=LITELLM_RETRY_STRATEGY,
+                        drop_params=True,
+                    )
             else:
                 if is_filled_secret(self.api_key):
                     # A saved key goes only to the provider it was saved for
@@ -2737,13 +2742,18 @@ class LLM:
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key}, provider
                     )
-                response = litellm.completion(
-                    **payload,
-                    api_key=self.api_key,
-                    num_retries=LITELLM_NUM_RETRIES,
-                    retry_strategy=LITELLM_RETRY_STRATEGY,
-                    drop_params=True,
-                )
+                guarded_payload = {**payload, "api_key": self.api_key}
+                with guarded_litellm_client(
+                    guarded_payload, provider=provider
+                ) as client_kwargs:
+                    response = litellm.completion(
+                        **payload,
+                        **client_kwargs,
+                        api_key=self.api_key,
+                        num_retries=LITELLM_NUM_RETRIES,
+                        retry_strategy=LITELLM_RETRY_STRATEGY,
+                        drop_params=True,
+                    )
 
             self._validate_judge_choice(response)
             self._update_token_usage(response)
