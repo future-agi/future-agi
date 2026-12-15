@@ -86,6 +86,7 @@ def fake_dns(monkeypatch):
             "logs.public.example": [PUBLIC_IP],
             "public.example": [PUBLIC_IP],
             "rebind.example": ["10.0.0.5"],
+            "hooks.slack.com": [PUBLIC_IP],
             "hooks.slack.example": [PUBLIC_IP],
             "private.slack.example": ["10.0.0.9"],
             "rebound.slack.example": ["127.0.0.1"],
@@ -153,7 +154,7 @@ def sdk_api_client(db, organization, user, workspace):
 @pytest.fixture
 def langfuse_eval_template(db, organization, workspace):
     return EvalTemplate.objects.create(
-        name=f"Outbound Guard Eval {uuid.uuid4().hex[:8]}",
+        name=f"outbound_guard_eval_{uuid.uuid4().hex[:8]}",
         description="Template for outbound destination validation tests",
         eval_id=999401,
         organization=organization,
@@ -321,7 +322,7 @@ class TestMetricMonitorSlackWebhookGuard:
         self, jwt_client, observe_project, allow_monitor_create, fake_dns
     ):
         name = f"Public Slack {uuid.uuid4().hex[:8]}"
-        public_url = "https://hooks.slack.example/services/T1/B2/PUBLIC"
+        public_url = "https://hooks.slack.com/services/T1/B2/PUBLIC"
         created = jwt_client.post(
             "/tracer/user-alerts/",
             self._monitor_payload(observe_project, name, public_url),
@@ -386,7 +387,7 @@ class TestMetricMonitorSlackWebhookGuard:
         ).exists()
 
         safe_name = f"Central Safe {uuid.uuid4().hex[:8]}"
-        public_url = "https://hooks.slack.example/services/T1/B2/CENTRAL"
+        public_url = "https://hooks.slack.com/services/T1/B2/CENTRAL"
         created = jwt_client.post(
             "/tracer/alerts/",
             {
@@ -435,13 +436,16 @@ class TestMetricMonitorSlackWebhookGuard:
 
         with (
             patch("tfc.utils.webhook_delivery._open_pinned_pool") as open_pool,
-            patch("tracer.utils.monitor.logger.error", side_effect=capture),
+            patch("tracer.utils.monitor.logger.warning", side_effect=capture),
         ):
             _send_slack_notification(user_alert_monitor, "Error spike", "critical")
 
         open_pool.assert_not_called()
         assert logged == [
-            (("monitor_slack_failed",), {"monitor_id": str(user_alert_monitor.id)})
+            (
+                ("monitor_slack_destination_invalid",),
+                {"monitor_id": str(user_alert_monitor.id)},
+            )
         ]
         assert "SECRET-TOKEN" not in repr(logged)
 
@@ -449,7 +453,7 @@ class TestMetricMonitorSlackWebhookGuard:
         self, user_alert_monitor, fake_dns
     ):
         user_alert_monitor.slack_webhook_url = (
-            "https://hooks.slack.example/services/T1/B2/SECRET"
+            "https://hooks.slack.com/services/T1/B2/SECRET"
         )
         user_alert_monitor.slack_notes = "Check latest deploy"
 
@@ -466,8 +470,8 @@ class TestMetricMonitorSlackWebhookGuard:
         suppress_ctx.assert_called_once_with()
         pool_cls.assert_called_once()
         assert pool_cls.call_args.args == (PUBLIC_IP,)
-        assert pool_cls.call_args.kwargs["assert_hostname"] == "hooks.slack.example"
-        assert pool_cls.call_args.kwargs["server_hostname"] == "hooks.slack.example"
+        assert pool_cls.call_args.kwargs["assert_hostname"] == "hooks.slack.com"
+        assert pool_cls.call_args.kwargs["server_hostname"] == "hooks.slack.com"
         assert pool_cls.call_args.kwargs["cert_reqs"] == "CERT_REQUIRED"
 
         req = pool_cls.return_value.request.call_args
@@ -475,7 +479,7 @@ class TestMetricMonitorSlackWebhookGuard:
         assert req.kwargs["redirect"] is False
         assert req.kwargs["retries"] is False
         assert req.kwargs["headers"]["Content-Type"] == "application/json"
-        assert req.kwargs["headers"]["Host"] == "hooks.slack.example"
+        assert req.kwargs["headers"]["Host"] == "hooks.slack.com"
         body = json.loads(req.kwargs["body"].decode("utf-8"))
         assert len(body["blocks"]) == 4
         assert body["blocks"][1]["text"]["text"] == "Error spike"
@@ -588,6 +592,7 @@ class TestExternalEvalLangfuseOutboundGuard:
 
         langfuse_cls.assert_not_called()
 
+    @pytest.mark.django_db(transaction=True)
     def test_run_external_eval_config_marks_legacy_unsafe_host_row_failed(
         self, organization, workspace, langfuse_eval_template, fake_dns
     ):
