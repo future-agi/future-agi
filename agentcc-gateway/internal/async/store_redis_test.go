@@ -307,3 +307,54 @@ func TestRedisStore_ClaimCrashAndLateFinishKeepJobRecoverable(t *testing.T) {
 		t.Fatalf("recovered job2 = %+v (err=%v), want failed job_interrupted", got2, err)
 	}
 }
+
+func TestRedisStore_EmptyOrgIsolation(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"async:v1:")
+	expires := time.Now().Add(time.Hour)
+
+	orgJob := &Job{
+		ID:           GenerateJobID(),
+		Status:       StatusQueued,
+		OrgID:        "org-1",
+		EndpointType: "chat",
+		Request:      &models.ChatCompletionRequest{Model: "gpt-4o"},
+		CreatedAt:    time.Now(),
+		TTL:          time.Hour,
+		ExpiresAt:    expires,
+	}
+	unownedJob := &Job{
+		ID:           GenerateJobID(),
+		Status:       StatusQueued,
+		OrgID:        "",
+		EndpointType: "chat",
+		Request:      &models.ChatCompletionRequest{Model: "gpt-4o"},
+		CreatedAt:    time.Now(),
+		TTL:          time.Hour,
+		ExpiresAt:    expires,
+	}
+	if err := store.PutErr(orgJob); err != nil {
+		t.Fatalf("PutErr(orgJob): %v", err)
+	}
+	if err := store.PutErr(unownedJob); err != nil {
+		t.Fatalf("PutErr(unownedJob): %v", err)
+	}
+
+	if got, err := store.GetForOrgErr(orgJob.ID, ""); err != nil || got != nil {
+		t.Fatalf("empty org GetForOrgErr(orgJob) = (%v, %v), want (nil, nil)", got, err)
+	}
+	if got, err := store.GetForOrgErr(unownedJob.ID, "org-1"); err != nil || got != nil {
+		t.Fatalf("org GetForOrgErr(unownedJob) = (%v, %v), want (nil, nil)", got, err)
+	}
+	if got, err := store.GetForOrgErr(orgJob.ID, "org-1"); err != nil || got == nil || got.ID != orgJob.ID {
+		t.Fatalf("matching org GetForOrgErr(orgJob) = (%v, %v), want %q", got, err, orgJob.ID)
+	}
+	if got, err := store.GetForOrgErr(unownedJob.ID, ""); err != nil || got == nil || got.ID != unownedJob.ID {
+		t.Fatalf("empty org GetForOrgErr(unownedJob) = (%v, %v), want %q", got, err, unownedJob.ID)
+	}
+}

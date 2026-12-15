@@ -53,7 +53,13 @@ const PasswordSentLogin = ({
   });
 
   return (
-    <Stack textAlign={"left"} width={"640px"} paddingX={10} gap={4}>
+    <Stack
+      textAlign={"left"}
+      width={"100%"}
+      maxWidth={"440px"}
+      paddingX={{ xs: 0, sm: 2 }}
+      gap={4}
+    >
       <Box sx={{ display: "flex", flexDirection: "column" }}>
         <Typography
           fontWeight={"fontWeightSemiBold"}
@@ -72,6 +78,7 @@ const PasswordSentLogin = ({
             fontSize: "24px",
             color: "text.secondary",
             maxWidth: "440px",
+            width: "100%",
             fontFamily: "Inter",
             lineHeight: "36px",
           }}
@@ -90,7 +97,9 @@ const PasswordSentLogin = ({
             backgroundColor: "background.neutral",
             alignItems: "flex-start",
             justifyContent: "center",
-            width: "440px",
+            width: "100%",
+            minWidth: 0,
+            wordBreak: "break-word",
           }}
         >
           <Typography variant="s2" fontWeight={"Medium"}>
@@ -100,7 +109,13 @@ const PasswordSentLogin = ({
             {email}
           </Typography>
         </Box>
-        <Box width={"440px"} display={"flex"} flexDirection={"column"} gap={2}>
+        <Box
+          width={"100%"}
+          minWidth={0}
+          display={"flex"}
+          flexDirection={"column"}
+          gap={2}
+        >
           <RHFTextField
             name="password"
             label="Password"

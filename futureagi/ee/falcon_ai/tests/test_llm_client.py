@@ -101,3 +101,96 @@ class GatewayUrlDefaultTests(unittest.TestCase):
                 with mock.patch.dict("os.environ", _clear_env(), clear=True):
                     client = FalconLLMClient(provider=provider)
                 self.assertEqual(client.api_url, "http://agentcc-gateway:8080")
+
+
+class SummaryTruncationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_summary_retries_with_higher_cap_when_truncated(self):
+        responses = [
+            {
+                "choices": [
+                    {
+                        "message": {"content": "cut off..."},
+                        "finish_reason": "length",
+                    }
+                ]
+            },
+            {
+                "choices": [
+                    {
+                        "message": {"content": "complete summary"},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        ]
+        with (
+            mock.patch.dict("os.environ", _clear_env(), clear=True),
+            mock.patch(
+                "ee.licensing.managed_ai.chat_completion",
+                side_effect=responses,
+            ) as managed_call,
+        ):
+            client = FalconLLMClient()
+            result = await client.generate_summary("Summarize", "conversation")
+
+        self.assertEqual(result, "complete summary")
+        self.assertEqual(managed_call.call_count, 2)
+        self.assertEqual(managed_call.call_args_list[0].args[0]["max_tokens"], 2048)
+        self.assertEqual(managed_call.call_args_list[1].args[0]["max_tokens"], 4096)
+
+    async def test_summary_returns_empty_if_still_truncated_so_history_is_kept(self):
+        truncated = {
+            "choices": [
+                {
+                    "message": {"content": "still cut off..."},
+                    "finish_reason": "length",
+                }
+            ]
+        }
+        with (
+            mock.patch.dict("os.environ", _clear_env(), clear=True),
+            mock.patch(
+                "ee.licensing.managed_ai.chat_completion",
+                side_effect=[truncated, truncated],
+            ) as managed_call,
+        ):
+            client = FalconLLMClient()
+            result = await client.generate_summary("Summarize", "conversation")
+
+        self.assertEqual(result, "")
+        self.assertEqual(managed_call.call_count, 2)
+
+    async def test_anthropic_direct_checks_stop_reason_max_tokens(self):
+        first = mock.MagicMock()
+        first.raise_for_status = mock.MagicMock()
+        first.json.return_value = {
+            "content": [{"type": "text", "text": "partial"}],
+            "stop_reason": "max_tokens",
+        }
+        second = mock.MagicMock()
+        second.raise_for_status = mock.MagicMock()
+        second.json.return_value = {
+            "content": [{"type": "text", "text": "full summary"}],
+            "stop_reason": "end_turn",
+        }
+        http_client = mock.AsyncMock()
+        http_client.post = mock.AsyncMock(side_effect=[first, second])
+        cm = mock.AsyncMock()
+        cm.__aenter__.return_value = http_client
+
+        with (
+            mock.patch.dict("os.environ", _clear_env(), clear=True),
+            mock.patch("ee.falcon_ai.llm_client.httpx.AsyncClient", return_value=cm),
+        ):
+            client = FalconLLMClient(provider="anthropic")
+            client.use_managed_gateway = False
+            result = await client.generate_summary("Summarize", "conversation")
+
+        self.assertEqual(result, "full summary")
+        self.assertEqual(http_client.post.await_count, 2)
+        self.assertEqual(
+            http_client.post.await_args_list[0].kwargs["json"]["max_tokens"], 2048
+        )
+        self.assertEqual(
+            http_client.post.await_args_list[1].kwargs["json"]["max_tokens"], 4096
+        )

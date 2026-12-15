@@ -411,3 +411,57 @@ func TestRedisStore_IndexBoundedAcrossTTLCyclesWithoutListOrCount(t *testing.T) 
 		t.Fatalf("index cards grew unbounded: all=%d org=%d exp=%d, want <= %d", allCard, orgCard, expCard, perCycle)
 	}
 }
+
+func TestRedisStore_EmptyOrgIsolation(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	store := NewRedisStore(client, prefix+"files:v1:")
+
+	orgMeta, err := store.UploadErr("org-1", "secret.txt", "batch", []byte("secret"))
+	if err != nil || orgMeta == nil {
+		t.Fatalf("UploadErr org-1 = (%v, %v)", orgMeta, err)
+	}
+	unownedMeta, err := store.UploadErr("", "unowned.txt", "batch", []byte("unowned"))
+	if err != nil || unownedMeta == nil {
+		t.Fatalf("UploadErr empty org = (%v, %v)", unownedMeta, err)
+	}
+
+	// Empty-org caller must not read, list, or delete an org-owned file.
+	if got, err := store.GetErr(orgMeta.ID, ""); err != nil || got != nil {
+		t.Fatalf("empty org GetErr(org file) = (%v, %v), want (nil, nil)", got, err)
+	}
+	if deleted, err := store.DeleteErr(orgMeta.ID, ""); err != nil || deleted {
+		t.Fatalf("empty org DeleteErr(org file) = (%v, %v), want (false, nil)", deleted, err)
+	}
+	emptyList, err := store.ListErr("", "")
+	if err != nil {
+		t.Fatalf("ListErr('') = %v", err)
+	}
+	if len(emptyList) != 1 || emptyList[0].ID != unownedMeta.ID {
+		t.Fatalf("ListErr('') = %+v, want only unowned file %q", emptyList, unownedMeta.ID)
+	}
+
+	// Org caller must not read, list, or delete an unowned file.
+	if got, err := store.GetErr(unownedMeta.ID, "org-1"); err != nil || got != nil {
+		t.Fatalf("org GetErr(unowned file) = (%v, %v), want (nil, nil)", got, err)
+	}
+	if deleted, err := store.DeleteErr(unownedMeta.ID, "org-1"); err != nil || deleted {
+		t.Fatalf("org DeleteErr(unowned file) = (%v, %v), want (false, nil)", deleted, err)
+	}
+	orgList, err := store.ListErr("org-1", "")
+	if err != nil {
+		t.Fatalf("ListErr('org-1') = %v", err)
+	}
+	if len(orgList) != 1 || orgList[0].ID != orgMeta.ID {
+		t.Fatalf("ListErr('org-1') = %+v, want only org file %q", orgList, orgMeta.ID)
+	}
+
+	// Empty-org caller can still delete its own unowned file.
+	if deleted, err := store.DeleteErr(unownedMeta.ID, ""); err != nil || !deleted {
+		t.Fatalf("empty org DeleteErr(unowned file) = (%v, %v), want (true, nil)", deleted, err)
+	}
+}
