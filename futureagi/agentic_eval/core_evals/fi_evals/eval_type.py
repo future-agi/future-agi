@@ -4,6 +4,7 @@ from enum import Enum
 class FutureAgiEvalTypeId(Enum):
     RANKING_EVAL = "RankingEvaluator"
     DETERMINISTIC_EVAL = "DeterministicEvaluator"
+    TOOL_CALL_ERROR_RECOVERY = "ToolCallErrorRecovery"
 
 
 class LlmEvalTypeId(Enum):

@@ -658,6 +658,13 @@ def prepare_eval_config(
 
     eval_type_id = eval_template.config.get("eval_type_id", "")
 
+    # Trace-derived deterministic evaluator needs no LLM configuration.
+    if eval_type_id == "ToolCallErrorRecovery":
+        criteria = criteria_override
+        if criteria is None:
+            criteria = config.pop("criteria", None)
+        return {}, criteria
+
     # CustomCodeEval — only needs the code string
     if eval_type_id == "CustomCodeEval":
         config = {
@@ -1051,6 +1058,17 @@ def create_eval_instance(
         else:
             effective_template = eval_template
 
+    # Trace-derived deterministic evaluator does not use model dispatch.
+    if (eval_template.config or {}).get("eval_type_id") == "ToolCallErrorRecovery":
+        config, criteria = prepare_eval_config(
+            eval_template=eval_template,
+            config=config,
+        )
+        config, criteria = apply_version_overrides(
+            config, resolved_version, criteria
+        )
+        return eval_class(), criteria
+
     from tfc.ee_gates import is_jev_model
 
     template_model = (effective_template.config or {}).get("model")
@@ -1156,133 +1174,3 @@ def create_eval_instance(
         config, criteria = apply_version_overrides(
             config, resolved_version, criteria, override_model=False
         )
-    if jev_selection:
-        config["model"] = effective_model
-
-    from agentic_eval.core_evals.fi_evals.eval_type import is_function_eval
-
-    _template_config = effective_template.config or {}
-    if not _template_config.get("function_eval") and not is_function_eval(
-        _template_config.get("eval_type_id", "")
-    ):
-        config["pass_threshold"] = resolve_pass_threshold(
-            effective_template, runtime_config
-        )
-
-    # Runtime override merge.
-    #
-    # Priority (lowest to highest): template default → UserEvalMetric.run_config
-    #                              → API-level runtime_config.run_config
-    #
-    # The caller passes the merged binding config (UserEvalMetric.config /
-    # CustomEvalConfig.config / SimulateEvalConfig.config) as `runtime_config`,
-    # so any `run_config` sub-dict it contains holds the user's per-attachment
-    # toggles from the EvalPicker (model, agent_mode, check_internet, tools,
-    # knowledge_bases, data_injection, summary, pass_threshold, choice_scores,
-    # multi_choice, reverse_output, error_localizer_enabled).
-    #
-    # We use an explicit `is not None` check rather than truthy `or` so that
-    # explicit False / 0 / "" overrides survive (e.g. check_internet=False on
-    # a binding when the template default is True).
-    eval_type_id_for_overrides = _template_config.get("eval_type_id", "")
-    _allowed = _RUNTIME_ALLOWED_KEYS.get(eval_type_id_for_overrides)
-    if _allowed and runtime_config:
-        _overrides = (runtime_config or {}).get("run_config") or {}
-        for key, value in _overrides.items():
-            if key in _allowed and value is not None:
-                config[key] = value
-
-    # Handle function eval params normalization — but NOT CustomCodeEval
-    # which already got its config ({"code": ...}) from prepare_eval_config.
-    # Overwriting it with function_params_schema defaults would lose the code
-    # and pass unexpected kwargs to the constructor.
-    eval_type_id_check = _template_config.get("eval_type_id", "")
-    if (
-        has_function_params_schema(_template_config)
-        and eval_type_id_check != "CustomCodeEval"
-    ):
-        normalized = normalize_eval_runtime_config(_template_config, runtime_config)
-        config = normalized.get("params", {})
-    if (
-        _template_config.get("function_eval")
-        and not has_function_params_schema(_template_config)
-        and eval_type_id_check != "CustomCodeEval"
-    ):
-        config = _template_config.get("config")
-
-    # Add knowledge base if provided
-    if kb_id and config:
-        config["knowledge_base_id"] = str(kb_id) if kb_id else None
-
-    # Remove org/workspace for evaluators that don't accept them
-    eval_type_id = _template_config.get("eval_type_id", "")
-    if eval_type_id == "DeterministicEvaluator":
-        if config is None:
-            config = {}
-        template_org = getattr(effective_template, "organization", None)
-        template_ws = getattr(effective_template, "workspace", None)
-        resolved_org = organization_id
-        if not resolved_org:
-            if template_org is not None:
-                resolved_org = template_org.id
-            else:
-                resolved_org = getattr(effective_template, "organization_id", None)
-        if organization_id is not None or workspace_id is not None:
-            resolved_ws = workspace_id
-        elif template_ws is not None:
-            resolved_ws = template_ws.id
-        else:
-            resolved_ws = getattr(effective_template, "workspace_id", None)
-        config["organization_id"] = str(resolved_org) if resolved_org else None
-        config["workspace_id"] = str(resolved_ws) if resolved_ws else None
-        config.pop("user_id", None)
-    elif config and eval_type_id not in ("AgentEvaluator", "CustomPromptEvaluator"):
-        config.pop("organization_id", None)
-        config.pop("workspace_id", None)
-        config.pop("user_id", None)
-    elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
-        # A user id in a stored or request-supplied configuration never names
-        # the member an evaluator acts as.
-        config.pop("user_id", None)
-        if eval_type_id == "AgentEvaluator" and actor_user_id is not None:
-            config["user_id"] = str(actor_user_id)
-
-    # Pass template_format only to evaluators that support it (via **kwargs)
-    if config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
-        if "template_format" not in config:
-            config["template_format"] = _template_config.get(
-                "template_format", "mustache"
-            )
-    elif config:
-        config.pop("template_format", None)
-
-    # CustomCodeEval takes only its code (plus optional explicit language and
-    # selected-code provenance). A model or prompt stored on the template
-    # version (or a knowledge base) is for LLM evaluators and would fail the
-    # constructor before the user's code runs.
-    if eval_type_id == "CustomCodeEval":
-        from agentic_eval.core_evals.fi_evals.function.wrapper import CustomCodeEval
-
-        code, code_language, code_provenance = resolve_custom_code_spec(
-            effective_template, caller_config_snapshot
-        )
-        if isinstance(eval_class, type) and issubclass(eval_class, CustomCodeEval):
-            return (
-                eval_class(
-                    code=code,
-                    language=code_language,
-                    code_provenance=code_provenance,
-                ),
-                criteria,
-            )
-        config = {"code": code}
-
-    if isinstance(config, dict):
-        refuse_decision_model(config.get("model"))
-        refuse_decision_model(config.get("model_type"))
-
-    # Instantiate
-    if not config and not is_futureagi:
-        return eval_class(), criteria
-
-    return eval_class(**config), criteria
