@@ -61,7 +61,11 @@ def _is_ambiguous_tool_error(error: BaseException) -> bool:
 
 def _is_safe_to_retry_tool(connector, tool_name: str) -> bool:
     """Return True only when MCP tool annotations mark the tool safe to repeat."""
-    tools_cache = getattr(connector, "tools_cache", None) or []
+    tools_cache = (
+        getattr(connector, "discovered_tools", None)
+        or getattr(connector, "tools_cache", None)
+        or []
+    )
     for entry in tools_cache:
         if isinstance(entry, dict) and entry.get("name") == tool_name:
             annotations = entry.get("annotations")
@@ -834,14 +838,31 @@ class MCPConnectorProxy:
         Tries streamable HTTP first, falls back to SSE endpoint.
         """
         try:
+            post_before_send = before_send
+            if before_send is not None:
+                await before_send()
+                first_post_checked = True
+
+                async def _post_before_send():
+                    nonlocal first_post_checked
+                    if first_post_checked:
+                        first_post_checked = False
+                        return
+                    await before_send()
+
+                post_before_send = _post_before_send
             if getattr(self, "background_analysis", None) is not None:
                 from channels.db import database_sync_to_async
 
                 # OAuth refresh is synchronous. Keep it off the loop so the
                 # background deadline can cancel the awaiting agent promptly.
-                headers = await database_sync_to_async(self._build_headers)(connector)
+                headers = await database_sync_to_async(self._build_headers)(
+                    connector, before_save=self._check_background
+                )
             else:
-                headers = self._build_headers(connector)
+                headers = self._build_headers(
+                    connector, before_save=self._check_background
+                )
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -860,7 +881,7 @@ class MCPConnectorProxy:
                         payload,
                         headers,
                         needs="content",
-                        before_send=before_send,
+                        before_send=post_before_send,
                         allow_fallback_on_ambiguous=safe_to_retry,
                     )
 
@@ -938,7 +959,26 @@ class MCPConnectorProxy:
     def execute_tool_sync(self, connector, tool_name, params, before_send=None):
         """Synchronous version of execute_tool for use in threaded contexts."""
         try:
-            headers = self._build_headers(connector)
+            post_before_send = before_send
+            if before_send is not None:
+                before_send()
+                first_post_checked = True
+
+                def _post_before_send():
+                    nonlocal first_post_checked
+                    if first_post_checked:
+                        first_post_checked = False
+                        return
+                    before_send()
+
+                post_before_send = _post_before_send
+
+            def _before_save():
+                self._check_background()
+                if before_send is not None:
+                    before_send()
+
+            headers = self._build_headers(connector, before_save=_before_save)
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -957,7 +997,7 @@ class MCPConnectorProxy:
                         payload,
                         headers,
                         needs="content",
-                        before_send=before_send,
+                        before_send=post_before_send,
                         allow_fallback_on_ambiguous=safe_to_retry,
                     )
 
@@ -1073,7 +1113,7 @@ class MCPConnectorProxy:
             "is_error": True,
         }
 
-    def _build_headers(self, connector):
+    def _build_headers(self, connector, *, before_save=None):
         """Build auth headers for the MCP server."""
         self._check_background()
         headers = {
@@ -1101,7 +1141,7 @@ class MCPConnectorProxy:
             from ee.falcon_ai.oauth_client import get_valid_access_token
 
             # Never downgrade a credential failure into an anonymous request.
-            access_token = get_valid_access_token(connector)
+            access_token = get_valid_access_token(connector, before_save=before_save)
             headers["Authorization"] = f"Bearer {access_token}"
         return headers
 

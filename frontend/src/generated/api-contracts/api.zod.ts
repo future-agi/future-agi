@@ -492,6 +492,14 @@ export const AccountsDeleteUsersDeleteResponseItem = zod.object({
   user_id: zod.guid(),
   message: zod.string().min(1).optional(),
   error: zod.string().min(1).optional(),
+  created_gateway_keys: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
 });
 export const AccountsDeleteUsersDeleteResponse = zod.array(
   AccountsDeleteUsersDeleteResponseItem,
@@ -1027,6 +1035,14 @@ export const AccountsOrganizationMembersReactivateCreateResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -1044,6 +1060,14 @@ export const AccountsOrganizationMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -1489,6 +1513,14 @@ export const AccountsResendInvitationEmailsCreateResponseItem = zod.object({
   user_id: zod.guid(),
   message: zod.string().min(1).optional(),
   error: zod.string().min(1).optional(),
+  created_gateway_keys: zod
+    .array(
+      zod.object({
+        id: zod.guid(),
+        name: zod.string().min(1),
+      }),
+    )
+    .optional(),
 });
 export const AccountsResendInvitationEmailsCreateResponse = zod.array(
   AccountsResendInvitationEmailsCreateResponseItem,
@@ -1513,6 +1545,20 @@ export const AccountsSignupCreateResponse = zod.object({
     refresh: zod.string().min(1).optional(),
     new_org: zod.boolean().optional(),
   }),
+});
+
+export const accountsStepUpPasskeyCreateBodySessionIdMax = 64;
+
+export const AccountsStepUpPasskeyCreateBody = zod.object({
+  credential: zod.looseObject({}),
+  session_id: zod
+    .string()
+    .min(1)
+    .max(accountsStepUpPasskeyCreateBodySessionIdMax),
+});
+
+export const AccountsStepUpPasskeyCreateResponse = zod.object({
+  stepped_up_until: zod.iso.datetime({ offset: true }),
 });
 
 export const AccountsStepUpPasskeyOptionsCreateBody = zod.object({});
@@ -2313,6 +2359,14 @@ export const AccountsWorkspaceMembersRemoveDeleteResponse = zod.object({
   result: zod.object({
     message: zod.string().min(1),
     user_id: zod.guid(),
+    created_gateway_keys: zod
+      .array(
+        zod.object({
+          id: zod.guid(),
+          name: zod.string().min(1),
+        }),
+      )
+      .optional(),
   }),
 });
 
@@ -13374,6 +13428,7 @@ export const falconAiSkillsCreateBodyIconDefault = `mdi:star`;
 export const falconAiSkillsCreateBodyIconMax = 50;
 
 export const falconAiSkillsCreateBodyToolNamesDefault = [];
+export const falconAiSkillsCreateBodyExampleTrajectoriesDefault = [];
 
 export const FalconAiSkillsCreateBody = zod.object({
   name: zod.string().min(1).max(falconAiSkillsCreateBodyNameMax),
@@ -13387,6 +13442,9 @@ export const FalconAiSkillsCreateBody = zod.object({
   tool_names: zod
     .array(zod.string().min(1))
     .default(falconAiSkillsCreateBodyToolNamesDefault),
+  example_trajectories: zod
+    .array(zod.record(zod.string(), zod.string()))
+    .default(falconAiSkillsCreateBodyExampleTrajectoriesDefault),
   trigger_phrases: zod.array(zod.string().min(1)).min(1),
 });
 
@@ -14764,7 +14822,9 @@ export const IntegrationsSyncLogsReadResponse = zod.object({
  * Usage summary (total calls, sessions, latency).
  */
 export const mcpAnalyticsSummaryListResponseStatusDefault = true;
+export const mcpAnalyticsSummaryListResponseResultRateLimitedCountDefault = 0;
 export const mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault = 0;
+export const mcpAnalyticsSummaryListResponseResultBucketsItemRateLimitedCountDefault = 0;
 export const mcpAnalyticsSummaryListResponseResultBucketsItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsSummaryListResponse = zod.object({
@@ -14777,6 +14837,9 @@ export const McpAnalyticsSummaryListResponse = zod.object({
     p95_latency_ms: zod.number(),
     error_count: zod.number(),
     error_rate: zod.number(),
+    rate_limited_count: zod
+      .number()
+      .default(mcpAnalyticsSummaryListResponseResultRateLimitedCountDefault),
     active_sessions: zod.number(),
     buckets: zod.array(
       zod.object({
@@ -14786,6 +14849,11 @@ export const McpAnalyticsSummaryListResponse = zod.object({
           .number()
           .default(
             mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault,
+          ),
+        rate_limited_count: zod
+          .number()
+          .default(
+            mcpAnalyticsSummaryListResponseResultBucketsItemRateLimitedCountDefault,
           ),
         avg_latency_ms: zod
           .number()
@@ -14802,6 +14870,7 @@ export const McpAnalyticsSummaryListResponse = zod.object({
  */
 export const mcpAnalyticsTimelineListResponseStatusDefault = true;
 export const mcpAnalyticsTimelineListResponseResultItemErrorCountDefault = 0;
+export const mcpAnalyticsTimelineListResponseResultItemRateLimitedCountDefault = 0;
 export const mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsTimelineListResponse = zod.object({
@@ -14813,6 +14882,11 @@ export const McpAnalyticsTimelineListResponse = zod.object({
       error_count: zod
         .number()
         .default(mcpAnalyticsTimelineListResponseResultItemErrorCountDefault),
+      rate_limited_count: zod
+        .number()
+        .default(
+          mcpAnalyticsTimelineListResponseResultItemRateLimitedCountDefault,
+        ),
       avg_latency_ms: zod
         .number()
         .default(mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault),
@@ -14824,6 +14898,7 @@ export const McpAnalyticsTimelineListResponse = zod.object({
  * Per-tool usage breakdown.
  */
 export const mcpAnalyticsToolsListResponseStatusDefault = true;
+export const mcpAnalyticsToolsListResponseResultItemRateLimitedCountDefault = 0;
 
 export const McpAnalyticsToolsListResponse = zod.object({
   status: zod.boolean().default(mcpAnalyticsToolsListResponseStatusDefault),
@@ -14833,6 +14908,11 @@ export const McpAnalyticsToolsListResponse = zod.object({
       call_count: zod.number(),
       avg_latency_ms: zod.number(),
       error_rate: zod.number(),
+      rate_limited_count: zod
+        .number()
+        .default(
+          mcpAnalyticsToolsListResponseResultItemRateLimitedCountDefault,
+        ),
     }),
   ),
 });
@@ -58099,6 +58179,9 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
           files: zod.array(zod.string().min(1)).optional(),
           calls: zod.number().optional(),
           limit: zod.number().optional(),
+          provider_failure: zod
+            .enum(["provider_busy", "provider_refused"])
+            .optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -58123,6 +58206,7 @@ export const SimulateAgentDefinitionsVersionsListResponseItem = zod.object({
       zod.null(),
     ])
     .optional(),
+  no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
   source: zod
     .union([
       zod.object({
@@ -58440,6 +58524,9 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
               files: zod.array(zod.string().min(1)).optional(),
               calls: zod.number().optional(),
               limit: zod.number().optional(),
+              provider_failure: zod
+                .enum(["provider_busy", "provider_refused"])
+                .optional(),
             })
             .describe(
               "Why a failed check failed, when the version carries a reason.",
@@ -58464,6 +58551,7 @@ export const SimulateAgentDefinitionsVersionsChangeCreateResponse = zod.object({
           zod.null(),
         ])
         .optional(),
+      no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
       created_at: zod.iso.datetime({ offset: true }).optional(),
       updated_at: zod.iso.datetime({ offset: true }).optional(),
     })
@@ -58686,6 +58774,9 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
           files: zod.array(zod.string().min(1)).optional(),
           calls: zod.number().optional(),
           limit: zod.number().optional(),
+          provider_failure: zod
+            .enum(["provider_busy", "provider_refused"])
+            .optional(),
         })
         .describe(
           "Why a failed check failed, when the version carries a reason.",
@@ -58710,6 +58801,7 @@ export const SimulateAgentDefinitionsVersionsReadResponse = zod.object({
       zod.null(),
     ])
     .optional(),
+  no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
   created_at: zod.iso.datetime({ offset: true }).optional(),
   updated_at: zod.iso.datetime({ offset: true }).optional(),
   participants: zod
@@ -58896,6 +58988,9 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_failure: zod
+                  .enum(["provider_busy", "provider_refused"])
+                  .optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -58920,6 +59015,7 @@ export const SimulateAgentDefinitionsVersionsActivateCreateResponse =
             zod.null(),
           ])
           .optional(),
+        no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -60001,6 +60097,9 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_failure: zod
+                  .enum(["provider_busy", "provider_refused"])
+                  .optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -60025,6 +60124,7 @@ export const SimulateAgentDefinitionsVersionsProductionCreateResponse =
             zod.null(),
           ])
           .optional(),
+        no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })
@@ -60190,6 +60290,9 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
                 files: zod.array(zod.string().min(1)).optional(),
                 calls: zod.number().optional(),
                 limit: zod.number().optional(),
+                provider_failure: zod
+                  .enum(["provider_busy", "provider_refused"])
+                  .optional(),
               })
               .describe(
                 "Why a failed check failed, when the version carries a reason.",
@@ -60214,6 +60317,7 @@ export const SimulateAgentDefinitionsVersionsRestoreCreateResponse = zod.object(
             zod.null(),
           ])
           .optional(),
+        no_code_changes_from: zod.union([zod.number(), zod.null()]).optional(),
         created_at: zod.iso.datetime({ offset: true }).optional(),
         updated_at: zod.iso.datetime({ offset: true }).optional(),
       })

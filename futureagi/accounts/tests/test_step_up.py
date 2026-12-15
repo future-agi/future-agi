@@ -2,14 +2,17 @@
 the failure rate limit and the typed refusals."""
 
 import json
+import re
 import uuid
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
+from django.urls import resolve
 from django.utils import timezone
 
 from accounts.authentication import decrypt_message
@@ -17,6 +20,11 @@ from accounts.models.auth_token import AuthToken
 from accounts.models.sso_step_up_state import SsoStepUpState
 from accounts.models.webauthn_credential import WebAuthnCredential
 from accounts.services import step_up
+from accounts.views.step_up import (
+    StepUpPasskeyOptionsView,
+    StepUpPasskeyVerifyView,
+    StepUpPasswordView,
+)
 from tfc.licensing.types import DenialReason
 from tfc.tests.sign_in import sign_in
 
@@ -507,3 +515,55 @@ def test_callback_query_is_left_out_of_request_logs():
     )
     line = CallbackRequestMiddleware.format_request(request)
     assert "s3cr3t" not in line and "c0de" not in line
+
+
+def test_embed_reauth_stepup_paths_match_served_urls():
+    """Embed STEPUP_* constants in reauth-stepup.js resolve to active Django views."""
+    embed_js = (
+        Path(__file__).resolve().parents[3]
+        / "frontend/src/sections/omega/embed/reauth-stepup.js"
+    ).read_text(encoding="utf-8")
+    constants = dict(
+        re.findall(
+            r'export\s+const\s+(STEPUP_[A-Z_]+)\s*=\s*"([^"]+)"',
+            embed_js,
+        )
+    )
+    assert set(constants) >= {
+        "STEPUP_PASSWORD_PATH",
+        "STEPUP_PASSKEY_OPTIONS_PATH",
+        "STEPUP_PASSKEY_PATH",
+    }
+    expected_views = {
+        "STEPUP_PASSWORD_PATH": StepUpPasswordView,
+        "STEPUP_PASSKEY_OPTIONS_PATH": StepUpPasskeyOptionsView,
+        "STEPUP_PASSKEY_PATH": StepUpPasskeyVerifyView,
+    }
+    for name, expected_cls in expected_views.items():
+        match = resolve(constants[name])
+        assert match.func.view_class is expected_cls
+
+
+@pytest.mark.django_db
+def test_passkey_step_up_embed_path_accepts_verified_assertion(client, user):
+    """POST /accounts/step-up/passkey/ (used by embed reauth) verifies and stamps step-up."""
+    _passkey(user)
+    options = client.post("/accounts/step-up/passkey/options/", {}, format="json")
+    assert options.status_code == 200, options.content
+    session_id = options.json()["session_id"]
+    with patch(
+        "accounts.views.step_up.verify_authentication", return_value=(user, None)
+    ) as verify:
+        response = client.post(
+            "/accounts/step-up/passkey/",
+            {
+                "credential": {"id": "c3RlcC11cC1jcmVkZW50aWFs"},
+                "session_id": session_id,
+            },
+            format="json",
+        )
+    assert response.status_code == 200, response.content
+    assert verify.call_args.kwargs["user"] == user
+    assert verify.call_args.kwargs["require_user_verification"] is True
+    assert _stamp_of(client) is not None
+    assert cache.get(f"webauthn_auth_challenge:{session_id}") is None

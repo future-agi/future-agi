@@ -480,12 +480,19 @@ export interface UserIdsRequestApi {
   user_ids: string[];
 }
 
+export interface CreatedGatewayKeyRefApi {
+  id: string;
+  /** @minLength 1 */
+  name: string;
+}
+
 export interface AccountsBulkUserMutationItemApi {
   user_id: string;
   /** @minLength 1 */
   message?: string;
   /** @minLength 1 */
   error?: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface UserChecksResultApi {
@@ -930,6 +937,7 @@ export interface MemberUserMutationResultApi {
   /** @minLength 1 */
   message: string;
   user_id: string;
+  created_gateway_keys?: CreatedGatewayKeyRefApi[];
 }
 
 export interface MemberUserMutationResponseApi {
@@ -1214,21 +1222,6 @@ export interface SignupResponseApi {
   result: SignupResultApi;
 }
 
-export type StepUpErrorResponseApiErrorCode =
-  (typeof StepUpErrorResponseApiErrorCode)[keyof typeof StepUpErrorResponseApiErrorCode];
-
-export const StepUpErrorResponseApiErrorCode = {
-  step_up_invalid: "step_up_invalid",
-  step_up_unavailable: "step_up_unavailable",
-  step_up_rate_limited: "step_up_rate_limited",
-} as const;
-
-export interface StepUpErrorResponseApi {
-  /** @minLength 1 */
-  error: string;
-  error_code: StepUpErrorResponseApiErrorCode;
-}
-
 export type StepUpPasskeyVerifyRequestApiCredential = {
   [key: string]: unknown;
 };
@@ -1244,6 +1237,21 @@ export interface StepUpPasskeyVerifyRequestApi {
 
 export interface StepUpResponseApi {
   stepped_up_until: string;
+}
+
+export type StepUpErrorResponseApiErrorCode =
+  (typeof StepUpErrorResponseApiErrorCode)[keyof typeof StepUpErrorResponseApiErrorCode];
+
+export const StepUpErrorResponseApiErrorCode = {
+  step_up_invalid: "step_up_invalid",
+  step_up_unavailable: "step_up_unavailable",
+  step_up_rate_limited: "step_up_rate_limited",
+} as const;
+
+export interface StepUpErrorResponseApi {
+  /** @minLength 1 */
+  error: string;
+  error_code: StepUpErrorResponseApiErrorCode;
 }
 
 export interface StepUpPasswordRequestApi {
@@ -6633,6 +6641,8 @@ export interface SkillListResponseApi {
   results: SkillListApi[];
 }
 
+export type SkillCreateApiExampleTrajectoriesItem = { [key: string]: string };
+
 export interface SkillCreateApi {
   /**
    * @minLength 1
@@ -6648,6 +6658,7 @@ export interface SkillCreateApi {
   /** @minLength 1 */
   instructions: string;
   tool_names?: string[];
+  example_trajectories?: SkillCreateApiExampleTrajectoriesItem[];
   /** @minItems 1 */
   trigger_phrases: string[];
 }
@@ -7317,6 +7328,7 @@ export interface MCPUsageTimelineApi {
   timestamp: string;
   call_count: number;
   error_count?: number;
+  rate_limited_count?: number;
   avg_latency_ms?: number;
 }
 
@@ -7328,6 +7340,7 @@ export interface MCPUsageSummaryApi {
   p95_latency_ms: number;
   error_count: number;
   error_rate: number;
+  rate_limited_count?: number;
   active_sessions: number;
   buckets: MCPUsageTimelineApi[];
 }
@@ -7382,6 +7395,7 @@ export interface MCPUsageToolBreakdownApi {
   call_count: number;
   avg_latency_ms: number;
   error_rate: number;
+  rate_limited_count?: number;
 }
 
 export interface MCPAnalyticsToolsResponseApi {
@@ -26748,6 +26762,7 @@ export type AgentVersionCheckFailureApi = {
   files?: string[];
   calls?: number;
   limit?: number;
+  provider_failure?: "provider_busy" | "provider_refused";
 } | null;
 
 export type AgentVersionReadingEnvironmentApi = {
@@ -26830,6 +26845,7 @@ export interface AgentVersionListResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   source?: AgentVersionSourceApi | null;
   readonly library_skills?: readonly AgentVersionLibrarySkillApi[];
   readonly created_at?: string;
@@ -27012,6 +27028,7 @@ export interface AgentVersionResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
 }
@@ -27185,6 +27202,7 @@ export interface AgentVersionDetailResponseApi {
   check_started_at?: string | null;
   readonly environments_count?: number;
   reading_environment?: AgentVersionReadingEnvironmentApi | null;
+  no_code_changes_from?: number | null;
   readonly created_at?: string;
   readonly updated_at?: string;
   readonly participants?: readonly HarnessEnvironmentWorkerApi[];

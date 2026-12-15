@@ -7799,6 +7799,79 @@ export const accountsSignupCreate = async (
   );
 };
 
+export type accountsStepUpPasskeyCreateResponse200 = {
+  data: StepUpResponseApi;
+  status: 200;
+};
+
+export type accountsStepUpPasskeyCreateResponse400 = {
+  data: StepUpErrorResponseApi;
+  status: 400;
+};
+
+export type accountsStepUpPasskeyCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type accountsStepUpPasskeyCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type accountsStepUpPasskeyCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type accountsStepUpPasskeyCreateResponse500 = {
+  data: AccountsErrorResponseApi;
+  status: 500;
+};
+
+export type accountsStepUpPasskeyCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 500>;
+};
+
+export type accountsStepUpPasskeyCreateResponseSuccess =
+  accountsStepUpPasskeyCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type accountsStepUpPasskeyCreateResponseError = (
+  | accountsStepUpPasskeyCreateResponse400
+  | accountsStepUpPasskeyCreateResponse401
+  | accountsStepUpPasskeyCreateResponse403
+  | accountsStepUpPasskeyCreateResponse404
+  | accountsStepUpPasskeyCreateResponse500
+  | accountsStepUpPasskeyCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type accountsStepUpPasskeyCreateResponse =
+  | accountsStepUpPasskeyCreateResponseSuccess
+  | accountsStepUpPasskeyCreateResponseError;
+
+export const getAccountsStepUpPasskeyCreateUrl = () => {
+  return `/accounts/step-up/passkey/`;
+};
+
+export const accountsStepUpPasskeyCreate = async (
+  stepUpPasskeyVerifyRequestApi: StepUpPasskeyVerifyRequestApi,
+  options?: RequestInit,
+): Promise<accountsStepUpPasskeyCreateResponse> => {
+  return apiMutator<accountsStepUpPasskeyCreateResponse>(
+    getAccountsStepUpPasskeyCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(stepUpPasskeyVerifyRequestApi),
+    },
+  );
+};
+
 export type accountsStepUpPasskeyOptionsCreateResponse200 = {
   data: PasskeyOptionsResponseApi;
   status: 200;
@@ -90262,6 +90335,11 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -90269,7 +90347,7 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseSuccess =
@@ -90279,6 +90357,7 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseSuccess =
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseError = (
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse400
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse404
+  | simulateApiAlkSimulateRunTestsProvisionRunTestResponse409
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse500
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponseDefault
 ) & {
@@ -90328,6 +90407,11 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -90335,7 +90419,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
@@ -90345,6 +90429,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseError = (
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse400
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse404
+  | simulateApiAlkSimulateRunTestsStartTestExecutionResponse409
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse500
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault
 ) & {

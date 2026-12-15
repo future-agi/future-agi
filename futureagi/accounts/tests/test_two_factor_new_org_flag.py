@@ -20,8 +20,7 @@ def _make_user_with_org(*, is_new: bool, role: str, level: int):
     org = Organization.objects.create(name=f"2fa-org-{suffix}", is_new=is_new)
     user = User.objects.create(
         email=f"2fa-{suffix}@example.com",
-        first_name="Two",
-        last_name="Factor",
+        name="Two Factor",
         organization=org,
         is_active=True,
     )
@@ -76,7 +75,7 @@ def test_two_factor_totp_and_recovery_verify_include_new_org():
         ),
     ):
         resp = client.post(
-            "/accounts/2fa/verify/",
+            "/accounts/2fa/verify/totp/",
             {"challenge_token": str(uuid.uuid4()), "code": "123456"},
             format="json",
         )
