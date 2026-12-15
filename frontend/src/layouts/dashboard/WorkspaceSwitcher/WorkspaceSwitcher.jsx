@@ -586,6 +586,16 @@ const WorkspaceSwitcher = ({ collapsed }) => {
           }
           title="Theme"
           hasSubmenu
+          onClick={(e) => {
+            if (themePopperTimeoutRef.current) {
+              clearTimeout(themePopperTimeoutRef.current);
+              themePopperTimeoutRef.current = null;
+            }
+            setThemePopperAnchorEl(e.currentTarget);
+            setThemePopperOpen(true);
+            setWsPopperOpen(false);
+            setOrgPopperOpen(false);
+          }}
           onMouseEnter={(e) => {
             if (themePopperTimeoutRef.current) {
               clearTimeout(themePopperTimeoutRef.current);

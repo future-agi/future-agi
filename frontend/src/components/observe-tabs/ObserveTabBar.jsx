@@ -56,13 +56,13 @@ const FIXED_TABS = [
     shortcut: "2",
   },
   { key: "users", label: "Users", icon: "solar:user-linear", shortcut: "3" },
-  { key: "query", label: "Query", icon: "mdi:database-search-outline" },
+  { key: "query", label: "Query", icon: "solar:database-linear" },
   // Letter shortcut so the digit shortcuts of saved views don't shift.
   // Insights is Enterprise: without it the tab is marked and opens its gate.
   {
     key: "insights",
     label: "Insights",
-    icon: "mdi:creation-outline",
+    icon: "solar:magic-stick-3-linear",
     shortcut: "A",
     feature: CAPABILITY.INSIGHTS,
   },

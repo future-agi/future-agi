@@ -1,7 +1,9 @@
 package piiscrub
 
 import (
+	"encoding/base64"
 	"errors"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -40,18 +42,22 @@ func ScrubValue(v pcommon.Value, c *Cache) error {
 	return nil
 }
 
-// ScrubContentAttributes scrubs the values of content attributes. Attribute
-// names are kept. It returns an error only for a nil cache.
+// ScrubContentAttributes scrubs the values of content attributes
+// (IsContentKey) and of whole-value attributes (IsWholeValueKey), keeping
+// attribute names. It does not apply the end-user ID rule. Use
+// ScrubResourceSpans for resource and span attributes. It returns an error
+// only for a nil cache.
 func ScrubContentAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
 	}
-	valueScrubAttributes(m, c, IsContentKey)
+	valueScrubAttributes(m, c, isScrubbedAttributeKey)
 	return nil
 }
 
 // ScrubAllAttributes scrubs all attribute values, keeping the attribute
-// names. It is used for events. It returns an error only for a nil cache.
+// names. For event metadata key renaming use ScrubResourceSpans. It returns
+// an error only for a nil cache.
 func ScrubAllAttributes(m pcommon.Map, c *Cache) error {
 	if c == nil {
 		return errValueNilCache
@@ -71,52 +77,88 @@ func valueScrubAttributes(m pcommon.Map, s valueScanner, selected func(string) b
 	return masked
 }
 
-// attributes counts, for ProjectDemand.Add, the values valueScrubAttributes
-// with the same selection would pass to a scan: text and bytes leaves
-// (leaf), the keys of nested maps, and the decimal digits of integers
-// scanned as numbers. The names in m itself are never scanned, and a
-// call-number string is replaced without a scan. An explicit stack bounds
-// the call depth for deeply nested values.
-func (d *ProjectDemand) attributes(m pcommon.Map, selected func(string) bool) int {
+// attributes estimates the same values selected by the resource/span walk
+// or, for events, all attribute values under the content rule. Top-level
+// names count only for flattened metadata; the keys of a user.metadata map
+// count in the same name mode. An explicit stack bounds the call depth for
+// deeply nested values.
+func (d *ProjectDemand) attributes(m pcommon.Map, event bool) int {
 	n := 0
-	var stack []pcommon.Value
+	type leaf struct {
+		v    pcommon.Value
+		mode scanMode
+	}
+	var stack []leaf
+	idMode, idTypeAgrees := userIDMode(m)
 	m.Range(func(k string, v pcommon.Value) bool {
-		if selected != nil && !selected(k) {
-			return true
+		mode := scanContent
+		if suffix, ok := metadataSuffix(k); ok {
+			n += d.plain(suffix, scanMetadataName)
+		}
+		if !event {
+			if isEndUserID(k) {
+				if !idTypeAgrees || impreciseCardID(v) {
+					// Removed unscanned, or a direct token without a candidate search.
+					return true
+				}
+				if text, ok := idText(v); ok {
+					mode = scanID
+					if k == "user.id" {
+						mode = idMode
+					}
+					n += d.plain(text, mode)
+					return true
+				}
+				mode = scanIDContentPhones
+			} else if !isScrubbedAttributeKey(k) {
+				return true
+			}
 		}
 		if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(k) {
 			return true
 		}
-		stack = append(stack, v)
+		if v.Type() == pcommon.ValueTypeMap && strings.EqualFold(k, "user.metadata") {
+			v.Map().Range(func(name string, child pcommon.Value) bool {
+				n += d.plain(name, scanMetadataName)
+				stack = append(stack, leaf{child, mode})
+				return true
+			})
+			return true
+		}
+		stack = append(stack, leaf{v, mode})
 		return true
 	})
 	for len(stack) > 0 {
-		v := stack[len(stack)-1]
+		item := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		v, mode := item.v, item.mode
 		switch v.Type() {
 		case pcommon.ValueTypeStr:
-			n += d.leaf(v.Str())
+			n += d.leaf(v.Str(), mode)
 		case pcommon.ValueTypeBytes:
 			// The walk scans a bytes leaf as the same text. Invalid UTF-8 is
 			// masked unscanned, so it is not converted.
 			if raw := v.Bytes().AsRaw(); utf8.Valid(raw) {
-				n += d.leaf(string(raw))
+				n += d.leaf(string(raw), mode)
 			}
-		case pcommon.ValueTypeInt:
-			if num := v.Int(); num >= 0 && valueMayBePIINumber(uint64(num)) {
-				n += d.plain(strconv.FormatInt(num, 10))
+		case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
+			if mode != scanContent && impreciseCardID(v) {
+				continue
+			}
+			if text, ok := numericLeafText(v, mode != scanContent); ok {
+				n += d.plain(text, mode)
 			}
 		case pcommon.ValueTypeMap:
 			v.Map().Range(func(k string, child pcommon.Value) bool {
 				// Keys are scanned as plain text, without the media rule.
-				n += d.plain(k)
-				stack = append(stack, child)
+				n += d.plain(k, mode)
+				stack = append(stack, leaf{child, mode})
 				return true
 			})
 		case pcommon.ValueTypeSlice:
 			s := v.Slice()
 			for i := 0; i < s.Len(); i++ {
-				stack = append(stack, s.At(i))
+				stack = append(stack, leaf{s.At(i), mode})
 			}
 		}
 	}
@@ -129,21 +171,21 @@ func (d *ProjectDemand) attributes(m pcommon.Map, selected func(string) bool) in
 // ScanTextMaxRunes; otherwise the text as plain text. A JSON document is an
 // overcount: the walk scans only its keys and leaves, and masks a refused
 // document without a scan.
-func (d *ProjectDemand) leaf(text string) int {
+func (d *ProjectDemand) leaf(text string, mode scanMode) int {
 	if !utf8.ValidString(text) {
 		return 0
 	}
 	if header, _, ok := valueSplitMediaDataURI(text); ok {
-		return d.plain(header)
+		return d.plain(header, mode)
 	}
 	// pyLoads skips the same four whitespace characters.
 	if body := strings.TrimLeft(text, " \t\n\r"); body != "" && (body[0] == '{' || body[0] == '[') {
-		if !d.first(&d.docs, text) {
+		if !d.first(&d.docs[mode], text) {
 			return 0
 		}
 		return len(text)
 	}
-	return d.plain(text)
+	return d.plain(text, mode)
 }
 
 // plain counts text that the walk passes to ScanText as it is: a plain text
@@ -151,8 +193,8 @@ func (d *ProjectDemand) leaf(text string) int {
 // text, invalid UTF-8 (masked unscanned), text over ScanTextMaxRunes (masked
 // without a candidate search) and a repeat that the project's cache would
 // answer count nothing.
-func (d *ProjectDemand) plain(text string) int {
-	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(&d.texts, text) {
+func (d *ProjectDemand) plain(text string, mode scanMode) int {
+	if text == "" || !utf8.ValidString(text) || scanTooLong(text) || !d.first(&d.texts[mode], text) {
 		return 0
 	}
 	return len(text)
@@ -184,9 +226,24 @@ func valueScrubOne(v pcommon.Value, s valueScanner) int {
 // Work limits apply to scanned leaves, not to a container, type or key
 // shortcut. If the traversal itself fails, count the one surviving marker,
 // not the markers in the discarded subtree.
-func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int) {
+func valueScrubSelected(v pcommon.Value, s valueScanner, key string) int {
+	masked, _ := valueScrubResult(v, s, key)
+	return masked
+}
+
+// dropID is distinct from a stored mask: callers omit the end-user identity.
+// A structured ID refused as a whole is dropped over the native map limit,
+// and under a signer for any reason: its marker would carry no digest, so
+// distinct users would share it. Under a signer, a structured ID with any
+// key or leaf replaced by that marker is dropped the same way.
+func valueScrubResult(v pcommon.Value, s valueScanner, key string) (masked int, dropID bool) {
 	wasMasked := v.Type() == pcommon.ValueTypeStr && v.Str() == UnscannableValue
 	c, _ := s.(*Cache)
+	id, isID := s.(idLeafScanner)
+	if isID {
+		c = id.Cache
+	}
+	signedID := isID && c != nil && c.sign != nil
 	var beforeBudget, beforeCap int
 	if c != nil {
 		beforeBudget, beforeCap = c.byBudget, c.byCap
@@ -194,6 +251,14 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int
 	failed := false
 	defer func() {
 		if recover() == nil && !failed {
+			return
+		}
+		// A recovered panic never reaches the return statement below.
+		if dropID || signedID {
+			dropID = true
+			v.SetStr("") // never leave a shared truthy marker for identity derivation
+			c.byBudget, c.byCap = beforeBudget, beforeCap
+			masked = 0
 			return
 		}
 		v.SetStr(UnscannableValue)
@@ -214,26 +279,39 @@ func valueScrubSelected(v pcommon.Value, s valueScanner, key string) (masked int
 	}()
 	if v.Type() == pcommon.ValueTypeStr && v.Str() != "" && keyIsCallNumber(key) {
 		v.SetStr("<PHONE_NUMBER>")
-		return 0
+		return 0, false
 	}
-	w := valueWalk{scanner: s}
-	failed = w.scrub(v) != nil
-	return w.masked
+	w := valueWalk{scanner: s, metadata: strings.EqualFold(key, "user.metadata")}
+	if cache, ok := s.(*Cache); ok && w.metadata {
+		// Its top-level names follow the flattened user.metadata.* name rule.
+		w.names = metadataNameScanner{cache}
+	}
+	err := w.scrub(v)
+	// Each counted mask left an unsigned marker in a key or leaf; under a
+	// signer that drops the ID as the deferred refusal path does.
+	failed = err != nil || (signedID && w.masked != 0)
+	return w.masked, isID && err == errValueTooManyKeys
 }
 
 type valueWalk struct {
-	scanner valueScanner
-	masked  int
+	scanner  valueScanner
+	names    valueScanner // for top-level keys, when set
+	masked   int
+	metadata bool // assign metadata names in lexical order, independent of wire order
 }
 
 // scan is called on text leaves (including object keys and media headers),
 // never on a raw JSON document simply because the document is long.
 func (w *valueWalk) scan(text string) (string, error) {
+	return w.scanWith(w.scanner, text)
+}
+
+func (w *valueWalk) scanWith(s valueScanner, text string) (string, error) {
 	if !utf8.ValidString(text) {
 		w.masked++
 		return UnscannableValue, nil
 	}
-	out, err := w.scanner.ScanText(text, true)
+	out, err := s.ScanText(text, true)
 	if err == nil && out == UnscannableValue && text != out {
 		w.masked++
 	}
@@ -268,13 +346,17 @@ func (w *valueWalk) scrub(root pcommon.Value) error {
 			if f.copying || v.Type() == pcommon.ValueTypeBytes || text != out {
 				f.dst.SetStr(out)
 			}
-		case pcommon.ValueTypeInt:
-			n := v.Int()
+		case pcommon.ValueTypeInt, pcommon.ValueTypeDouble:
 			if f.copying {
-				f.dst.SetInt(n)
+				v.CopyTo(f.dst)
 			}
-			if n >= 0 && valueMayBePIINumber(uint64(n)) {
-				digits := strconv.FormatInt(n, 10)
+			id, isID := w.scanner.(idLeafScanner)
+			if isID && impreciseCardID(v) {
+				digits, _ := idText(v)
+				f.dst.SetStr(cardIDToken(digits, id.Cache))
+				break
+			}
+			if digits, ok := numericLeafText(v, isID); ok {
 				out, err := w.scan(digits)
 				if err != nil {
 					return err
@@ -296,7 +378,7 @@ func (w *valueWalk) scrub(root pcommon.Value) error {
 					f.children = append(f.children, child)
 					return true
 				})
-				names, err := w.scanKeys(keys)
+				names, err := w.scanKeys(keys, depth == 0)
 				if err != nil {
 					return err
 				}
@@ -359,10 +441,16 @@ func (w *valueWalk) scrub(root pcommon.Value) error {
 
 // scanKeys allocates a new name vector only if a key changed. All original
 // names are reserved before suffixes are assigned, even later originals.
-func (w *valueWalk) scanKeys(keys []string) ([]string, error) {
+// top marks the keys of the value's own map or of a JSON object that is the
+// whole value.
+func (w *valueWalk) scanKeys(keys []string, top bool) ([]string, error) {
+	s := w.scanner
+	if top && w.names != nil {
+		s = w.names
+	}
 	var scanned []string
 	for i, key := range keys {
-		out, err := w.scan(key)
+		out, err := w.scanWith(s, key)
 		if err != nil {
 			return nil, err
 		}
@@ -376,10 +464,10 @@ func (w *valueWalk) scanKeys(keys []string) ([]string, error) {
 	if scanned == nil {
 		return nil, nil
 	}
-	return valueRenameKeys(keys, scanned), nil
+	return valueRenameKeys(keys, scanned, w.metadata), nil
 }
 
-func valueRenameKeys(keys, scanned []string) []string {
+func valueRenameKeys(keys, scanned []string, lexical bool) []string {
 	changed := false
 	for i := range keys {
 		if scanned[i] != keys[i] {
@@ -394,10 +482,21 @@ func valueRenameKeys(keys, scanned []string) []string {
 	for _, key := range keys {
 		reserved[key] = true
 	}
+	var order []int
+	if lexical {
+		order = make([]int, len(keys))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(i, j int) bool { return keys[order[i]] < keys[order[j]] })
+	}
 	next := make(map[string]int)
 	names := make([]string, len(keys))
-	for i, key := range keys {
-		base := scanned[i]
+	for i := range keys {
+		if lexical {
+			i = order[i]
+		}
+		key, base := keys[i], scanned[i]
 		name := base
 		if base != key {
 			suffix := max(2, next[base])
@@ -505,7 +604,9 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 				for i := range v.members {
 					keys[i] = v.members[i].key
 				}
-				names, err := w.scanKeys(keys)
+				// Only the root object of a document that is the whole value
+				// has depth 0: members and embedded documents are deeper.
+				names, err := w.scanKeys(keys, f.depth == 0)
 				if err != nil {
 					return "", err
 				}
@@ -537,6 +638,22 @@ func (w *valueWalk) scrubString(text string, depth int) (string, error) {
 		return text, nil
 	}
 	return pyDumps(*root), nil
+}
+
+// Structured IDs also accept integral doubles, with the same length and
+// timestamp guards as integer leaves. Scalar IDs go directly through idText.
+func numericLeafText(v pcommon.Value, id bool) (string, bool) {
+	if id && v.Type() == pcommon.ValueTypeDouble {
+		if text, ok := idText(v); ok && valueMayBePIILiteral(text) {
+			return text, true
+		}
+	}
+	if v.Type() == pcommon.ValueTypeInt {
+		if n := v.Int(); n >= 0 && valueMayBePIINumber(uint64(n)) {
+			return strconv.FormatInt(n, 10), true
+		}
+	}
+	return "", false
 }
 
 // Scan 11–19 digit non-negative integers as decimal text, excluding likely
@@ -572,29 +689,71 @@ func valueMayBePIILiteral(lit string) bool {
 
 var valueMediaTypePrefixes = []string{"image/", "audio/", "video/"}
 
-// Only a whole base64 data URI of media keeps its payload. Anything else,
-// for example text after the payload, is scanned like any other text.
+const (
+	// A declared type with no signature below is kept as media only when its
+	// payload has at least this many base64 characters.
+	valueUnsignedMediaMinPayload = 256
+	// Payload characters decoded to check a signature: a multiple of 4, so the
+	// prefix decodes on its own, and more than the longest check needs (12 bytes).
+	valueSignaturePrefixChars = 64
+	valueSignaturePrefixBytes = valueSignaturePrefixChars / 4 * 3
+)
+
+// Only a whole base64 data URI of media whose payload matches its declared
+// type keeps its payload. Anything else, for example text after the payload,
+// an SVG image, an empty or mismatched payload, or an unsigned type below the
+// length floor, is scanned like any other text.
 func valueSplitMediaDataURI(text string) (header, payload string, ok bool) {
-	params, found := strings.CutPrefix(text, "data:")
+	meta, found := strings.CutPrefix(text, "data:")
 	if !found {
 		return "", "", false
 	}
-	params, payload, found = strings.Cut(params, ",")
+	meta, payload, found = strings.Cut(meta, ",")
 	if !found {
 		return "", "", false
 	}
-	mediaType, _, _ := strings.Cut(params, ";")
+	beforeMarker, found := strings.CutSuffix(meta, ";base64")
+	if !found {
+		return "", "", false
+	}
+	mediaType, params, hasParams := strings.Cut(beforeMarker, ";")
 	if !valueIsMediaType(mediaType) {
 		return "", "", false
 	}
-	const marker = ";base64"
-	if len(params) < len(marker) || !strings.EqualFold(params[len(params)-len(marker):], marker) {
-		return "", "", false
+	for hasParams {
+		var param string
+		param, params, hasParams = strings.Cut(params, ";")
+		name, val, eq := strings.Cut(param, "=")
+		if !eq || !valueIsMIMEToken(name) || !valueIsMIMEToken(val) {
+			return "", "", false
+		}
 	}
 	if !valueIsBase64(payload) {
 		return "", "", false
 	}
-	return text[:len("data:")+len(params)], payload, true
+	mime := strings.ToLower(mediaType)
+	if mime == "image/svg+xml" {
+		return "", "", false
+	}
+	check := valueMediaSignatureCheck(mime)
+	if check == nil {
+		if len(payload) < valueUnsignedMediaMinPayload {
+			return "", "", false
+		}
+		return text[:len("data:")+len(meta)], payload, true
+	}
+	prefix := payload
+	if len(prefix) > valueSignaturePrefixChars {
+		prefix = prefix[:valueSignaturePrefixChars]
+	}
+	var src [valueSignaturePrefixChars]byte
+	var headBuf [valueSignaturePrefixBytes]byte
+	n := copy(src[:], prefix)
+	decoded, err := base64.StdEncoding.Decode(headBuf[:], src[:n])
+	if err != nil || !check(headBuf[:decoded]) {
+		return "", "", false
+	}
+	return text[:len("data:")+len(meta)], payload, true
 }
 
 func valueIsMediaType(mediaType string) bool {
@@ -602,19 +761,104 @@ func valueIsMediaType(mediaType string) bool {
 		return true
 	}
 	for _, prefix := range valueMediaTypePrefixes {
-		if len(mediaType) > len(prefix) && strings.HasPrefix(mediaType, prefix) {
+		if subtype, ok := strings.CutPrefix(mediaType, prefix); ok {
+			return valueIsMIMEToken(subtype)
+		}
+	}
+	return false
+}
+
+// valueIsMIMEToken reports whether s is a non-empty RFC 7230 MIME token
+// ([A-Za-z0-9!#$%&'*+.^_`|~-]+).
+func valueIsMIMEToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9':
+		case c == '!' || c == '#' || c == '$' || c == '%' || c == '&' || c == '\'' ||
+			c == '*' || c == '+' || c == '-' || c == '.' || c == '^' || c == '_' ||
+			c == '`' || c == '|' || c == '~':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func valueHasPrefixAt(head []byte, offset int, sigs ...string) bool {
+	if len(head) < offset {
+		return false
+	}
+	rest := head[offset:]
+	for _, sig := range sigs {
+		if len(rest) >= len(sig) && string(rest[:len(sig)]) == sig {
 			return true
 		}
 	}
 	return false
 }
 
-// valueIsBase64 reports whether p holds only standard base64 characters,
-// with at most two "=" of padding at its end.
+func valueIsRIFF(head []byte, form string) bool {
+	return valueHasPrefixAt(head, 0, "RIFF") && valueHasPrefixAt(head, 8, form)
+}
+
+func valueIsMPEGAudio(head []byte) bool {
+	if valueHasPrefixAt(head, 0, "ID3") {
+		return true
+	}
+	return len(head) >= 2 && head[0] == 0xff && head[1]&0xe0 == 0xe0
+}
+
+func valueMediaSignatureCheck(mime string) func([]byte) bool {
+	switch mime {
+	case "image/png":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "\x89PNG\r\n\x1a\n") }
+	case "image/jpeg", "image/jpg":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "\xff\xd8\xff") }
+	case "image/gif":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "GIF87a", "GIF89a") }
+	case "image/webp":
+		return func(head []byte) bool { return valueIsRIFF(head, "WEBP") }
+	case "image/bmp":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "BM") }
+	case "audio/wav", "audio/x-wav", "audio/wave":
+		return func(head []byte) bool { return valueIsRIFF(head, "WAVE") }
+	case "audio/mpeg", "audio/mp3":
+		return valueIsMPEGAudio
+	case "audio/ogg", "video/ogg":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "OggS") }
+	case "audio/flac", "audio/x-flac":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "fLaC") }
+	case "audio/mp4", "audio/m4a", "audio/x-m4a", "video/mp4":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 4, "ftyp") }
+	case "video/quicktime":
+		return func(head []byte) bool {
+			return valueHasPrefixAt(head, 4, "ftyp", "wide", "mdat", "moov", "free", "skip", "pnot")
+		}
+	case "audio/webm", "video/webm", "video/x-matroska":
+		return func(head []byte) bool { return valueHasPrefixAt(head, 0, "\x1a\x45\xdf\xa3") }
+	case "video/x-msvideo", "video/avi":
+		return func(head []byte) bool { return valueIsRIFF(head, "AVI ") }
+	default:
+		return nil
+	}
+}
+
+// valueIsBase64 reports whether p is a non-empty standard base64 payload whose
+// length is a multiple of 4, with at most two "=" of padding at its end.
 func valueIsBase64(p string) bool {
+	if len(p) == 0 || len(p)%4 != 0 {
+		return false
+	}
 	n := len(p)
 	for pad := 0; pad < 2 && n > 0 && p[n-1] == '='; pad++ {
 		n--
+	}
+	if n == 0 {
+		return false
 	}
 	for i := 0; i < n; i++ {
 		c := p[i]

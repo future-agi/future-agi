@@ -348,6 +348,12 @@ export const voiceFlow = async (part: VoicePart, { page, actor, probe }: { page:
       return options;
     };
     await test.step('native/custom catalog identity, types and role eligibility', async () => {
+      // Native-only UI shards (status-choices / status-fields) only select
+      // root-native call fields (call_status, call_id, avg_agent_latency_ms,
+      // cost_cents) and never read observed custom attributes; discovery,
+      // routes-positive, routes-edge and scope all wait on the Kafka observed
+      // catalog and assert exact custom values.
+      if (part === 'status-choices' || part === 'status-fields') return;
       // Readiness polling is only for the newly ingested custom keys. HTTP
       // contract errors are thrown immediately; they are not retried as empty.
       // Custom values come from the observed property catalog, which the

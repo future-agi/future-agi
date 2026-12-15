@@ -1,0 +1,652 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://plausible.io/docs",
+    "sha256": "ad29d2255fa1103dd1c76e9140166ea1dd81f46343ace96661da0169d7bf11f5"
+  },
+  "tools": [
+    {
+      "name": "list_plausible_sites",
+      "title": "List Plausible Analytics plausible sites",
+      "description": "Retrieve a paginated list of plausible sites from Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum plausible sites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_plausible_site",
+      "title": "Get Plausible Analytics plausible site",
+      "description": "Fetch full details for one Plausible Analytics plausible site by plausible_site_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites/{plausible_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plausible_site_id": {
+            "type": "string",
+            "description": "Plausible Analytics plausible site identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "plausible_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_plausible_site",
+      "title": "Create Plausible Analytics plausible site",
+      "description": "Create a new plausible site record in Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Website domain"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "domain",
+          "timezone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_plausible_site",
+      "title": "Update Plausible Analytics plausible site",
+      "description": "Update fields on an existing Plausible Analytics plausible site.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/sites/{plausible_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plausible_site_id": {
+            "type": "string",
+            "description": "Plausible Analytics plausible site identifier"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Website domain"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "plausible_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_plausible_site",
+      "title": "Delete Plausible Analytics plausible site",
+      "description": "Permanently delete a plausible site from Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/sites/{plausible_site_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "plausible_site_id": {
+            "type": "string",
+            "description": "Plausible Analytics plausible site identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "plausible_site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_conversion_goals",
+      "title": "List Plausible Analytics conversion goals",
+      "description": "Retrieve a paginated list of conversion goals from Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum conversion goals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_conversion_goal",
+      "title": "Get Plausible Analytics conversion goal",
+      "description": "Fetch full details for one Plausible Analytics conversion goal by conversion_goal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites/goals/{conversion_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversion_goal_id": {
+            "type": "string",
+            "description": "Plausible Analytics conversion goal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "conversion_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_conversion_goal",
+      "title": "Create Plausible Analytics conversion goal",
+      "description": "Create a new conversion goal record in Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sites/goals"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site domain"
+          },
+          "goal_type": {
+            "type": "string",
+            "description": "event or page"
+          },
+          "event_name": {
+            "type": "string",
+            "description": "Custom event name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "site_id",
+          "goal_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_conversion_goal",
+      "title": "Delete Plausible Analytics conversion goal",
+      "description": "Permanently delete a conversion goal from Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/sites/goals/{conversion_goal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "conversion_goal_id": {
+            "type": "string",
+            "description": "Plausible Analytics conversion goal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "conversion_goal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shared_links",
+      "title": "List Plausible Analytics shared links",
+      "description": "Retrieve a paginated list of shared links from Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites/shared-links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shared links per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shared_link",
+      "title": "Get Plausible Analytics shared link",
+      "description": "Fetch full details for one Plausible Analytics shared link by shared_link_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites/shared-links/{shared_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared_link_id": {
+            "type": "string",
+            "description": "Plausible Analytics shared link identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "shared_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shared_link",
+      "title": "Create Plausible Analytics shared link",
+      "description": "Create a new shared link record in Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sites/shared-links"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared link name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "site_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shared_link",
+      "title": "Update Plausible Analytics shared link",
+      "description": "Update fields on an existing Plausible Analytics shared link.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/sites/shared-links/{shared_link_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "shared_link_id": {
+            "type": "string",
+            "description": "Plausible Analytics shared link identifier"
+          },
+          "site_id": {
+            "type": "string",
+            "description": "Site domain"
+          },
+          "name": {
+            "type": "string",
+            "description": "Shared link name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "shared_link_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_props",
+      "title": "List Plausible Analytics custom props",
+      "description": "Retrieve a paginated list of custom props from Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites/custom-props"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom props per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_prop",
+      "title": "Get Plausible Analytics custom prop",
+      "description": "Fetch full details for one Plausible Analytics custom prop by custom_prop_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sites/custom-props/{custom_prop_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "custom_prop_id": {
+            "type": "string",
+            "description": "Plausible Analytics custom prop identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "custom_prop_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_prop",
+      "title": "Create Plausible Analytics custom prop",
+      "description": "Create a new custom prop record in Plausible Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sites/custom-props"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site domain"
+          },
+          "property": {
+            "type": "string",
+            "description": "Custom event property key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "site_id",
+          "property"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_plausible_stats",
+      "title": "Query Plausible traffic stats",
+      "description": "Query aggregate, breakdown, or timeseries website metrics via v2 API.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site domain"
+          },
+          "metrics": {
+            "type": "array",
+            "description": "visitors, pageviews, bounce_rate",
+            "items": {
+              "type": "string"
+            }
+          },
+          "date_range": {
+            "type": "string",
+            "description": "7d, 30d, or custom"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "site_id",
+          "metrics",
+          "date_range"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_realtime_visitors",
+      "title": "Get Plausible realtime visitors",
+      "description": "Retrieve the count of active visitors currently on a site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/stats/realtime/visitors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "site_id": {
+            "type": "string",
+            "description": "Site domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://plausible.io",
+        "required": [
+          "site_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

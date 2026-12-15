@@ -1,3 +1,4 @@
+import json
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -11,10 +12,16 @@ from ai_tools.formatting import (
     truncate,
 )
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import project_scope_q
+from ai_tools.tools.tracing._scope import project_scope_q, resolve_ch_trace_project
 
-# Spans larger than this are truncated (head+tail) unless exact=True
-LARGE_SPAN_THRESHOLD = 3000
+# Default section budgets fit a full span preview (header + input + output +
+# metadata) inside ContextManager.MAX_RESULT_CHARS (6000) while reserving
+# space for Output so model answers are not dropped by the agent loop.
+LARGE_SPAN_THRESHOLD = 2200
+DEFAULT_INPUT_MAX_CHARS = 2000
+DEFAULT_OUTPUT_MAX_CHARS = 2600
+DEFAULT_AUX_MAX_CHARS = 600
+EXACT_SECTION_MAX_CHARS = 20000
 
 
 class ReadTraceSpanInput(PydanticBaseModel):
@@ -23,9 +30,9 @@ class ReadTraceSpanInput(PydanticBaseModel):
     exact: bool = Field(
         default=False,
         description=(
-            "If True, return the FULL raw content regardless of size. "
+            "If True, return verbatim content up to 20,000 characters per section. "
             "Use this when you need verbatim quotes for evidence in submit_trace_finding. "
-            "If False (default), large spans are truncated to save context."
+            "If False (default), large spans are previewed within the tool result budget."
         ),
     )
 
@@ -44,6 +51,68 @@ def _format_content(raw, max_len: int) -> str:
     return f"{head}\n\n... [{omitted} chars omitted] ...\n\n{tail}"
 
 
+def _parsed_metadata(raw):
+    """Span metadata as an object: the store holds it as JSON text."""
+    if not isinstance(raw, str):
+        return raw or {}
+    try:
+        return json.loads(raw) if raw else {}
+    except json.JSONDecodeError:
+        return {}
+
+
+def _span_content_as_served(span, organization) -> dict:
+    """The input, output, metadata and events of a span, as its trace is served.
+
+    The span is gated with its whole trace, as the span detail gates it: where
+    the trace links a call whose run keeps no recordings, the content carries
+    no recording URL. Raises ``RecordingLookupUnavailable`` or
+    ``TraceEvidenceUnavailable`` where no verdict is reached.
+    """
+    from model_hub.utils.eval_playground_span_context import (
+        TRACE_SPAN_EVIDENCE_WALL_MS,
+    )
+    from tracer.services import simulation_recordings as recordings
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.clickhouse.v2.span_reader import merge_span_attributes
+
+    key = recordings.trace_evidence_key(span.project_id, span.trace_id)
+    attributes = merge_span_attributes(
+        span.attrs_string,
+        span.attrs_number,
+        span.attrs_bool,
+        span.attributes_extra,
+        span_input=span.input,
+        span_output=span.output,
+    )
+    metadata = _parsed_metadata(span.metadata)
+    memo: dict = {}
+    evidence: recordings.TraceEvidence | None = None
+    if recordings.spans_may_link_a_call(organization, [(attributes, metadata)], memo):
+        evidence = recordings.read_trace_evidence(
+            [key],
+            execute=recordings.evidence_execute,
+            deadline=ReadDeadline.start(TRACE_SPAN_EVIDENCE_WALL_MS),
+            memo=memo,
+        )
+    gate = recordings.TracePageRecordingGate(
+        organization,
+        [attributes],
+        [key],
+        span_metadata=[metadata],
+        span_resources=[span.resource_attrs],
+        evidence=evidence,
+        memo=memo,
+    )
+    content = {
+        "input": span.input,
+        "output": span.output,
+        "metadata": span.metadata,
+        "span_events": span.span_events,
+    }
+    return gate.payload(content, attributes, key)
+
+
 @register_tool
 class ReadTraceSpanTool(BaseTool):
     name = "read_trace_span"
@@ -57,26 +126,28 @@ class ReadTraceSpanTool(BaseTool):
 
     def execute(self, params: ReadTraceSpanInput, context: ToolContext) -> ToolResult:
         from tracer.models.trace import Trace
+        from tracer.services import simulation_recordings as recordings
         from tracer.services.clickhouse.v2 import get_reader
 
-        # Verify trace access: the trace's project must be in the caller's
-        # organization and workspace; a trace outside them answers like an
-        # unknown id.
+        # Verify trace access. Check PG Trace first for legacy traces; for
+        # collector traces (stored only in ClickHouse), resolve the authorized
+        # project from ClickHouse within the caller's project scope.
         try:
             trace = Trace.objects.get(project_scope_q(context), id=params.trace_id)
+            project_id = trace.project_id
         except Trace.DoesNotExist:
-            return ToolResult.not_found("Trace", str(params.trace_id))
+            project, ambig_err = resolve_ch_trace_project(params.trace_id, context)
+            if ambig_err is not None:
+                return ToolResult.validation_error(ambig_err)
+            if project is None:
+                return ToolResult.not_found("Trace", str(params.trace_id))
+            project_id = project.id
 
-        # Read all spans for the trace from CH 25.3 — was
-        # ObservationSpan.objects.filter(trace_id=, deleted=False)
-        # .values_list("id", "name") + multiple subsequent .get() calls.
-        # Loading once and indexing in Python avoids 1-4 extra CH round-trips
-        # for the id/exact-name/case-insensitive-name fallback chain.
-        # Scoped to the verified trace's project: the same trace id can exist
-        # in another project or organization.
+        # Read all spans for the trace from CH 25.3 scoped to the verified
+        # project: the same trace id can exist in another project or org.
         with get_reader() as reader:
             ch_spans = reader.list_by_trace(
-                str(params.trace_id), project_id=str(trace.project_id)
+                str(params.trace_id), project_id=str(project_id)
             )
         all_spans = [(s.id, s.name) for s in ch_spans]
         valid_ids = {str(sid) for sid, _ in all_spans}
@@ -109,6 +180,19 @@ class ReadTraceSpanTool(BaseTool):
                 error_code="NOT_FOUND",
             )
 
+        # The content is read out only after the recording gate of the span's
+        # trace; a span whose trace cannot be decided is not served.
+        try:
+            served = _span_content_as_served(span, context.organization)
+        except (
+            recordings.RecordingLookupUnavailable,
+            recordings.TraceEvidenceUnavailable,
+        ):
+            return ToolResult.error(
+                f"Span `{params.span_id}` is unavailable right now. Try again later.",
+                error_code="EXTERNAL_SERVICE_ERROR",
+            )
+
         # Build header
         info = key_value_block(
             [
@@ -129,27 +213,36 @@ class ReadTraceSpanTool(BaseTool):
 
         content = section(f"Span: {span.name or span.id}", info)
 
-        # Content size limit depends on exact flag
-        max_len = 50000 if params.exact else LARGE_SPAN_THRESHOLD
+        # Content size limits depend on exact flag. Default previews budget
+        # Input, Output, Metadata, and Events to fit within the agent's tool
+        # result cap while reserving space for Output.
+        if params.exact:
+            input_limit = EXACT_SECTION_MAX_CHARS
+            output_limit = EXACT_SECTION_MAX_CHARS
+            aux_limit = 1000
+        else:
+            input_limit = DEFAULT_INPUT_MAX_CHARS
+            output_limit = DEFAULT_OUTPUT_MAX_CHARS
+            aux_limit = DEFAULT_AUX_MAX_CHARS
 
         # Input
-        if span.input:
-            formatted = _format_content(span.input, max_len)
+        if served["input"]:
+            formatted = _format_content(served["input"], input_limit)
             content += f"\n\n### Input\n\n```\n{formatted}\n```"
 
         # Output
-        if span.output:
-            formatted = _format_content(span.output, max_len)
+        if served["output"]:
+            formatted = _format_content(served["output"], output_limit)
             content += f"\n\n### Output\n\n```\n{formatted}\n```"
 
         # Metadata
-        if span.metadata and str(span.metadata) != "{}":
-            formatted = _format_content(span.metadata, min(max_len, 1000))
+        if served["metadata"] and str(served["metadata"]) != "{}":
+            formatted = _format_content(served["metadata"], aux_limit)
             content += f"\n\n### Metadata\n\n```\n{formatted}\n```"
 
         # Span events (errors, logs, etc.)
-        if span.span_events and str(span.span_events) != "[]":
-            formatted = _format_content(span.span_events, min(max_len, 1000))
+        if served["span_events"] and str(served["span_events"]) != "[]":
+            formatted = _format_content(served["span_events"], aux_limit)
             content += f"\n\n### Events\n\n```\n{formatted}\n```"
 
         data = {
@@ -161,6 +254,7 @@ class ReadTraceSpanTool(BaseTool):
             "latency_ms": span.latency_ms,
             "total_tokens": span.total_tokens,
             "parent_span_id": span.parent_span_id,
+            "exact": bool(params.exact),
         }
 
         return ToolResult(content=content, data=data)

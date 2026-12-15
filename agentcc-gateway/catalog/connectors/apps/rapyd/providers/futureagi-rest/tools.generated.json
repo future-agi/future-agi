@@ -1,0 +1,744 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.rapyd.net/en/api-reference.html",
+    "sha256": "505f5ae089d185dfcd914c187d0d07db77230f20503700242c6893833e32057e"
+  },
+  "tools": [
+    {
+      "name": "list_rapyd_ewallets",
+      "title": "List Rapyd rapyd ewallets",
+      "description": "Retrieve a paginated list of rapyd ewallets from Rapyd.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "person or company"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rapyd ewallets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rapyd_ewallet",
+      "title": "Get Rapyd rapyd ewallet",
+      "description": "Fetch full details for one Rapyd rapyd ewallet by rapyd_ewallet_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/user/{rapyd_ewallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "person or company"
+          },
+          "rapyd_ewallet_id": {
+            "type": "string",
+            "description": "Rapyd rapyd ewallet identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_ewallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rapyd_ewallet",
+      "title": "Create Rapyd rapyd ewallet",
+      "description": "Create a new rapyd ewallet record in Rapyd.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/user"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "person or company"
+          },
+          "ewallet_reference_id": {
+            "type": "string",
+            "description": "External wallet ID"
+          },
+          "wallet_type": {
+            "type": "string",
+            "description": "person or company"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Wallet owner name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "ewallet_reference_id",
+          "wallet_type",
+          "first_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_rapyd_ewallet",
+      "title": "Delete Rapyd rapyd ewallet",
+      "description": "Permanently delete a rapyd ewallet from Rapyd.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/user/{rapyd_ewallet_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "person or company"
+          },
+          "rapyd_ewallet_id": {
+            "type": "string",
+            "description": "Rapyd rapyd ewallet identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_ewallet_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rapyd_payments",
+      "title": "List Rapyd rapyd payments",
+      "description": "Retrieve a paginated list of rapyd payments from Rapyd.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CLO/ACT/ERR"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rapyd payments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rapyd_payment",
+      "title": "Get Rapyd rapyd payment",
+      "description": "Fetch full details for one Rapyd rapyd payment by rapyd_payment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payments/{rapyd_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CLO/ACT/ERR"
+          },
+          "rapyd_payment_id": {
+            "type": "string",
+            "description": "Rapyd rapyd payment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rapyd_payment",
+      "title": "Create Rapyd rapyd payment",
+      "description": "Create a new rapyd payment record in Rapyd.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CLO/ACT/ERR"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Collection amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "payment_method": {
+            "type": "object",
+            "description": "Local APM spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "amount",
+          "currency",
+          "payment_method"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rapyd_payment",
+      "title": "Update Rapyd rapyd payment",
+      "description": "Update fields on an existing Rapyd rapyd payment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payments/{rapyd_payment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "CLO/ACT/ERR"
+          },
+          "rapyd_payment_id": {
+            "type": "string",
+            "description": "Rapyd rapyd payment identifier"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Collection amount"
+          },
+          "currency": {
+            "type": "string",
+            "description": "ISO currency"
+          },
+          "payment_method": {
+            "type": "object",
+            "description": "Local APM spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_payment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rapyd_payouts",
+      "title": "List Rapyd rapyd payouts",
+      "description": "Retrieve a paginated list of rapyd payouts from Rapyd.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Created/Canceled"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rapyd payouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rapyd_payout",
+      "title": "Get Rapyd rapyd payout",
+      "description": "Fetch full details for one Rapyd rapyd payout by rapyd_payout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payouts/{rapyd_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Created/Canceled"
+          },
+          "rapyd_payout_id": {
+            "type": "string",
+            "description": "Rapyd rapyd payout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rapyd_payout",
+      "title": "Create Rapyd rapyd payout",
+      "description": "Create a new rapyd payout record in Rapyd.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Created/Canceled"
+          },
+          "payout_method_type": {
+            "type": "string",
+            "description": "Local payout rail type"
+          },
+          "payout_amount": {
+            "type": "number",
+            "description": "Disbursement amount"
+          },
+          "payout_currency": {
+            "type": "string",
+            "description": "Target currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "payout_method_type",
+          "payout_amount",
+          "payout_currency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rapyd_payout",
+      "title": "Update Rapyd rapyd payout",
+      "description": "Update fields on an existing Rapyd rapyd payout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/payouts/{rapyd_payout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Completed/Created/Canceled"
+          },
+          "rapyd_payout_id": {
+            "type": "string",
+            "description": "Rapyd rapyd payout identifier"
+          },
+          "payout_method_type": {
+            "type": "string",
+            "description": "Local payout rail type"
+          },
+          "payout_amount": {
+            "type": "number",
+            "description": "Disbursement amount"
+          },
+          "payout_currency": {
+            "type": "string",
+            "description": "Target currency"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_payout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rapyd_issued_cards",
+      "title": "List Rapyd rapyd issued cards",
+      "description": "Retrieve a paginated list of rapyd issued cards from Rapyd.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/issuing/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACT/BLO/CAN"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum rapyd issued cards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_rapyd_issued_card",
+      "title": "Get Rapyd rapyd issued card",
+      "description": "Fetch full details for one Rapyd rapyd issued card by rapyd_issued_card_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/issuing/cards/{rapyd_issued_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACT/BLO/CAN"
+          },
+          "rapyd_issued_card_id": {
+            "type": "string",
+            "description": "Rapyd rapyd issued card identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_issued_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_rapyd_issued_card",
+      "title": "Create Rapyd rapyd issued card",
+      "description": "Create a new rapyd issued card record in Rapyd.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/issuing/cards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACT/BLO/CAN"
+          },
+          "ewallet_contact": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "card_program": {
+            "type": "string",
+            "description": "Card program ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "ewallet_contact",
+          "card_program"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_rapyd_issued_card",
+      "title": "Update Rapyd rapyd issued card",
+      "description": "Update fields on an existing Rapyd rapyd issued card.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/issuing/cards/{rapyd_issued_card_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "ACT/BLO/CAN"
+          },
+          "rapyd_issued_card_id": {
+            "type": "string",
+            "description": "Rapyd rapyd issued card identifier"
+          },
+          "ewallet_contact": {
+            "type": "string",
+            "description": "Contact ID"
+          },
+          "card_program": {
+            "type": "string",
+            "description": "Card program ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "rapyd_issued_card_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "settle_rapyd_escrow",
+      "title": "Release Rapyd Escrow Funds",
+      "description": "Release held marketplace escrow funds to a seller eWallet.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/payments/{payment_id}/escrows/{escrow_id}/escrow_releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "payment_id": {
+            "type": "string",
+            "description": "Rapyd payment ID"
+          },
+          "escrow_id": {
+            "type": "string",
+            "description": "Escrow hold ID"
+          },
+          "release_amount": {
+            "type": "number",
+            "description": "Amount to release"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "payment_id",
+          "escrow_id",
+          "release_amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_rapyd_country_methods",
+      "title": "List Rapyd Local Payment Methods",
+      "description": "Retrieve supported bank, cash, and wallet methods for a country.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/payment_methods/country"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "country": {
+            "type": "string",
+            "description": "2-letter ISO country code"
+          },
+          "currency": {
+            "type": "string",
+            "description": "Optional currency filter"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.rapyd.net",
+        "required": [
+          "country"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

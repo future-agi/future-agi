@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>{{ heading }} | Future AGI</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --surface: #ffffff;
+      --border: #e4e4e7;
+      --text: #18181b;
+      --text-secondary: #52525b;
+      --text-tertiary: #71717a;
+      --primary: #7857fc;
+      --primary-hover: #684be3;
+      --on-primary: #ffffff;
+      --success: #15803d;
+      --success-bg: #f0fdf4;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0a0a0b;
+        --surface: #0a0a0b;
+        --border: #232326;
+        --text: #efeff1;
+        --text-secondary: #a1a1aa;
+        --text-tertiary: #8b8b94;
+        --primary: #efeff1;
+        --primary-hover: #d4d4d8;
+        --on-primary: #09090b;
+        --success: #22c55e;
+        --success-bg: rgba(34, 197, 94, 0.1);
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      line-height: 18px;
+      -webkit-font-smoothing: antialiased;
+    }
+    main {
+      width: 100%;
+      max-width: 440px;
+      padding: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 24px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 16px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--success-bg);
+      color: var(--success);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .badge::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      font-weight: 600;
+      line-height: 28px;
+    }
+    p { margin: 0 0 8px; color: var(--text-secondary); }
+    .actions {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin-top: 24px;
+    }
+    .button {
+      display: inline-flex;
+      align-items: center;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 6px;
+      background: var(--primary);
+      color: var(--on-primary);
+      font-weight: 500;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .button:hover { background: var(--primary-hover); }
+    .button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+    .hint { color: var(--text-tertiary); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">{% include "integrations/_future_agi_logo.svg" %}<span>Future AGI</span></div>
+    <span class="badge">{{ status }}</span>
+    <h1>{{ heading }}</h1>
+    <p>{{ message }}</p>
+    <div class="actions">
+      <a class="button" href="{{ integrations_url }}">Open Future AGI</a>
+      <span class="hint">You can close this tab.</span>
+    </div>
+  </main>
+</body>
+</html>

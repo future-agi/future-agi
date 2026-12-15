@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "brave-search"
+version: "1.0.0"
+name: "Brave Search"
+description: "Query independent web, news, image, video, and autocomplete search indexes via the Brave Search."
+vendor:
+  name: "Brave Search"
+  domains:
+    - "search.brave.com"
+    - "brave.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "search"
+tags:
+  - "ai-search"
+  - "search"
+docsUrl: "https://api.search.brave.com/app/documentation/web-search/get-started"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.search.brave.com/app/documentation/web-search/get-started"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://api.search.brave.com/app/documentation/web-search/get-started"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

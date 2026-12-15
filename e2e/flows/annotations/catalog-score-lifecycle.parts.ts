@@ -216,10 +216,23 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
   // Span row IDs are physical tuples; assert unique minted names in the UI and
   // independent span IDs in its captured API. TraceGrid uses plain trace IDs.
   const cellsOf = (on: Page) => on.locator(`.clean-data-table:visible .ag-row [col-id="${isSpan ? 'span_name' : 'trace_name'}"]`);
-  const rowsOf = (on: Page) => () => cellsOf(on).evaluateAll((nodes, span) => nodes.map(c => span
-    ? c.textContent!.trim() : c.closest('.ag-row')!.getAttribute('row-id')).sort(), isSpan);
+  const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const expectRowsInGrid = async (on: Page, expected: string[]) => {
+    const rows = on.locator('.clean-data-table:visible .ag-row');
+    await expect(rows).toHaveCount(expected.length, { timeout: UI_READY });
+    for (const item of expected) {
+      if (isSpan) {
+        await expect(
+          cellsOf(on).filter({ hasText: new RegExp(`^${escapeRegex(item)}$`) }),
+        ).toHaveCount(1, { timeout: UI_READY });
+      } else {
+        await expect(
+          on.locator(`.clean-data-table:visible .ag-row[row-id="${item}"]`),
+        ).toHaveCount(1, { timeout: UI_READY });
+      }
+    }
+  };
   const cells = cellsOf(page);
-  const rowsInGrid = rowsOf(page);
   const initialGrid = isSpan ? ['annotated', 'unannotated'].flatMap(kind =>
     [`${prefix}-${kind}`, `${prefix}-${kind}-child`]).sort() : seeds.map(s => s.traceId).sort();
   let initial: Score[] = [];
@@ -279,7 +292,7 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
     expect(body.result.table.map(r => r[rowId])).toEqual(expected);
     complete(body);
     const [, replay] = await Promise.all([
-      expect.poll(rowsOf(targetPage), { timeout: UI_READY }).toEqual(phase === wanted ? [isSpan ? targetName : sourceId] : []),
+      expectRowsInGrid(targetPage, phase === wanted ? [isSpan ? targetName : sourceId] : []),
       actor.api.post<ListPage>(listPath, params),
     ]);
     complete(replay);
@@ -297,7 +310,7 @@ export async function runCatalogScoreLifecycle(targetKind: TargetKind, deps: Lif
   for (const phase of [0, 1] as const) {
     await test.step(`UI: ${phase ? 'correct' : 'submit'} all six native controls`, async () => {
       await page.goto(url, { waitUntil: 'domcontentloaded' });
-      await expect.poll(rowsInGrid, { timeout: UI_READY }).toEqual(initialGrid);
+      await expectRowsInGrid(page, initialGrid);
       await cells.getByText(targetName, { exact: true }).click();
       await page.getByRole('button', { name: 'Actions', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Annotate', exact: true }).click();
