@@ -170,6 +170,18 @@ def _drop_waiting_membership(user, organization):
     ).update(deleted=True, deleted_at=now)
 
 
+def _drop_workspace_memberships_unless_member(user, organization, now):
+    """Soft-delete the user's workspace memberships in this organization,
+    unless the user is a member there, through an active membership or the
+    legacy account fields. Memberships in other organizations are kept."""
+    if user.get_membership_level(organization) is not None:
+        return
+    WorkspaceMembership._base_manager.filter(
+        user=user,
+        workspace__organization=organization,
+    ).update(is_active=False, deleted=True, deleted_at=now)
+
+
 def _may_turn_account_back_on(user, organization):
     """Whether Reactivate in this organization may turn the whole account
     back on.
@@ -1144,14 +1156,20 @@ class InviteCancelAPIView(APIView):
                     # An account active in another org that never accepted this
                     # invite: its waiting membership goes too, so a later invite
                     # asks again instead of restoring it.
+                    now = timezone.now()
                     OrganizationMembership._base_manager.filter(
                         user=user,
                         organization=organization,
                         is_active=False,
                         deleted=False,
-                    ).update(deleted=True, deleted_at=timezone.now())
+                    ).update(deleted=True, deleted_at=now)
+                    _drop_workspace_memberships_unless_member(user, organization, now)
                 elif user.deactivation_source != str(organization.id):
                     _drop_waiting_membership(user, organization)
+                    if user.organization_id != organization.id:
+                        _drop_workspace_memberships_unless_member(
+                            user, organization, timezone.now()
+                        )
                 else:
                     # Kept inactive membership for a deactivated member: do not
                     # leave an elevated level stamped by this cancelled invite
@@ -2187,6 +2205,10 @@ class MemberReactivateAPIView(APIView):
                     if not _may_turn_account_back_on(target_user, organization):
                         if cancelled:
                             _drop_waiting_membership(target_user, organization)
+                            if target_user.organization_id != organization.id:
+                                _drop_workspace_memberships_unless_member(
+                                    target_user, organization, timezone.now()
+                                )
                         return gm.bad_request(
                             get_error_message("NO_DEACTIVATED_MEMBERSHIP")
                         )
