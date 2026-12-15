@@ -39,6 +39,8 @@ STARTUP_SAFE_MANAGEMENT_COMMANDS = frozenset(
         "showmigrations",
         "sqlmigrate",
         "rl_ready_roster",
+        # RL billing lane preflight: reads settings and writes nothing.
+        "rl_billing_preflight",
         "run_standalone_temporal_worker",
         "start_temporal_worker",
     }

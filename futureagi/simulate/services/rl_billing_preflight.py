@@ -1,30 +1,38 @@
-"""RL billing lane preflight & capped-episode fixture helpers (OME-2058)."""
+"""Preflight for an RL billing test lane.
+
+Reports the facts an RL billing lane needs before it submits any episode:
+the deployment mode, whether cloud billing is active, the supported hosted
+models and whether the Simulate callback URL is usable. Each check reads the
+same setting or helper that RL admission uses, so a blocker named here is the
+one a run would hit.
+"""
 
 from __future__ import annotations
 
-import os
-from dataclasses import asdict, dataclass, field
-from decimal import Decimal
+from dataclasses import dataclass, field
 from typing import Any
 
 
 @dataclass(frozen=True)
 class RLBillingPreflightReport:
     deployment_mode: str
-    billing_enabled: bool
-    allowed_models: tuple[str, ...]
+    billing_active: bool
+    supported_models: tuple[str, ...]
     callback_ready: bool
     callback_url: str
     blockers: tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def ready(self) -> bool:
-        return len(self.blockers) == 0
+        return not self.blockers
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            **asdict(self),
-            "allowed_models": list(self.allowed_models),
+            "deployment_mode": self.deployment_mode,
+            "billing_active": self.billing_active,
+            "supported_models": list(self.supported_models),
+            "callback_ready": self.callback_ready,
+            "callback_url": self.callback_url,
             "blockers": list(self.blockers),
             "ready": self.ready,
         }
@@ -39,53 +47,43 @@ class RLBillingPreflightError(RuntimeError):
 
 
 def run_rl_billing_preflight(
-    *,
-    env: dict[str, str] | None = None,
-    allowed_models: list[str] | tuple[str, ...] | None = None,
-    require_ready: bool = False,
+    *, require_ready: bool = False
 ) -> RLBillingPreflightReport:
-    """Inspect deployment mode, billing state, allowed models, and callback readiness."""
-    source = env if env is not None else os.environ
-    cloud_deployment = (source.get("CLOUD_DEPLOYMENT") or "").strip().upper()
-    deployment_mode = (
-        "cloud" if cloud_deployment and cloud_deployment != "FALSE" else "oss"
-    )
-    billing_flag = (source.get("BILLING_V2_ENABLED") or "").strip().lower()
-    billing_enabled = deployment_mode == "cloud" or billing_flag in ("1", "true", "yes")
-    callback_url = (
-        source.get("SIMULATE_RL_CALLBACK_URL")
-        or source.get("HOSTED_HARNESS_CALLBACK_BASE_URL")
-        or ""
-    ).strip()
-    callback_ready = callback_url.startswith(("http://", "https://"))
-    models = tuple(
-        m.strip()
-        for m in (
-            allowed_models
-            if allowed_models is not None
-            else (source.get("SIMULATE_RL_ALLOWED_MODELS") or "").split(",")
-        )
-        if str(m).strip()
-    )
+    """Inspect deployment mode, billing state, supported models and callback readiness."""
+    from simulate.serializers.harness_job import HOSTED_AGENT_MODELS
+    from simulate.services.harness_usage import is_cloud_billing_active
+    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness_ingress import public_base_url
+    from tfc.ee_gating import is_oss
 
+    billing_active = bool(is_cloud_billing_active())
+    if is_oss():
+        deployment_mode = "oss"
+    else:
+        deployment_mode = "cloud" if billing_active else "self_hosted"
     blockers: list[str] = []
-    if not billing_enabled:
+    if not billing_active:
         blockers.append(
-            "billing_disabled: workspace billing is off in current deployment mode"
+            f"billing_inactive: cloud billing is off on this {deployment_mode} "
+            "deployment, so no RL usage is charged"
         )
-    if not callback_ready:
-        blockers.append(
-            "callback_unconfigured: SIMULATE_RL_CALLBACK_URL / HOSTED_HARNESS_CALLBACK_BASE_URL is missing"
-        )
-    if not models:
-        blockers.append(
-            "no_allowed_models: configure at least one allowed model for RL billing lane"
-        )
+
+    callback_url = ""
+    try:
+        # The same resolver RL run and evaluation admission call.
+        callback_url = public_base_url(None, error_status=503)
+    except HostedHarnessError as exc:
+        blockers.append(f"{exc.code}: {exc.message}")
+    callback_ready = bool(callback_url)
+
+    supported_models = tuple(HOSTED_AGENT_MODELS)
+    if not supported_models:
+        blockers.append("no_supported_models: no hosted RL model is configured")
 
     report = RLBillingPreflightReport(
         deployment_mode=deployment_mode,
-        billing_enabled=billing_enabled,
-        allowed_models=models,
+        billing_active=billing_active,
+        supported_models=supported_models,
         callback_ready=callback_ready,
         callback_url=callback_url,
         blockers=tuple(blockers),
@@ -93,58 +91,3 @@ def run_rl_billing_preflight(
     if require_ready and not report.ready:
         raise RLBillingPreflightError(report)
     return report
-
-
-def run_capped_rl_episode_fixture(
-    *,
-    balance_usd: Decimal,
-    max_credits: Decimal,
-    episode_model_usd: Decimal,
-    sandbox_seconds: float,
-    vcpu: float = 2.0,
-    ram_gib: float = 4.0,
-) -> dict[str, Any]:
-    """Deterministic billing-on capped episode simulator for CI verification (OME-2058).
-
-    Uses Pricing V2 unified unit (1 credit = $1.00, OME-1975) and active sandbox rates
-    ($0.048/vCPU-hr + $0.015/GiB-hr).
-    """
-    if balance_usd <= Decimal("0"):
-        return {
-            "admitted": False,
-            "reason": "insufficient_credits",
-            "status_code": 402,
-            "charged_usd": Decimal("0.0000"),
-        }
-    vcpu_usd = (
-        Decimal(str(sandbox_seconds)) * Decimal(str(vcpu)) / Decimal("3600")
-    ) * Decimal("0.048")
-    ram_usd = (
-        Decimal(str(sandbox_seconds)) * Decimal(str(ram_gib)) / Decimal("3600")
-    ) * Decimal("0.015")
-    total_usd = (episode_model_usd + vcpu_usd + ram_usd).quantize(Decimal("0.0001"))
-    if total_usd > max_credits:
-        return {
-            "admitted": True,
-            "stopped_by_cap": True,
-            "reason": "max_credits_exceeded",
-            "total_usd": total_usd,
-            "max_credits_usd": max_credits,
-            "remaining_balance_usd": max(Decimal("0"), balance_usd - max_credits),
-        }
-    if total_usd > balance_usd:
-        return {
-            "admitted": False,
-            "reason": "insufficient_credits",
-            "status_code": 402,
-            "required_usd": total_usd,
-            "balance_usd": balance_usd,
-        }
-    return {
-        "admitted": True,
-        "stopped_by_cap": False,
-        "total_usd": total_usd,
-        "remaining_balance_usd": (balance_usd - total_usd).quantize(Decimal("0.0001")),
-        "sandbox_vcpu_seconds": round(sandbox_seconds * vcpu, 4),
-        "sandbox_ram_gib_seconds": round(sandbox_seconds * ram_gib, 4),
-    }
