@@ -1307,7 +1307,14 @@ class EmbeddingManager:
         return base64.urlsafe_b64encode(str(path).encode()).decode()
 
     def process_examples(
-        self, dpp_examples, inputs, feedback_col_name, corrected_label_col_name
+        self,
+        dpp_examples,
+        inputs,
+        feedback_col_name,
+        corrected_label_col_name,
+        *,
+        organization_id=None,
+        dataset_id=None,
     ):
         """
         Processes and formats examples for multiple inputs and input types.
@@ -1342,8 +1349,41 @@ class EmbeddingManager:
                     column_name = inputs[input_idx]
 
                     if input_type == "image":
+                        from agentic_eval.core.embeddings.feedback_image_guard import (
+                            WITHHELD_REFERENCE_PLACEHOLDER,
+                            extract_own_storage_key,
+                            verify_own_storage_feedback_image,
+                        )
+
                         input_string = example[0][column_name]
                         formatted_str = self.decode_path(input_string)
+                        row_dataset_id = example[0].get("dataset_id") or dataset_id
+                        if extract_own_storage_key(formatted_str) is not None:
+                            if not verify_own_storage_feedback_image(
+                                formatted_str,
+                                dataset_id=row_dataset_id,
+                                organization_id=organization_id,
+                            ):
+                                content.append(
+                                    {
+                                        "type": "text",
+                                        "text": f"<example_image_{example_idx+1}_{input_idx+1}>",
+                                    }
+                                )
+                                content.append(
+                                    {
+                                        "type": "text",
+                                        "text": WITHHELD_REFERENCE_PLACEHOLDER,
+                                    }
+                                )
+                                content.append(
+                                    {
+                                        "type": "text",
+                                        "text": f"</example_image_{example_idx+1}_{input_idx+1}>",
+                                    }
+                                )
+                                continue
+
                         fewshot_image_url = upload_image_to_s3(
                             formatted_str,
                             bucket_name=os.environ.get("S3_CUSTOMER_DATA_BUCKET", "fi-customer-data-dev"),

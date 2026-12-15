@@ -1141,6 +1141,8 @@ class EvaluationRunner:
                 inputs=required_field,
                 feedback_col_name="feedback_comment",
                 corrected_label_col_name="feedback_value",
+                organization_id=organization_id,
+                dataset_id=getattr(dataset, "id", None),
             )
             end_time = datetime.now()
             elapsed_time = (end_time - start_time).total_seconds()

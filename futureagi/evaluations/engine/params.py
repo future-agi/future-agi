@@ -152,6 +152,7 @@ def _get_few_shot_examples(
                 inputs=input_keys,
                 feedback_col_name="feedback_comment",
                 corrected_label_col_name="feedback_value",
+                organization_id=organization_id,
             )
 
             shot_count = (

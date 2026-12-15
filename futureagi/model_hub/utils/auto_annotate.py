@@ -339,6 +339,8 @@ class AutoAnnotation:
                             self.annotation_label.settings["inputs"],
                             "feedback_comment",
                             "feedback_value",
+                            organization_id=self.annotation.dataset.organization.id,
+                            dataset_id=self.annotation.dataset.id,
                         )
                         payload["few_shot"] = processed_few_shots
 
