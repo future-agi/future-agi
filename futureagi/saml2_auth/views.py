@@ -31,6 +31,9 @@ from accounts.gcp_marketplace_utils import (
 from accounts.gcp_marketplace_utils import process_signup as marketplace_signup
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
+    OAUTH_GITHUB_ORIGIN,
+    OAUTH_GOOGLE_ORIGIN,
+    OAUTH_MICROSOFT_ORIGIN,
     AuthToken,
     AuthTokenType,
 )
@@ -1315,6 +1318,7 @@ class Auth0CallbackView(APIView):
                 access_token = AuthToken.objects.create(
                     user=user_model,
                     auth_type=AuthTokenType.ACCESS.value,
+                    auth_origin=OAUTH_GOOGLE_ORIGIN,
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
@@ -1486,6 +1490,7 @@ class GithubCallbackView(APIView):
             access_token = AuthToken.objects.create(
                 user=user_model,
                 auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=OAUTH_GITHUB_ORIGIN,
                 last_used_at=timezone.now(),
                 is_active=True,
             )
@@ -1880,6 +1885,7 @@ class MicrosoftCallbackView(APIView):
             access_token = AuthToken.objects.create(
                 user=user_model,
                 auth_type=AuthTokenType.ACCESS.value,
+                auth_origin=OAUTH_MICROSOFT_ORIGIN,
                 last_used_at=timezone.now(),
                 is_active=True,
             )
