@@ -908,30 +908,71 @@ class WorkspaceManagementView(APIView):
             return self._gm.bad_request("Cannot delete default workspace")
 
         # Both writes land together or not at all, so a failure part way never
-        # leaves active memberships in an inactive workspace.
+        # leaves active memberships in an inactive workspace. Lock affected
+        # members in deterministic ascending id order (matching member-removal
+        # paths) and re-check remaining active workspace seats so a concurrent
+        # removal or delete never strands a member with zero active workspaces.
         with transaction.atomic():
-            active_seats = list(
-                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
-                .filter(workspace=workspace, is_active=True)
-                .select_related("user", "organization_membership")
-                .order_by("pk")
+            member_user_ids = list(
+                WorkspaceMembership.no_workspace_objects.filter(
+                    workspace=workspace,
+                    is_active=True,
+                )
+                .order_by("user_id")
+                .values_list("user_id", flat=True)
+                .distinct()
             )
-            member_ids = [seat.user_id for seat in active_seats]
-            other_ws_user_ids = (
-                set(
-                    WorkspaceMembership.no_workspace_objects.filter(
-                        user_id__in=member_ids,
+            if member_user_ids:
+                # Canonical batched PK-ordered locks: ALL User -> ALL OrganizationMembership
+                # before locking Workspace and WorkspaceMembership rows.
+                list(
+                    User.objects.select_for_update(no_key=True)
+                    .filter(pk__in=member_user_ids)
+                    .order_by("pk")
+                )
+                list(
+                    OrganizationMembership.all_objects.select_for_update()
+                    .filter(organization=organization, user_id__in=member_user_ids)
+                    .order_by("pk")
+                )
+
+            locked_workspace = (
+                Workspace.no_workspace_objects.select_for_update()
+                .filter(pk=workspace.pk, organization=organization, is_active=True)
+                .first()
+            )
+            if locked_workspace is None:
+                return self._gm.not_found("Workspace not found")
+            if locked_workspace.is_default:
+                return self._gm.bad_request("Cannot delete default workspace")
+            workspace = locked_workspace
+
+            all_active_seats = (
+                list(
+                    WorkspaceMembership.no_workspace_objects.select_for_update(
+                        of=("self",)
+                    )
+                    .filter(
+                        user_id__in=member_user_ids,
                         workspace__organization=organization,
                         workspace__is_active=True,
                         workspace__deleted=False,
                         is_active=True,
                     )
-                    .exclude(workspace=workspace)
-                    .values_list("user_id", flat=True)
+                    .select_related("user", "organization_membership")
+                    .order_by("pk")
                 )
-                if member_ids
-                else set()
+                if member_user_ids
+                else []
             )
+            active_seats = [
+                seat for seat in all_active_seats if seat.workspace_id == workspace.pk
+            ]
+            other_ws_user_ids = {
+                seat.user_id
+                for seat in all_active_seats
+                if seat.workspace_id != workspace.pk
+            }
             sole_seats = [
                 seat for seat in active_seats if seat.user_id not in other_ws_user_ids
             ]
@@ -976,13 +1017,13 @@ class WorkspaceManagementView(APIView):
                     )
 
             # Soft delete workspace
-            workspace.is_active = False
-            workspace.save()
+            locked_workspace.is_active = False
+            locked_workspace.save(update_fields=["is_active", "updated_at"])
 
             # Remove all workspace memberships
-            WorkspaceMembership.no_workspace_objects.filter(workspace=workspace).update(
-                is_active=False
-            )
+            WorkspaceMembership.no_workspace_objects.filter(
+                workspace=locked_workspace
+            ).update(is_active=False)
 
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
@@ -1588,6 +1629,7 @@ class WorkspaceMembershipView(APIView):
             active_ws_count = WorkspaceMembership.no_workspace_objects.filter(
                 user_id=member_id,
                 workspace__organization=organization,
+                workspace__is_active=True,
                 is_active=True,
             ).count()
             if active_ws_count <= 1:
