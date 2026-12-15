@@ -491,57 +491,55 @@ export const endpoints = {
       apiPath("/simulate/api/rl-access/{environment_id}/", {
         environment_id: environmentId,
       }),
-    // Real routes in the RL UI backend (rl_ui.py); dev's swagger has none yet.
     support: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/support/", {
+      apiPath("/simulate/api/rl-ui/{environment_id}/support/", {
         environment_id: environmentId,
       }),
     runs: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/runs/", {
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/", {
         environment_id: environmentId,
       }),
     run: (environmentId, runRef) =>
-      uncontractedApiPath(
-        "/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/",
-        { environment_id: environmentId, run_ref: runRef },
-      ),
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/", {
+        environment_id: environmentId,
+        run_ref: runRef,
+      }),
     runLogs: (environmentId, runRef) =>
-      uncontractedApiPath(
-        "/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/logs/",
-        { environment_id: environmentId, run_ref: runRef },
-      ),
+      apiPath("/simulate/api/rl-ui/{environment_id}/runs/{run_ref}/logs/", {
+        environment_id: environmentId,
+        run_ref: runRef,
+      }),
     scenarios: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/scenarios/", {
+      apiPath("/simulate/api/rl-ui/{environment_id}/scenarios/", {
         environment_id: environmentId,
       }),
     passRules: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/pass-rules/", {
+      apiPath("/simulate/api/rl-ui/{environment_id}/pass-rules/", {
         environment_id: environmentId,
       }),
     attempts: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/attempts/", {
+      apiPath("/simulate/api/rl-ui/{environment_id}/attempts/", {
         environment_id: environmentId,
       }),
     attempt: (environmentId, attemptRef) =>
-      uncontractedApiPath(
-        "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/",
-        { environment_id: environmentId, attempt_ref: attemptRef },
-      ),
+      apiPath("/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/", {
+        environment_id: environmentId,
+        attempt_ref: attemptRef,
+      }),
     attemptLog: (environmentId, attemptRef) =>
-      uncontractedApiPath(
+      apiPath(
         "/simulate/api/rl-ui/{environment_id}/attempts/{attempt_ref}/log/",
         { environment_id: environmentId, attempt_ref: attemptRef },
       ),
     compare: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/compare/", {
+      apiPath("/simulate/api/rl-ui/{environment_id}/compare/", {
         environment_id: environmentId,
       }),
-    // RL UI routes not in dev's swagger yet.
     locks: (environmentId) =>
-      uncontractedApiPath("/simulate/api/rl-ui/{environment_id}/locks/", {
+      apiPath("/simulate/api/rl-ui/{environment_id}/locks/", {
         environment_id: environmentId,
       }),
-    workspaceRuns: uncontractedApiPath("/simulate/api/rl-ui/workspace/runs/"),
+    workspaceRuns: apiPath("/simulate/api/rl-ui/workspace/runs/"),
   },
   accounts: {
     clients: apiPath("/accounts/clients/"),
@@ -2478,9 +2476,13 @@ export const endpoints = {
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
     testPlaygroundStream: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", { id }),
+      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
+        id,
+      }),
     managedModels: uncontractedApiPath("/agentcc/managed-models/"),
-    managedModelsCatalog: uncontractedApiPath("/agentcc/managed-models/catalog/"),
+    managedModelsCatalog: uncontractedApiPath(
+      "/agentcc/managed-models/catalog/",
+    ),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2560,9 +2562,12 @@ export const endpoints = {
       "/agentcc/connectors/oauth-clients/",
     ),
     connectorOAuthClient: (credentialId) =>
-      uncontractedApiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
-        credential_id: credentialId,
-      }),
+      uncontractedApiPath(
+        "/agentcc/connectors/oauth-clients/{credential_id}/",
+        {
+          credential_id: credentialId,
+        },
+      ),
     connectorAdd: (appId) =>
       uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,
