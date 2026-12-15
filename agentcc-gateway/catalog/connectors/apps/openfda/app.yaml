@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "openfda"
+version: "1.0.0"
+name: "openFDA"
+description: "Query FDA FAERS adverse events, drug labels, device 510(k) clearances, and recalls via openFDA."
+vendor:
+  name: "U.S. FDA"
+  domains:
+    - "fda.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "regulatory"
+  - "pharmacovigilance"
+  - "healthcare"
+tags:
+  - "fda"
+  - "faers"
+  - "recalls"
+  - "fda-510k"
+docsUrl: "https://open.fda.gov/apis/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://open.fda.gov/apis/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.myob.com/api/myob-business-api/v2/",
+    "sha256": "e178ecf015a6ccd2716c570d73b79ef5e2b3024084a78243ef672a409d0208b1"
+  },
+  "tools": [
+    {
+      "name": "list_myob_sales_invs",
+      "title": "List MYOB Business myob sales invs",
+      "description": "Retrieve a paginated list of myob sales invs from MYOB Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/Sale/Invoice/Item"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/Credit"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum myob sales invs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_myob_sales_inv",
+      "title": "Get MYOB Business myob sales inv",
+      "description": "Fetch full details for one MYOB Business myob sales inv by myob_sales_inv_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/Sale/Invoice/Item/{myob_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/Credit"
+          },
+          "myob_sales_inv_id": {
+            "type": "string",
+            "description": "MYOB Business myob sales inv identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_myob_sales_inv",
+      "title": "Create MYOB Business myob sales inv",
+      "description": "Create a new myob sales inv record in MYOB Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accountright/v2/Sale/Invoice/Item"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/Credit"
+          },
+          "customer_uid": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "date": {
+            "type": "string",
+            "description": "Invoice date"
+          },
+          "lines": {
+            "type": "array",
+            "description": "GST invoice lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "customer_uid",
+          "date",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_myob_sales_inv",
+      "title": "Delete MYOB Business myob sales inv",
+      "description": "Permanently delete a myob sales inv from MYOB Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/accountright/v2/Sale/Invoice/Item/{myob_sales_inv_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed/Credit"
+          },
+          "myob_sales_inv_id": {
+            "type": "string",
+            "description": "MYOB Business myob sales inv identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_sales_inv_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_myob_purch_bills",
+      "title": "List MYOB Business myob purch bills",
+      "description": "Retrieve a paginated list of myob purch bills from MYOB Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/Purchase/Bill/Item"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum myob purch bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_myob_purch_bill",
+      "title": "Get MYOB Business myob purch bill",
+      "description": "Fetch full details for one MYOB Business myob purch bill by myob_purch_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/Purchase/Bill/Item/{myob_purch_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed"
+          },
+          "myob_purch_bill_id": {
+            "type": "string",
+            "description": "MYOB Business myob purch bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_purch_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_myob_purch_bill",
+      "title": "Create MYOB Business myob purch bill",
+      "description": "Create a new myob purch bill record in MYOB Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accountright/v2/Purchase/Bill/Item"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed"
+          },
+          "supplier_uid": {
+            "type": "string",
+            "description": "Supplier UUID"
+          },
+          "supplier_invoice_number": {
+            "type": "string",
+            "description": "Bill number"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "supplier_uid",
+          "supplier_invoice_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_myob_purch_bill",
+      "title": "Delete MYOB Business myob purch bill",
+      "description": "Permanently delete a myob purch bill from MYOB Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/accountright/v2/Purchase/Bill/Item/{myob_purch_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Open/Closed"
+          },
+          "myob_purch_bill_id": {
+            "type": "string",
+            "description": "MYOB Business myob purch bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_purch_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_myob_gl_journals",
+      "title": "List MYOB Business myob gl journals",
+      "description": "Retrieve a paginated list of myob gl journals from MYOB Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/GeneralLedger/GeneralJournal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gst_reporting_method": {
+            "type": "string",
+            "description": "Sale or Purchase"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum myob gl journals per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_myob_gl_journal",
+      "title": "Get MYOB Business myob gl journal",
+      "description": "Fetch full details for one MYOB Business myob gl journal by myob_gl_journal_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/GeneralLedger/GeneralJournal/{myob_gl_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gst_reporting_method": {
+            "type": "string",
+            "description": "Sale or Purchase"
+          },
+          "myob_gl_journal_id": {
+            "type": "string",
+            "description": "MYOB Business myob gl journal identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_gl_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_myob_gl_journal",
+      "title": "Create MYOB Business myob gl journal",
+      "description": "Create a new myob gl journal record in MYOB Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accountright/v2/GeneralLedger/GeneralJournal"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gst_reporting_method": {
+            "type": "string",
+            "description": "Sale or Purchase"
+          },
+          "date_occurred": {
+            "type": "string",
+            "description": "Journal date"
+          },
+          "memo": {
+            "type": "string",
+            "description": "Journal narration"
+          },
+          "lines": {
+            "type": "array",
+            "description": "Balanced lines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "date_occurred",
+          "memo",
+          "lines"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_myob_gl_journal",
+      "title": "Delete MYOB Business myob gl journal",
+      "description": "Permanently delete a myob gl journal from MYOB Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/accountright/v2/GeneralLedger/GeneralJournal/{myob_gl_journal_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "gst_reporting_method": {
+            "type": "string",
+            "description": "Sale or Purchase"
+          },
+          "myob_gl_journal_id": {
+            "type": "string",
+            "description": "MYOB Business myob gl journal identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_gl_journal_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_myob_gl_accounts",
+      "title": "List MYOB Business myob gl accounts",
+      "description": "Retrieve a paginated list of myob gl accounts from MYOB Business.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/GeneralLedger/Account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum myob gl accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_myob_gl_account",
+      "title": "Get MYOB Business myob gl account",
+      "description": "Fetch full details for one MYOB Business myob gl account by myob_gl_account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/GeneralLedger/Account/{myob_gl_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "myob_gl_account_id": {
+            "type": "string",
+            "description": "MYOB Business myob gl account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_gl_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_myob_gl_account",
+      "title": "Create MYOB Business myob gl account",
+      "description": "Create a new myob gl account record in MYOB Business.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accountright/v2/GeneralLedger/Account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Ledger account name"
+          },
+          "display_id": {
+            "type": "string",
+            "description": "Account code e.g. 4-1000"
+          },
+          "classification": {
+            "type": "string",
+            "description": "Asset/Liability/Income/Expense"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "name",
+          "display_id",
+          "classification"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_myob_gl_account",
+      "title": "Update MYOB Business myob gl account",
+      "description": "Update fields on an existing MYOB Business myob gl account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/accountright/v2/GeneralLedger/Account/{myob_gl_account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "myob_gl_account_id": {
+            "type": "string",
+            "description": "MYOB Business myob gl account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Ledger account name"
+          },
+          "display_id": {
+            "type": "string",
+            "description": "Account code e.g. 4-1000"
+          },
+          "classification": {
+            "type": "string",
+            "description": "Asset/Liability/Income/Expense"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "myob_gl_account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_myob_pnl_report",
+      "title": "Fetch MYOB Profit & Loss",
+      "description": "Retrieve MYOB AccountRight Profit & Loss report for an accounting period.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/accountright/v2/Report/ProfitAndLossSummary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "end_date": {
+            "type": "string",
+            "description": "End YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "start_date",
+          "end_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "record_myob_cust_pmt",
+      "title": "Record MYOB Customer Payment",
+      "description": "Apply an incoming customer payment against open MYOB invoices.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/accountright/v2/Sale/CustomerPayment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_uid": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "deposit_to_account_uid": {
+            "type": "string",
+            "description": "Bank account UUID"
+          },
+          "invoices": {
+            "type": "array",
+            "description": "Applied invoice amounts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.myob.com",
+        "required": [
+          "customer_uid",
+          "deposit_to_account_uid",
+          "invoices"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -10,6 +10,7 @@ from agentic_eval.core.llm.completion_result import (
     is_blank,
     require_choice,
 )
+from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
 
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_utils.fi_model import Model
@@ -62,7 +63,9 @@ class OpenAiService(AbstractLlmService):
         try:
             start_time = time.time()
             response = self.openai.chat.completions.create(
-                model=model, messages=messages, **kwargs
+                model=model,
+                messages=sanitize_judge_messages(messages),
+                **kwargs,
             )
             require_choice(response, allow_tools=bool(kwargs.get("tools")))
             end_time = time.time()
@@ -129,7 +132,7 @@ class OpenAiService(AbstractLlmService):
     ) -> str:
         params = {
             "model": model,
-            "messages": messages,
+            "messages": sanitize_judge_messages(messages),
             "max_tokens": max_tokens,
             "temperature": temperature,
             "stop": stop,
@@ -158,7 +161,7 @@ class OpenAiService(AbstractLlmService):
         try:
             response = self.openai.chat.completions.create(
                 model=model,
-                messages=messages,
+                messages=sanitize_judge_messages(messages),
                 response_format={"type": "json_object"},
                 **kwargs,
             )

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hotglue"
+version: "1.0.0"
+name: "hotglue"
+description: "Embedded customer integration flows and bidirectional SaaS data pipelines MCP."
+vendor:
+  name: "hotglue"
+  domains:
+    - "hotglue.xyz"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "embedded-ipaas"
+  - "embedded-etl"
+  - "saas-integrations"
+tags:
+  - "hotglue"
+  - "flows"
+  - "tenants"
+  - "embedded-etl"
+docsUrl: "https://docs.hotglue.xyz"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.hotglue.xyz"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

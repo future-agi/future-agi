@@ -429,6 +429,145 @@ class TestGetColumnDetailView:
             },
         ]
 
+    def test_get_column_details_returns_same_tenant_experiment_dataset_columns(
+        self, auth_client, dataset, input_column, user
+    ):
+        from model_hub.models.experiments import (
+            ExperimentDatasetTable,
+            ExperimentsTable,
+        )
+
+        exp_col = Column.objects.create(
+            name="experiment_output",
+            dataset=dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        experiment = ExperimentsTable.objects.create(
+            name="Same Tenant Experiment",
+            dataset=dataset,
+            column=input_column,
+            user=user,
+        )
+        exp_dataset = ExperimentDatasetTable.objects.create(
+            name="Same Tenant Experiment Dataset",
+            experiment=experiment,
+        )
+        experiment.experiments_datasets.add(exp_dataset)
+        exp_dataset.columns.add(exp_col)
+
+        response = auth_client.get(f"/model-hub/dataset/columns/{exp_dataset.id}/")
+
+        assert response.status_code == status.HTTP_200_OK
+        returned_ids = {col["id"] for col in response.json()["result"]["columns"]}
+        assert str(exp_col.id) in returned_ids
+        assert str(input_column.id) in returned_ids
+
+    def test_get_column_details_rejects_other_organization_experiment_dataset(
+        self, auth_client
+    ):
+        from model_hub.models.experiments import (
+            ExperimentDatasetTable,
+            ExperimentsTable,
+        )
+
+        other_org = Organization.objects.create(name="Other Column Org")
+        other_user = User.objects.create_user(
+            email="other-col-owner@example.com",
+            password="testpassword123",
+            name="Other Col Owner",
+            organization=other_org,
+        )
+        other_ws = Workspace.objects.create(
+            name="Other Org Workspace",
+            organization=other_org,
+            is_default=True,
+            created_by=other_user,
+        )
+        other_dataset = Dataset.objects.create(
+            name="Other Org Dataset",
+            organization=other_org,
+            workspace=other_ws,
+        )
+        other_col = Column.objects.create(
+            name="secret_other_org_col",
+            dataset=other_dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        other_experiment = ExperimentsTable.objects.create(
+            name="Other Org Experiment",
+            dataset=other_dataset,
+            column=other_col,
+            user=other_user,
+        )
+        other_exp_dataset = ExperimentDatasetTable.objects.create(
+            name="Other Org Experiment Dataset",
+            experiment=other_experiment,
+        )
+        other_experiment.experiments_datasets.add(other_exp_dataset)
+        other_exp_dataset.columns.add(other_col)
+
+        response = auth_client.get(
+            f"/model-hub/dataset/columns/{other_exp_dataset.id}/"
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "secret_other_org_col" not in response.content.decode()
+
+    def test_get_column_details_rejects_other_workspace_dataset_and_experiment_dataset(
+        self, auth_client, organization, user
+    ):
+        from model_hub.models.experiments import (
+            ExperimentDatasetTable,
+            ExperimentsTable,
+        )
+
+        other_ws = Workspace.objects.create(
+            name="Isolated Non-Default Workspace",
+            organization=organization,
+            is_default=False,
+            created_by=user,
+        )
+        other_ws_dataset = Dataset.objects.create(
+            name="Other Workspace Dataset",
+            organization=organization,
+            workspace=other_ws,
+        )
+        other_ws_col = Column.objects.create(
+            name="other_workspace_secret_col",
+            dataset=other_ws_dataset,
+            data_type=DataTypeChoices.TEXT.value,
+            source=SourceChoices.OTHERS.value,
+        )
+        other_ws_dataset.column_order = [str(other_ws_col.id)]
+        other_ws_dataset.save(update_fields=["column_order"])
+
+        other_ws_experiment = ExperimentsTable.objects.create(
+            name="Other Workspace Experiment",
+            dataset=other_ws_dataset,
+            column=other_ws_col,
+            user=user,
+        )
+        other_ws_exp_dataset = ExperimentDatasetTable.objects.create(
+            name="Other Workspace Experiment Dataset",
+            experiment=other_ws_experiment,
+        )
+        other_ws_experiment.experiments_datasets.add(other_ws_exp_dataset)
+        other_ws_exp_dataset.columns.add(other_ws_col)
+
+        ds_response = auth_client.get(
+            f"/model-hub/dataset/columns/{other_ws_dataset.id}/"
+        )
+        assert ds_response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "other_workspace_secret_col" not in ds_response.content.decode()
+
+        exp_response = auth_client.get(
+            f"/model-hub/dataset/columns/{other_ws_exp_dataset.id}/"
+        )
+        assert exp_response.status_code == status.HTTP_400_BAD_REQUEST
+        assert "other_workspace_secret_col" not in exp_response.content.decode()
+
 
 @pytest.fixture
 def run_prompter(db, dataset, organization, workspace):
@@ -1665,16 +1804,16 @@ class TestRetrieveRunPromptColumnConfigView:
         assert response.status_code == status.HTTP_200_OK
 
     def test_retrieve_run_prompt_column_config_missing_column_id(self, auth_client):
-        """Test that missing column_id returns error."""
+        """Test that missing or blank column_id returns 400."""
         response = auth_client.get(
             "/model-hub/develops/retrieve_run_prompt_column_config/",
         )
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
-        assert response.status_code in [
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_404_NOT_FOUND,
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ]
+        blank_response = auth_client.get(
+            "/model-hub/develops/retrieve_run_prompt_column_config/?column_id=",
+        )
+        assert blank_response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_run_prompt_column_config_nonexistent_column(self, auth_client):
         """Test that non-existent column returns 404."""
@@ -2854,16 +2993,12 @@ class TestRetrieveRunPromptColumnConfigExtended:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     def test_retrieve_config_invalid_uuid_rejected(self, auth_client):
-        """Test that invalid UUID format is handled."""
+        """Test that invalid UUID format returns 400."""
         response = auth_client.get(
             "/model-hub/develops/retrieve_run_prompt_column_config/?column_id=invalid-uuid",
         )
 
-        assert response.status_code in [
-            status.HTTP_400_BAD_REQUEST,
-            status.HTTP_404_NOT_FOUND,
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-        ]
+        assert response.status_code == status.HTTP_400_BAD_REQUEST
 
     @pytest.mark.usefixtures("owner_membership")
     def test_retrieve_config_returns_all_fields(
@@ -4033,35 +4168,49 @@ class TestColumnValuesAPIViewOrgIsolation:
             created_by=other_user,
         )
 
-        other_client = APIClient()
+        from conftest import WorkspaceAwareAPIClient
+
+        other_client = WorkspaceAwareAPIClient()
         other_client.force_authenticate(user=other_user)
-        set_workspace_context(workspace=other_workspace, organization=other_org)
+        other_client.set_workspace(other_workspace)
 
         payload = {
             "dataset_id": str(dataset.id),
             "column_placeholders": {"test": str(input_column.id)},
         }
-        response = other_client.post(
-            "/model-hub/get-column-values/",
-            payload,
-            format="json",
-        )
+        try:
+            response = other_client.post(
+                "/model-hub/get-column-values/",
+                payload,
+                format="json",
+            )
+        finally:
+            other_client.stop_workspace_injection()
         # Should be 404 (not found) instead of returning data
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_same_org_access_allowed(
-        self, auth_client, dataset, input_column, row, cell
+        self, user, workspace, dataset, input_column, row, cell
     ):
         """Users from the same org should access their datasets."""
+        from conftest import WorkspaceAwareAPIClient
+
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=user)
+        client.set_workspace(workspace)
+
         payload = {
             "dataset_id": str(dataset.id),
             "column_placeholders": {"test": str(input_column.id)},
         }
-        response = auth_client.post(
-            "/model-hub/get-column-values/",
-            payload,
-            format="json",
-        )
+        try:
+            response = client.post(
+                "/model-hub/get-column-values/",
+                payload,
+                format="json",
+            )
+        finally:
+            client.stop_workspace_injection()
         assert response.status_code == status.HTTP_200_OK
 
 

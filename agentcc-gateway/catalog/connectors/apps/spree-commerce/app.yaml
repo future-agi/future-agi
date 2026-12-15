@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spree-commerce"
+version: "1.0.0"
+name: "Spree Commerce"
+description: "Open-source headless ecommerce platform exposing storefront products, carts, and promotions."
+vendor:
+  name: "Vendo"
+  domains:
+    - "spreecommerce.org"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "open-source-ecommerce"
+  - "headless-commerce"
+  - "storefront"
+tags:
+  - "spree"
+  - "ruby-commerce"
+  - "carts"
+  - "storefront"
+docsUrl: "https://api.spreecommerce.org/docs/api-v2"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.spreecommerce.org/docs/api-v2"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

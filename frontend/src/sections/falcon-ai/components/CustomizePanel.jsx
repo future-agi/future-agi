@@ -24,6 +24,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
+import { HOST_API } from "src/config-global";
 import {
   listSkills,
   fetchConnectors,
@@ -40,6 +41,7 @@ import OAuthSignInNotice from "./OAuthSignInNotice";
 import OAuthSignInError from "./OAuthSignInError";
 import {
   LAST_ENABLED_TOOL_HINT,
+  isExplicitlyReadOnlyTool,
   isOnlyEnabledTool,
   resolveEnabledNames,
   toolActionErrorMessage,
@@ -1612,22 +1614,10 @@ function ConnectorDetailPanel({
   const lastError = connector.last_error || "";
   const authType = connector.auth_type || "none";
 
-  // Split tools into interactive (write) and read-only
-  const interactiveTools = tools.filter((t) => {
-    const name = (t.name || "").toLowerCase();
-    return (
-      name.startsWith("create") ||
-      name.startsWith("update") ||
-      name.startsWith("delete") ||
-      name.startsWith("send") ||
-      name.startsWith("post") ||
-      name.startsWith("run") ||
-      name.startsWith("execute") ||
-      name.startsWith("write") ||
-      name.startsWith("add")
-    );
-  });
-  const readOnlyTools = tools.filter((t) => !interactiveTools.includes(t));
+  // Split tools using MCP annotations: only explicitly read-only tools without
+  // a destructive hint belong in the read-only group.
+  const readOnlyTools = tools.filter((t) => isExplicitlyReadOnlyTool(t));
+  const interactiveTools = tools.filter((t) => !isExplicitlyReadOnlyTool(t));
 
   const isToolEnabled = (tool) => {
     if (enabledNames.length === 0 && tool.enabled !== false) return true;
@@ -2383,6 +2373,7 @@ export default function CustomizePanel() {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
+    cancelPendingSignIn,
   } = useOAuthPopup({
     onCallback: handleOAuthCallback,
     isSignedIn: isConnectorSignedIn,
@@ -2484,7 +2475,14 @@ export default function CustomizePanel() {
 
   const handleReauth = useCallback(
     async (connectorId) => {
+      cancelPendingSignIn();
       setSignInError(connectorId, null);
+      const existingConnector =
+        connectors.find((c) => c.id === connectorId) ||
+        (selectedItem?.id === connectorId ? selectedItem : null);
+      const alreadyConnected = Boolean(
+        existingConnector?.is_verified && !existingConnector?.last_error,
+      );
       try {
         const { authenticateConnector } = await import("../hooks/useFalconAPI");
         const result = await authenticateConnector(connectorId);
@@ -2512,7 +2510,7 @@ export default function CustomizePanel() {
           // A blocked popup becomes a notice whose Continue button reuses
           // this url; one that closes without reporting back offers a new
           // sign-in.
-          startSignIn(connectorId, safeAuthUrl.href);
+          startSignIn(connectorId, safeAuthUrl.href, { alreadyConnected });
           return; // postMessage handler will refresh when popup completes
         }
         // Non-OAuth: result contains updated connector
@@ -2531,7 +2529,14 @@ export default function CustomizePanel() {
         }
       }
     },
-    [loadConnectors, connectors, startSignIn, setSignInError],
+    [
+      loadConnectors,
+      connectors,
+      selectedItem,
+      startSignIn,
+      cancelPendingSignIn,
+      setSignInError,
+    ],
   );
 
   const handleDisconnect = useCallback(

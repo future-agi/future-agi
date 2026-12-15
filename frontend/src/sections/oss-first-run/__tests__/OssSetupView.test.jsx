@@ -2,10 +2,18 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import OssSetupView from "../OssSetupView";
 
-const h = vi.hoisted(() => ({ navigate: vi.fn(), authenticated: false }));
+const h = vi.hoisted(() => ({
+  navigate: vi.fn(),
+  authenticated: false,
+  accountExists: false,
+  lastRedirect: null,
+}));
 
 vi.mock("react-router-dom", () => ({
-  Navigate: () => null,
+  Navigate: ({ to }) => {
+    h.lastRedirect = to;
+    return null;
+  },
   useNavigate: () => h.navigate,
 }));
 vi.mock("src/routes/paths", () => ({
@@ -17,7 +25,12 @@ vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ authenticated: h.authenticated }),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
-  useDeploymentMode: () => ({ isOSS: true, isLoading: false, isSuccess: true }),
+  useDeploymentMode: () => ({
+    isOSS: true,
+    accountExists: h.accountExists,
+    isLoading: false,
+    isSuccess: true,
+  }),
   usePostLoginPath: () => "/dashboard",
 }));
 vi.mock("src/components/loading-screen", () => ({ SplashScreen: () => null }));
@@ -57,6 +70,8 @@ const continueWith = (label) => {
 beforeEach(() => {
   vi.clearAllMocks();
   h.authenticated = false;
+  h.accountExists = false;
+  h.lastRedirect = null;
 });
 
 describe("OssSetupView", () => {
@@ -74,5 +89,18 @@ describe("OssSetupView", () => {
     h.authenticated = true;
     continueWith("Continue with an account");
     expect(h.navigate).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("redirects logged-out visitors away from /setup once an owner account exists", () => {
+    h.accountExists = true;
+    render(<OssSetupView />);
+    expect(h.lastRedirect).toBe("/auth/jwt/login");
+  });
+
+  it("redirects signed-in users away from /setup once an owner account exists", () => {
+    h.accountExists = true;
+    h.authenticated = true;
+    render(<OssSetupView />);
+    expect(h.lastRedirect).toBe("/dashboard");
   });
 });
