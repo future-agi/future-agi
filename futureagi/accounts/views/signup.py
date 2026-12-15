@@ -1807,7 +1807,7 @@ def resend_invitation_emails(request):
 def _account_deletion_error(
     actor: User, target: User, organization: Organization
 ) -> str | None:
-    from accounts.models.organization_invite import InviteStatus, OrganizationInvite
+    from accounts.models.organization_invite import OrganizationInvite
     from accounts.models.organization_membership import OrganizationMembership
 
     # The caller holds both account locks. Take invite locks before membership
