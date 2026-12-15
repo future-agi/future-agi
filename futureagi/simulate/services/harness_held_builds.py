@@ -210,7 +210,7 @@ def release_held_build(job_id: Any) -> str:
                 review_contract_for,
             )
 
-            if review_applies(runtime):
+            if review_applies(runtime, job.payload):
                 job.payload = unheld_payload(job)
                 begin_design_review(job, runtime, review_contract_for(runtime))
                 logger.info("held_build_reviewing", environment_id=str(job.id))
