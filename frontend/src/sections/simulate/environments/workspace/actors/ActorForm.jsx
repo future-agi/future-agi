@@ -93,15 +93,6 @@ export default function ActorForm({
   const request = actor ? requestOf() : null;
   const check = useActorCheck(envId, request);
   const { verdict } = check;
-  const lastSuggestedId = useRef("");
-  if (verdict) {
-    lastSuggestedId.current = verdict.suggested_id || "";
-  } else if (!actor) {
-    lastSuggestedId.current = "";
-  }
-  const suggestedId = verdict
-    ? verdict.suggested_id || ""
-    : lastSuggestedId.current;
   // A problem shows live only on a field the person changed and filled. Save is the final check: it reveals every
   // problem there is then, and those keep following edits; a field that appears later waits for the next Save.
   const [revealed, setRevealed] = useState(() => new Set());
@@ -317,7 +308,7 @@ export default function ActorForm({
               form={form}
               actor={actor}
               idTyped={edited("id")}
-              suggestedId={suggestedId}
+              suggestedId={verdict?.suggested_id || ""}
               idHint={context.idHint}
               channelOptions={context.channelOptions}
               chosen={chosen}
