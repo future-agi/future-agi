@@ -259,6 +259,14 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
         ("Metadata", {"fields": ("id",)}),
     )
 
+    def get_readonly_fields(self, request, obj=None):
+        fields = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            for field_name in ("user", "organization"):
+                if field_name not in fields:
+                    fields.append(field_name)
+        return fields
+
     def get_queryset(self, request):
         return (
             super()
