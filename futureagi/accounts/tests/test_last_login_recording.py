@@ -7,6 +7,7 @@ from unittest.mock import patch
 import pytest
 from django.utils import timezone
 
+from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import User
 from accounts.services.sos_service import start_sos_session
 from accounts.services.token_service import issue_tokens, record_last_login
@@ -33,7 +34,10 @@ def test_issue_tokens_records_last_login(user):
 
 @pytest.mark.django_db
 def test_password_step_records_last_login_only_when_signin_completes(user):
-    User.objects.filter(pk=user.pk).update(last_login=None, has_2fa_enabled=True)
+    User.objects.filter(pk=user.pk).update(last_login=None)
+    device = UserTOTPDevice.objects.create(
+        user=user, secret_encrypted="synthetic-secret", confirmed=True
+    )
     user.refresh_from_db()
 
     with patch(
@@ -46,7 +50,7 @@ def test_password_step_records_last_login_only_when_signin_completes(user):
     user.refresh_from_db()
     assert user.last_login is None
 
-    User.objects.filter(pk=user.pk).update(has_2fa_enabled=False)
+    device.delete()
     user.refresh_from_db()
     with patch("accounts.services.token_service.cache.set"):
         tokens = _finish_password_step(user, remember_me=False)
