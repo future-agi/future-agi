@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "storj-dcs"
+version: "1.0.0"
+name: "Storj"
+description: "Manage Storj distributed object storage buckets, macaroon access grants, and S3 credentials."
+vendor:
+  name: "Storj Labs"
+  domains:
+    - "storj.io"
+    - "storjshare.io"
+eeCategory: "data"
+group: "other"
+categories:
+  - "object-storage"
+  - "distributed-storage"
+  - "s3-compatible"
+tags:
+  - "storj"
+  - "decentralized"
+  - "buckets"
+  - "grants"
+docsUrl: "https://docs.storj.io/dcs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.storj.io/dcs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

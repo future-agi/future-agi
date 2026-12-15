@@ -59,6 +59,8 @@ from accounts.services.totp_service import (
 )
 from accounts.services.two_factor_challenge import (
     consume_challenge,
+    hashed_user_id,
+    log_challenge_outcome,
     validate_challenge,
 )
 from accounts.services.webauthn_service import (
@@ -66,7 +68,7 @@ from accounts.services.webauthn_service import (
     verify_authentication,
 )
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.client_ip import get_client_ip
+from tfc.utils.client_ip import get_client_ip, trusted_proxies_configured
 from tfc.utils.general_methods import GeneralMethods
 
 logger = structlog.get_logger(__name__)
@@ -90,6 +92,13 @@ class TOTPRateThrottle(UserRateThrottle):
         # Anonymous requests are keyed on the client address: the connection's
         # own, or the client's behind a proxy listed in AUTH_TRUSTED_PROXY_CIDRS.
         return get_client_ip(request)[0]
+
+    def get_cache_key(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            _, routable = get_client_ip(request)
+            if not trusted_proxies_configured() and not routable:
+                return None
+        return super().get_cache_key(request, view)
 
 
 class TwoFactorStatusView(APIView):
@@ -161,7 +170,7 @@ class TOTPSetupView(APIView):
                 return self._gm.bad_request(setup_error)
             logger.warning(
                 "totp_setup_failed",
-                user_id=str(request.user.id),
+                user_id_hash=hashed_user_id(request.user.id),
                 error_type=type(e).__name__,
             )
             return self._gm.bad_request("Could not complete the two-factor step.")
@@ -201,6 +210,21 @@ class TOTPConfirmView(APIView):
         # Generate recovery codes
         recovery_codes = generate_recovery_codes(request.user)
 
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.TOTP_ENABLED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=request.user.id,
+                actor=request.user,
+            )
+
         return Response(
             {
                 "success": True,
@@ -238,6 +262,20 @@ class TOTPDisableView(APIView):
             )
 
         disable_totp(request.user)
+        org = getattr(request, "organization", None) or getattr(
+            request.user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.TOTP_DISABLED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=request.user.id,
+                actor=request.user,
+            )
         return Response({"success": True})
 
 
@@ -273,6 +311,7 @@ class TwoFactorVerifyTOTPView(APIView):
 
         # Verify TOTP code
         if not verify_totp_code(user, code):
+            log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Invalid code. Please try again.")
 
         # Consume challenge and issue tokens
@@ -280,7 +319,9 @@ class TwoFactorVerifyTOTPView(APIView):
         try:
             tokens = issue_tokens(user)
         except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="totp")
         return Response(tokens)
 
 
@@ -316,6 +357,7 @@ class TwoFactorVerifyRecoveryView(APIView):
             with transaction.atomic():
                 user = lock_current_user(user)
                 if not verify_recovery_code(user, code):
+                    log_challenge_outcome("failed", user.id, method="recovery")
                     return self._gm.bad_request(
                         "Invalid or already used recovery code."
                     )
@@ -323,7 +365,9 @@ class TwoFactorVerifyRecoveryView(APIView):
                 tokens = issue_tokens(user)
         except CredentialStateChanged:
             consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="recovery")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="recovery")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
@@ -427,16 +471,19 @@ class TwoFactorVerifyPasskeyView(APIView):
         except Exception as e:  # noqa: BLE001 - verifier raises many types; fixed reply
             logger.warning(
                 "passkey_2fa_verification_failed",
-                user_id=str(user.id),
+                user_id_hash=hashed_user_id(user.id),
                 error_type=type(e).__name__,
             )
+            log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
         try:
             tokens = issue_tokens(user)
         except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="passkey")
         return Response(tokens)
 
 
@@ -509,6 +556,20 @@ class RecoveryCodesRegenerateView(APIView):
             )
 
         recovery_codes = generate_recovery_codes(user)
+        org = getattr(request, "organization", None) or getattr(
+            user, "organization", None
+        )
+        if org is not None:
+            from accounts.models.audit_log import AuditAction, AuditScope
+            from tfc.utils.audit import log_audit
+
+            log_audit(
+                organization=org,
+                action=AuditAction.RECOVERY_CODES_REGENERATED,
+                scope=AuditScope.ORGANIZATION,
+                target_id=user.id,
+                actor=user,
+            )
         return Response({"recovery_codes": recovery_codes})
 
 
@@ -526,9 +587,16 @@ class OrgTwoFactorPolicyView(APIView):
     def get_permissions(self):
         permission_classes: list[type[BasePermission]] = [IsAuthenticated]
         if self.request.method == "PUT":
-            # Changing the policy needs the admin's own sign-in.
-            permission_classes.append(RequiresUserSignIn)
-            permission_classes.append(RefusesSupportSession)
+            # Changing the policy needs the admin's own interactive sign-in;
+            # API keys and support sessions may not alter org-wide 2FA policy.
+            permission_classes.extend(
+                [
+                    RequiresIndependentAuth,
+                    RequiresPersonalSignIn,
+                    RequiresUserSignIn,
+                    RefusesSupportSession,
+                ]
+            )
         return [permission() for permission in permission_classes]
 
     @validated_request(
@@ -579,6 +647,8 @@ class OrgTwoFactorPolicyView(APIView):
             return self._gm.bad_request(
                 "You must enable two-factor authentication on your own account before requiring it for the organization."
             )
+        prev_require_2fa = org.require_2fa
+        prev_grace_days = org.require_2fa_grace_period_days
         grace_days = request.validated_data.get("require_2fa_grace_period_days")
 
         update_fields = ["require_2fa"]
@@ -598,6 +668,24 @@ class OrgTwoFactorPolicyView(APIView):
             update_fields.append("require_2fa_grace_period_days")
 
         org.save(update_fields=update_fields)
+
+        from accounts.models.audit_log import AuditAction, AuditScope
+        from tfc.utils.audit import log_audit
+
+        log_audit(
+            organization=org,
+            action=AuditAction.ORG_2FA_POLICY_UPDATED,
+            scope=AuditScope.ORGANIZATION,
+            target_id=org.id,
+            changes={
+                "require_2fa": {"old": prev_require_2fa, "new": org.require_2fa},
+                "require_2fa_grace_period_days": {
+                    "old": prev_grace_days,
+                    "new": org.require_2fa_grace_period_days,
+                },
+            },
+            actor=request.user,
+        )
 
         return Response(
             {

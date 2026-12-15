@@ -521,3 +521,93 @@ class TestSOSAuditLog:
         assert entry["operator_email"] == sos_operator.email
         assert entry["target_user_id"] == str(user.id)
         assert entry["source"] == "django_admin"
+
+
+@pytest.mark.django_db
+class TestSOSRefusesStaffAndSuperuserTargets:
+    """Support sessions cannot target staff or superuser accounts."""
+
+    @pytest.mark.parametrize("flags", [{"is_staff": True}, {"is_superuser": True}])
+    def test_build_sos_handoff_url_refuses_privileged_target(
+        self, sos_operator, organization, settings, flags
+    ):
+        from accounts.services.sos_service import build_sos_handoff_url
+
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        suffix = "staff" if flags.get("is_staff") else "super"
+        target = User.objects.create(
+            email=f"sos-target-{suffix}@example.com",
+            name="Target",
+            organization=organization,
+            is_active=True,
+            **flags,
+        )
+        tokens_before = AuthToken.objects.filter(user=target).count()
+
+        with capture_logs() as logs:
+            url, error = build_sos_handoff_url(
+                str(target.id), source="django_admin", operator=sos_operator
+            )
+
+        assert url is None
+        assert error
+        assert AuthToken.objects.filter(user=target).count() == tokens_before
+        assert not any(entry.get("event") == "sos_login_started" for entry in logs)
+
+    @pytest.mark.parametrize("flags", [{"is_staff": True}, {"is_superuser": True}])
+    def test_start_sos_session_refuses_privileged_target(
+        self, sos_operator, organization, flags
+    ):
+        from accounts.services.sos_service import start_sos_session
+
+        suffix = "staff2" if flags.get("is_staff") else "super2"
+        target = User.objects.create(
+            email=f"sos-target-{suffix}@example.com",
+            name="Target",
+            organization=organization,
+            is_active=True,
+            **flags,
+        )
+        tokens_before = AuthToken.objects.filter(user=target).count()
+
+        with pytest.raises(ValueError):
+            start_sos_session(target, source="django_admin", operator=sos_operator)
+
+        assert AuthToken.objects.filter(user=target).count() == tokens_before
+
+    def test_sos_search_excludes_staff_and_superusers(
+        self, sos_admin, sos_operator, organization
+    ):
+        regular = User.objects.create(
+            email="sos-search-regular@example.com",
+            name="Regular",
+            organization=organization,
+            is_active=True,
+        )
+        staff_user = User.objects.create(
+            email="sos-search-staff@example.com",
+            name="Staff",
+            organization=organization,
+            is_active=True,
+            is_staff=True,
+        )
+        super_user = User.objects.create(
+            email="sos-search-super@example.com",
+            name="Super",
+            organization=organization,
+            is_active=True,
+            is_superuser=True,
+        )
+        request = _request(
+            RequestFactory().get,
+            "/admin/accounts/sosloginproxy/?q=sos-search-",
+            sos_operator,
+        )
+
+        response = sos_admin.sos_login_view(request)
+        returned_ids = {u.id for u in response.context_data["users"]}
+
+        assert regular.id in returned_ids
+        assert staff_user.id not in returned_ids
+        assert super_user.id not in returned_ids

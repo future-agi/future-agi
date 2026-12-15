@@ -123,22 +123,44 @@ class SubmitTraceFindingTool(BaseTool):
         if refusal is not None:
             return refusal
 
+        scope_key = (str(trace.project_id), str(trace.id))
         with transaction.atomic():
+            # Serialize concurrent finding appends for the same trace so
+            # parallel tool calls in one turn share a single analysis and
+            # assign sequential E001..E00N identifiers without races.
+            Trace.objects.select_for_update().get(id=trace.id, project=trace.project)
             analysis = None
 
-            # If analysis_id provided, reuse that specific analysis
+            # If analysis_id provided, strictly validate it against this trace
+            # and project instead of silently creating a new row.
             if params.analysis_id:
                 try:
-                    analysis = TraceErrorAnalysis.objects.get(
+                    analysis = TraceErrorAnalysis.objects.select_for_update().get(
                         id=params.analysis_id,
                         trace=trace,
                         project=trace.project,
                     )
                 except TraceErrorAnalysis.DoesNotExist:
-                    # Invalid analysis_id — create a new one
-                    analysis = None
+                    return ToolResult.error(
+                        f"Analysis `{params.analysis_id}` was not found for trace `{params.trace_id}`.",
+                        error_code="VALIDATION_ERROR",
+                    )
+            else:
+                run_analysis_id = getattr(context, "trace_analysis_ids", {}).get(
+                    scope_key
+                )
+                if run_analysis_id is not None:
+                    analysis = (
+                        TraceErrorAnalysis.objects.select_for_update()
+                        .filter(
+                            id=run_analysis_id,
+                            trace=trace,
+                            project=trace.project,
+                        )
+                        .first()
+                    )
 
-            # Create a new analysis record (same as the old agent did)
+            # Create a new analysis record for this run when none exists yet
             if analysis is None:
                 analysis = TraceErrorAnalysis.objects.create(
                     trace=trace,
@@ -151,6 +173,9 @@ class SubmitTraceFindingTool(BaseTool):
                     recommended_priority="LOW",
                     agent_version="falcon-skill-1.0",
                 )
+
+            if isinstance(getattr(context, "trace_analysis_ids", None), dict):
+                context.trace_analysis_ids[scope_key] = analysis.id
 
             # Generate error_id based on existing count in THIS analysis
             existing_count = TraceErrorDetail.objects.filter(analysis=analysis).count()

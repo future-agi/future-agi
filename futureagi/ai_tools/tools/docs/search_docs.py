@@ -18,15 +18,37 @@ class SearchDocsInput(PydanticBaseModel):
     limit: int = Field(default=5, description="Maximum number of results to return")
 
 
-def _format_results(raw: str) -> str:
-    """Convert raw JSON results into clean markdown for the LLM."""
+def _doc_url(path: str) -> str:
+    """Build a page's canonical URL, which has exactly one ``/docs/`` prefix.
+
+    Accepts source paths (``docs/cookbook/ai-sdr.mdx``) and relative paths
+    (``cookbook/ai-sdr``). ``.mdx`` is removed only as a file suffix.
+    """
+    page = path.strip().strip("/")
+    if page.endswith(".mdx"):
+        page = page[: -len(".mdx")].rstrip("/")
+    if page == "docs":
+        page = ""
+    elif page.startswith("docs/"):
+        page = page[len("docs/") :]
+    return f"{DOCS_BASE}/docs/{page}" if page else f"{DOCS_BASE}/docs"
+
+
+def _format_results(raw: str) -> str | None:
+    """Convert raw JSON results into clean markdown for the LLM.
+
+    Returns None for JSON that has no ``results`` list, so the caller can
+    report it as a failure instead of as a search with no matches.
+    """
     try:
         data = json.loads(raw)
     except (json.JSONDecodeError, TypeError):
         # Already markdown or plain text
         return raw
 
-    results = data.get("results", []) if isinstance(data, dict) else []
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        return None
+    results = data["results"]
     if not results:
         return "No documentation pages found for this query."
 
@@ -36,11 +58,7 @@ def _format_results(raw: str) -> str:
         path = r.get("path", "")
         heading = r.get("heading", "")
         snippet = r.get("snippet", "")
-        url = (
-            f"{DOCS_BASE}/{path.replace('.mdx', '').replace('docs/', '')}"
-            if path
-            else ""
-        )
+        url = _doc_url(path) if path else ""
 
         lines.append(f"### {i}. {title}")
         if heading and heading != title:
@@ -86,6 +104,15 @@ class SearchDocsTool(BaseTool):
                     error_code="SERVICE_UNAVAILABLE",
                 )
             formatted = _format_results(result)
+            if formatted is None:
+                return ToolResult(
+                    content=(
+                        "Documentation search returned an unexpected reply. "
+                        "Visit https://docs.futureagi.com for help."
+                    ),
+                    is_error=True,
+                    error_code="UPSTREAM_ERROR",
+                )
             return ToolResult(content=formatted, data={"source": "docs-agent"})
         except Exception as e:
             logger.error("search_docs_error", error=str(e))

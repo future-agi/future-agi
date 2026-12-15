@@ -43,6 +43,7 @@ from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
 from simulate.services.hosted_harness_gateway import contract_modality
+from simulate.services.hosted_harness_ingress import public_base_url
 
 logger = structlog.get_logger(__name__)
 
@@ -294,15 +295,29 @@ def start_run(
     ``body`` is the request serializer's validated data.
 
     A repeated ``Idempotency-Key`` answers with the run it made, keeping that run's endpoint."""
+    from simulate.models import RlTrainingRun
     from simulate.services.hosted_harness import (
         VersionPicks,
         create_selected_harness_run,
         fail_unscheduled_run,
         requeue_unscheduled_run,
     )
+    from simulate.services.rl_training_runs import (
+        join_or_create_training_run,
+        parse_attempt_labels,
+    )
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     rl_sessions.require_admissions_open()
+    training_run_name, round_value, checkpoint = parse_attempt_labels(
+        training_run=body.get("training_run"),
+        round_value=body.get("round"),
+        checkpoint=body.get("checkpoint"),
+        training_run_present="training_run" in body
+        and body.get("training_run") is not None,
+        round_present="round" in body and body.get("round") is not None,
+        checkpoint_present="checkpoint" in body and body.get("checkpoint") is not None,
+    )
     task_specs, trials = body.get("task_specs"), body["trials"]
     base_url, api_key, url_mode, model = _policy(body["policy"])
     raw_lock_id = body.get("lock_id")
@@ -323,6 +338,19 @@ def start_run(
     _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
+    platform_base_url = public_base_url(request, error_status=503)
+    training_run = None
+    if training_run_name is not None:
+        training_run = join_or_create_training_run(
+            organization=environment.organization,
+            workspace=environment.workspace,
+            environment=environment,
+            name=training_run_name,
+            trains=RlTrainingRun.Trains.AGENT,
+            api_key=getattr(request, "org_api_key", None),
+            round_value=round_value,
+            checkpoint=checkpoint,
+        )
     task_count = (
         len(task_specs)
         if task_specs
@@ -362,6 +390,18 @@ def start_run(
         endpoint["url_mode"] = url_mode
     if model is not None:
         endpoint["model"] = model
+    extra_metadata: dict[str, Any] = {
+        "policy_endpoint": endpoint,
+        # The key that started it: disabling or deleting it stops the run.
+        "rl_api_key_id": _key_id(request),
+    }
+    if training_run is not None:
+        extra_metadata["training_run_id"] = str(training_run.id)
+        extra_metadata["training_run"] = training_run.name
+    if round_value is not None:
+        extra_metadata["round"] = round_value
+    if checkpoint:
+        extra_metadata["checkpoint"] = checkpoint
     try:
         run, created = create_selected_harness_run(
             environment,
@@ -372,14 +412,11 @@ def start_run(
             max_trials=20,
             idempotency_key=f"rl-run:{idempotency_key or uuid.uuid4()}",
             picks=VersionPicks(
+                agent_version_id=lock.agent_version_id,
                 environment_version_id=lock.environment_version_id,
                 suite_version_id=lock.suite_version_id,
             ),
-            extra_metadata={
-                "policy_endpoint": endpoint,
-                # The key that started it: disabling or deleting it stops the run.
-                "rl_api_key_id": _key_id(request),
-            },
+            extra_metadata=extra_metadata,
         )
     except Exception:
         _forget_policy_key(environment.organization_id, secret.name)
@@ -402,10 +439,7 @@ def start_run(
         retry = run.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            (
-                getattr(settings, "HARNESS_PUBLIC_BASE_URL", "")
-                or request.build_absolute_uri("/")
-            ).rstrip("/"),
+            platform_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],
@@ -467,6 +501,9 @@ def run_view(run: HostedHarnessJob) -> dict[str, Any]:
         "episodes": len(metadata.get("execution_manifest") or []),
         "policy": policy_view,
         "state": run.state,
+        "training_run": metadata.get("training_run"),
+        "round": metadata.get("round"),
+        "checkpoint": metadata.get("checkpoint"),
         "cancel_reason": cancel_reason,
         "error": error,
     }
@@ -528,11 +565,34 @@ def forget_ended_policy_keys() -> int:
             policy_secret__in=stored_names,
         ).values_list("policy_secret", flat=True)
     )
-    deleted, _ = stored.filter(name__in=ended_jobs + ended_evals).delete()
-    if ended_evals:
-        RlEvaluation.no_workspace_objects.filter(policy_secret__in=ended_evals).update(
-            policy_secret=""
+    # A hosted-agent auto held-out reuses the run's policy secret, so keep it while any
+    # live evaluation or non-terminal job still references it.
+    live_eval_secrets = set(
+        RlEvaluation.no_workspace_objects.filter(
+            state__in=(RlEvaluation.State.PENDING, RlEvaluation.State.RUNNING),
+            policy_secret__in=stored_names,
+        ).values_list("policy_secret", flat=True)
+    )
+    live_job_secrets = set(
+        HostedHarnessJob.no_workspace_objects.exclude(
+            state__in=TERMINAL_JOB_STATES,
         )
+        .filter(
+            split=TaskSplit.TRAIN,
+            payload__metadata__policy_endpoint__secret__in=stored_names,
+        )
+        .values_list("payload__metadata__policy_endpoint__secret", flat=True)
+    )
+    in_use = live_eval_secrets | live_job_secrets
+    to_delete = [name for name in set(ended_jobs + ended_evals) if name not in in_use]
+    if not to_delete:
+        return 0
+    deleted, _ = stored.filter(name__in=to_delete).delete()
+    ended_eval_to_clear = [name for name in ended_evals if name not in in_use]
+    if ended_eval_to_clear:
+        RlEvaluation.no_workspace_objects.filter(
+            policy_secret__in=ended_eval_to_clear
+        ).update(policy_secret="")
     return deleted
 
 
@@ -691,14 +751,24 @@ def _episode(
 def _transcript(call, *, include_tool_calls: bool = False) -> list[dict[str, Any]]:
     """The episode's conversation. A hosted chat run stores it as chat messages, one row per
     exchange with each turn in ``content``; a spoken one as transcript lines."""
+    prefetched = getattr(call, "_prefetched_objects_cache", {})
+    transcripts_qs = (
+        call.transcripts.all()
+        if "transcripts" in prefetched
+        else call.transcripts.order_by("start_time_ms", "id")
+    )
     lines = [
-        {"role": line.speaker_role, "content": line.content}
-        for line in call.transcripts.all()
+        {"role": line.speaker_role, "content": line.content} for line in transcripts_qs
     ]
     if lines:
         return lines
     out: list[dict[str, Any]] = []
-    for row in call.chat_messages.all():
+    chat_qs = (
+        call.chat_messages.all()
+        if "chat_messages" in prefetched
+        else call.chat_messages.order_by("created_at", "id")
+    )
+    for row in chat_qs:
         saw_tool_calls = False
         for item in row.content or []:
             if not isinstance(item, dict):
@@ -902,7 +972,54 @@ def cancel_run(run: HostedHarnessJob) -> HostedHarnessJob:
     return run
 
 
-def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | None:
+def receipt_shows_policy_routed(body: dict[str, Any]) -> bool:
+    """True when a single receipt body proves the run reached its policy endpoint."""
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+
+    if body.get("status") == "skipped":
+        return False
+    failure = body.get("failure")
+    if isinstance(failure, dict) and failure.get("domain") in PLATFORM_FAILURE_DOMAINS:
+        return False
+    call = body.get("call")
+    if not isinstance(call, dict):
+        return False
+    policy_calls = call.get("policy_calls")
+    return (
+        isinstance(policy_calls, (int, float))
+        and not isinstance(policy_calls, bool)
+        and policy_calls > 0
+    )
+
+
+def mark_policy_routed_seen(run: HostedHarnessJob) -> None:
+    """Record once on ``run.payload['metadata']`` that at least one routed receipt was seen
+    so later receipts skip policy-routing receipt scans in O(1)."""
+    from django.db import transaction
+
+    payload = dict(run.payload or {})
+    metadata = dict(payload.get("metadata") or {})
+    if metadata.get("policy_routed_seen"):
+        return
+    with transaction.atomic():
+        locked = (
+            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            .only("id", "payload", "updated_at")
+            .get(id=run.id)
+        )
+        locked_payload = dict(locked.payload or {})
+        locked_metadata = dict(locked_payload.get("metadata") or {})
+        if not locked_metadata.get("policy_routed_seen"):
+            locked_metadata["policy_routed_seen"] = True
+            locked_payload["metadata"] = locked_metadata
+            locked.payload = locked_payload
+            locked.save(update_fields=["payload", "updated_at"])
+        run.payload = locked_payload
+
+
+def fail_fast_if_policy_not_routed(
+    run: HostedHarnessJob, *, remember_routed: bool = False
+) -> HostedHarnessJob | None:
     """Cancel a Path B run early when its first finished non-platform-failed episodes record
     zero policy calls: ``policy_not_routed`` if no calls were attempted, or
     ``trainer_policy_unreachable`` if calls were attempted or the trainer policy was unreachable."""
@@ -920,7 +1037,22 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
     metadata = (run.payload or {}).get("metadata") or {}
     if run.split != TaskSplit.TRAIN or "policy_endpoint" not in metadata:
         return None
+    if metadata.get("policy_routed_seen"):
+        return None
     if run.state in TERMINAL_JOB_STATES or run.cancel_requested_at is not None:
+        return None
+    has_routed = (
+        HostedHarnessReceipt.no_workspace_objects.filter(
+            job=run,
+            body__call__policy_calls__gt=0,
+        )
+        .exclude(status="skipped")
+        .exclude(body__failure__domain__in=sorted(PLATFORM_FAILURE_DOMAINS))
+        .exists()
+    )
+    if has_routed:
+        if remember_routed:
+            mark_policy_routed_seen(run)
         return None
     platform_failed_ids = HostedHarnessReceipt.no_workspace_objects.filter(
         job=run,
@@ -951,6 +1083,8 @@ def fail_fast_if_policy_not_routed(run: HostedHarnessJob) -> HostedHarnessJob | 
         )
     )
     if (stats["routed_count"] or 0) > 0:
+        if remember_routed:
+            mark_policy_routed_seen(run)
         return None
     has_trainer_unreachable = (stats["trainer_unreachable_count"] or 0) > 0
     has_explicit_bypass = (stats["bypass_count"] or 0) > 0
@@ -1073,6 +1207,17 @@ def _attempt_status(
     if run.state in TERMINAL_JOB_STATES:
         return "cancelled", None, (run.cancel_reason or run.state)
     return "running", None, None
+
+
+def receipt_failure_reason(execution) -> str | None:
+    """Why an episode's receipt carries no reward: its failure's code only. The failure's
+    message is built from exception text and is never shown to the person."""
+
+    receipt = getattr(execution, "receipt", None)
+    failure = (receipt.body or {}).get("failure") if receipt is not None else None
+    if not isinstance(failure, dict):
+        return None
+    return str(failure.get("code") or "").strip() or None
 
 
 def attempt_rows(

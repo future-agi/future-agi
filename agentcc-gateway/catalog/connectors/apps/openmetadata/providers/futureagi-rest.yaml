@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "openmetadata"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/openmetadata/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "OpenMetadata API key"
+      help: "API credential from your OpenMetadata developer settings."
+      helpUrl: "https://docs.open-metadata.org"
+  verify:
+    tool: "list_database_tables"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.open-metadata.org"
+    format: "openapi-3"
+    sha256: "7cba863dc180128ad0b2744431612944d5e1119246a881f74de87395a6c944f6"
+    licence: "Vendor API specification at open-metadata.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.open-metadata.org"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

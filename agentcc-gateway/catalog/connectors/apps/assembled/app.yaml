@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "assembled"
+version: "1.0.0"
+name: "Assembled"
+description: "Support workforce management platform for ticket forecasting, shift scheduling, and adherence."
+vendor:
+  name: "Assembled"
+  domains:
+    - "assembled.com"
+    - "assembledhq.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "support-wfm"
+  - "workforce-management"
+  - "cx"
+tags:
+  - "wfm"
+  - "forecasting"
+  - "shifts"
+  - "adherence"
+docsUrl: "https://docs.assembled.com/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.assembled.com/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
