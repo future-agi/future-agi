@@ -161,12 +161,17 @@ describe("AG Grid inventory", () => {
       "retryServerSideLoads",
       "setServerSideDatasource",
       "setServerSideSelectionState",
+      // AG Grid allows these on the client-side and server-side row models
+      // only, so a converted grid needs the adapter's own.
+      "collapseAll",
+      "expandAll",
+      "onRowHeightChanged",
     ]);
     const used = new Set();
     for (const path of sources) {
       const text = readFileSync(path, "utf8");
       for (const match of text.matchAll(
-        /\.([a-zA-Z]*ServerSide[a-zA-Z]*)\s*\??\.?\(/g,
+        /\.([a-zA-Z]*ServerSide[a-zA-Z]*|expandAll|collapseAll|onRowHeightChanged)\s*\??\.?\(/g,
       )) {
         used.add(match[1]);
       }

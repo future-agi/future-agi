@@ -341,6 +341,50 @@ describe("AgGridReact without an AG Grid licence key", () => {
     expect(gridMessages(warnSpy)).toEqual([]);
   });
 
+  it("changes a server-side grid's row height and collapses its detail through the grid API", async () => {
+    const ref = createRef();
+    render(
+      <div style={{ height: 400, width: 600 }}>
+        <AgGridReact
+          ref={ref}
+          rowModelType="serverSide"
+          serverSideDatasource={serverSideDatasource()}
+          getRowId={({ data }) => String(data.id)}
+          rowHeight={40}
+          masterDetail
+          detailCellRenderer={Detail}
+          columnDefs={[{ field: "name", cellRenderer: "agGroupCellRenderer" }]}
+        />
+      </div>,
+    );
+    await waitFor(() => expect(screen.getByText("gamma")).toBeTruthy());
+    const api = ref.current.api;
+
+    // The row-height pickers set the height on every row, then tell the grid.
+    act(() => {
+      api.forEachNode((node) => node.setRowHeight(80));
+      api.onRowHeightChanged();
+    });
+    expect(api.getGridOption("rowHeight")).toBe(80);
+    expect(api.getRowNode("2").rowTop).toBe(80);
+    expect(api.getRowNode("3").rowTop).toBe(160);
+
+    // Settings > Members collapses its rows when a filter changes.
+    fireEvent.click(screen.getAllByRole("button", { name: "Show details" })[0]);
+    await waitFor(() =>
+      expect(screen.getByText("detail of alpha")).toBeTruthy(),
+    );
+    act(() => {
+      api.collapseAll();
+      api.expandAll();
+    });
+    await waitFor(() =>
+      expect(screen.queryByText("detail of alpha")).toBeNull(),
+    );
+    expect(gridMessages(errorSpy)).toEqual([]);
+    expect(gridMessages(warnSpy)).toEqual([]);
+  });
+
   it("strips Enterprise options from a client-side grid and keeps its status panels", async () => {
     const AddRow = ({ api }) => (
       <button

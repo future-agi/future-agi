@@ -520,6 +520,24 @@ export function installServerSideApi(api, state) {
     return { status: "Applied", add: [], remove: [], update: updated };
   };
 
+  // The infinite row model lays every row out at the grid's rowHeight and
+  // has no onRowHeightChanged, expandAll or collapseAll (AG Grid logs an
+  // error and does nothing). The grids change row height by setting it on
+  // every row and then calling onRowHeightChanged; that height becomes the
+  // grid's rowHeight, which the infinite model applies to every row.
+  const applyRowHeight = () => {
+    if (api.isDestroyed?.()) return;
+    let height;
+    api.forEachNode((node) => {
+      if (height === undefined && isLoaded(node) && node.rowHeight > 0) {
+        height = node.rowHeight;
+      }
+    });
+    if (height !== undefined && height !== api.getGridOption("rowHeight")) {
+      api.setGridOption("rowHeight", height);
+    }
+  };
+
   Object.assign(api, {
     setServerSideDatasource(datasource) {
       api.setGridOption("serverSideDatasource", datasource);
@@ -542,6 +560,10 @@ export function installServerSideApi(api, state) {
     getServerSideGroupLevelState: () => [],
     selectAll: () => setSelection({ selectAll: true, toggledNodes: [] }),
     deselectAll: () => setSelection({ selectAll: false, toggledNodes: [] }),
+    onRowHeightChanged: applyRowHeight,
+    // No row groups here; a master row's detail panel is AgGridReact's.
+    expandAll: () => {},
+    collapseAll: () => state.collapseDetail?.(),
   });
   return api;
 }
@@ -552,6 +574,7 @@ export const createGridState = ({ serverSide = false } = {}) => ({
   toggled: new Set(),
   serverSideDatasource: undefined,
   syncLoadedRows: () => {},
+  collapseDetail: () => {},
   toDatasource: (datasource) => datasource,
   toColumnDefs: (columnDefs) => columnDefs,
   toColDef: (colDef) => colDef,

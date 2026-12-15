@@ -450,6 +450,9 @@ const CommunityAgGridReact = forwardRef(
     serverSide.toDatasource = toDatasource;
     serverSide.toColumnDefs = toColumnDefs;
     serverSide.toColDef = toColDef;
+    // api.collapseAll() closes an open detail panel (Settings > Members
+    // collapses its rows when a filter changes).
+    serverSide.collapseDetail = () => setExpanded(null);
     serverSide.serverSideDatasource ??= props.serverSideDatasource;
 
     const translate = useCallback(
