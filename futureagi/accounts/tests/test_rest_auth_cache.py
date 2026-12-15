@@ -7,7 +7,7 @@ from django.db import connection, transaction
 from django.db.migrations.state import ProjectState
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
-from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, Throttled
 from rest_framework.request import Request
 from rest_framework.test import APIRequestFactory
 
@@ -19,6 +19,8 @@ from accounts.authentication import (
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.totp_device import UserTOTPDevice
+from accounts.models.user import OrgApiKey
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -97,6 +99,55 @@ def test_warm_request_uses_one_read_and_no_writes(session, user):
     assert queries[0]["sql"].lstrip().upper().startswith("SELECT")
     row.refresh_from_db()
     assert row.last_used_at == touched
+
+
+def test_warm_scope_rechecks_2fa(session, user, organization, django_assert_num_queries):
+    _, authenticate = session
+    authenticate()
+    Organization.objects.filter(pk=organization.pk).update(require_2fa=True)
+    with pytest.raises(PermissionDenied, match="2fa_required"):
+        authenticate()
+
+    device = UserTOTPDevice.objects.create(
+        user=user, confirmed=True, secret_encrypted="synthetic-secret"
+    )
+    authenticate()
+    with django_assert_num_queries(1):
+        authenticate()
+    UserTOTPDevice.objects.filter(pk=device.pk).update(confirmed=False)
+    with pytest.raises(PermissionDenied, match="2fa_required"):
+        authenticate()
+    authenticate(path="/accounts/2fa/setup/")
+
+
+def test_warm_scope_preserves_rate_limit_response(session):
+    _, authenticate = session
+    authenticate()
+    with patch("ee.usage.middleware.rate_limit.check_org_api_rate_limit") as check:
+        check.return_value.retry_after = 15
+        check.return_value.reason = "Rate limit exceeded"
+        with pytest.raises(Throttled) as exc:
+            authenticate()
+        assert exc.value.wait == 15
+
+
+def test_revoked_personal_key_cannot_reuse_warm_scope(session, user, workspace):
+    _, authenticate = session
+    key = OrgApiKey.no_workspace_objects.create(
+        organization=user.organization, workspace=workspace, type="user", user=user
+    )
+    authenticate()
+    headers = {"HTTP_X_API_KEY": key.api_key, "HTTP_X_SECRET_KEY": key.secret_key}
+
+    def authenticate_key():
+        clear_workspace_context()
+        request = Request(APIRequestFactory().get("/simulate/run-tests/", **headers))
+        return APIKeyAuthentication().authenticate(request)
+
+    assert authenticate_key() == (user, None)
+    OrgApiKey.no_workspace_objects.filter(pk=key.pk).update(enabled=False)
+    with pytest.raises(AuthenticationFailed, match="disabled"):
+        authenticate_key()
 
 
 def test_read_only_scope_check_skips_cache_and_writes(session, user):

@@ -14120,10 +14120,15 @@ class TestAnnotationMetricAggregation:
         return sql
 
     def test_thumbs_up_down_uses_up_percentage(self):
+        from tracer.services.clickhouse.query_builders.filters import (
+            thumbs_vote_sql_expr,
+        )
+
         sql = self._annotation_sql("thumbs_up_down")
-        assert "JSONExtract(a.value, 'value', 'Nullable(String)')" in sql
-        assert "= 'up') * 100.0 /" in sql
-        assert "greatest(countIf(" in sql
+        expected_expr = thumbs_vote_sql_expr("a.value")
+        assert expected_expr in sql
+        assert f"countIf({expected_expr} = 'up') * 100.0 /" in sql
+        assert f"greatest(countIf({expected_expr} IS NOT NULL), 1)" in sql
 
     def test_categorical_uses_count(self):
         sql = self._annotation_sql("categorical")

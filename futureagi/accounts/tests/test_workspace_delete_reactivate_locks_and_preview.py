@@ -232,7 +232,9 @@ def test_invite_users_tool_refuses_inviter_demoted_before_lock(organization, wor
         return lvl
 
     tool = InviteUsersTool()
-    ctx = ToolContext(inviter, organization, workspace)
+    # The inviter's own sign-in: member tools refuse a support session or an
+    # unknown one before any membership is read.
+    ctx = ToolContext(inviter, organization, workspace, support_session=False)
     with patch(
         "accounts.services.organization_access.membership_level",
         side_effect=demote_after_first_read,
@@ -246,7 +248,10 @@ def test_invite_users_tool_refuses_inviter_demoted_before_lock(organization, wor
             ctx,
         )
 
-    assert result.data["invited_count"] == 0
+    # The level re-read under the lock is the demoted one: the invite is
+    # refused as above the inviter's own role, and nothing is written.
+    assert result.is_error, result.content
+    assert result.error_code == "PERMISSION_DENIED"
     assert not OrganizationInvite.objects.filter(
         organization=organization, target_email__iexact=invite_email
     ).exists()

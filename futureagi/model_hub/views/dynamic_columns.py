@@ -117,7 +117,7 @@ def _invalid_embedding_config(embedding_config) -> bool:
 
 
 def _request_organization(request):
-    return getattr(request, "organization", None) or request.user.organization
+    return getattr(request, "organization", None)
 
 
 def _request_organization_id(request):
@@ -129,11 +129,24 @@ def _request_workspace(request):
     return getattr(request, "workspace", None)
 
 
-def _request_workspace_filter(request, field_name="workspace"):
+def _request_workspace_filter(
+    request, field_name="workspace", *, organization_lookup="organization"
+):
+    organization = _request_organization(request)
+    if organization is None or not hasattr(request, "workspace"):
+        return Q(pk__in=[])
+
     workspace = _request_workspace(request)
     if not workspace:
         # Every workspace for an organization Admin or Owner, else none.
-        return no_workspace_q(request)
+        return no_workspace_q(
+            request,
+            organization=organization,
+            organization_lookup=organization_lookup,
+        )
+
+    if workspace.organization_id != organization.pk:
+        return Q(pk__in=[])
 
     if getattr(workspace, "is_default", False):
         return (
@@ -151,15 +164,25 @@ def _request_workspace_filter(request, field_name="workspace"):
 
 
 def _request_dataset_queryset(request):
-    return Dataset.no_workspace_objects.filter(
-        organization_id=_request_organization_id(request)
-    ).filter(_request_workspace_filter(request))
+    organization_id = _request_organization_id(request)
+    if organization_id is None:
+        return Dataset.no_workspace_objects.none()
+    return Dataset.no_workspace_objects.filter(organization_id=organization_id).filter(
+        _request_workspace_filter(request)
+    )
 
 
 def _request_column_queryset(request):
-    return Column.objects.filter(
-        dataset__organization_id=_request_organization_id(request)
-    ).filter(_request_workspace_filter(request, field_name="dataset__workspace"))
+    organization_id = _request_organization_id(request)
+    if organization_id is None:
+        return Column.objects.none()
+    return Column.objects.filter(dataset__organization_id=organization_id).filter(
+        _request_workspace_filter(
+            request,
+            field_name="dataset__workspace",
+            organization_lookup="dataset__organization",
+        )
+    )
 
 
 def _request_dataset(request, dataset_id):
@@ -199,7 +222,7 @@ class AddVectorDBColumnView(APIView):
             raise ValueError(VECTOR_DB_UNAVAILABLE_MESSAGE)
         require_serving()
         # 1. Set up the embedding model based on config
-        embedding_config = config.get("embedding_config", {})
+        embedding_config = config.get("embedding_config") or {}
         embedding_type = embedding_config.get("type", "")
         if embedding_type == "openai":
             api_key = self._get_api_key_for_provider(
@@ -425,7 +448,7 @@ class AddVectorDBColumnView(APIView):
         weaviate = load_extra("weaviate", "vectordb")
         AuthApiKey = weaviate.AuthApiKey
 
-        embedding_config = config.get("embedding_config", {})
+        embedding_config = config.get("embedding_config") or {}
         embedding_type = embedding_config.get("type", "")
         key = None
         if embedding_type:
@@ -1259,7 +1282,15 @@ class AddApiColumnView(APIView):
                 return redirect_message(response.status_code), {
                     "response_status": response.status_code
                 }
-            response.raise_for_status()
+            if response.status_code >= 400:
+                reason = (getattr(response, "reason", None) or "").strip()
+                detail = f" ({reason})" if reason else ""
+                message = (
+                    f"API request failed with status {response.status_code}{detail}."
+                )
+                if raise_errors:
+                    raise ApiColumnError(message)
+                return message, {"response_status": response.status_code}
             text = response_text(response)
 
             # Process response based on output_type
@@ -2039,7 +2070,11 @@ class RerunOperationView(APIView):
         try:
             data = request.validated_data
             operation_type = data.get("operation_type")
-            metadata = data.get("config", {})
+            metadata = data.get("config")
+            if metadata is None:
+                metadata = {}
+            elif not isinstance(metadata, dict):
+                return self._gm.bad_request("config must be a JSON object.")
 
             if not operation_type:
                 return self._gm.bad_request(get_error_message("MISSING_OPERATION_TYPE"))
@@ -2166,9 +2201,10 @@ class RerunOperationView(APIView):
                             ),
                             "api_key": metadata.get("api_key")
                             or effective_metadata.get("api_key"),
-                            "embedding_config": metadata.get(
-                                "embedding_config",
-                                effective_metadata.get("embedding_config"),
+                            "embedding_config": (
+                                metadata["embedding_config"]
+                                if metadata.get("embedding_config") is not None
+                                else effective_metadata.get("embedding_config")
                             ),
                             "column_id": metadata.get(
                                 "column_id", effective_metadata.get("column_id")

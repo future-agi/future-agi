@@ -63,6 +63,14 @@ def reader_auth(monkeypatch):
         "accounts.authentication.decode_token",
         lambda _, **kwargs: (user, "fixture-token", None),
     )
+    monkeypatch.setattr(
+        "accounts.middleware.require_2fa.enforce_org_2fa_for_request",
+        lambda *a, **kw: None,
+    )
+    monkeypatch.setattr(
+        "ee.usage.middleware.rate_limit.check_org_api_rate_limit",
+        lambda *a, **kw: None,
+    )
     clear_workspace_context()
     yield auth, user, workspace, access
     clear_workspace_context()

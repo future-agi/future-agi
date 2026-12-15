@@ -18,7 +18,7 @@ from django.db import (
     OperationalError,
     transaction,
 )
-from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
+from django.db.models import BooleanField, Case, Exists, OuterRef, Q, Subquery, When
 from django.http import HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
@@ -31,6 +31,7 @@ from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
     PermissionDenied,
+    Throttled,
 )
 from rest_framework.response import Response
 
@@ -527,7 +528,7 @@ class APIKeyAuthentication(BaseAuthentication):
                     "saml_credential_denied", reason=exc.reason, transport="http"
                 )
                 raise
-            except (PermissionDenied, *INFRASTRUCTURE_ERRORS):
+            except (PermissionDenied, Throttled, *INFRASTRUCTURE_ERRORS):
                 raise  # Authorization denials and database or cache failures are not bad tokens.
             except AuthenticationFailed:
                 # A refused token already carries its message; decode_token logs it.
@@ -552,7 +553,7 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.objects.select_related(
+            org_api_key = OrgApiKey.no_workspace_objects.select_related(
                 "organization", "workspace", "minted_by"
             ).get(
                 api_key=api_key,
@@ -609,6 +610,19 @@ class APIKeyAuthentication(BaseAuthentication):
         http_request = getattr(request, "_request", request)
         http_request._authenticated_request_scope = (organization, workspace)
         setattr(http_request, NO_WORKSPACE_ACCESS, no_workspace_access)
+        if organization is not None:
+            try:
+                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+            except ImportError:
+                denied = None
+            else:
+                denied = check_org_api_rate_limit(request, organization)
+            if denied is not None:
+                raise Throttled(
+                    wait=denied.retry_after,
+                    detail=denied.reason or "Rate limit exceeded",
+                    code="RATE_LIMITED",
+                )
 
     def _set_workspace_context(self, request, user):
         """Bind the authorized scope for views, response middleware and model code."""
@@ -637,6 +651,12 @@ class APIKeyAuthentication(BaseAuthentication):
             org_level, writable = saved["org_level"], saved["writable"]
             no_workspace_access = saved["no_workspace_access"]
             request._organization_memberships.update(saved["memberships"])
+            if organization is not None:
+                from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+                enforce_org_2fa_for_request(
+                    user, organization, request=request, has_2fa=saved["has_2fa"]
+                )
         else:
             organization = self._resolve_organization(request, user)
             org_revision = None
@@ -781,6 +801,10 @@ class APIKeyAuthentication(BaseAuthentication):
             )
             raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
 
+        from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+        enforce_org_2fa_for_request(user, organization, request=request)
+
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
 
@@ -815,6 +839,8 @@ class APIKeyAuthentication(BaseAuthentication):
         return workspace, org_level, no_workspace_access
 
     def _bind_orgless_scope(self, request, user):
+        if hasattr(user, "role"):
+            user.role = None
         if not request.path.startswith(NO_ORGANIZATION_READ_PREFIX) or (
             _is_workspace_write(request)
             and not request.path.startswith(NO_ORGANIZATION_WRITE_PATHS)
@@ -976,11 +1002,33 @@ class APIKeyAuthentication(BaseAuthentication):
         if workspace is None:
             raise selection_denied(request, "workspace")
         if not self._user_has_workspace_access(user, workspace):
-            if getattr(request, "auth_scope", None) is not None:
+            if getattr(
+                request, "auth_scope", None
+            ) is not None or self._is_seatless_sub_admin(user, organization):
                 raise selection_denied(request, "workspace")
             # A live workspace with no membership is not a stale tab selection.
             raise PermissionDenied("Access denied to this workspace")
         return workspace
+
+    @staticmethod
+    def _is_seatless_sub_admin(user, organization) -> bool:
+        """Whether ``user`` is below org Admin and holds no active workspace seat in ``organization``."""
+        org_membership = (
+            OrganizationMembership.no_workspace_objects.filter(
+                user=user, organization=organization, is_active=True, deleted=False
+            )
+            .only("level", "role")
+            .first()
+        )
+        if org_membership is None or org_membership.level_or_legacy >= Level.ADMIN:
+            return False
+        return not WorkspaceMembership.no_workspace_objects.filter(
+            user=user,
+            workspace__organization=organization,
+            workspace__is_active=True,
+            workspace__deleted=False,
+            is_active=True,
+        ).exists()
 
     def _key_default_workspace(self, key, user, organization):
         """The system key's workspace, used when nothing is selected.
@@ -1109,7 +1157,7 @@ class APIKeyAuthentication(BaseAuthentication):
             workspace__deleted=False,
             is_active=True,
         ).select_related("workspace")
-        for existing_ws_membership in workspace_grants:
+        for existing_ws_membership in workspace_grants.all():
             if user.can_access_workspace(existing_ws_membership.workspace):
                 return existing_ws_membership.workspace
 
@@ -1124,7 +1172,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 if membership is None or not membership.is_active:
                     raise PermissionDenied(ORGANIZATION_MEMBERSHIP_DENIED)
                 # Honor any workspace assigned while this request waited for the locks.
-                for existing_ws_membership in workspace_grants:
+                for existing_ws_membership in workspace_grants.all():
                     if user.can_access_workspace(existing_ws_membership.workspace):
                         return existing_ws_membership.workspace
                 return self._get_or_create_default_workspace(
@@ -1412,6 +1460,11 @@ class AuthMonitoringMiddleware:
 
     @staticmethod
     def _sign_in_failed(request, response):
+        if getattr(request, "_pre_auth_validation_error", False):
+            return False
+        data = getattr(response, "data", None)
+        if isinstance(data, dict) and data.get("requires_2fa"):
+            return True
         if 400 <= response.status_code < 500:
             return True
         # The Django admin's login form redirects when it succeeds and shows the
@@ -1446,7 +1499,11 @@ class AuthMonitoringMiddleware:
 
     def _refuse_throttled(self, request):
         """The 403 for a throttled IP, or None to let the request through."""
-        client_ip, _ = get_client_ip(request)
+        from tfc.utils.client_ip import trusted_proxies_configured
+
+        client_ip, routable = get_client_ip(request)
+        if not trusted_proxies_configured() and not routable:
+            return None
 
         if request.path.endswith("password-reset-initiate/"):
             # Check if IP is blocked
@@ -1640,20 +1697,30 @@ def _live_non_saml_tokens(token_id, user_id, now):
     )
 
 
-def _rest_scope_is_current(cache_data, token_id, user, now):
+def _current_rest_scope(cache_data, token_id, user, now):
     saved = cache_data["scope"]
     org = saved["organization"]
     live = _live_non_saml_tokens(token_id, user.pk, now).using("default")
+    # Check enrollment in the same primary read. Device changes do not bump scope revisions.
+    enrollment = {}
+    if org is not None and org.require_2fa:
+        from accounts.models.totp_device import UserTOTPDevice
+        from accounts.models.webauthn_credential import WebAuthnCredential
+
+        enrollment["has_2fa"] = Exists(
+            UserTOTPDevice.objects.filter(user=user, confirmed=True)
+        ) | Exists(WebAuthnCredential.objects.filter(user=user))
     state = (
         live.annotate(
+            **enrollment,
             user_rev=AuthScopeRevision.for_subject(user.pk),
             primary_rev=AuthScopeRevision.for_subject(user.organization_id),
             org_rev=AuthScopeRevision.for_subject(org.pk if org else None),
         )
-        .values_list("user_rev", "primary_rev", "org_rev", "last_used_at")
+        .values_list("user_rev", "primary_rev", "org_rev", "last_used_at", *enrollment)
         .first()
     )
-    return (
+    if (
         state is not None
         and state[0] is not None
         and (org is None or state[2] is not None)
@@ -1662,7 +1729,9 @@ def _rest_scope_is_current(cache_data, token_id, user, now):
             state[3] > now - timedelta(seconds=60)
             or _touch_live_token(live, now, throttle=True)
         )
-    )
+    ):
+        return {**saved, "has_2fa": state[4] if enrollment else None}
+    return None
 
 
 def _touch_non_saml_access_token(token_id, user_id, now, *, throttle=False):
@@ -1788,8 +1857,8 @@ def decode_token(
                 and cache_data.get("token") == token
             ):
                 if scope_request is not None and cache_data.get("scope") is not None:
-                    saved = cache_data["scope"]
-                    if _rest_scope_is_current(cache_data, token_id, user, now):
+                    saved = _current_rest_scope(cache_data, token_id, user, now)
+                    if saved is not None:
                         scope_request._rest_scope_cache = {
                             "cache": token_cache,
                             "key": cache_key,

@@ -187,10 +187,16 @@ class AccountsUserProfileResponseSerializer(serializers.Serializer):
     org_name = serializers.CharField(allow_blank=True, allow_null=True)
 
 
+class CreatedGatewayKeyRefSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    name = serializers.CharField()
+
+
 class AccountsBulkUserMutationItemSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
     message = serializers.CharField(required=False)
     error = serializers.CharField(required=False)
+    created_gateway_keys = CreatedGatewayKeyRefSerializer(many=True, required=False)
 
 
 class PublicRegionConfigSerializer(serializers.Serializer):

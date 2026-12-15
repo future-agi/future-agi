@@ -4946,14 +4946,20 @@ def _require_ready(
     reader = reading_environment(
         runtime.agent_version_id,
         organization_id=runtime.organization_id,
+        workspace_id=runtime.workspace_id,
         exclude_job_id=job_id,
     )
     if reader is not None:
+        where = (
+            f'the environment "{reader["name"]}"'
+            if reader["name"]
+            else "another environment in your organization"
+        )
         raise HostedHarnessError(
             "version_not_ready",
-            f"{_runtime_label(runtime)} is still being read for the environment"
-            f' "{reader["name"]}", so nothing was built. Build again once the read'
-            " finishes; it usually takes a few minutes.",
+            f"{_runtime_label(runtime)} is still being read for {where}, so nothing"
+            " was built. Build again once the read finishes; it usually takes a few"
+            " minutes.",
             status_code=409,
             details={
                 "preflight_status": runtime.preflight_status,
@@ -6090,7 +6096,7 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            if not environment_owned(found.id):
+            if connected_agent(found.id):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
@@ -6101,7 +6107,7 @@ def ensure_environment_agent(
                 return _bind_connected_agent(
                     job, found, metadata, version_id=version_id
                 )
-            if metadata.get("agent_version_id"):
+            if environment_owned(found.id) and metadata.get("agent_version_id"):
                 return _bind_environment_agent(job, found, metadata)
             elif key is not None and key == _definition_key(found):
                 definition = found
@@ -6132,7 +6138,7 @@ def ensure_environment_agent(
             requested_id = str(raw_id)
     if definition is None and key is not None:
         definition = _shared_definition(job, key)
-        if definition is not None and not environment_owned(definition.id):
+        if definition is not None and connected_agent(definition.id):
             return _bind_connected_agent(job, definition, metadata, reused=True)
     if definition is None and requested_id is None:
         bound = _bind_source_agent(

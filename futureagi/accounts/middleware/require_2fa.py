@@ -1,12 +1,25 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import structlog
 from django.http import JsonResponse
 from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied
 
 from tfc.utils.api_errors import build_error_envelope
 
 logger = structlog.get_logger(__name__)
+
+_TWO_FACTOR_GRACE_ATTR = "_two_factor_grace_ends"
+
+EXEMPT_2FA_PATHS = (
+    "/accounts/2fa/",
+    "/accounts/passkey/",
+    "/accounts/passkeys/",
+    "/accounts/user-info/",
+    "/accounts/logout/",
+    "/accounts/token/",
+    "/accounts/organizations/",
+)
 
 
 def _user_has_2fa(user):
@@ -20,58 +33,123 @@ def _user_has_2fa(user):
     return WebAuthnCredential.objects.filter(user=user).exists()
 
 
+def is_2fa_exempt_path(path: str) -> bool:
+    return any(path.startswith(prefix) for prefix in EXEMPT_2FA_PATHS)
+
+
+def evaluate_org_2fa_policy(
+    user,
+    org,
+    *,
+    path: str = "",
+    api_key=None,
+    has_2fa: bool | None = None,
+) -> tuple[str, datetime | None]:
+    """Evaluate organization-required 2FA policy for a resolved ``(user, org)``.
+
+    Returns ``("allow", None)``, ``("grace", grace_end)``, or ``("deny", None)``.
+    System-level organization API keys are exempt because they are non-human
+    automation credentials; dashboard bearer tokens, personal API keys, and
+    MCP/Falcon user sessions are all enforced.
+    """
+    if user is None or not getattr(user, "is_authenticated", False):
+        return "allow", None
+    if api_key is not None and getattr(api_key, "type", None) == "system":
+        return "allow", None
+    if path and is_2fa_exempt_path(path):
+        return "allow", None
+    if not org or not getattr(org, "require_2fa", False):
+        return "allow", None
+    if has_2fa is None:
+        has_2fa = _user_has_2fa(user)
+    if has_2fa:
+        return "allow", None
+
+    if org.require_2fa_enforced_at:
+        grace_end = org.require_2fa_enforced_at + timedelta(
+            days=org.require_2fa_grace_period_days
+        )
+        if timezone.now() < grace_end:
+            return "grace", grace_end
+
+    return "deny", None
+
+
+def two_factor_required_envelope() -> dict:
+    return build_error_envelope(
+        "2FA required",
+        status_code=403,
+        code="2fa_required",
+        error_type="permission_error",
+    )
+
+
+def enforce_org_2fa_for_request(
+    user,
+    org,
+    *,
+    request=None,
+    path: str = "",
+    api_key=None,
+    has_2fa: bool | None = None,
+) -> None:
+    """Enforce org-required 2FA after DRF auth or before MCP/Falcon dispatch.
+
+    - Within grace period: records ``grace_end`` on the underlying HTTP request
+      so ``Require2FAMiddleware`` attaches ``X-2FA-Required`` and
+      ``X-2FA-Grace-Ends`` response headers.
+    - After grace period: raises ``PermissionDenied`` (HTTP 403) with the
+      standard ``2fa_required`` error envelope before any view query executes.
+    """
+    effective_path = path or (
+        getattr(request, "path", "") if request is not None else ""
+    )
+    effective_key = (
+        api_key
+        if api_key is not None
+        else (getattr(request, "org_api_key", None) if request is not None else None)
+    )
+    decision, grace_end = evaluate_org_2fa_policy(
+        user,
+        org,
+        path=effective_path,
+        api_key=effective_key,
+        has_2fa=has_2fa,
+    )
+    if decision == "grace" and request is not None and grace_end is not None:
+        http_request = getattr(request, "_request", request)
+        setattr(http_request, _TWO_FACTOR_GRACE_ATTR, grace_end)
+        return
+    if decision == "deny":
+        raise PermissionDenied(
+            detail=two_factor_required_envelope(),
+            code="2fa_required",
+        )
+
+
 class Require2FAMiddleware:
     """If the user's organization requires 2FA and the user doesn't have it,
     restrict access to non-2FA-setup endpoints after the grace period.
     """
 
-    EXEMPT_PATHS = [
-        "/accounts/2fa/",
-        "/accounts/passkey/",
-        "/accounts/passkeys/",
-        "/accounts/user-info/",
-        "/accounts/logout/",
-        "/accounts/token/",
-        "/accounts/organizations/",
-    ]
+    EXEMPT_PATHS = list(EXEMPT_2FA_PATHS)
 
     def __init__(self, get_response):
         self.get_response = get_response
 
     def __call__(self, request):
-        if not hasattr(request, "user") or not request.user.is_authenticated:
-            return self.get_response(request)
-
-        # Skip for exempt paths
-        if any(request.path.startswith(p) for p in self.EXEMPT_PATHS):
-            return self.get_response(request)
-
-        org = getattr(request, "organization", None)
-        if not org or not getattr(org, "require_2fa", False):
-            return self.get_response(request)
-
-        if _user_has_2fa(request.user):
-            return self.get_response(request)
-
-        # Check grace period
-        if org.require_2fa_enforced_at:
-            grace_end = org.require_2fa_enforced_at + timedelta(
-                days=org.require_2fa_grace_period_days
-            )
-            if timezone.now() < grace_end:
-                # Within grace period — allow access but add header
-                response = self.get_response(request)
-                response["X-2FA-Required"] = "grace-period"
-                response["X-2FA-Grace-Ends"] = grace_end.isoformat()
-                return response
-
-        # Grace period expired — restrict access
-        return JsonResponse(
-            build_error_envelope(
-                "2FA required",
-                status_code=403,
-                code="2fa_required",
-                error_type="permission_error",
-            ),
-            status=403,
+        decision, grace_end = evaluate_org_2fa_policy(
+            getattr(request, "user", None),
+            getattr(request, "organization", None),
+            path=getattr(request, "path", ""),
+            api_key=getattr(request, "org_api_key", None),
         )
+        if decision == "deny":
+            return JsonResponse(two_factor_required_envelope(), status=403)
+
+        response = self.get_response(request)
+        effective_grace = grace_end or getattr(request, _TWO_FACTOR_GRACE_ATTR, None)
+        if effective_grace is not None:
+            response["X-2FA-Required"] = "grace-period"
+            response["X-2FA-Grace-Ends"] = effective_grace.isoformat()
+        return response

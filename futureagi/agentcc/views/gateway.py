@@ -44,7 +44,10 @@ from agentcc.org_config_defaults import (
     default_cost_tracking_config,
     normalize_cost_tracking_config,
 )
-from agentcc.permissions import GatewaySettingsWritePermissionMixin
+from agentcc.permissions import (
+    GatewaySettingsWritePermissionMixin,
+    IsOrgGatewayAdmin,
+)
 from agentcc.serializers.contracts import (
     AgentccEmptyRequestSerializer,
     AgentccErrorResponseSerializer,
@@ -346,10 +349,15 @@ def _guardrail_rule_slot(
     guardrails: dict[str, Any], name: str, changes: dict[str, Any]
 ) -> tuple[str, list[dict[str, Any]], int]:
     checks = guardrails.get("checks")
-    rules = guardrails.get("rules", [])
-    field, rows = "rules", rules
+    raw_rules = guardrails.get("rules")
+    rules: list[dict[str, Any]] = raw_rules if isinstance(raw_rules, list) else []
+    has_checks_list = isinstance(checks, list) and bool(checks)
+    field: str
+    rows: list[dict[str, Any]]
     if isinstance(checks, list) and checks:
         field, rows = "checks", checks
+    else:
+        field, rows = "rules", rules
     canonical = canonical_check_name(name)
     # Both list projections keep the last matching name, regardless of provider.
     # A row under an accepted alias is the same check, so it is found, not
@@ -367,20 +375,48 @@ def _guardrail_rule_slot(
             changes = {**old, **changes} if field == "checks" else changes or old
             break
     else:
+        # When policy checks live in `checks` alongside standalone `rules`,
+        # an existing rule in `rules` (including a futureagi-provider rule)
+        # must be updated in place in `rules` rather than copied into `checks`.
+        if has_checks_list:
+            for r_idx in reversed(range(len(rules))):
+                old_rule = rules[r_idx]
+                if (
+                    isinstance(old_rule, dict)
+                    and isinstance(old_rule.get("name"), str)
+                    and canonical_check_name(old_rule["name"]) == canonical
+                ):
+                    return "rules", rules, r_idx
         i = len(rows)
     if futureagi_check_config(name, changes, rule=True) is not None:
         return field, rows, i
-    # Preserve the existing write path for other providers.
-    index = next(
-        (
-            i
-            for i, row in enumerate(rules)
-            if isinstance(row.get("name"), str)
+    # Use the last matching rule in `rules` so editor, update-guardrail, and
+    # config push agree on the same entry when legacy duplicates exist.
+    for r_idx in reversed(range(len(rules))):
+        row = rules[r_idx]
+        if (
+            isinstance(row, dict)
+            and isinstance(row.get("name"), str)
             and canonical_check_name(row["name"]) == canonical
-        ),
-        len(rules),
-    )
-    return "rules", rules, index
+        ):
+            return "rules", rules, r_idx
+    return "rules", rules, len(rules)
+
+
+def _dedupe_guardrail_rows(
+    rows: list[dict[str, Any]], canonical: str, keep_index: int
+) -> list[dict[str, Any]]:
+    """Keep a single stored entry per canonical catalog name after an edit."""
+    return [
+        row
+        for idx, row in enumerate(rows)
+        if idx == keep_index
+        or not (
+            isinstance(row, dict)
+            and isinstance(row.get("name"), str)
+            and canonical_check_name(row["name"]) == canonical
+        )
+    ]
 
 
 def _guardrail_checks_map(guardrails):
@@ -692,8 +728,33 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    # The gateway's own configuration: these writes also need an organization
+    # Owner or Admin. The health probe, the playground, batches and the MCP
+    # tool test stay with the role GatewaySettingsWritePermissionMixin asks for.
+    _ADMIN_WRITE_ACTIONS = frozenset(
+        {
+            "reload",
+            "update_config",
+            "update_provider",
+            "remove_provider",
+            "toggle_guardrail",
+            "update_guardrail",
+            "remove_guardrail",
+            "set_budget",
+            "remove_budget",
+            "update_mcp_server",
+            "remove_mcp_server",
+            "update_mcp_guardrails",
+        }
+    )
+
     def get_permissions(self):
+        # Every change needs the organization role
+        # GatewaySettingsWritePermissionMixin asks for, checked first; the
+        # admin actions also need an organization Owner or Admin.
         permissions = list(super().get_permissions())
+        if self.action in self._ADMIN_WRITE_ACTIONS:
+            permissions.append(IsOrgGatewayAdmin())
         if self.action == "test_playground":
             # The playground mints a gateway key for the user, so a session
             # support started for the user may not run it, as with key create.
