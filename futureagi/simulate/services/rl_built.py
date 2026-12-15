@@ -384,12 +384,50 @@ def pair_unserved(
     if not isinstance(unserved, dict):
         # A report is about one bundle: a row without a digest has none to match it with.
         digest = row["bundle_digest"]
-        unserved = (
+        reported = (
             _reported_unserved(job, environment_version, suite_version, digest)
             if digest
             else {}
         )
+        from_validation = _validation_unserved(job, environment_version, suite_version)
+        unserved = {**from_validation, **reported}
     return frozenset(map(str, unserved))
+
+
+def _validation_unserved(
+    job: Any, environment_version: Any, suite_version: Any
+) -> dict[str, str]:
+    """Scenarios not in ``RUNNABLE_STATES`` according to ``scenario_lifecycle`` when a
+    ``HarnessSuiteValidation`` row exists for the pair.
+
+    Proved scenarios (``active``) and judged-only scenarios (``kept_as_written``) stay
+    servable; failed, unservable, other-agent, and missing-proof scenarios are dropped
+    into unserved.
+    """
+    from simulate.models.harness_versioning import HarnessSuiteValidation
+
+    if not HarnessSuiteValidation.no_workspace_objects.filter(
+        suite_version_id=suite_version.id,
+        environment_version_id=environment_version.id,
+        deleted=False,
+    ).exists():
+        return {}
+
+    from simulate.services.harness_scenario_lifecycle import (
+        RUNNABLE_STATES,
+        scenario_lifecycle,
+    )
+
+    views = scenario_lifecycle(
+        job,
+        suite_version=suite_version,
+        environment_version=environment_version,
+    )
+    return {
+        str(key): str(view.get("reason") or "not_proved")
+        for key, view in views.items()
+        if view["state"] not in RUNNABLE_STATES
+    }
 
 
 def _reported_unserved(
