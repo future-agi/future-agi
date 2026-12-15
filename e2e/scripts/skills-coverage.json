@@ -34,7 +34,9 @@
     "SKILLS-E2E-052"
   ],
   "campaign-installation-only": [
-    "SKILLS-E2E-053"
+    "SKILLS-E2E-053",
+    "SKILLS-E2E-152",
+    "SKILLS-E2E-153"
   ],
   "campaign-cold": [
     "SKILLS-E2E-054"
@@ -87,6 +89,7 @@
     "SKILLS-E2E-061",
     "SKILLS-E2E-062",
     "SKILLS-E2E-133",
-    "SKILLS-E2E-154"
+    "SKILLS-E2E-154",
+    "SKILLS-E2E-155"
   ]
 }

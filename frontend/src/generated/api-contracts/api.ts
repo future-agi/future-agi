@@ -196,6 +196,7 @@ import type {
   AgentccAnalyticsOverviewParams,
   AgentccAnalyticsUsageTimeseries200,
   AgentccAnalyticsUsageTimeseriesParams,
+  AgentccApiKeysBulkListParams,
   AgentccApiKeysList200,
   AgentccApiKeysListParams,
   AgentccBlocklistApi,
@@ -13768,8 +13769,26 @@ export type agentccApiKeysBulkListResponse =
   | agentccApiKeysBulkListResponseSuccess
   | agentccApiKeysBulkListResponseError;
 
-export const getAgentccApiKeysBulkListUrl = () => {
-  return `/agentcc/api-keys/bulk/`;
+export const getAgentccApiKeysBulkListUrl = (
+  params?: AgentccApiKeysBulkListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/agentcc/api-keys/bulk/?${stringifiedParams}`
+    : `/agentcc/api-keys/bulk/`;
 };
 
 /**
@@ -13777,13 +13796,20 @@ export const getAgentccApiKeysBulkListUrl = () => {
 Returns all active keys with their hashes so the gateway can restore
 its in-memory KeyStore on restart.
 
+A successful response carries ``complete: true`` when ``result`` is every
+key the control plane holds, so an empty list means it holds none. While a
+live key has no stored hash (the gateway cannot load it, so it is not in
+``result``) the marker is left out; an error response never carries it.
+The payload and completeness marker use the same primary-database rows.
+
 Authenticated by admin token (not user JWT).
  */
 export const agentccApiKeysBulkList = async (
+  params?: AgentccApiKeysBulkListParams,
   options?: RequestInit,
 ): Promise<agentccApiKeysBulkListResponse> => {
   return apiMutator<agentccApiKeysBulkListResponse>(
-    getAgentccApiKeysBulkListUrl(),
+    getAgentccApiKeysBulkListUrl(params),
     {
       ...options,
       method: "GET",
@@ -15631,6 +15657,59 @@ export const agentccGatewaysMcpPrompts = async (
   );
 };
 
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse200 = {
+  data: GatewayMCPPromptGetResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess =
+  agentccGatewaysMcpPromptsGetMcpPromptResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpPromptsGetMcpPromptResponseError = (
+  | agentccGatewaysMcpPromptsGetMcpPromptResponse400
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpPromptsGetMcpPromptResponse =
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess
+  | agentccGatewaysMcpPromptsGetMcpPromptResponseError;
+
+export const getAgentccGatewaysMcpPromptsGetMcpPromptUrl = (id: string) => {
+  return `/agentcc/gateways/${id}/mcp-prompts/get/`;
+};
+
+/**
+ * Render an MCP prompt through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpPromptsGetMcpPrompt = async (
+  id: string,
+  gatewayMCPPromptGetRequestApi: GatewayMCPPromptGetRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpPromptsGetMcpPromptResponse> => {
+  return apiMutator<agentccGatewaysMcpPromptsGetMcpPromptResponse>(
+    getAgentccGatewaysMcpPromptsGetMcpPromptUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPPromptGetRequestApi),
+    },
+  );
+};
+
 export type agentccGatewaysMcpResourcesResponse200 = {
   data: AgentccListResultResponseApi;
   status: 200;
@@ -15671,6 +15750,61 @@ export const agentccGatewaysMcpResources = async (
     {
       ...options,
       method: "GET",
+    },
+  );
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse200 = {
+  data: GatewayMCPResourceReadResponseApi;
+  status: 200;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse400 = {
+  data: AgentccErrorResponseApi;
+  status: 400;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400>;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess =
+  agentccGatewaysMcpResourcesReadMcpResourceResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type agentccGatewaysMcpResourcesReadMcpResourceResponseError = (
+  | agentccGatewaysMcpResourcesReadMcpResourceResponse400
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type agentccGatewaysMcpResourcesReadMcpResourceResponse =
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess
+  | agentccGatewaysMcpResourcesReadMcpResourceResponseError;
+
+export const getAgentccGatewaysMcpResourcesReadMcpResourceUrl = (
+  id: string,
+) => {
+  return `/agentcc/gateways/${id}/mcp-resources/read/`;
+};
+
+/**
+ * Read an MCP resource through the org-scoped gateway admin endpoint.
+ */
+export const agentccGatewaysMcpResourcesReadMcpResource = async (
+  id: string,
+  gatewayMCPResourceReadRequestApi: GatewayMCPResourceReadRequestApi,
+  options?: RequestInit,
+): Promise<agentccGatewaysMcpResourcesReadMcpResourceResponse> => {
+  return apiMutator<agentccGatewaysMcpResourcesReadMcpResourceResponse>(
+    getAgentccGatewaysMcpResourcesReadMcpResourceUrl(id),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(gatewayMCPResourceReadRequestApi),
     },
   );
 };
@@ -95358,7 +95492,7 @@ export type simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse =
 
 export const getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl = (
   id: string,
-  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+  params?: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
 ) => {
   const normalizedParams = new URLSearchParams();
 
@@ -95380,11 +95514,12 @@ export const getSimulateApiHarnessEnvironmentsImportedEvidenceSourcesUrl = (
 };
 
 /**
- * Which Observe source IDs are already added or drafted in this environment.
+ * Which Observe source IDs, or rows of a dataset, are already added or
+drafted in this environment.
  */
 export const simulateApiHarnessEnvironmentsImportedEvidenceSources = async (
   id: string,
-  params: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
+  params?: SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams,
   options?: RequestInit,
 ): Promise<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse> => {
   return apiMutator<simulateApiHarnessEnvironmentsImportedEvidenceSourcesResponse>(
@@ -131707,6 +131842,11 @@ export type tracerTraceReadResponse400 = {
   status: 400;
 };
 
+export type tracerTraceReadResponse404 = {
+  data: ApiErrorResponseApi;
+  status: 404;
+};
+
 export type tracerTraceReadResponse500 = {
   data: ApiErrorResponseApi;
   status: 500;
@@ -131719,7 +131859,7 @@ export type tracerTraceReadResponse503 = {
 
 export type tracerTraceReadResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500 | 503>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500 | 503>;
 };
 
 export type tracerTraceReadResponseSuccess = tracerTraceReadResponse200 & {
@@ -131727,6 +131867,7 @@ export type tracerTraceReadResponseSuccess = tracerTraceReadResponse200 & {
 };
 export type tracerTraceReadResponseError = (
   | tracerTraceReadResponse400
+  | tracerTraceReadResponse404
   | tracerTraceReadResponse500
   | tracerTraceReadResponse503
   | tracerTraceReadResponseDefault
@@ -142209,114 +142350,6 @@ export const workspaceConfigStateList = async (
     {
       ...options,
       method: "GET",
-    },
-  );
-};
-
-export type agentccGatewaysMcpResourcesReadMcpResourceResponse200 = {
-  data: GatewayMCPResourceReadResponseApi;
-  status: 200;
-};
-
-export type agentccGatewaysMcpResourcesReadMcpResourceResponse400 = {
-  data: AgentccErrorResponseApi;
-  status: 400;
-};
-
-export type agentccGatewaysMcpResourcesReadMcpResourceResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
-};
-
-export type agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess =
-  agentccGatewaysMcpResourcesReadMcpResourceResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type agentccGatewaysMcpResourcesReadMcpResourceResponseError = (
-  | agentccGatewaysMcpResourcesReadMcpResourceResponse400
-  | agentccGatewaysMcpResourcesReadMcpResourceResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type agentccGatewaysMcpResourcesReadMcpResourceResponse =
-  | agentccGatewaysMcpResourcesReadMcpResourceResponseSuccess
-  | agentccGatewaysMcpResourcesReadMcpResourceResponseError;
-
-export const getAgentccGatewaysMcpResourcesReadMcpResourceUrl = (
-  id: string,
-) => {
-  return `/agentcc/gateways/${id}/mcp-resources/read/`;
-};
-
-/**
- * Read an MCP resource through the org-scoped gateway admin endpoint.
- */
-export const agentccGatewaysMcpResourcesReadMcpResource = async (
-  id: string,
-  gatewayMCPResourceReadRequestApi: GatewayMCPResourceReadRequestApi,
-  options?: RequestInit,
-): Promise<agentccGatewaysMcpResourcesReadMcpResourceResponse> => {
-  return apiMutator<agentccGatewaysMcpResourcesReadMcpResourceResponse>(
-    getAgentccGatewaysMcpResourcesReadMcpResourceUrl(id),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(gatewayMCPResourceReadRequestApi),
-    },
-  );
-};
-
-export type agentccGatewaysMcpPromptsGetMcpPromptResponse200 = {
-  data: GatewayMCPPromptGetResponseApi;
-  status: 200;
-};
-
-export type agentccGatewaysMcpPromptsGetMcpPromptResponse400 = {
-  data: AgentccErrorResponseApi;
-  status: 400;
-};
-
-export type agentccGatewaysMcpPromptsGetMcpPromptResponseDefault = {
-  data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400>;
-};
-
-export type agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess =
-  agentccGatewaysMcpPromptsGetMcpPromptResponse200 & {
-    headers: ApiResponseHeaders;
-  };
-export type agentccGatewaysMcpPromptsGetMcpPromptResponseError = (
-  | agentccGatewaysMcpPromptsGetMcpPromptResponse400
-  | agentccGatewaysMcpPromptsGetMcpPromptResponseDefault
-) & {
-  headers: ApiResponseHeaders;
-};
-
-export type agentccGatewaysMcpPromptsGetMcpPromptResponse =
-  | agentccGatewaysMcpPromptsGetMcpPromptResponseSuccess
-  | agentccGatewaysMcpPromptsGetMcpPromptResponseError;
-
-export const getAgentccGatewaysMcpPromptsGetMcpPromptUrl = (id: string) => {
-  return `/agentcc/gateways/${id}/mcp-prompts/get/`;
-};
-
-/**
- * Render an MCP prompt through the org-scoped gateway admin endpoint.
- */
-export const agentccGatewaysMcpPromptsGetMcpPrompt = async (
-  id: string,
-  gatewayMCPPromptGetRequestApi: GatewayMCPPromptGetRequestApi,
-  options?: RequestInit,
-): Promise<agentccGatewaysMcpPromptsGetMcpPromptResponse> => {
-  return apiMutator<agentccGatewaysMcpPromptsGetMcpPromptResponse>(
-    getAgentccGatewaysMcpPromptsGetMcpPromptUrl(id),
-    {
-      ...options,
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...options?.headers },
-      body: JSON.stringify(gatewayMCPPromptGetRequestApi),
     },
   );
 };

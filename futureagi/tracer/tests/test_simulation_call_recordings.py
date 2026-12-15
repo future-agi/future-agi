@@ -124,6 +124,17 @@ def linked_call(organization, workspace, level):
     return call
 
 
+def _assert_no_run(organization):
+    """``organization`` has no simulation run and no hosted harness job, so
+    only what the rows of a trace hold can start its evidence read."""
+    from simulate.models import HostedHarnessJob, RunTest
+
+    assert not RunTest._base_manager.filter(organization_id=organization.id).exists()
+    assert not HostedHarnessJob._base_manager.filter(
+        organization_id=organization.id
+    ).exists()
+
+
 @pytest.fixture
 def other_org_call(user):
     from accounts.models.organization import Organization
@@ -482,7 +493,9 @@ def test_a_span_trace_with_no_evidence_row_is_not_taken_as_read(
     """The evidence read of a span's trace that finds no row of the trace,
     not even the span served, reaches no verdict: where the read runs (the
     span names a link, or the organization has any simulation call) the
-    trace is unavailable; elsewhere nothing is read or returned."""
+    trace is unavailable; elsewhere only the resource mark probe of the trace
+    is sent, which finds no row of it either, so nothing is read or
+    returned."""
     from model_hub.utils.eval_playground_span_context import (
         TraceSpanEvidence,
         TraceSpansUnavailable,
@@ -507,7 +520,9 @@ def test_a_span_trace_with_no_evidence_row_is_not_taken_as_read(
 
     if cause is None:
         assert read() == TraceSpanEvidence()
-        assert sent == []
+        assert [sql for sql, *_ in sent] == [
+            simulation_recordings.resource_mark_statement()
+        ]
     else:
         with pytest.raises(TraceSpansUnavailable):
             read()
@@ -808,6 +823,105 @@ def test_the_span_reference_read_sends_its_one_trace_in_its_own_statements():
         assert params["ev_pairs"] == (key, ("", ""))
         assert settings == evidence_statement_settings(1)
         assert 0 < timeout_ms <= 10_000
+
+
+@pytest.mark.parametrize("marked", [True, False], ids=["marked", "unmarked"])
+def test_the_span_read_asks_the_resource_mark_probe_where_nothing_else_starts_it(
+    organization, marked
+):
+    """In an organization with no simulation run, a span that names nothing
+    starts the evidence read of its trace only where the resource mark probe
+    of its one key finds a row of the trace with a resource mark path, as the
+    lists do: the probe is sent first, with its own settings and under the
+    deadline given, and the read follows under the same deadline. An unmarked
+    trace sends the probe alone and returns no evidence."""
+    from model_hub.utils.eval_playground_span_context import (
+        TraceSpanEvidence,
+        read_trace_spans,
+    )
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import (
+        EVIDENCE_CAP,
+        SpanEvidence,
+        evidence_statement,
+        evidence_statement_settings,
+        probe_statement,
+        probe_statement_settings,
+        resource_mark_statement,
+        trace_evidence_key,
+    )
+
+    _assert_no_run(organization)
+    trace = SimpleNamespace(id=str(uuid.uuid4()), project_id=str(uuid.uuid4()))
+    # Another span of the trace holds the origin mark in its resource
+    # attributes only; the span served names nothing.
+    resources = {"fi.simulation.origin": "simulation"} if marked else {}
+    sent = []
+    execute = evidence_execute_for(
+        {trace.id: [({}, "{}", resources), (dict(CHILD_ATTRIBUTES), "{}", {})]},
+        sent,
+    )
+    span = {"span_attributes": dict(CHILD_ATTRIBUTES), "metadata": {}}
+
+    evidence = read_trace_spans(
+        None,
+        trace.id,
+        trace.project_id,
+        organization,
+        span=span,
+        execute=execute,
+        deadline=ReadDeadline.start(10_000),
+    )
+
+    key = trace_evidence_key(trace.project_id, trace.id)
+    if marked:
+        assert [sql for sql, *_ in sent] == [
+            resource_mark_statement(),
+            probe_statement(),
+            evidence_statement(EVIDENCE_CAP),
+        ]
+        assert evidence == TraceSpanEvidence(elements=(SpanEvidence(origin=True),))
+    else:
+        assert [sql for sql, *_ in sent] == [resource_mark_statement()]
+        assert evidence == TraceSpanEvidence()
+    assert sent[0][2] == probe_statement_settings(1)
+    for _sql, params, settings, timeout_ms in sent:
+        assert params["ev_pairs"] == (key, ("", ""))
+        assert settings == evidence_statement_settings(1)
+        assert 0 < timeout_ms <= 10_000
+
+
+def test_a_resource_mark_probe_that_fails_leaves_the_span_read_unavailable(
+    organization,
+):
+    """The probe that would start the read fails: no verdict is reached, so
+    the span's trace is unavailable rather than taken as unmarked, and
+    nothing more is sent."""
+    from model_hub.utils.eval_playground_span_context import (
+        TraceSpansUnavailable,
+        read_trace_spans,
+    )
+    from tracer.services.clickhouse.read_budget import ReadDeadline
+    from tracer.services.simulation_recordings import resource_mark_statement
+
+    _assert_no_run(organization)
+    sent = []
+
+    def execute(sql, params, settings, timeout_ms):
+        sent.append(sql)
+        raise RuntimeError("the trace store is unavailable")
+
+    with pytest.raises(TraceSpansUnavailable):
+        read_trace_spans(
+            None,
+            str(uuid.uuid4()),
+            str(uuid.uuid4()),
+            organization,
+            span={"span_attributes": dict(CHILD_ATTRIBUTES), "metadata": {}},
+            execute=execute,
+            deadline=ReadDeadline.start(10_000),
+        )
+    assert sent == [resource_mark_statement()]
 
 
 # --- Voice-call detail ----------------------------------------------------------

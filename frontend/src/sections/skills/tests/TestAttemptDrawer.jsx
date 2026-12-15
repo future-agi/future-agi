@@ -39,7 +39,10 @@ const armName = (variant) =>
     candidate: "Candidate",
     production: "Production",
     without_target: "Without this skill",
+    base: "Base draft",
   })[variant] ?? variant;
+// The verdicts that make an attempt of the tested version a failure.
+const FAIL_VERDICTS = ["routingVerdict", "deliveryVerdict", "answerVerdict"];
 
 function SnapshotFile({ skillId, runId, receipt, variant, onClose }) {
   const [offset, setOffset] = useState(0);
@@ -154,6 +157,7 @@ function AttemptContent({
   attemptId,
   onOpenFile,
   onImproveSelection,
+  onReviseFailures,
   showRequest = false,
   refreshToken,
 }) {
@@ -199,6 +203,10 @@ function AttemptContent({
     attempt.case.expectedTrigger !== null &&
     attempt.targetLoaded !== null &&
     attempt.case.expectedTrigger !== attempt.targetLoaded;
+  // Only a failed attempt of the tested draft can start a revision; baseline arms are never revised.
+  const revisable =
+    attempt.variant === "candidate" &&
+    FAIL_VERDICTS.some((verdict) => attempt[verdict] === "fail");
   return (
     <Stack spacing={2} sx={{ minWidth: 0 }}>
       {showRequest && <RequestContent testCase={attempt.case} />}
@@ -285,6 +293,15 @@ function AttemptContent({
             onClick={() => onImproveSelection(attempt.case.id)}
           >
             Improve when this skill is used
+          </Button>
+        )}
+        {revisable && onReviseFailures && (
+          <Button
+            size="small"
+            variant="outlined"
+            onClick={() => onReviseFailures([attempt.case.id])}
+          >
+            Revise from failures
           </Button>
         )}
         {onOpenFile && (
@@ -487,6 +504,7 @@ AttemptContent.propTypes = {
   attemptId: PropTypes.string,
   onOpenFile: PropTypes.func,
   onImproveSelection: PropTypes.func,
+  onReviseFailures: PropTypes.func,
   showRequest: PropTypes.bool,
   refreshToken: PropTypes.string,
 };
@@ -503,6 +521,7 @@ export default function TestAttemptDrawer({
   onNext,
   onOpenFile,
   onImproveSelection,
+  onReviseFailures,
   refreshToken,
 }) {
   const covered = useDrawerCovered(open);
@@ -635,6 +654,7 @@ export default function TestAttemptDrawer({
                       refreshToken={refreshToken}
                       onOpenFile={onOpenFile}
                       onImproveSelection={onImproveSelection}
+                      onReviseFailures={onReviseFailures}
                     />
                   ) : (
                     <Typography variant="s1">
@@ -653,6 +673,7 @@ export default function TestAttemptDrawer({
                 refreshToken={refreshToken}
                 onOpenFile={onOpenFile}
                 onImproveSelection={onImproveSelection}
+                onReviseFailures={onReviseFailures}
               />
             )}
           </Box>
@@ -673,5 +694,7 @@ TestAttemptDrawer.propTypes = {
   onNext: PropTypes.func,
   onOpenFile: PropTypes.func,
   onImproveSelection: PropTypes.func,
+  // (caseIds) => void, offered on a failed attempt of the tested draft.
+  onReviseFailures: PropTypes.func,
   refreshToken: PropTypes.string,
 };

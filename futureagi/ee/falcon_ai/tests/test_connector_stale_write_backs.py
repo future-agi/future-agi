@@ -520,7 +520,7 @@ class TestRefreshAfterTheViewCheck:
         resp = client.post(f"{LIST_URL}{connector.id}/{action}/", {}, format="json")
 
         assert resp.status_code == 403, resp.content
-        assert views_connectors.CONNECTOR_MANAGE_DENIED in resp.content.decode()
+        assert views_connectors.CHANGE_NEEDS_OWNER_OR_ADMIN in resp.content.decode()
         assert refreshes == []
         assert old_server.requests == []
         assert _decoded(_row(connector).oauth_access_token) == "synthetic-access"

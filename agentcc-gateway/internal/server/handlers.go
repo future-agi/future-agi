@@ -1655,6 +1655,39 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
 }
 
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
+}
+
 // resolveProvider resolves the provider for a model under the stored config
 // of the request's org: resolveProviderFor for the handlers that do not run
 // call-order step 4.

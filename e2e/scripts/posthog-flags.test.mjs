@@ -357,7 +357,8 @@ test('only the PostHog cohort gets a key, a same-origin /ingest/ route and the m
 
   // The cohort runs on the Distributed stack, in the Skills job, whose env
   // leaves VITE_INSIGHTS_HUB unset (PostHog decides insightsHub there) and sets
-  // VITE_SKILL_TRACES=on (which wins over the skillTraces flag).
+  // VITE_SKILL_TRACES=on (skill traces stay on unless an organization's
+  // skillTraces flag is false).
   const runner = read('../../bin/e2e');
   assert.equal(runner.match(/^POSTHOG_COHORT=(\S+)$/m)?.[1], COHORT);
   const manifest = JSON.parse(read('./skills-coverage.json'));
@@ -395,7 +396,8 @@ process.exit(43);
   assert.equal(result.error, undefined);
   assert.equal(result.status, 43, result.stderr);
   const calls = (await readFile(log, 'utf8')).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1].slice(-3), ['ps', '--all', '--quiet']);
   const args = calls[0];
   const files = args.flatMap((arg, i) => (args[i - 1] === '-f' ? [path.basename(arg)] : []));
   return { files, services: args.slice(args.indexOf('up') + 5) };

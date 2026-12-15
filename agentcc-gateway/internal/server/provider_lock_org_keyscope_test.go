@@ -24,6 +24,7 @@ const plRestrictedKey = "sk-agentcc-plock-org-a-openai-only-0123"
 func plRestrictedGateway(t *testing.T, up *plUpstream) *Server {
 	t.Helper()
 	cfg := config.DefaultConfig()
+	cfg.Routing.ProviderLock.Enabled = true
 	cfg.Auth.Enabled = true
 	cfg.Auth.Keys = []config.AuthKeyConfig{
 		{Name: "plock-a-openai-only", Key: plRestrictedKey, Owner: "t", KeyType: "byok", Providers: []string{"openai"}, Metadata: map[string]string{"org_id": plOrgA}},

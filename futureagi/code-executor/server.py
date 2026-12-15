@@ -91,14 +91,22 @@ MAX_TIMEOUT = 60
 MB = 1024 * 1024
 MAX_OUTPUT_BYTES = 1 * MB
 
+
 # Outbound network access is disabled by default so untrusted code evals cannot
 # reach cloud metadata (169.254.169.254), loopback, or internal services. On,
 # each run has a network namespace of its own whose only way out is the
 # nftables table (see _nftables_ruleset): public IPv4 addresses only. The
 # in-process guard of each run is an aid that gives a clear early error.
-CODE_EXECUTOR_ALLOW_NETWORK = os.environ.get(
-    "CODE_EXECUTOR_ALLOW_NETWORK", ""
-).strip().lower() in ("1", "true", "yes")
+def _allow_network_from_env() -> bool:
+    return (os.environ.get("CODE_EXECUTOR_ALLOW_NETWORK") or "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
+
+CODE_EXECUTOR_ALLOW_NETWORK = _allow_network_from_env()
 
 # Fallback (no nsjail) limits, the same budget the nsjail flags below set.
 # RLIMIT_NPROC counts every process and thread of this uid (the server's own
@@ -1954,13 +1962,6 @@ def _js_network_guard() -> str:
 def _build_js_script(code: str, input_data: dict) -> str:
     """Build JS eval script."""
     input_json = json.dumps(input_data, default=str)
-    escaped = (
-        code.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
-
     return f"""'use strict';
 {_js_network_guard()}
 const inputData = {input_json};
@@ -2054,6 +2055,7 @@ class HealthResource:
             ),
             # Whether this namespace forwards the runs' packets (false off).
             "network_forwarding": forwarding,
+            "network_isolated": NSJAIL_AVAILABLE and not CODE_EXECUTOR_ALLOW_NETWORK,
         }
         if CODE_EXECUTOR_ALLOW_NETWORK and not (table_loaded and forwarding):
             # Runs would get no way out, or one without the table: unhealthy.

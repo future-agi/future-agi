@@ -106,6 +106,7 @@ func (p *GuardrailPlugin) runKeyPolicies(ctx context.Context, rc *models.Request
 				rc.Metadata["guardrail_warnings"] = joinNonEmpty("; ", rc.Metadata["guardrail_warnings"], strings.Join(result.Warnings, "; "))
 			}
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			rc.Metadata["guardrail_name"] = checks[blockIdx].name
 			rc.Metadata["guardrail_action"] = "blocked"
 			if stage == StagePost && rc.Response != nil {
@@ -331,12 +332,14 @@ func guardrailOutcome(rc *models.RequestContext, cr *CheckResult, action Action)
 
 func (p *GuardrailPlugin) recordKeyOutcome(result *PipelineResult, rc *models.RequestContext, pol *tenant.KeyGuardrailPolicy, c orgCheck, cr *CheckResult, monitor bool) {
 	threshold := c.check.ConfidenceThreshold
-	if !shouldTrigger(cr, threshold) {
+	if !remediatorFailureBlocks(c.g, cr) && !shouldTrigger(cr, threshold) {
 		return
 	}
 	action := parseAction(c.check.Action)
 	if cr.FailureAdmitted {
 		action = ActionLog
+	} else if !monitor && remediatorFailureBlocks(c.g, cr) {
+		action = ActionBlock
 	}
 	message, outcome := guardrailOutcome(rc, cr, action)
 	wouldAction := ""

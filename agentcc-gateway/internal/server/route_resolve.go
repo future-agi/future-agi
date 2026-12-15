@@ -88,15 +88,20 @@ func (h *Handlers) resolveRoute(ctx context.Context, r *http.Request, rc *models
 
 	// 2. Provider locking — bypasses all routing if set.
 	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
-			// Recorded before it is judged: a refused lock's request-log row
-			// names the provider it asked for (routeRefused).
-			rc.SetMetadata("provider_lock_target", lockTarget)
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				return nil, RouteResult{}, models.ErrForbidden(err.Error())
+	lockTarget, lockErr := h.requestedProviderLock(rc, r.Header, orgCfg)
+	if lockErr != nil {
+		if h.providerLockResolver != nil && h.providerLockResolver.IsEnabled() {
+			if rawTarget := strings.TrimSpace(h.providerLockResolver.ExtractLock(rc, r.Header)); rawTarget != "" {
+				rc.SetMetadata("provider_lock_target", rawTarget)
 			}
+		}
+		return nil, RouteResult{}, lockErr
+	}
+	if lockTarget != "" {
+		// Recorded before it is judged: a refused lock's request-log row
+		// names the provider it asked for (routeRefused).
+		rc.SetMetadata("provider_lock_target", lockTarget)
+		{
 			p, ok := h.registry.GetProvider(lockTarget)
 			if !ok && !h.orgOnlyLockTarget(ctx, rc, orgCfg, lockTarget) {
 				return nil, RouteResult{}, models.ErrNotFound("provider_not_found",

@@ -25,7 +25,7 @@ const SIMULATE_MENU = ['Environment', 'Epochs', 'Scenarios', 'Run Simulation'];
 // Menu destinations and titles from Scenarios.jsx and RunTests.jsx; list paths from utils/axios.js.
 const LEGACY_PAGES = [
   { item: 'Scenarios', path: `${SIMULATE}/scenarios`, title: 'Scenarios', list: '/simulate/scenarios/', key: 'scenario' },
-  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Tests | Dashboard', list: '/simulate/run-tests/', key: 'run' },
+  { item: 'Run Simulation', path: `${SIMULATE}/test`, title: 'Run Simulation | Future AGI', list: '/simulate/run-tests/', key: 'run' },
 ] as const;
 
 async function checkAgentTypeFilters(

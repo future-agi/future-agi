@@ -529,7 +529,13 @@ parser, shared rate budgets, rights checks and source/draft CAS. The fake endpoi
 is a fixed internal address, not a configurable production endpoint. The test
 settings' `gpt-4o-mini` entry qualifies this fixture protocol only; it does not add
 a model to the production verified list. API and workers must use the same E2E
-settings. Both overlays use the image's pinned local LiteLLM price map, rather
+settings. The same switch turns on paid Skills assistance (`SKILLS_ASSIST_ENABLED`,
+off in production settings) against the same fake. An assistance request that
+carries files (draft, description and revise) has no `request` field: its whole
+user message is the canonical payload `{name, files, ...}`, so a rule matches it
+by the skill's immutable `name` and tells those kinds apart with `system_text`
+(SKILLS-E2E-155 revises a skill from failing test cases this way). A summary
+request sends `{name, diff}` with no files, so no rule matches it. Both overlays use the image's pinned local LiteLLM price map, rather
 than fetching a moving GitHub price catalog. Standalone uses read-only test-overlay mounts; Distributed copies these
 modules into its E2E backend image. Neither changes the normal backend image.
 
@@ -618,13 +624,18 @@ never starts, and the mock is not started. The mock stands in for PostHog for th
 in the app: a flag request gets the flags a flow set, events are accepted and dropped, and nothing
 is forwarded. State is in memory only; restarting the service clears it.
 
-**Why this cohort.** It runs one test, `SKILLS-E2E-053` (`flows/skills/j5-driver-lifecycle.spec.ts`),
-on the Distributed stack, with no native client. Its browser part only opens Skills → Contexts →
-Repository rollouts and takes screenshots; it asserts on the API, Postgres, Git and the files on
-disk, never on the page's requests, console or flags. The app reads two PostHog flags, and both
-keep the values they have with PostHog off: `VITE_SKILL_TRACES=on` still wins over `skillTraces`,
-and `insightsHub` (the sidebar's Insights entry) stays off until a flow sets it. With CI's two
-workers, a PostHog flow runs beside it without lengthening the leg.
+**Why this cohort.** Before the PostHog flows it ran one test, `SKILLS-E2E-053`
+(`flows/skills/j5-driver-lifecycle.spec.ts`), on the Distributed stack, with no native client. Its
+browser part only opens Skills → Contexts → Repository rollouts and takes screenshots; it asserts
+on the API, Postgres, Git and the files on disk, never on the page's requests, console or flags.
+The app reads two PostHog flags, and with no flag set both keep the values they have with PostHog
+off: skill traces stay on (`VITE_SKILL_TRACES=on`), and `insightsHub` (the sidebar's Insights
+entry) stays off until a flow sets it. Only an organization's explicit `skillTraces: false` turns
+skill traces off, and the flows that set it (`SKILLS-E2E-152`, `SKILLS-E2E-153`,
+`flows/skills/skill-traces-switch.spec.ts`) set it for their own worker's organization only. With
+CI's two workers, a PostHog flow runs beside the others without lengthening the leg much. The
+cohort's client step also prepares the skill-traces interpreters those flows seed with
+(`e2e/stack/prepare-skill-clients.sh`).
 
 **A PostHog flow** follows the journey rule (`.claude/skills/writing-e2e-flows/SKILL.md`): it signs
 in through the sign-in page with `signInThroughPage` from `lib/page-sign-in` and reaches the
@@ -676,11 +687,14 @@ What a flow author needs to know:
   the organization, which the app sends once signed in. The worker's organization outlives one
   test, so always pass `after`.
 - **Flags the app reads, in this cohort.** `insightsHub` (`sections/insights-hub/insightsHubFlag.js`)
-  and `skillTraces` (`sections/skills/runtime/skillTracesFlag.js`). Each checks its runtime
-  setting first. The Skills job sets `VITE_SKILL_TRACES=on` and leaves `VITE_INSIGHTS_HUB` unset,
-  so here PostHog decides `insightsHub` (off until a flow sets it on), while `skillTraces` stays
-  on whatever PostHog says. With PostHog on, the hub waits up to 4 s for the organization's flags
-  (`INSIGHTS_HUB_FLAG_WAIT_MS`).
+  and `skillTraces` (`sections/skills/runtime/skillTracesFlag.js`). The Skills job sets
+  `VITE_SKILL_TRACES=on` and leaves `VITE_INSIGHTS_HUB` unset, so here PostHog decides
+  `insightsHub` (off until a flow sets it on). For `skillTraces`, PostHog answering `false` is
+  the off switch and wins over the runtime setting; unset or `true`, the runtime `on` applies.
+  With PostHog on, the hub waits up to 4 s for the organization's flags
+  (`INSIGHTS_HUB_FLAG_WAIT_MS`). A page that makes a one-time choice from `skillTraces`, such
+  as the tab a skill opens on, waits up to 4 s for the organization's answer before it chooses
+  (`SKILL_TRACES_FLAG_WAIT_MS`); the flag itself follows each answer as it arrives.
 - **Values.** `true`, `false`, or a variant name (a string). `false` is sent as a disabled
   flag, so it reads `false`; a flag nobody set is absent and reads `undefined`. No payloads.
 - **Cleanup.** A flow resets every target it set, in `finally` or `test.afterEach`:
@@ -1427,7 +1441,8 @@ A checksum computed only from a downloaded package directory cannot authenticate
 
 Only the Skills E2E cohorts set `VITE_SKILL_TRACES=on` at container start (via
 `docker-compose.e2e.yml` / `docker-compose.standalone-e2e.yml`, overriding the default `off` in
-the shared `frontend` image). Host cases receive
+the shared `frontend` image). Host cases, and the `campaign-installation-only` cohort for its
+skill-traces switch flows, receive
 `SKILL_TRACES_PYTHON` (SDK with telemetry) and `SKILL_TRACES_NO_OTEL_PYTHON`
 (plain SDK, OpenTelemetry explicitly absent). Inventory and rollout clients use
 `CTXHUB_J5_PYTHON`; `E2E_SKILLS_CAMPAIGNS_ENABLED` is false for inventory and

@@ -937,7 +937,31 @@ def _scrub_extra(event: dict, grpc_logger: bool) -> None:
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
+# Literal error events from tracer.utils.observability_provider. A structlog
+# event can also be free text, so never use an arbitrary value for grouping.
+_PROVIDER_ERRORS = (
+    "authentication_failed_for_provider",
+    "process_and_store_logs: logs is NOT a list/tuple",
+    "provider_collector_export_failed",
+    "provider_log_fetch_failed",
+    "provider_log_id_missing",
+    "provider_log_normalization_failed",
+    "provider_log_processing_failed",
+    "provider_manual_run_rejected",
+    "provider_observation_span_creation_failed",
+    "provider_pii_scrub_failed",
+    "provider_poll_state_write_skipped",
+    "retell_auth_failed",
+    "retell_bootstrap_stuck",
+    "retell_configuration_error",
+    "retell_page_abandoned",
+    "retell_page_unstable",
+    "retell_poll_stalled",
+    "retell_window_offset_mode",
+    "retell_window_stuck",
+)
 _STRUCTURED_EVENTS = (
+    *_PROVIDER_ERRORS,
     "vapi_api_error",
     "insight_stage_failed",
     "model_check_failed",
@@ -1152,6 +1176,15 @@ def _scrub_event(
         else:
             value.pop("mechanism", None)
     title = _record_title(event, log_record, grpc_logger) or replacement
+    if (
+        final_error
+        and "logentry" in event
+        and "exception" not in event
+        and title in _PROVIDER_ERRORS
+    ):
+        # The SDK may attach the same logging stack to several event types.
+        # Keep explicit scope grouping and group ordinary failures by event.
+        event.setdefault("fingerprint", ["structured-log", title])
     if title is None and log_record is not None:
         # Without arguments a literal and an f-string containing a response look alike.
         args = getattr(log_record, "args", None)
