@@ -766,7 +766,11 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// Process, and a streamed one that skipped it would be missing from the log
 	// and the trace.
 	if statusCode >= http.StatusMultipleChoices {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		errBody, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			errBody = withheldErrorBody
+		}
 		h.setAgentccHeaders(w, rc)
 		writeAnthropicErrorFromError(w, nativeStreamOpenFailure(rc, statusCode, errBody))
 		finalize(false)
