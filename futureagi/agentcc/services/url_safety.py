@@ -13,7 +13,7 @@ from tfc.utils.ssrf_guard import METADATA_HOSTNAMES, IPClass, classify_ip
 
 logger = structlog.get_logger(__name__)
 
-BLOCKED_PORTS = {6379, 5432, 3306, 27017, 9200, 11211, 2379}
+BLOCKED_PORTS = {22, 25, 2375, 2376, 2379, 3306, 5432, 6379, 9000, 9200, 11211, 27017}
 WEBHOOK_PRIVATE_URL_ERROR = "Webhook URL cannot point to internal or private addresses"
 SMTP_PRIVATE_HOST_ERROR = "SMTP host cannot point to internal or private addresses"
 
@@ -121,6 +121,83 @@ def _raise_if_unsafe_url(
         private_message=private_message,
         allow_unresolvable=allow_unresolvable,
     )
+
+
+MCP_A2A_URL_ERROR = (
+    "Upstream URL must be an http(s) URL and cannot point to a private, "
+    "loopback, link-local, or cloud metadata address"
+)
+
+
+def _parse_literal_ip(hostname: str) -> str | None:
+    """Return canonical IP string if hostname is an IP literal (including
+    IPv4-mapped IPv6 or decimal/octal/hex IPv4), else None."""
+    bare = hostname.strip("[]")
+    try:
+        return str(ipaddress.ip_address(bare))
+    except ValueError:
+        pass
+    # Handle integer/decimal/hex/octal IPv4 notations (e.g. 2852039166).
+    try:
+        packed = socket.inet_aton(bare)
+        return socket.inet_ntoa(packed)
+    except OSError:
+        return None
+
+
+def ensure_mcp_or_a2a_upstream_url_allowed(
+    url: str, *, label: str = "Upstream URL"
+) -> None:
+    """Validate an MCP server or A2A agent upstream URL at save time.
+
+    Rejects non-http(s) schemes, blocked internal service ports, localhost and
+    cloud metadata hostnames, IP literals in private/loopback/link-local/metadata
+    ranges (including IPv4-mapped IPv6 and decimal IPv4), and any DNS host that
+    resolves to one or more non-public IP addresses (including dual-A-record
+    responses). Unresolvable non-localhost/non-metadata hostnames are permitted
+    at save time because outbound connections enforce dial-time egress checks.
+    """
+    suffix = MCP_A2A_URL_ERROR.removeprefix("Upstream URL ")
+    error_message = f"{label} {suffix}"
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError(error_message)
+    try:
+        parsed = urlparse(url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError(error_message) from None
+
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    scheme = parsed.scheme.lower()
+    if not hostname or scheme not in ("http", "https"):
+        raise ValueError(error_message)
+    if port and port in BLOCKED_PORTS:
+        raise ValueError(error_message)
+    if (
+        hostname == "localhost"
+        or hostname.endswith(".localhost")
+        or hostname == "localhost.localdomain"
+        or hostname in METADATA_HOSTNAMES
+    ):
+        raise ValueError(error_message)
+
+    literal = _parse_literal_ip(hostname)
+    if literal is not None:
+        if classify_ip(literal) is not IPClass.PUBLIC:
+            raise ValueError(error_message)
+        return
+
+    try:
+        resolved = socket.getaddrinfo(
+            hostname, None, socket.AF_UNSPEC, socket.SOCK_STREAM
+        )
+    except socket.gaierror:
+        return
+
+    for _, _, _, _, sockaddr in resolved:
+        address = str(sockaddr[0])
+        if classify_ip(address) is not IPClass.PUBLIC:
+            raise ValueError(error_message)
 
 
 def ensure_public_http_url(

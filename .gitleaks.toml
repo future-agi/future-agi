@@ -40,6 +40,8 @@ regexes = [
     '''glpat-ABCDEFGHIJKLMNOPQRST''',     # literal test input for secret-detection guardrail
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
+    '''sk-proj-(?:Q7){14}''',             # Synthetic OpenAI-shaped fixture in omega-hub-checker tests
+    '''whsec_A{43}=''',                   # Synthetic webhook secret fixture in SIEM drawer tests
 ]
 
 [[rules]]

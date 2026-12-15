@@ -1,0 +1,47 @@
+name: Connector catalog liveness audit
+
+# Scheduled DNS and HTTP endpoint liveness check for the connector catalog,
+# complementing the fast structural checks in agentcc-gateway-ci.yml without
+# blocking ordinary PRs on transient upstream outages.
+on:
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: connector-catalog-liveness-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  liveness:
+    name: Connector catalog DNS and HTTP probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agentcc-gateway/go.mod
+          cache-dependency-path: agentcc-gateway/go.sum
+
+      - name: Download gateway deps
+        working-directory: agentcc-gateway
+        run: go mod download
+
+      - name: Run catalog liveness package tests
+        working-directory: agentcc-gateway
+        run: go test -count=1 ./internal/connectorcatalog/liveness/...
+
+      - name: Audit connector catalog live host DNS and HTTP reachability
+        working-directory: agentcc-gateway
+        run: >-
+          go run ./cmd/agentcc-catalog audit
+          --strict
+          --check-dns
+          --probe-http
+          --max-duplicates 118
+          --max-rest-spec-issues 8044

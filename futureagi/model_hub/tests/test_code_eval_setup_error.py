@@ -10,10 +10,15 @@ script's result through as is, so a result's setup_error flag proves nothing.
 urlopen is replaced at the urllib boundary with the code-executor's answer.
 """
 
+import ast
 import errno
+import importlib.util
 import json
+import sys
+import types
 import urllib.error
 import urllib.request
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -35,6 +40,61 @@ NO_NODE_RESULT = {
     "execution_time": 0.001,
 }
 PRIVATE_ERROR = "Sandbox error: /app/backend/secret-path"
+PY_CODE = "def evaluate(output, expected):\n    return output == expected\n"
+EXECUTOR_SERVER = Path(__file__).resolve().parents[2] / "code-executor" / "server.py"
+
+
+def _executor_message(name: str) -> str:
+    """The text code-executor/server.py assigns to ``name`` at module level."""
+    tree = ast.parse(EXECUTOR_SERVER.read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and [
+            target.id for target in node.targets if isinstance(target, ast.Name)
+        ] == [name]:
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"code-executor/server.py assigns no {name}")
+
+
+SANDBOX_FIRST_SENTENCE = (
+    "The code sandbox could not start a run on this host: nsjail could not "
+    "create the run's isolated environment (its Linux namespaces)."
+)
+SANDBOX_SEE_INSTALLATION = "See INSTALLATION.md, Code evals and the sandbox."
+
+
+def _executor_sandbox_sentence(cause_name) -> str:
+    if cause_name is None:
+        return _executor_message("SANDBOX_UNAVAILABLE_MESSAGE")
+    cause = _executor_message(cause_name)
+    return f"{SANDBOX_FIRST_SENTENCE} {cause} {SANDBOX_SEE_INSTALLATION}"
+
+
+def _load_executor_server():
+    falcon = types.ModuleType("falcon")
+    falcon.App = lambda: types.SimpleNamespace(add_route=lambda *a, **k: None)
+    spec = importlib.util.spec_from_file_location(
+        "code_executor_server_setup", EXECUTOR_SERVER
+    )
+    mod = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, {"falcon": falcon}):
+        spec.loader.exec_module(mod)
+    return mod
+
+
+SANDBOX_CAUSES = pytest.mark.parametrize(
+    "cause_name",
+    [None, "REMAP_CAUSE", "RESTRICT_CAUSE"],
+    ids=["no-cause", "remap", "restrict"],
+)
+SANDBOX_HOSTS = {
+    None: {},
+    "REMAP_CAUSE": {"uid_map": "         0     100000      65536\n", "restrict": "0\n"},
+    "RESTRICT_CAUSE": {
+        "uid_map": "         0          0 4294967295\n",
+        "restrict": "1\n",
+        "label": "unconfined\n",
+    },
+}
 
 
 @pytest.fixture
@@ -108,12 +168,11 @@ def test_other_code_eval_errors_are_not_setup_errors(result):
     assert not isinstance(raised.value, CodeEvalSetupError)
 
 
-def test_the_local_javascript_runner_without_node_is_a_setup_error(
+def test_unreachable_executor_is_a_setup_error_even_with_fallback_flag(
     executor_answers, settings, monkeypatch
 ):
-    """CODE_EXECUTOR_LOCAL_FALLBACK with the executor down and no Node.js."""
+    """Even with CODE_EXECUTOR_LOCAL_FALLBACK=True, unreachable executor is refused."""
     settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    # urlopen is the fixture's stand-in: the executor is not reachable.
     urllib.request.urlopen.side_effect = urllib.error.URLError(
         ConnectionRefusedError(errno.ECONNREFUSED, "Connection refused")
     )
@@ -122,7 +181,87 @@ def test_the_local_javascript_runner_without_node_is_a_setup_error(
     with pytest.raises(CodeEvalSetupError) as raised:
         custom_code_eval(JS_CODE, language="javascript", output="a")
 
-    assert str(raised.value) == sandbox.LOCAL_NO_NODE_MESSAGE
+    assert str(raised.value) == sandbox.EXECUTOR_UNAVAILABLE_MESSAGE
+
+
+def test_the_backend_keeps_the_executors_sandbox_unavailable_sentence():
+    sentence = _executor_message("SANDBOX_UNAVAILABLE_MESSAGE")
+
+    assert sandbox.EXECUTOR_SANDBOX_UNAVAILABLE_MESSAGE == sentence
+    assert sentence in sandbox.SETUP_ERROR_MESSAGES
+
+
+@pytest.mark.parametrize(
+    "cause_name, backend_cause, backend_sentence",
+    [
+        (
+            "REMAP_CAUSE",
+            "EXECUTOR_SANDBOX_REMAP_CAUSE",
+            "EXECUTOR_SANDBOX_REMAP_MESSAGE",
+        ),
+        (
+            "RESTRICT_CAUSE",
+            "EXECUTOR_SANDBOX_RESTRICT_CAUSE",
+            "EXECUTOR_SANDBOX_RESTRICT_MESSAGE",
+        ),
+    ],
+    ids=["remap", "restrict"],
+)
+def test_the_backend_keeps_the_executors_sentence_for_each_host_cause(
+    cause_name, backend_cause, backend_sentence
+):
+    sentence = _executor_sandbox_sentence(cause_name)
+
+    assert getattr(sandbox, backend_cause) == _executor_message(cause_name)
+    assert getattr(sandbox, backend_sentence) == sentence
+    assert sentence in sandbox.SETUP_ERROR_MESSAGES
+
+
+@SANDBOX_CAUSES
+def test_each_sentence_the_executor_builds_is_a_setup_error(tmp_path, cause_name):
+    server = _load_executor_server()
+    for name, attribute in (
+        ("uid_map", "UID_MAP_PATH"),
+        ("restrict", "USERNS_RESTRICT_PATH"),
+        ("label", "APPARMOR_LABEL_PATH"),
+    ):
+        path = tmp_path / name
+        if name in SANDBOX_HOSTS[cause_name]:
+            path.write_text(SANDBOX_HOSTS[cause_name][name], encoding="utf-8")
+        setattr(server, attribute, str(path))
+
+    sentence = server._sandbox_unavailable()
+    assert sentence == _executor_sandbox_sentence(cause_name)
+    assert sentence in sandbox.SETUP_ERROR_MESSAGES
+
+    error_payload = server._no_output_error(
+        "Exit code", 1, "Launching child process failed: raw-internal-stderr"
+    )
+    assert error_payload == {
+        "status": "error",
+        "data": sentence,
+        "setup_error": True,
+        "error_code": "sandbox_unavailable",
+    }
+    assert "raw-internal-stderr" not in error_payload["data"]
+
+
+@SANDBOX_CAUSES
+@pytest.mark.parametrize(
+    "code, language",
+    [(PY_CODE, "python"), (JS_CODE, "javascript")],
+    ids=["python", "javascript"],
+)
+def test_a_sandbox_that_cannot_start_a_run_is_a_setup_error(
+    executor_answers, code, language, cause_name
+):
+    sentence = _executor_sandbox_sentence(cause_name)
+    executor_answers({"status": "error", "data": sentence, "execution_time": 0.004})
+
+    with pytest.raises(CodeEvalSetupError) as raised:
+        custom_code_eval(code, language=language, output="a", expected="a")
+
+    assert str(raised.value) == sentence
 
 
 def _js_code_eval(user, workspace):
@@ -190,6 +329,21 @@ def test_javascript_eval_without_node_shows_the_sandbox_hint(
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert NO_NODE_MESSAGE in str(response.data)
     assert "Please retry" not in str(response.data)
+
+
+@pytest.mark.django_db
+@SANDBOX_CAUSES
+@pytest.mark.parametrize("call", [_playground, _test_evaluation])
+def test_a_sandbox_that_cannot_start_a_run_shows_its_sentence(
+    call, cause_name, auth_client, user, workspace, executor_answers
+):
+    sentence = _executor_sandbox_sentence(cause_name)
+    executor_answers({"status": "error", "data": sentence, "execution_time": 0.004})
+
+    response = call(auth_client, _js_code_eval(user, workspace))
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert sentence in str(response.data)
 
 
 @pytest.mark.django_db

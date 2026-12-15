@@ -79,6 +79,74 @@ NO_NODE_MESSAGE = (
     "docker compose up -d: the nsjail sandbox it adds runs them."
 )
 
+# nsjail reports that it could not build a run's jail with these lines.
+NSJAIL_LAUNCH_FAILURES = (
+    "Launching child process failed",
+    "Couldn't launch the child process",
+)
+SANDBOX_UNAVAILABLE_MESSAGE = (
+    "The code sandbox could not start a run on this host: nsjail could not "
+    "create the run's isolated environment (its Linux namespaces). See "
+    "INSTALLATION.md, Code evals and the sandbox."
+)
+
+# What the executor can see of the host settings that stop a jail from starting.
+UID_MAP_PATH = "/proc/self/uid_map"
+USERNS_RESTRICT_PATH = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns"
+APPARMOR_LABEL_PATH = "/proc/self/attr/current"
+REMAP_CAUSE = (
+    "Docker on this host runs with userns-remap, which puts every container inside "
+    "a remapped user namespace, and code evaluations do not run there."
+)
+RESTRICT_CAUSE = (
+    "This host restricts unprivileged user namespaces "
+    "(kernel.apparmor_restrict_unprivileged_userns=1, the default on Ubuntu 23.10 "
+    "and later): load the fa-code-executor AppArmor profile on the Docker host and "
+    "set CODE_EXECUTOR_APPARMOR_PROFILE=fa-code-executor."
+)
+
+
+def _read_first_line(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.readline().strip()
+    except OSError:
+        return ""
+
+
+def _host_blocker() -> str:
+    """The host setting that stops this container's jails, when it is visible from inside."""
+    uid_map = _read_first_line(UID_MAP_PATH).split()
+    if uid_map and uid_map != ["0", "0", "4294967295"]:
+        return REMAP_CAUSE
+    restricted = _read_first_line(USERNS_RESTRICT_PATH) == "1"
+    if restricted and "fa-code-executor" not in _read_first_line(APPARMOR_LABEL_PATH):
+        return RESTRICT_CAUSE
+    return ""
+
+
+def _sandbox_unavailable() -> str:
+    cause = _host_blocker()
+    if not cause:
+        return SANDBOX_UNAVAILABLE_MESSAGE
+    return (
+        "The code sandbox could not start a run on this host: nsjail could not "
+        f"create the run's isolated environment (its Linux namespaces). {cause} "
+        "See INSTALLATION.md, Code evals and the sandbox."
+    )
+
+
+def _no_output_error(label: str, returncode: int, stderr: str) -> dict:
+    if any(marker in stderr for marker in NSJAIL_LAUNCH_FAILURES):
+        return {
+            "status": "error",
+            "data": _sandbox_unavailable(),
+            "setup_error": True,
+            "error_code": "sandbox_unavailable",
+        }
+    return {"status": "error", "data": f"No output. {label}: {returncode}."}
+
+
 DEFAULT_TIMEOUT = 30
 MAX_TIMEOUT = 60
 MB = 1024 * 1024
@@ -360,10 +428,7 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
         stdout = result.stdout.strip()
         if not stdout:
             stderr = result.stderr.strip()[:500]
-            return {
-                "status": "error",
-                "data": f"No output. Exit code: {result.returncode}. {stderr}",
-            }
+            return _no_output_error("Exit code", result.returncode, stderr)
 
         if len(stdout) > MAX_OUTPUT_BYTES:
             return {
@@ -530,10 +595,7 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
         stdout = result.stdout.strip()
         if not stdout:
             stderr = result.stderr.strip()[:500]
-            return {
-                "status": "error",
-                "data": f"No output. Exit: {result.returncode}. {stderr}",
-            }
+            return _no_output_error("Exit", result.returncode, stderr)
 
         try:
             return json.loads(stdout)

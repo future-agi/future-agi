@@ -247,6 +247,7 @@ type ModelsRefreshResult struct {
 	ConnectedProviderCount int                    `json:"connected_provider_count"`
 	LiveSynced             int                    `json:"live_synced"`
 	LiveFailed             int                    `json:"live_failed"`
+	SkippedCount           int                    `json:"skipped_count"`
 	Errors                 []AccountRefreshError  `json:"errors,omitempty"`
 	Providers              []ProviderCatalogEntry `json:"providers"`
 	Models                 []PoolModelSummary     `json:"models"`

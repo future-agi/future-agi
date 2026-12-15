@@ -12,8 +12,12 @@ import Levenshtein
 import numpy as np
 from jinja2.sandbox import SandboxedEnvironment
 
+from agentic_eval.core_evals.fi_evals.function.internal_service_code import (
+    refuse_internal_service_code,
+)
 from agentic_eval.core_evals.fi_evals.grounded.similarity import CosineSimilarity
 from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSandboxPolicyError,
     CodeEvalSetupError,
     NoOpenAiApiKeyException,
 )
@@ -23,6 +27,8 @@ from agentic_eval.core_evals.fi_utils.logging import logger
 from agentic_eval.core_evals.fi_utils.sandbox import (
     EXECUTOR_TIMEOUT_MESSAGE,
     SETUP_ERROR_MESSAGES,
+    sandbox_network_failure,
+    sandbox_policy_refusal,
 )
 from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 from agentic_eval.core_evals.keys.openai_api import OpenAiApiKey
@@ -206,6 +212,7 @@ def _pil_to_uint8_tensor(img, size: int = 299):
     Requires torch and torchvision to be installed.
     """
     import numpy as np
+
     from tfc.utils.lazy_extras import load_extra
 
     torch = load_extra("torch", "ml")
@@ -229,6 +236,7 @@ def _parse_image_list(images_input):
     Returns a list of PIL Images.
     """
     from PIL import Image
+
     from tfc.utils.storage import open_image_from_url
 
     # If it's a string, try to parse as JSON
@@ -2000,8 +2008,8 @@ def custom_code_eval(code, language=None, **kwargs):
     """
     Run custom code provided by the user in a sandboxed environment.
 
-    Python code is executed via RestrictedPython with process-level isolation.
-    JavaScript code is executed via Node.js subprocess with timeout.
+    Python code is executed via the code-executor service.
+    JavaScript code is executed via Node.js inside code-executor with timeout.
 
     The user function can return:
       - bool: True = pass (1.0), False = fail (0.0)
@@ -2016,6 +2024,10 @@ def custom_code_eval(code, language=None, **kwargs):
     Returns:
         dict: {"result": float, "reason": str}
     """
+    refuse_internal_service_code(code)
+    from agentic_eval.core_evals.fi_utils.custom_code_pause import refuse_paused_code
+
+    refuse_paused_code(code)
     code_execution = CodeExecution(code=code, language=language)
     result = code_execution.execute(kwargs)
 
@@ -2031,6 +2043,13 @@ def custom_code_eval(code, language=None, **kwargs):
             raise ValueError(
                 "Code eval timed out: the code executor did not answer in "
                 "time. This can be retried."
+            )
+        refused = sandbox_policy_refusal(result)
+        if refused is not None:
+            logger.warning("code_eval_sandbox_policy_blocked kind=%s", refused)
+            raise CodeEvalSandboxPolicyError(
+                refused,
+                sandbox_network_failure(result) if refused == "network" else None,
             )
         raise ValueError(f"Code eval input validation failed: {error_msg}")
 
@@ -3080,9 +3099,10 @@ def calculate_ssim(output, expected, **kwargs):
         dict: {"result": float (0-1), "reason": str}
     """
     try:
-        from PIL import Image
-        import io
         import base64
+        import io
+
+        from PIL import Image
 
         def _load_image(img):
             if isinstance(img, Image.Image):
@@ -3140,9 +3160,10 @@ def calculate_psnr(output, expected, **kwargs):
         dict: {"result": float (0-1), "reason": str}
     """
     try:
-        from PIL import Image
-        import io
         import base64
+        import io
+
+        from PIL import Image
 
         def _load_image(img):
             if isinstance(img, Image.Image):
@@ -3207,9 +3228,10 @@ def image_properties(
         dict: {"result": bool, "reason": str}
     """
     try:
-        from PIL import Image
-        import io
         import base64
+        import io
+
+        from PIL import Image
 
         img_data = None
         if isinstance(text, str) and os.path.isfile(text):

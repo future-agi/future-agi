@@ -251,8 +251,10 @@ class TestKeyUseStaysWithItsOrg:
     def test_a_key_now_in_another_org_is_not_marked_used(self, organization, other_org):
         def move_key(org, logs):
             # The key changes organization after its entry was placed.
+            from django.db.models import QuerySet
+
             key = AgentccAPIKey.no_workspace_objects.filter(gateway_key_id="key-owner")
-            key.update(organization=other_org)
+            QuerySet.update(key, organization=other_org)
 
         with patch(_DISPATCH_WEBHOOKS, move_key):
             count = ingest_request_logs(

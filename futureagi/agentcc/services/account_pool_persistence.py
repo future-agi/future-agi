@@ -447,3 +447,63 @@ def rehydrate_org_accounts_to_gateway(client, org_id, headers, existing_ids=None
                 "account_pool_rehydrate_failed", account_id=rec.gateway_account_id
             )
     return rehydrated
+
+
+def export_internal_rehydration_state() -> dict[str, list[dict]]:
+    """Export durable pool policies and encrypted OAuth accounts for gateway startup
+    rehydration after a Redis/file store wipe (served only over admin-token internal route)."""
+    policies: list[dict] = []
+    for pol in AgentccAccountPoolPolicy.objects.all():
+        cfg = pol.policy_config if isinstance(pol.policy_config, dict) else {}
+        gw_pol = gateway_policy_payload(cfg)
+        policies.append(
+            {
+                "workspace_id": str(pol.organization_id),
+                "fallback_to_byok": bool(gw_pol.get("fallback_to_byok", True)),
+                "default_strategy": str(
+                    gw_pol.get("default_strategy") or "cache_sticky_balanced"
+                ),
+                "managed_prompt_caching": bool(
+                    gw_pol.get("managed_prompt_caching", False)
+                ),
+            }
+        )
+
+    accounts: list[dict] = []
+    for rec in AgentccAccountPoolRecord.objects.filter(deleted=False):
+        if not rec.encrypted_credentials:
+            continue
+        if str(rec.auth_type or "").lower() not in OAUTH_AUTH_TYPES:
+            continue
+        creds = _decrypt_payload(rec.encrypted_credentials)
+        if not isinstance(creds, dict) or not creds:
+            continue
+        user_models = _normalize_model_ids(getattr(rec, "user_models", None))
+        discovered_models = _normalize_model_ids(
+            getattr(rec, "discovered_models", None)
+        )
+        effective_models = _merge_model_ids(
+            user_models, discovered_models, getattr(rec, "models_list", None)
+        )
+        accounts.append(
+            {
+                "workspace_id": str(rec.organization_id),
+                "owner_user_id": str(rec.owner_user_id or ""),
+                "account": {
+                    "id": rec.gateway_account_id,
+                    "provider": rec.provider,
+                    "label": rec.label,
+                    "auth_type": rec.auth_type,
+                    "scope": rec.scope,
+                    "models": effective_models,
+                    "paused": bool(rec.paused),
+                    "oauth_provider": rec.oauth_provider,
+                    "priority": rec.priority,
+                    "weight": rec.weight,
+                    "daily_token_cap": rec.daily_token_cap,
+                    "monthly_usd_cap": rec.monthly_usd_cap,
+                    "credentials": creds,
+                },
+            }
+        )
+    return {"policies": policies, "accounts": accounts}

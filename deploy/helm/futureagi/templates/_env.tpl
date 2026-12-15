@@ -119,6 +119,7 @@ wildcard "*" by default). */ -}}
       "APP_VERSION" ($v.backend.image.tag | default $v.image.tag | default $root.Chart.AppVersion)
       "FUTURE_AGI_TELEMETRY_DISABLED" (ternary "false" "true" $telemetryEnabled)
       "FUTURE_AGI_ANALYTICS" (ternary "true" "false" $telemetryEnabled)
+      "FUTURE_AGI_TELEMETRY_SHARE_ADMIN_EMAILS" (toString $v.config.telemetryShareAdminEmails)
       "OTEL_ENABLED" (toString $v.config.otel)
       "RECAPTCHA_ENABLED" (toString $v.config.recaptcha)
       "ALLOWED_HOSTS" $allowedHosts

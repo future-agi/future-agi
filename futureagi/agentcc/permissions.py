@@ -1,6 +1,8 @@
 import hmac
 from typing import TYPE_CHECKING
 
+from rest_framework import status
+from rest_framework.exceptions import ErrorDetail, PermissionDenied
 from rest_framework.permissions import SAFE_METHODS, BasePermission, IsAuthenticated
 
 from agentcc.admin_token import insecure_admin_token_allowed, usable_admin_token
@@ -11,6 +13,7 @@ from agentcc.services.gateway_client import (
 from tfc.constants.levels import Level
 from tfc.middleware.workspace_context import get_current_organization
 from tfc.permissions.utils import VIEWER_READ_ONLY_CODE, viewer_denied_message
+from tfc.utils.api_errors import build_error_envelope, error_details
 
 GATEWAY_ADMIN_MESSAGE = (
     "Only an organization Owner or Admin can change the gateway's configuration."
@@ -81,6 +84,107 @@ def _organization_level(request):
     return user.get_membership_level(organization)
 
 
+# --- Gateway V2 additive helpers ---
+
+
+try:
+    from tfc.utils.refusals import RefusalError
+except ImportError:
+    from agentcc._compat.refusals import RefusalError
+
+GATEWAY_ADMIN_ONLY = "GATEWAY_ADMIN_ONLY"
+
+GATEWAY_ADMIN_CAUSE = (
+    "Only Owners and Admins of this organization can change gateway settings."
+)
+
+GATEWAY_ADMIN_NEXT = "Ask an Owner or Admin of this organization to make the change."
+
+
+def _legacy_denied_body() -> dict:
+    """The 403 body these writes returned before the refusal envelope: DRF's
+    ``PermissionDenied(GATEWAY_ADMIN_MESSAGE)`` through the global handler."""
+    data = {"detail": ErrorDetail(GATEWAY_ADMIN_MESSAGE, code="permission_denied")}
+    return build_error_envelope(
+        data,
+        status_code=status.HTTP_403_FORBIDDEN,
+        code="permission_denied",
+        details=error_details(data),
+    )
+
+
+class GatewayAdminRefused(RefusalError, PermissionDenied):
+    """403 GATEWAY_ADMIN_ONLY: a refusal, not an error. Still a
+    ``PermissionDenied`` with the old message, so a caller catching that keeps
+    working, and the response keeps every legacy field."""
+
+    status_code = status.HTTP_403_FORBIDDEN
+
+    def __init__(self):
+        super().__init__(  # type: ignore[call-arg]
+            kind="auth",
+            code=GATEWAY_ADMIN_ONLY,
+            cause=GATEWAY_ADMIN_CAUSE,
+            next=GATEWAY_ADMIN_NEXT,
+            status=status.HTTP_403_FORBIDDEN,
+            legacy=_legacy_denied_body(),
+        )
+        self.detail = ErrorDetail(GATEWAY_ADMIN_MESSAGE, code="permission_denied")
+
+
+def require_gateway_admin(request) -> None:
+    """Raise 403 GATEWAY_ADMIN_ONLY unless ``is_gateway_admin(request)``; for a
+    view that checks inside an action rather than through
+    ``permission_classes``."""
+    if not is_gateway_admin(request):
+        raise GatewayAdminRefused()
+
+
+class IsOrgGatewayAdminRole(BasePermission):
+    """The role check alone: True for an org Owner or Admin, False otherwise,
+    never raising. For use inside a composed permission (``A | (B & this)``),
+    where a raise would skip the other operands and DRF's own denial; such a
+    route keeps DRF's default 403 body."""
+
+    def has_permission(self, request, view):
+        return is_gateway_admin(request)
+
+
+class IsStaffOrAdminToken(BasePermission):
+    """A Future AGI staff user, or a caller holding the gateway admin token.
+
+    The token is read from the ``Authorization`` header, which the default
+    authentication class reads as a user token first: a view that takes the
+    admin token sets ``authentication_classes`` that leave the header alone.
+    """
+
+    def has_permission(self, request, view):
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated and user.is_staff:
+            return True
+        return IsAdminToken().has_permission(request, view)
+
+
+def _organization_level(request):
+    """The user's role level in the request's organization, or None.
+
+    Gateway settings belong to the whole organization; the organization role
+    decides who may change them. The level is read as sign-in reads it, an
+    account from before membership rows included.
+    """
+    user = getattr(request, "user", None)
+    if not user or not user.is_authenticated:
+        return None
+    organization = (
+        getattr(request, "organization", None)
+        or get_current_organization()
+        or getattr(user, "organization", None)
+    )
+    if organization is None:
+        return None
+    return user.get_membership_level(organization)
+
+
 class IsOrganizationMemberOrAbove(BasePermission):
     """The user is a Member, Admin or Owner of the request's organization."""
 
@@ -111,9 +215,7 @@ class IsOrganizationAdminOrAbove(BasePermission):
 # that use GatewaySettingsWritePermissionMixin. Reads stay open to every
 # signed-in member. IsOrganizationMemberOrAbove lets organization Members,
 # Admins and Owners make changes; to limit changes to organization Admins and
-# Owners, use IsOrganizationAdminOrAbove instead. The gateway's own
-# configuration (the gateway, org-config and provider credential writes) also
-# needs IsOrgGatewayAdmin, which those viewsets add in get_permissions.
+# Owners, use IsOrganizationAdminOrAbove instead.
 GATEWAY_SETTINGS_WRITE_PERMISSION = IsOrganizationMemberOrAbove
 
 
@@ -126,6 +228,8 @@ class GatewaySettingsWritePermissionMixin(_PermissionMixinBase):
 
     def get_permissions(self):
         permissions = list(super().get_permissions())
+        # A viewset built without a request (a permission listing) has no
+        # method; it gets the write permissions, never fewer.
         if getattr(getattr(self, "request", None), "method", "") in SAFE_METHODS:
             return permissions
         other = [p for p in permissions if not isinstance(p, IsAuthenticated)]

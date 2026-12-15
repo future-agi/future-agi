@@ -157,6 +157,7 @@ class GatewayClient:
         owner="",
         models=None,
         providers=None,
+        allowed_ips=None,
         metadata=None,
         metadata_enforcement="off",
         expires_at=None,
@@ -173,6 +174,8 @@ class GatewayClient:
             metadata_enforcement=metadata_enforcement,
             expires_at=_expires_at_for_gateway(expires_at),
         ).model_dump(exclude_none=True)
+        if allowed_ips is not None:
+            body["allowed_ips"] = list(allowed_ips)
         return self._request("POST", "/-/keys", json_body=body)
 
     def get_key(self, key_id):
@@ -183,7 +186,14 @@ class GatewayClient:
 
     def import_keys(self, keys):
         """Load keys the gateway lacks, by hash; see gateway_key_payload."""
-        body = ImportKeysRequest(keys=keys).model_dump(exclude_none=True)
+        raw_keys = list(keys)
+        stripped = [
+            {k: v for k, v in item.items() if k != "allowed_ips"} for item in raw_keys
+        ]
+        body = ImportKeysRequest(keys=stripped).model_dump(exclude_none=True)
+        for src, dst in zip(raw_keys, body.get("keys", ()), strict=True):
+            if "allowed_ips" in src:
+                dst["allowed_ips"] = list(src["allowed_ips"])
         return self._request("POST", "/-/keys/sync", json_body=body)
 
     def update_key(self, key_id, **kwargs):
@@ -203,6 +213,8 @@ class GatewayClient:
                     else kwargs[field]
                 )
         body = UpdateKeyRequest.model_validate(body).model_dump(exclude_none=True)
+        if kwargs.get("allowed_ips") is not None:
+            body["allowed_ips"] = list(kwargs["allowed_ips"])
         return self._request("PUT", f"/-/keys/{key_id}", json_body=body)
 
     # --- Config Management ---

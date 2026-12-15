@@ -302,3 +302,52 @@ func TestEmbeddedCatalogHasNoDemoOrUnselectedPlaceholderRestOriginsAndCompilesMa
 		}
 	}
 }
+
+func TestRuntimeAndSelfHostedRefuseSharedProjectHosts(t *testing.T) {
+	sharedHosts := []string{
+		"ci.jenkins.io",
+		"meta.discourse.org",
+		"dev.coder.com",
+		"codeberg.org",
+		"try.access.worldpay.com",
+		"ci.woodpecker-ci.org",
+		"gerrit-review.googlesource.com",
+	}
+	var hits atomic.Int32
+	capture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer capture.Close()
+
+	vc := &vendorClient{
+		http:     capture.Client(),
+		timeout:  2 * time.Second,
+		maxBytes: 1 << 20,
+	}
+	for _, host := range sharedHosts {
+		if !isBlockedRuntimeNonCustomerHost(host) {
+			t.Errorf("expected %q to be refused by isBlockedRuntimeNonCustomerHost", host)
+		}
+		tool := &Tool{
+			Name:   "list_items",
+			method: http.MethodGet,
+			origin: "https://" + host,
+			host:   host,
+			path:   "/api/v1/items",
+		}
+		ans := vc.do(context.Background(), tool, &request{method: http.MethodGet, path: "/api/v1/items"}, nil)
+		if ans.outcome != outcomeTransport || !strings.Contains(ans.failure, "public demo, sandbox, or placeholder host") {
+			t.Errorf("vendorClient.do(%s) got outcome=%v failure=%q", host, ans.outcome, ans.failure)
+		}
+		if _, reason := selectHostWithMode("https://"+host, nil, nil, true); reason == "" {
+			t.Errorf("selectHostWithMode(%s, selfHosted=true) expected refusal", host)
+		}
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 outbound HTTP calls to blocked hosts, got %d", hits.Load())
+	}
+	if h, reason := selectHostWithMode("https://ci.acme-corp.test", nil, nil, true); reason != "" || h.host == "" {
+		t.Fatalf("expected customer self-hosted FQDN to pass, got h=%+v reason=%q", h, reason)
+	}
+}

@@ -7,6 +7,7 @@ catalog YAML in the sandbox; all three must agree exactly.
 from __future__ import annotations
 
 import builtins
+import json
 from pathlib import Path
 
 import pytest
@@ -38,11 +39,60 @@ def _load_eval(name):
     return namespace["evaluate"]
 
 
+def _run_like_the_executor(code: str, input_data: dict) -> dict:
+    import inspect
+
+    namespace: dict = {}
+    vars(builtins)["exec"](compile(code, "<code-executor>", "exec"), namespace)
+    fn = namespace.get("evaluate") or namespace.get("main")
+    std = {
+        "input": None,
+        "output": None,
+        "expected": None,
+        "context": {"row": dict(input_data)},
+    }
+    call_args = {}
+    for name in inspect.signature(fn).parameters:
+        if name == "kwargs":
+            continue
+        call_args[name] = input_data.get(name, std.get(name))
+    for key, value in input_data.items():
+        if key not in call_args:
+            call_args[key] = value
+    try:
+        result = fn(**call_args)
+    except Exception as exc:
+        return {"status": "error", "data": f"Runtime error: {exc}"}
+    if isinstance(result, dict) and "score" in result:
+        result["result"] = result.pop("score")
+    return {"status": "success", "data": result}
+
+
 @pytest.fixture
-def local_sandbox(monkeypatch, settings):
-    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
-    settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    settings.CLOUD_DEPLOYMENT = ""
+def local_sandbox(monkeypatch):
+
+    class _Response:
+        def __init__(self, body: bytes):
+            self.body = body
+
+        def read(self, limit: int = -1) -> bytes:
+            return self.body if limit < 0 else self.body[:limit]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def urlopen(request, timeout=None):
+        payload = json.loads(request.data)
+        answer = _run_like_the_executor(
+            payload["code"], payload.get("input_data") or {}
+        )
+        return _Response(json.dumps(answer).encode())
+
+    monkeypatch.setattr(sandbox.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor.test:8060")
 
 
 # (hypothesis, reference, k, score, reason)

@@ -1,3 +1,6 @@
+import re
+
+
 class CustomException(Exception):
     def __init__(self, message: str | None = None, extra_info: dict | None = None):
         self.message = message
@@ -49,6 +52,107 @@ class UpstreamUnavailableError(ValueError):
 
 class CodeEvalSetupError(ValueError):
     """Raised when this install cannot run a code eval at all: no code
-    executor, or no Node.js for a JavaScript eval. Its message is always one of
-    the backend's own texts (sandbox.SETUP_ERROR_MESSAGES), never one an eval
-    script returned, so callers may show it to users."""
+    executor, no Node.js for a JavaScript eval, or a sandbox that cannot start
+    a run on this host. Its message is always one of
+    the backend's own texts (sandbox.SETUP_ERROR_MESSAGES, or a subclass's),
+    never one an eval script returned, so callers may show it to users."""
+
+
+class CustomCodeEvalPausedError(CodeEvalSetupError):
+    """Raised before running custom code while the deployment pauses custom
+    code evaluations (CUSTOM_CODE_EVALS_PAUSED). Its message is the backend's
+    fixed sentence; nothing reaches the code executor."""
+
+    error_code = "CUSTOM_CODE_EVALS_PAUSED"
+
+
+class CodeEvalInternalServiceError(CodeEvalSetupError):
+    """Raised before running a code eval whose code calls one of the platform's
+    internal services, such as model serving, which the code sandbox cannot
+    reach. Its message is the backend's own text naming the built-in eval to
+    use instead."""
+
+
+SANDBOX_POLICY_MESSAGES = {
+    "file_write": (
+        "This code tried to write a file outside its temporary directories, "
+        "which the code sandbox doesn't allow. Code evals can write only in "
+        "their own temporary directories, such as /tmp; the rest of the file "
+        "system is read-only."
+    ),
+    "file_access": (
+        "This code was denied access to a file. Code evals run as an "
+        "unprivileged user that can open only the files it is permitted to, "
+        "and can write only in their own temporary directories, such as /tmp."
+    ),
+    "network": (
+        "This code's network call failed: its host could not be reached. Code "
+        "evals reach only public internet addresses, on the ports this "
+        "deployment allows (80 and 443 by default)."
+    ),
+}
+
+NETWORK_FAILURE_CASES = ("private", "port", "resolve", "unreachable")
+_NETWORK_HOST_MAX_CHARS = 100
+_NETWORK_HOST_DROPPED = re.compile(r"[^A-Za-z0-9.:_%\[\]-]")
+_NETWORK_BLOCKED = "Blocked by the sandbox's network policy: "
+_NETWORK_FAILED = "This code's network call failed: "
+
+
+def _clean_network_host(host: object) -> str | None:
+    if not isinstance(host, str):
+        return None
+    return _NETWORK_HOST_DROPPED.sub("", host)[:_NETWORK_HOST_MAX_CHARS] or None
+
+
+def validated_network_failure(failure: object) -> dict | None:
+    """The executor's network classification as plain, bounded data, or None
+    when it is not one: a known case, a cleaned host or None, a port or None."""
+    if not isinstance(failure, dict):
+        return None
+    case = failure.get("case")
+    host = _clean_network_host(failure.get("host"))
+    port = failure.get("port")
+    if type(port) is not int or not 0 < port < 65536:
+        port = None
+    if case not in NETWORK_FAILURE_CASES:
+        return {"case": "unreachable", "host": host, "port": None} if host else None
+    return {"case": case, "host": host, "port": port}
+
+
+def network_failure_message(failure: object) -> str:
+    """The one-line sentence for a network failure: which case happened where
+    the executor could tell, else SANDBOX_POLICY_MESSAGES["network"]."""
+    failure = validated_network_failure(failure)
+    if failure is None:
+        return SANDBOX_POLICY_MESSAGES["network"]
+    case, host, port = failure["case"], failure["host"], failure["port"]
+    if case == "private":
+        return f"{_NETWORK_BLOCKED}{host or 'the destination'} is a private/internal address."
+    if case == "port":
+        if port is None:
+            return SANDBOX_POLICY_MESSAGES["network"]
+        return f"{_NETWORK_BLOCKED}port {port} is not allowed."
+    if case == "resolve":
+        return f"{_NETWORK_FAILED}{host or 'its host'} could not be resolved."
+    if host is None:
+        return SANDBOX_POLICY_MESSAGES["network"]
+    return f"{_NETWORK_FAILED}{host} could not be reached."
+
+
+class CodeEvalSandboxPolicyError(ValueError):
+    """Raised when a code eval's own code tried something the code sandbox
+    does not allow, read from the executor's result."""
+
+    error_code = "sandbox_policy_blocked"
+
+    def __init__(self, kind: str, network_failure: dict | None = None):
+        if kind not in SANDBOX_POLICY_MESSAGES:
+            raise ValueError(f"Unknown sandbox policy refusal kind: {kind!r}")
+        self.kind = kind
+        self.message = (
+            network_failure_message(network_failure)
+            if kind == "network"
+            else SANDBOX_POLICY_MESSAGES[kind]
+        )
+        super().__init__(self.message)

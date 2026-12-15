@@ -1067,6 +1067,14 @@
     "count": 1,
     "reason": "Redis wrapper Do, no credential (key ID is not secret): searchAdmission runs the per-org fixed-window quota script (EVAL) on the gateway's own Redis at key agentcc:mcp-search:<sha256(org)>; it sends no key and no key ID. Exact function/count only."
   },
+  "internal/server/routes_account_pools.go|RehydrateAccountPoolFromControlPlane|Do": {
+    "count": 1,
+    "reason": "Account pool startup rehydration fetches encrypted pool state from the Future AGI control plane using X-Agentcc-Admin-Token; not an MCP personal-grant sender."
+  },
+  "internal/server/routes_account_pools.go|pushRefreshedOAuthCredentialsToControlPlane|Do": {
+    "count": 1,
+    "reason": "Account pool OAuth token refresh mirrors updated encrypted credentials back to the Future AGI control plane using X-Agentcc-Admin-Token; not an MCP personal-grant sender."
+  },
   "internal/server/run_charges.go|*redisRunCharges.Put|Do": {
     "count": 1,
     "reason": "The gateway's own Redis client; the stored charge holds metadata, model, provider and user id, no credential; read for credential custody at the line tip."

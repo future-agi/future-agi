@@ -79,7 +79,7 @@ def _make_org_key(organization, name="org-gateway-key"):
         organization=organization,
         workspace=None,
     )
-    AgentccAPIKey.no_workspace_objects.filter(pk=key.pk).update(workspace=None)
+    assert key.workspace_id is None
     key.refresh_from_db()
     assert key.workspace_id is None
     return key

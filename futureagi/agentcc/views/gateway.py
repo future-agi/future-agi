@@ -66,6 +66,7 @@ from agentcc.serializers.contracts import (
     GatewayHealthResponseSerializer,
     GatewayListResponseSerializer,
     GatewayMCPGuardrailsUpdateRequestSerializer,
+    GatewayMCPServedToolsQuerySerializer,
     GatewayMCPServerRemoveRequestSerializer,
     GatewayMCPServerUpdateRequestSerializer,
     GatewayMCPServerUpdateResponseSerializer,
@@ -152,6 +153,7 @@ from agentcc.services.outbound_settings import (
     alerting_settings_error,
     guardrail_secret_reference_error,
     guardrail_settings_error,
+    mcp_settings_error,
 )
 from agentcc.services.settings_errors import (
     GATEWAY_FAILED,
@@ -767,6 +769,13 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     def _current_org_id(self, request):
         organization = self._current_org(request)
         return str(organization.id) if organization else ""
+
+    def _is_org_admin_or_owner(self, request):
+        organization = self._current_org(request)
+        if not organization or _is_workspace_bound_key(request):
+            return False
+        role = request.user.get_organization_role(organization)
+        return role in (OrganizationRoles.OWNER.value, OrganizationRoles.ADMIN.value)
 
     def _batch_visible(self, request, batch_id):
         """Whether the caller submitted the batch or is an org Owner/Admin.
@@ -2570,6 +2579,43 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         return self._gm.success_response([])
 
     @validated_request(
+        query_serializer=GatewayMCPServedToolsQuerySerializer,
+        responses={
+            200: AgentccListResultResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+    )
+    @action(detail=True, methods=["get"], url_path="mcp-served-tools")
+    def mcp_served_tools(self, request, pk=None):
+        """Return MCP tools served for the requested virtual-server/key/server context."""
+        return self._gm.success_response([])
+
+    @validated_request(
+        request_serializer=GatewayPlaygroundTestRequestSerializer,
+        responses={
+            200: GatewayPlaygroundTestResponseSerializer,
+            **GATEWAY_BAD_REQUEST_RESPONSES,
+        },
+        reject_unknown_fields=True,
+    )
+    @action(detail=True, methods=["post"], url_path="test-playground-stream")
+    def test_playground_stream(self, request, pk=None):
+        """Stream a gateway playground test response as Server-Sent Events."""
+        import json as _json
+
+        from django.http import HttpResponse
+
+        resp = self.test_playground(request, pk=pk)
+        payload = getattr(resp, "data", {})
+        if resp.status_code >= 400:
+            return resp
+        result_body = (
+            payload.get("result", payload) if isinstance(payload, dict) else {}
+        )
+        sse = f"event: result\ndata: {_json.dumps(result_body)}\n\n"
+        return HttpResponse(sse, content_type="text/event-stream", status=200)
+
+    @validated_request(
         request_serializer=GatewayMCPServerUpdateRequestSerializer,
         responses={
             200: GatewayMCPServerUpdateResponseSerializer,
@@ -2579,12 +2625,18 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="update-mcp-server")
     def update_mcp_server(self, request, pk=None):
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can manage MCP servers."
+            )
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
             server_config = request.validated_data.get("config")
             if not server_id or not server_config:
                 return self._gm.bad_request("server_id and config are required")
+            if reason := mcp_settings_error({"servers": {server_id: server_config}}):
+                return self._gm.bad_request(reason)
 
             def updater(cfg):
                 mcp_cfg = cfg.mcp or {}
@@ -2637,6 +2689,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
     )
     @action(detail=True, methods=["post"], url_path="remove-mcp-server")
     def remove_mcp_server(self, request, pk=None):
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can manage MCP servers."
+            )
         try:
             org = self._current_org(request)
             server_id = request.validated_data.get("server_id")
@@ -2689,6 +2745,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
         a NUL character, or text that is not valid UTF-8 (a lone surrogate),
         in a key or a value.
         """
+        if not self._is_org_admin_or_owner(request):
+            return self._gm.forbidden_response(
+                "Only organization Owners and Admins can manage MCP servers."
+            )
         try:
             org = self._current_org(request)
             guardrail_config = request.validated_data.get("config")

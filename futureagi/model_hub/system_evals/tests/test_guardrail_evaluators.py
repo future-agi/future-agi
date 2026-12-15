@@ -609,29 +609,66 @@ SANDBOX_FAIL_CLOSED_CASES = [
 ]
 
 
-def _run_restricted_fallback(monkeypatch, settings, name, text, detect_types):
-    # The local fallback compiles bodies with RestrictedPython, which rejects
-    # some code that plain exec accepts, such as names with a leading underscore.
-    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "")
-    settings.CODE_EXECUTOR_LOCAL_FALLBACK = True
-    settings.CLOUD_DEPLOYMENT = ""
+def _run_restricted_through_executor(monkeypatch, name, text, detect_types):
+    # Compile with RestrictedPython via sandbox._build_python_sandbox_script and
+    # run in an isolated subprocess answering the mocked executor HTTP boundary.
+    import json as _json
+    import subprocess as _subprocess
+    import sys as _sys
+    import tempfile as _tempfile
+
+    class _Resp:
+        def __init__(self, body: bytes):
+            self._body = body
+
+        def read(self, amt: int = -1) -> bytes:
+            return self._body if amt < 0 else self._body[:amt]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        payload = _json.loads(req.data)
+        script = sandbox._build_python_sandbox_script(
+            payload["code"], payload.get("input_data") or {}
+        )
+        with _tempfile.NamedTemporaryFile(mode="w", suffix=".py", delete=False) as f:
+            f.write(script)
+            script_path = f.name
+        try:
+            proc = _subprocess.run(
+                [_sys.executable, "-I", script_path],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                cwd="/tmp",
+            )
+            return _Resp(proc.stdout.strip().encode())
+        finally:
+            Path(script_path).unlink(missing_ok=True)
+
+    monkeypatch.setattr(sandbox, "CODE_EXECUTOR_URL", "http://code-executor.test:8060")
+    monkeypatch.setattr(sandbox.urllib.request, "urlopen", fake_urlopen)
     code = yaml.safe_load((YAML_DIR / f"{name}.yaml").read_text())["config"]["code"]
     return functions.custom_code_eval(code, text=text, detect_types=detect_types)
 
 
 @pytest.mark.parametrize(("name", "text", "detect_types", "score"), SANDBOX_CASES)
-def test_bodies_run_under_the_restricted_fallback(
-    monkeypatch, settings, name, text, detect_types, score
+def test_bodies_run_under_the_restricted_executor(
+    monkeypatch, name, text, detect_types, score
 ):
-    result = _run_restricted_fallback(monkeypatch, settings, name, text, detect_types)
+    result = _run_restricted_through_executor(monkeypatch, name, text, detect_types)
     assert result["result"] == score, result["reason"]
 
 
 @pytest.mark.parametrize(("name", "text", "detect_types"), SANDBOX_FAIL_CLOSED_CASES)
-def test_bad_selectors_fail_closed_under_the_restricted_fallback(
-    monkeypatch, settings, name, text, detect_types
+def test_bad_selectors_fail_closed_under_the_restricted_executor(
+    monkeypatch, name, text, detect_types
 ):
-    result = _run_restricted_fallback(monkeypatch, settings, name, text, detect_types)
+    result = _run_restricted_through_executor(monkeypatch, name, text, detect_types)
     assert result["result"] == 0.0, result["reason"]
     assert "Unsupported detect_types: " in result["reason"]
 

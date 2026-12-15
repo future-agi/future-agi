@@ -140,3 +140,32 @@ def test_backend_catalog_bundle_packaged_for_docker_images(monkeypatch, tmp_path
     assert catalog_views._bundle_path() == packaged
     bundle = catalog_views._load_catalog_bundle()
     assert len(bundle["apps"]) > 0
+
+
+def test_self_hosted_selector_blocks_shared_project_hosts():
+    for bad_url in (
+        "https://ci.jenkins.io",
+        "https://meta.discourse.org",
+        "https://dev.coder.com",
+        "https://codeberg.org",
+        "https://try.access.worldpay.com",
+        "https://ci.woodpecker-ci.org",
+        "https://gerrit-review.googlesource.com",
+    ):
+        reason = mcp_credential_placement.host_selector_problem(
+            bad_url,
+            (),
+            (),
+            self_hosted=True,
+        )
+        assert reason is not None, f"expected refusal for {bad_url}"
+
+    assert (
+        mcp_credential_placement.host_selector_problem(
+            "https://ci.acme-corp.test",
+            (),
+            (),
+            self_hosted=True,
+        )
+        is None
+    )
