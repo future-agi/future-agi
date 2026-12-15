@@ -1,6 +1,8 @@
 // IT-R5 G1 P4: the source footer's cost line (draftCostModel) with its `?`
 // assumption and, for a code run with no model, `Add model`.
 import React, { useMemo } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { IconButton, Link, Stack, Typography } from "@mui/material";
 import Iconify from "src/components/iconify";
@@ -18,7 +20,8 @@ export default function DraftCostLine({
   onAddModel,
 }) {
   const { datasetId, judgeCount } = useExperimentForm();
-  const r1 = useRunConfigs(datasetId);
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const r1 = useRunConfigs(runCatalogOffered ? datasetId : null, { enabled: runCatalogOffered });
   const history = useMemo(() => historyFromRuns(r1.data?.results), [r1.data]);
   // The judges the Evaluations step holds (the same count Review prices).
   const evals = useMemo(
@@ -68,7 +71,7 @@ export default function DraftCostLine({
           data-testid="source-cost-help"
           sx={{ color: "text.secondary" }}
         >
-          <Iconify icon="mdi:help-circle-outline" width={14} />
+          <Iconify icon="solar:question-circle-linear" width={14} />
         </IconButton>
       </CustomTooltip>
     </Stack>

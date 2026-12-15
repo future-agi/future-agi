@@ -1,4 +1,5 @@
 import { useFooterClearance } from "./footerClearance";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { registerNavigationGuard } from "src/sections/common/CommandPalette/navigationGuard";
 import { CLASSIC_EXPERIMENT_COPY } from "src/launch/classicExperimentCopy";
 import { LoadingButton } from "@mui/lab";
@@ -303,8 +304,14 @@ const RunExperimentForm = ({
     isLoading: savedVersionsLoading = false,
     isError: savedVersionsFailed = false,
     refetch: retrySavedVersions,
-  } = useExperimentDatasetVersions(datasetId, {
-    enabled: enhancementsShown,
+  } = useExperimentDatasetVersions(
+    isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? datasetId
+      : null,
+    {
+      enabled:
+        enhancementsShown &&
+        isDevelopEndpointOffered(endpoints?.develop?.versions?.list),
     // A launch build's Data step says itself when the list can't be read.
     meta: isLaunchBuild() ? { errorHandled: true } : undefined,
   });
@@ -317,16 +324,24 @@ const RunExperimentForm = ({
     versionsHeld,
   });
   const { data: splitData } = useExperimentDatasetSplits(datasetId, {
-    enabled: enhancementsShown,
+    enabled:
+      enhancementsShown &&
+      isDevelopEndpointOffered(endpoints?.develop?.splits?.list),
   });
   const { data: jsonSchemas = {} } = useGetJsonColumnSchema(datasetId);
   const { data: derivedVariables = {} } = useDatasetDerivedVariables(datasetId);
   const { data: datasetEvals } = useDatasetEvalsForExperiment(datasetId);
   // options-truth L3 G8 P6: R1 run configs (shared cache with Start from)
   // name the evals an earlier experiment was scored with.
-  const { data: runConfigsAll } = useRunConfigs(datasetId, {
-    enabled: enhancementsShown,
-  });
+  const runCatalogOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.datasetRuns?.list,
+  );
+  const { data: runConfigsAll } = useRunConfigs(
+    runCatalogOffered ? datasetId : null,
+    {
+      enabled: enhancementsShown && runCatalogOffered,
+    },
+  );
 
   // ---------------------------------------------------------------- form
   const builtValues = useMemo(() => {
@@ -1738,7 +1753,7 @@ const RunExperimentForm = ({
               }}
             >
               <Iconify
-                icon="mdi:alert-circle-outline"
+                icon="solar:danger-circle-linear"
                 width={16}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
@@ -1767,7 +1782,7 @@ const RunExperimentForm = ({
               }}
             >
               <Iconify
-                icon="mdi:alert-circle-outline"
+                icon="solar:danger-circle-linear"
                 width={16}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
@@ -1810,7 +1825,7 @@ const RunExperimentForm = ({
               }}
             >
               <Iconify
-                icon="mdi:alert-circle-outline"
+                icon="solar:danger-circle-linear"
                 width={16}
                 sx={{ color: "error.main", flexShrink: 0 }}
               />
@@ -1905,7 +1920,7 @@ const RunExperimentForm = ({
             }}
           >
             <Iconify
-              icon="mdi:alert-outline"
+              icon="solar:danger-triangle-linear"
               width={16}
               sx={{ color: "warning.main", flexShrink: 0 }}
             />
@@ -1956,7 +1971,7 @@ const RunExperimentForm = ({
             }}
           >
             <Iconify
-              icon="mdi:alert-outline"
+              icon="solar:danger-triangle-linear"
               width={16}
               sx={{ color: "warning.main", flexShrink: 0 }}
             />
@@ -1989,7 +2004,7 @@ const RunExperimentForm = ({
             }}
           >
             <Iconify
-              icon="mdi:alert-circle-outline"
+              icon="solar:danger-circle-linear"
               width={16}
               sx={{ color: "error.main", flexShrink: 0 }}
             />
@@ -2296,14 +2311,21 @@ const RunExperiment = ({
   const datasetId =
     datasetParam || searchParams.get("datasetId") || sourceDetail?.dataset_id;
   // options-truth L3 G8 P6: Edit and Duplicate wait for the R1 configs.
-  const sourceConfigs = useRunConfigs(datasetId, {
-    enabled: Boolean(
-      openRunExperiment &&
-        sourceId &&
-        isSurfaceShown("exp.new") &&
-        !sourceDetail?.http_configs?.length,
-    ),
-  });
+  const sourceRunCatalogOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.datasetRuns?.list,
+  );
+  const sourceConfigs = useRunConfigs(
+    sourceRunCatalogOffered ? datasetId : null,
+    {
+      enabled: Boolean(
+        sourceRunCatalogOffered &&
+          openRunExperiment &&
+          sourceId &&
+          isSurfaceShown("exp.new") &&
+          !sourceDetail?.http_configs?.length,
+      ),
+    },
+  );
   const [datasetName, setDatasetName] = useState(null);
   // The Edit helper names only the ways to run the server's report allows
   // here; the report is read only while Edit experiment is open.
@@ -2601,7 +2623,7 @@ const RunExperiment = ({
                     aria-label="Learn more about experiments (opens in a new tab)"
                   >
                     Learn more
-                    <Iconify icon="mdi:open-in-new" width={14} />
+                    <Iconify icon="solar:square-top-down-linear" width={14} />
                   </Link>
                   <IconButton
                     onClick={requestClose}

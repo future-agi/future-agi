@@ -33,7 +33,7 @@ export const TriggerButton = React.forwardRef(
       startIcon={icon ? <Iconify icon={icon} width={16} /> : undefined}
       endIcon={
         value != null ? (
-          <Iconify icon="mdi:chevron-down" width={16} />
+          <Iconify icon="solar:alt-arrow-down-linear" width={16} />
         ) : undefined
       }
       sx={{
@@ -119,7 +119,7 @@ export function CompareRunsButton({
       >
         <TriggerButton
           label={label}
-          icon="mdi:compare-horizontal"
+          icon="solar:columns-2-linear"
           active={count > 0 && !disabledReason}
           disabled={Boolean(disabledReason)}
           aria-label={name}
@@ -142,7 +142,7 @@ CompareRunsButton.propTypes = {
 const Check = ({ on }) => (
   <ListItemIcon sx={{ minWidth: 26 }}>
     {on && (
-      <Iconify icon="mdi:check" width={16} sx={{ color: "primary.main" }} />
+      <Iconify icon="solar:check-linear" width={16} sx={{ color: "primary.main" }} />
     )}
   </ListItemIcon>
 );
@@ -199,7 +199,7 @@ export function GroupBySelect({ value, onChange, onExpandAll, onCollapseAll }) {
               sx={{ typography: "s1" }}
             >
               <ListItemIcon>
-                <Iconify icon="mdi:unfold-more-horizontal" width={16} />
+                <Iconify icon="solar:chevrons-up-down-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary="Expand all groups"
@@ -215,7 +215,7 @@ export function GroupBySelect({ value, onChange, onExpandAll, onCollapseAll }) {
               sx={{ typography: "s1" }}
             >
               <ListItemIcon>
-                <Iconify icon="mdi:unfold-less-horizontal" width={16} />
+                <Iconify icon="solar:chevrons-down-up-linear" width={16} />
               </ListItemIcon>
               <ListItemText
                 primary="Collapse all groups"
@@ -429,7 +429,7 @@ export function LeaderboardViewButton({
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid="leaderboard-view-button"
-        startIcon={<Iconify icon="mdi:tune-variant" width={16} />}
+        startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
         sx={{
           typography: "s2",
           px: 1.25,

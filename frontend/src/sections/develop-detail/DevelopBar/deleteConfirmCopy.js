@@ -33,7 +33,9 @@ export function deleteConfirmCopy(items) {
     list.length === 1
       ? `Delete "${list[0].name}"?`
       : `Delete ${fmtCount(list.length, "dataset")}?`;
-  const body = `${versions ? `This also removes ${fmtCount(versions, "version")}. ` : ""}You can undo for 10 seconds.`;
+  const body = versions
+    ? `This also removes ${fmtCount(versions, "version")}.`
+    : "This action cannot be undone.";
   return {
     title,
     body,

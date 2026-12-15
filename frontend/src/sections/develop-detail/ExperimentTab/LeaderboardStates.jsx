@@ -12,6 +12,8 @@ import Iconify from "src/components/iconify";
 import { useNavigate, useParams } from "react-router";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
 import { useAuthContext } from "src/auth/hooks";
+import { endpoints } from "src/utils/axios";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { useDatasetKind } from "src/sections/common/Datasets/datasetKind";
 import SourceCards from "src/sections/common/RunSources/SourceCards";
@@ -252,7 +254,7 @@ const EmptyStateBody = ({ otherCount, datasetId, onGoToData, access }) => {
     >
       <Stack direction="row" alignItems="center" gap={1}>
         <Iconify
-          icon="mdi:flask-outline"
+          icon="solar:test-tube-linear"
           width={20}
           sx={{ color: "text.secondary" }}
         />
@@ -385,7 +387,10 @@ EmptyStateBody.propTypes = {
 };
 
 const EmptyStateWithAccess = ({ otherCount, datasetId, onGoToData }) => {
-  const access = useDatasetAccess(datasetId);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   return (
     <EmptyStateBody
       otherCount={otherCount}
@@ -475,7 +480,7 @@ const FilteredEmpty = ({ onClear, view }) => {
           harness nobody ran here says so and offers to add it. */}
       {miss ? (
         <G0EmptyState
-          icon="mdi:plus-circle-outline"
+          icon="solar:add-circle-linear"
           title={miss.text}
           body={
             miss.unavailableReason ??
@@ -499,7 +504,7 @@ const FilteredEmpty = ({ onClear, view }) => {
         />
       ) : (
         <G0EmptyState
-          icon="mdi:filter-off-outline"
+          icon="solar:filter-outline"
           title={
             view?.q
               ? `No runs match "${view.q}"`

@@ -2,7 +2,9 @@ import React from "react";
 import { useParams } from "react-router";
 import DsxExperimentTab from "../ExperimentTab/ExperimentTab";
 import { useExperimentSurface } from "src/sections/experiment-detail-classic/experimentsBasic";
+import { endpoints } from "src/utils/axios";
 import { isPrototypeMode } from "src/utils/prototype";
+import { isDevelopEndpointOffered } from "../DataTab/dataAccessGate";
 import ClassicExperimentTab from "./ExperimentTab";
 import OtherExperimentsGroup from "./OtherExperimentsGroup";
 import { useOtherExperiments } from "./otherExperiments";
@@ -21,7 +23,10 @@ import { OtherExperimentsContext } from "./otherExperimentsContext";
 const ExperimentTabSwitch = React.forwardRef((props, ref) => {
   const surface = useExperimentSurface();
   if (surface === "hidden") return null;
-  if (surface === "classic")
+  const runCatalogOffered = isDevelopEndpointOffered(
+    endpoints?.develop?.datasetRuns?.list,
+  );
+  if (surface === "classic" || !runCatalogOffered)
     return <ClassicExperimentTab {...props} ref={ref} />;
   if (isPrototypeMode()) return <DsxExperimentTab {...props} ref={ref} />;
   return <RunsWithOtherExperiments {...props} ref={ref} />;

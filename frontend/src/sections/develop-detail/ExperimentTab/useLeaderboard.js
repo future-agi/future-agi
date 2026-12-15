@@ -3,6 +3,8 @@
 // and filters. The toolbar and the grid each call it; React Query shares
 // the request and the URL keeps them in step.
 import { useCallback, useMemo } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { useParams } from "react-router";
 import { useUrlState } from "src/routes/hooks/use-url-state";
 import { useDatasetRuns } from "src/api/develop/runs";
@@ -98,7 +100,11 @@ export function useLeaderboardView() {
     refetchOnWindowFocus: false,
   };
   // Keep the option catalog independent of the selected version's read.
-  const catalog = useDatasetRuns(dataset, options);
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const catalog = useDatasetRuns(dataset, {
+    ...options,
+    enabled: runCatalogOffered,
+  });
   const versions = useMemo(() => {
     const refs =
       catalog.data?.versions ??
@@ -116,7 +122,7 @@ export function useLeaderboardView() {
   const filtered = useDatasetRuns(dataset, {
     ...options,
     versionId: validVersion && version !== "all" ? versionId : undefined,
-    enabled: validVersion && version !== "all",
+    enabled: runCatalogOffered && validVersion && version !== "all",
   });
   const query = !validVersion
     ? {

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import {
   Alert,
@@ -289,10 +290,14 @@ const StartFromExperiment = ({ control, setValue, getValues }) => {
   const { datasetId, startFromPreset, versions } = useExperimentForm();
   const [, patchLayout] = useLayoutPrefs("newExperiment");
   const queryClient = useQueryClient();
+  const runCatalogOffered2 = isDevelopEndpointOffered(
+    endpoints?.develop?.datasetRuns?.list,
+  );
   const held =
-    Boolean(datasetId) &&
-    absentPathGuardOn() &&
-    Boolean(absentTemplateOf(endpoints.develop.datasetRuns.list(datasetId)));
+    !runCatalogOffered2 ||
+    (Boolean(datasetId) &&
+      absentPathGuardOn() &&
+      Boolean(absentTemplateOf(endpoints?.develop?.datasetRuns?.list?.(datasetId))));
   const r1 = useDatasetRuns(datasetId, {
     include: START_FROM_INCLUDE,
     enabled: !held,
@@ -446,7 +451,7 @@ const StartFromExperiment = ({ control, setValue, getValues }) => {
         variant="outlined"
         color="inherit"
         disabled={busy || !experiments.length}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         onClick={(e) => setAnchor(e.currentTarget)}
         aria-label="Start from experiment"
         aria-haspopup="menu"
@@ -632,7 +637,8 @@ const CarryOverToggleBody = ({ control, setValue }) => {
   const { datasetId, versions, savedVersions, exampleCount } =
     useExperimentForm();
   const values = useWatch({ control });
-  const r1 = useRunConfigs(datasetId);
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const r1 = useRunConfigs(runCatalogOffered ? datasetId : null, { enabled: runCatalogOffered });
   const sf = values.startFrom;
   const version = versionNumberOf(values, versions);
   const versionId = savedVersionIdOf(values, savedVersions);

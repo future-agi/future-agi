@@ -409,7 +409,7 @@ const SelectionBar = ({
         </Typography>
         <Action
           label={n === 1 ? "Compare with baseline" : compareLabel(compare, n)}
-          icon="mdi:compare-horizontal"
+          icon="solar:columns-2-linear"
           color="primary.main"
           variant={compare.error ? "text" : "contained"}
           disabled={!!compare.error}
@@ -430,7 +430,7 @@ const SelectionBar = ({
         />
         <Action
           label={`Side by side (${Math.min(Math.max(n, 2), 4) === n ? n : "2–4"})`}
-          icon="mdi:view-split-vertical"
+          icon="solar:columns-2-linear"
           disabled={n < 2 || n > 4 || !sideIds.length}
           tip={sideTip}
           onClick={() =>
@@ -446,7 +446,7 @@ const SelectionBar = ({
         />
         <Action
           label="Pairwise review"
-          icon="mdi:account-multiple-check-outline"
+          icon="solar:users-group-rounded-linear"
           disabled={!!pairwise.error}
           tip={
             pairwise.error ??
@@ -464,7 +464,7 @@ const SelectionBar = ({
         />
         <Action
           label="Pin as baseline"
-          icon="mdi:pin-outline"
+          icon="solar:flag-bold"
           disabled={!!pinTip}
           tip={pinTip ?? "Every delta on this dataset is measured against it"}
           onClick={() => onPin(single.run_id)}
@@ -472,7 +472,7 @@ const SelectionBar = ({
         {single && canIterate(single) ? (
           <Action
             label="Test a fix…"
-            icon="mdi:source-branch"
+            icon="solar:git-branch-linear"
             disabled={!canEdit}
             tip={canEdit ? ITERATE_TIP : VIEWER_TIP}
             onClick={() =>
@@ -490,8 +490,8 @@ const SelectionBar = ({
         {rerunnable.length || rescorable.length ? (
           <Action
             label={rerunnable.length ? "Rerun" : "Re-score"}
-            icon="mdi:refresh"
-            endIcon="mdi:chevron-down"
+            icon="solar:refresh-linear"
+            endIcon="solar:alt-arrow-down-linear"
             buttonRef={rerunRef}
             disabled={!runOk}
             tip={!runOk ? tips?.run ?? NO_EDIT : undefined}
@@ -544,7 +544,7 @@ const SelectionBar = ({
         />
         <Action
           label="Delete"
-          icon="mdi:trash-can-outline"
+          icon="solar:trash-bin-trash-linear"
           color="error.main"
           disabled={!!deleteTip}
           tip={deleteTip ?? undefined}

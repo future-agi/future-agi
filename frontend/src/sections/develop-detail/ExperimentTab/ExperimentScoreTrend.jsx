@@ -26,9 +26,10 @@ export const useExperimentTrend = (datasetId) =>
   useQuery({
     queryKey: ["dataset-experiment-trend", datasetId],
     queryFn: ({ signal }) =>
-      axios.get(endpoints.develop.datasetRuns.trend(datasetId), { signal }),
+      axios.get(endpoints.develop?.datasetRuns?.trend?.(datasetId), { signal }),
     select: readEnvelope,
-    enabled: Boolean(datasetId),
+    enabled:
+      Boolean(datasetId) && typeof endpoints?.develop?.datasetRuns?.trend === "function",
     refetchOnWindowFocus: false,
   });
 

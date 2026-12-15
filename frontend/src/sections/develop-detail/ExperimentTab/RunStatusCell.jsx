@@ -47,7 +47,7 @@ function RunStatusWithActions({ run, canEdit, othersGoing }) {
             {stop && (
               <HeldRunAction
                 label="Stop run"
-                icon="material-symbols:stop-rounded"
+                icon="solar:stop-linear"
                 color="error.main"
                 reason={actions.held.notAlone}
               />
@@ -55,7 +55,7 @@ function RunStatusWithActions({ run, canEdit, othersGoing }) {
             {resume && (
               <HeldRunAction
                 label={`Resume · ${prog.left} left`}
-                icon="material-symbols:play-arrow-rounded"
+                icon="solar:play-linear"
                 reason={actions.held.resume}
               />
             )}

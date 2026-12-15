@@ -207,7 +207,7 @@ function ChangeRunsButton({
         size="small"
         color="inherit"
         onClick={() => setOpen(true)}
-        endIcon={<Iconify icon="mdi:chevron-down" width={16} />}
+        endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={16} />}
         data-testid="leaderboard-change-runs"
         sx={{ typography: "s2", px: 1, whiteSpace: "nowrap" }}
       >
@@ -848,7 +848,7 @@ export default function LeaderboardAnswer({
               "compare",
               "regression",
             ],
-            icon: "mdi:compare-horizontal",
+            icon: "solar:columns-2-linear",
             run: () => navigate(compareHref),
           },
         ]
@@ -1244,7 +1244,7 @@ function LatestChip({ latest }) {
             data-testid="latest-vs-baseline-menu"
             sx={{ minWidth: 0, px: 0.25 }}
           >
-            <Iconify icon="mdi:chevron-down" width={16} />
+            <Iconify icon="solar:alt-arrow-down-linear" width={16} />
           </Button>
           <Menu
             open={open}

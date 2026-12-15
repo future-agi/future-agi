@@ -12,6 +12,8 @@ import { useLocation, useNavigate } from "react-router";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { leaderboardGates } from "./leaderboardAccess";
+import { endpoints } from "src/utils/axios";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { LeaderboardShell } from "./LeaderboardStates";
 import ExperimentMetricStrip from "./ExperimentMetricStrip";
@@ -131,7 +133,10 @@ const ExperimentTab = forwardRef(({ setRowSelected, setCurrentTab }, ref) => {
   });
 
   // W4 §9 (M6): the role and the dataset's access decide the doors.
-  const access = useDatasetAccess(view.datasetId);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(view.datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   const gates = useMemo(
     () =>
       leaderboardGates(

@@ -102,12 +102,14 @@ export default function useLeaderboardNumbers(view) {
         ],
         queryFn: ({ signal }) =>
           fetchReadPages(
-            endpoints.develop.datasetRuns.results(view.datasetId),
+            endpoints.develop?.datasetRuns?.results?.(view.datasetId),
             params,
             { collection: "rows", signal },
           ),
         select: readEnvelope,
-        enabled: Boolean(view.datasetId),
+        enabled:
+          Boolean(view.datasetId) &&
+          typeof endpoints?.develop?.datasetRuns?.results === "function",
         staleTime: 30_000,
       };
     }),

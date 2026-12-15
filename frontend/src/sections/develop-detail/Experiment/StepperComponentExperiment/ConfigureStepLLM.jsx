@@ -1,4 +1,6 @@
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import ClassicConfigureLLM, { promptCard } from "../ClassicConfigureLLM";
 import { Box, Button, Stack, Typography } from "@mui/material";
 import PropTypes from "prop-types";
@@ -181,9 +183,13 @@ const EnhancedConfigureStepLLM = ({
     enabled: !isEditing,
   });
   // IT-R2 G1 P5: `Recommended` from the dataset's baseline run (context).
-  const { data: runConfigs } = useRunConfigs(datasetId, {
-    enabled: !isEditing,
-  });
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const { data: runConfigs } = useRunConfigs(
+    runCatalogOffered ? datasetId : null,
+    {
+      enabled: !isEditing && runCatalogOffered,
+    },
+  );
   // options-truth L1 B (picker:recommended): the door decides. A re-test
   // (rows preselected) recommends the baseline's kind, a prompt-version door
   // recommends Prompt; otherwise the dataset kind's first card does.

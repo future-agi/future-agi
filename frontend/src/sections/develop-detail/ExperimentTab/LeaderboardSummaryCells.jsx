@@ -314,7 +314,7 @@ function UnrankedGroupCell({ pending, label = EMPTY, emptyTip }) {
       after={
         p && label !== EMPTY ? (
           <Iconify
-            icon="mdi:timer-sand"
+            icon="solar:hourglass-linear"
             width={14}
             aria-hidden
             sx={{ color: "text.disabled", flexShrink: 0 }}

@@ -183,7 +183,7 @@ function RunMenuItems({
       ? [
           <Item
             key="prev"
-            icon="mdi:history"
+            icon="solar:history-linear"
             label={`Compare with previous (${prev.previous.label})`}
             onClick={go(() =>
               context.navigate(
@@ -202,14 +202,14 @@ function RunMenuItems({
       : []),
     <Item
       key="open"
-      icon="mdi:open-in-app"
+      icon="solar:square-top-down-linear"
       label="Open"
       disabled={!runOpenUrl(context.datasetId, run)}
       onClick={go(() => context.navigate(runOpenUrl(context.datasetId, run)))}
     />,
     <Item
       key="compare"
-      icon="mdi:compare-horizontal"
+      icon="solar:columns-2-linear"
       label="Compare with baseline run"
       disabled={!!compare.error}
       tip={compare.error ?? undefined}
@@ -221,7 +221,7 @@ function RunMenuItems({
     />,
     <Item
       key="side"
-      icon="mdi:view-split-vertical"
+      icon="solar:columns-2-linear"
       label="Compare side by side"
       disabled={!sideBySideHref(run, context)}
       tip={
@@ -241,16 +241,16 @@ function RunMenuItems({
       ? [
           <Item
             key="compareWith"
-            icon="mdi:compare"
+            icon="solar:columns-2-linear"
             label="Compare with another run…"
-            endIcon="mdi:chevron-right"
+            endIcon="solar:alt-arrow-right-linear"
             onClick={(e) => openPicker(e.currentTarget)}
           />,
         ]
       : []),
     <Item
       key="pin"
-      icon={isPinned ? "mdi:pin-off-outline" : "mdi:pin-outline"}
+      icon={isPinned ? "solar:flag-linear" : "solar:flag-bold"}
       label={isPinned ? "Unpin baseline" : "Make baseline"}
       disabled={!canEdit}
       tip={canEdit ? undefined : editTip(context)}
@@ -264,7 +264,7 @@ function RunMenuItems({
       ? [
           <Item
             key="iterate"
-            icon="mdi:source-branch"
+            icon="solar:git-branch-linear"
             label="Test a fix…"
             // L7c g5 (access:ws-level): Test a fix creates runs, so it needs
             // the run permission (Edit + run), not edit alone.
@@ -288,9 +288,9 @@ function RunMenuItems({
       ? [
           <Item
             key="rerun"
-            icon="mdi:refresh"
+            icon="solar:refresh-linear"
             label="Rerun"
-            endIcon="mdi:chevron-right"
+            endIcon="solar:alt-arrow-right-linear"
             disabled={!canRun || external || Boolean(context.rerunBlockReason)}
             reason={canRun && !external ? context.rerunBlockReason : undefined}
             tip={
@@ -304,7 +304,7 @@ function RunMenuItems({
           />,
           <Item
             key="rerunChanges"
-            icon="mdi:tune-variant"
+            icon="solar:tuning-2-linear"
             label="Rerun with changes…"
             disabled={!canRun}
             tip={
@@ -323,7 +323,7 @@ function RunMenuItems({
     status.active ? (
       <Item
         key="stop"
-        icon="material-symbols:stop-rounded"
+        icon="solar:stop-linear"
         label="Stop"
         disabled={!canRun || stopHeld}
         tip={!canRun ? runTip(context) : undefined}
@@ -333,7 +333,7 @@ function RunMenuItems({
     ) : status.key === "Cancelled" && prog.left > 0 && canResumeRun(run) ? (
       <Item
         key="resume"
-        icon="material-symbols:play-arrow-rounded"
+        icon="solar:play-linear"
         label={`Resume · ${prog.left} left`}
         disabled={!canRun || actions.runControlOff}
         tip={
@@ -349,7 +349,7 @@ function RunMenuItems({
     run.target_type === "prompt" ? (
       <Item
         key="prompts"
-        icon="mdi:open-in-new"
+        icon="solar:square-top-down-linear"
         label="Open in Prompts"
         disabled={!promptUrl(run)}
         onClick={go(() =>
@@ -359,7 +359,7 @@ function RunMenuItems({
     ) : run.target_type === "agent" ? (
       <Item
         key="agent"
-        icon="mdi:open-in-new"
+        icon="solar:square-top-down-linear"
         label="Open in Agent Playground"
         disabled={!agentPlaygroundUrl(run)}
         onClick={go(() => context.navigate(agentPlaygroundUrl(run)))}
@@ -371,7 +371,7 @@ function RunMenuItems({
       // a finished upload run offers nothing here.
       <Item
         key="simulateUpload"
-        icon="mdi:cloud-upload-outline"
+        icon="solar:cloud-upload-linear"
         label={WAIT_FOR.upload.label}
         disabled={!canRun}
         tip={canRun ? undefined : runTip(context)}
@@ -382,13 +382,13 @@ function RunMenuItems({
     <Divider key="d2" />,
     <Item
       key="copy"
-      icon="mdi:content-copy"
+      icon="solar:copy-linear"
       label="Copy run ID"
       onClick={go(() => context.copyText(run.run_id, "Copied run id"))}
     />,
     <Item
       key="copyName"
-      icon="mdi:content-copy"
+      icon="solar:copy-linear"
       label="Copy experiment name"
       onClick={go(() =>
         context.copyText(run.experiment_name ?? "", "Copied experiment name"),
@@ -396,7 +396,7 @@ function RunMenuItems({
     />,
     <Item
       key="csv"
-      icon="mdi:download-outline"
+      icon="solar:download-linear"
       label="Download CSV"
       disabled={context.canDownload === false}
       tip={context.canDownload === false ? context.tips?.download : undefined}
@@ -421,7 +421,7 @@ function RunMenuItems({
           // (every run's setup comes back as its card).
           <Item
             key="duplicate"
-            icon="mdi:content-duplicate"
+            icon="solar:documents-linear"
             label={`Duplicate & edit${run.experiment_ordinal ? ` #${run.experiment_ordinal}` : ""}`}
             disabled={!context.canEdit || !run.experiment_id}
             tip={context.canEdit ? undefined : editTip(context)}
@@ -448,7 +448,7 @@ function experimentItems({
     <Divider key="d3" />,
     <Item
       key="duplicate"
-      icon="mdi:content-duplicate"
+      icon="solar:documents-linear"
       label="Duplicate & edit"
       disabled={!context.canEdit}
       tip={context.canEdit ? undefined : editTip(context)}
@@ -456,7 +456,7 @@ function experimentItems({
     />,
     <Item
       key="rename"
-      icon="mdi:pencil-outline"
+      icon="solar:pen-linear"
       label="Edit…"
       disabled={!context.canEdit}
       tip={context.canEdit ? undefined : editTip(context)}
@@ -466,7 +466,7 @@ function experimentItems({
     />,
     <Item
       key="delete"
-      icon="mdi:trash-can-outline"
+      icon="solar:trash-bin-trash-linear"
       label="Delete"
       danger
       disabled={!context.canDelete}
@@ -496,7 +496,7 @@ function GroupMenuItems({ runs, context, close }) {
   return [
     <Item
       key="open"
-      icon="mdi:open-in-app"
+      icon="solar:square-top-down-linear"
       label="Open experiment"
       disabled={!first.experiment_id}
       reason={!first.experiment_id ? "No linked experiment" : undefined}
@@ -510,7 +510,7 @@ function GroupMenuItems({ runs, context, close }) {
     />,
     <Item
       key="compare"
-      icon="mdi:compare-horizontal"
+      icon="solar:columns-2-linear"
       label={compareLabel(compare, runs.length)}
       disabled={!!compare.error}
       tip={compare.error ?? compare.reason ?? undefined}
@@ -525,7 +525,7 @@ function GroupMenuItems({ runs, context, close }) {
       ? [
           <Item
             key="rerun"
-            icon="mdi:refresh"
+            icon="solar:refresh-linear"
             label="Rerun all runs"
             disabled={!canRunOf(context) || Boolean(context.rerunBlockReason)}
             reason={canRunOf(context) ? context.rerunBlockReason : undefined}
@@ -543,7 +543,7 @@ function GroupMenuItems({ runs, context, close }) {
       : []),
     <Item
       key="csv"
-      icon="mdi:download-outline"
+      icon="solar:download-linear"
       label="Download CSV"
       disabled={context.canDownload === false}
       tip={context.canDownload === false ? context.tips?.download : undefined}
@@ -684,7 +684,7 @@ const RunRowMenu = (params) => {
             "&:hover": { bgcolor: "action.hover" },
           }}
         >
-          <Iconify icon="mdi:dots-horizontal" width={18} />
+          <Iconify icon="solar:menu-dots-linear" width={18} />
         </IconButton>
       )}
       <Menu
@@ -743,14 +743,14 @@ const RunRowMenu = (params) => {
         slotProps={{ paper: { sx: { minWidth: 200 } } }}
       >
         <Item
-          icon="mdi:refresh"
+          icon="solar:refresh-linear"
           label="Rerun all rows"
           disabled={!canRunOf(context) || Boolean(reason)}
           reason={canRunOf(context) ? reason : runTip(context)}
           onClick={rerun("all")}
         />
         <Item
-          icon="mdi:alert-circle-outline"
+          icon="solar:danger-circle-linear"
           label="Rerun failed rows"
           disabled={
             !canRunOf(context) ||
@@ -767,7 +767,7 @@ const RunRowMenu = (params) => {
           onClick={rerun("failed")}
         />
         <Item
-          icon="mdi:scale-balance"
+          icon="solar:scale-linear"
           label="Re-score evals"
           onClick={rerun("rescore")}
         />

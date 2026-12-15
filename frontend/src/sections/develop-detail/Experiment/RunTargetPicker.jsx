@@ -230,7 +230,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
               size="small"
               onClick={close}
               data-testid="run-target-back"
-              startIcon={<Iconify icon="mdi:chevron-left" width={18} />}
+              startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={18} />}
               sx={{ flexShrink: 0, ml: -0.75, color: "text.secondary" }}
             >
               Back
@@ -246,7 +246,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
             {isPrompt ? "Choose a prompt" : "Choose an agent"}
           </Typography>
           <IconButton size="small" aria-label="Close" onClick={close}>
-            <Iconify icon="mingcute:close-line" width={18} />
+            <Iconify icon="solar:close-linear" width={18} />
           </IconButton>
         </Stack>
       ) : null}
@@ -263,7 +263,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="eva:search-fill"
+                  icon="solar:magnifer-linear"
                   width={16}
                   sx={{ color: "text.disabled" }}
                 />
@@ -382,7 +382,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
                 href={copy.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+                endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
                 sx={{ color: "status.info.fg", typography: "s2" }}
               >
                 {canWrite ? WRITE_COPY.open : copy.create}
@@ -392,7 +392,7 @@ const RunTargetPicker = ({ anchorEl, type, onPick, onClose, onWrite }) => {
                 color="inherit"
                 disabled={Boolean(query.isFetching)}
                 onClick={() => query.refetch?.()}
-                startIcon={<Iconify icon="mdi:refresh" width={14} />}
+                startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
                 sx={{ typography: "s2" }}
               >
                 {query.isFetching ? "Refreshing…" : "Refresh list"}

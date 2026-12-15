@@ -150,10 +150,10 @@ const typeIcon = (type) =>
       sx={{ width: 16, height: 16, color: "text.secondary" }}
     />
   ) : type === PROMPT_CONFIG_TYPE.HTTP ? (
-    <Iconify icon="mdi:api" width={16} sx={{ color: "text.secondary" }} />
+    <Iconify icon="solar:plug-circle-linear" width={16} sx={{ color: "text.secondary" }} />
   ) : (
     <Iconify
-      icon="mdi:code-braces"
+      icon="solar:code-linear"
       width={16}
       sx={{ color: "text.secondary" }}
     />
@@ -375,7 +375,7 @@ const EnhancedDataStep = ({
             }}
           >
             <Iconify
-              icon="mdi:lock-outline"
+              icon="solar:lock-linear"
               width={16}
               sx={{ color: "status.info.fg" }}
             />

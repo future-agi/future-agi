@@ -6,7 +6,7 @@ import CustomTooltip from "src/components/tooltip";
 import { glossaryEntry } from "src/sections/common/ux/glossary";
 import { HeaderMenuButton } from "src/sections/common/ux/oneview";
 
-const SORT_ICON = { asc: "mdi:arrow-up-bold", desc: "mdi:arrow-down-bold" };
+const SORT_ICON = { asc: "solar:arrow-up-bold", desc: "solar:arrow-down-linear" };
 
 /** The column's sort as React state (AG Grid `sortChanged`). */
 export function useColumnSort(column) {

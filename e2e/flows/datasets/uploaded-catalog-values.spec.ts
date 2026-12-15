@@ -79,11 +79,12 @@ test('DATA-E2E-001: uploaded dataset values can be discovered and filtered', {
   await expect(page).toHaveURL(new RegExp(`/dashboard/develop/${datasetId}`), { timeout: UI_READY });
   const regionCells = page.locator(`.ag-row [col-id="${columnId}"]`);
   await expect(regionCells).toHaveText(['catalog-west', 'catalog-east', 'catalog-west'], { timeout: UI_READY });
-  await page.getByRole('button', { name: 'Column Size', exact: true }).click();
-  const medium = page.getByRole('button', { name: 'Medium', exact: true });
-  await medium.click();
-  await expect(medium).toBeHidden();
-  await expect(page.locator('.ag-center-cols-container .ag-row').first()).toHaveCSS('height', '140px');
+  await page.getByRole('button', { name: 'View options', exact: true }).click();
+  const tall = page.getByRole('button', { name: 'Tall (6 lines)', exact: true });
+  await tall.click();
+  await page.keyboard.press('Escape');
+  await expect(tall).toBeHidden();
+  await expect(page.locator('.ag-center-cols-container .ag-row').first()).toHaveCSS('height', '136px');
   // Dataset filters are unsaved in-memory state. Repeat the picker journey after
   // reload; persistence is not part of this catalog-discovery contract.
   for (const pass of ['initial', 'after-reload']) {
@@ -91,7 +92,7 @@ test('DATA-E2E-001: uploaded dataset values can be discovered and filtered', {
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(regionCells).toHaveText(['catalog-west', 'catalog-east', 'catalog-west'], { timeout: UI_READY });
     }
-    await page.getByRole('button', { name: 'Filter', exact: true }).click();
+    await page.getByRole('button', { name: /^Filter(?:, \d+ active)?$/ }).click();
     await page.getByRole('button', { name: 'Property', exact: true }).first().click();
     await page.locator(`[data-filter-property-option="${columnId}"]`).click();
     await page.getByPlaceholder('Value', { exact: true }).click();

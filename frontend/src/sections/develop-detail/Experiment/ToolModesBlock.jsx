@@ -166,7 +166,7 @@ const EndpointField = ({ name, value, onChange }) => {
                   enqueueSnackbar("Endpoint copied", { variant: "success" });
                 }}
               >
-                <Iconify icon="mdi:content-copy" width={14} />
+                <Iconify icon="solar:copy-linear" width={14} />
               </IconButton>
             </InputAdornment>
           ) : null,
@@ -294,7 +294,7 @@ const ToolModesBlock = ({
       <Stack spacing={0.5} ref={rootRef} data-testid="tool-modes-block">
         <Stack direction="row" alignItems="center" gap={0.75}>
           <Iconify
-            icon="mdi:wrench-outline"
+            icon="solar:toolbox-linear"
             width={14}
             sx={{ color: "text.secondary" }}
           />
@@ -303,7 +303,7 @@ const ToolModesBlock = ({
           </Typography>
           <Button
             size="small"
-            startIcon={<Iconify icon="mdi:plus" width={14} />}
+            startIcon={<Iconify icon="solar:add-linear" width={14} />}
             onClick={() => setAdding((v) => !v)}
             sx={{ typography: "s2", px: 0.75, py: 0 }}
           >
@@ -327,14 +327,14 @@ const ToolModesBlock = ({
     <Stack spacing={0.25} ref={rootRef} data-testid="tool-modes-block">
       <Stack direction="row" alignItems="center" gap={0.5}>
         <Iconify
-          icon="mdi:wrench-outline"
+          icon="solar:toolbox-linear"
           width={14}
           sx={{ color: "text.secondary" }}
         />
         <Button
           size="small"
           color="inherit"
-          endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
           onClick={(e) => setMenuAnchor(e.currentTarget)}
           aria-haspopup="menu"
           data-testid="tool-modes-trigger"
@@ -429,7 +429,7 @@ const ToolModesBlock = ({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:tune-variant" width={16} />
+            <Iconify icon="solar:tuning-2-linear" width={16} />
           </ListItemIcon>
           <ListItemText
             primaryTypographyProps={{ typography: "s1" }}
@@ -450,7 +450,7 @@ const ToolModesBlock = ({
           }}
         >
           <ListItemIcon>
-            <Iconify icon="mdi:plus" width={16} />
+            <Iconify icon="solar:add-linear" width={16} />
           </ListItemIcon>
           <ListItemText primaryTypographyProps={{ typography: "s1" }}>
             Add tool
@@ -458,7 +458,7 @@ const ToolModesBlock = ({
         </MenuItem>
         <MenuItem onClick={openAdvanced}>
           <ListItemIcon>
-            <Iconify icon="mdi:cog-outline" width={16} />
+            <Iconify icon="solar:settings-linear" width={16} />
           </ListItemIcon>
           <ListItemText
             primaryTypographyProps={{ typography: "s1" }}
@@ -496,7 +496,7 @@ const ToolModesBlock = ({
             <Box sx={{ flex: 1 }} />
             <Button
               size="small"
-              startIcon={<Iconify icon="mdi:plus" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setAdding((v) => !v)}
               sx={{ typography: "s2", px: 0.75, py: 0 }}
             >
@@ -507,7 +507,7 @@ const ToolModesBlock = ({
               aria-label="Hide advanced"
               onClick={() => setAdvanced(false)}
             >
-              <Iconify icon="mdi:chevron-up" width={16} />
+              <Iconify icon="solar:alt-arrow-up-linear" width={16} />
             </IconButton>
           </Stack>
           {picker}
@@ -649,7 +649,7 @@ const ToolModesBlock = ({
           alignItems="center"
           sx={{ pl: 2.5, color: "amber.700" }}
         >
-          <Iconify icon="mdi:alert-outline" width={14} />
+          <Iconify icon="solar:danger-triangle-linear" width={14} />
           <Typography typography="s3" color="inherit">
             {w}
           </Typography>

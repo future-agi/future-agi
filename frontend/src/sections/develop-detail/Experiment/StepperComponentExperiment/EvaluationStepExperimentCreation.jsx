@@ -474,7 +474,7 @@ const EvalCard = ({
               >
                 <span>
                   <Pill tone="default" testId="eval-auto-chip">
-                    <Iconify icon="mdi:lock-outline" width={12} />
+                    <Iconify icon="solar:lock-linear" width={12} />
                     {`Auto · these rows failed ${item.name}`}
                   </Pill>
                 </span>
@@ -526,7 +526,7 @@ const EvalCard = ({
                 variant="text"
                 disabled={!sampleRow || Boolean(testBlockedReason)}
                 startIcon={
-                  <Iconify icon="mdi:play-circle-outline" width={16} />
+                  <Iconify icon="solar:play-circle-linear" width={16} />
                 }
                 onClick={() => setTestOpen((v) => !v)}
                 sx={{ px: 1, whiteSpace: "nowrap" }}
@@ -582,7 +582,7 @@ const EvalCard = ({
           }}
         >
           <Iconify
-            icon="mdi:alert-outline"
+            icon="solar:danger-triangle-linear"
             width={16}
             sx={{ color: "warning.dark", flexShrink: 0 }}
           />
@@ -1237,7 +1237,7 @@ const EvaluationStepExperimentCreation = ({
         }}
       >
         <Iconify
-          icon="mdi:flag-outline"
+          icon="solar:flag-linear"
           width={16}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         />
@@ -1324,7 +1324,7 @@ const EvaluationStepExperimentCreation = ({
             }}
           >
             <Iconify
-              icon="mdi:information-outline"
+              icon="solar:info-circle-linear"
               width={16}
               sx={{ color: "text.secondary", mt: "2px", flexShrink: 0 }}
             />
@@ -1350,7 +1350,7 @@ const EvaluationStepExperimentCreation = ({
               size="small"
               variant="text"
               onClick={() => setOpenRunEvaluation(true)}
-              startIcon={<Iconify icon="mdi:tune-variant" width={16} />}
+              startIcon={<Iconify icon="solar:tuning-2-linear" width={16} />}
             >
               Manage
             </Button>
@@ -1383,7 +1383,7 @@ const EvaluationStepExperimentCreation = ({
               size="small"
               onClick={() => setDraftOpen(true)}
               startIcon={
-                <Iconify icon="mdi:text-box-check-outline" width={16} />
+                <Iconify icon="solar:document-text-linear" width={16} />
               }
               sx={{ whiteSpace: "nowrap", flexShrink: 0 }}
               data-testid="draft-judge-open"

@@ -1,4 +1,5 @@
 import React, { useMemo } from "react";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import ErrorPolicySetting from "./ErrorPolicySetting";
 import ScopePolicySummary from "../ScopePolicySummary";
 import { reviewScoringLine } from "../reviewScoringLine";
@@ -106,7 +107,8 @@ function R4ReviewBlock({ values, runs, setValue }) {
     .map((c) => c?.r4)
     .find((r) => r?.mode === "local" && r?.form === "connect");
   // One estimate with the footer (costEstimateModel.costLine + history).
-  const r1 = useRunConfigs(ctx.datasetId);
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const r1 = useRunConfigs(runCatalogOffered ? ctx.datasetId : null, { enabled: runCatalogOffered });
   const history = useMemo(() => historyFromRuns(r1.data?.results), [r1.data]);
   const { preview: carryPreview } = useCarryPreview({
     values,
@@ -388,7 +390,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
         </Box>
       ) : null}
       {isSurfaceShown("exp.new.runSettings") && table?.differ ? (
-        <AmberLine icon="mdi:swap-horizontal">
+        <AmberLine icon="solar:transfer-horizontal-linear">
           <span data-testid="runs-differ">{table.differ}</span>
           {table.limitsDiffer ? (
             <Button
@@ -421,7 +423,7 @@ function R4ReviewBlock({ values, runs, setValue }) {
         </AmberLine>
       ))}
       {sideEffects.map((w) => (
-        <AmberLine key={w} icon="mdi:flash-alert-outline">
+        <AmberLine key={w} icon="solar:bolt-linear">
           {w}
         </AmberLine>
       ))}
@@ -817,7 +819,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
                 <Box sx={{ flex: 1 }} />
                 <Button
                   size="small"
-                  startIcon={<Iconify icon="mdi:plus" width={16} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={16} />}
                   onClick={() => append({ key: "", value: "" })}
                   disabled={metadataLocked}
                 >
@@ -849,7 +851,7 @@ const ReviewStep = ({ control, setValue, isEditing = false }) => {
                       disabled={metadataLocked}
                       onClick={() => remove(i)}
                     >
-                      <Iconify icon="mdi:close" width={16} />
+                      <Iconify icon="solar:close-linear" width={16} />
                     </IconButton>
                   </Box>
                 ))}

@@ -151,10 +151,10 @@ export function useLeaderboardActions(
   const [pinPending, setPinPending] = useState(false);
   const putBaseline = (runId) =>
     runId
-      ? axios.put(endpoints.develop.datasetRuns.baseline(datasetId), {
+      ? axios.put(endpoints.develop?.datasetRuns?.baseline?.(datasetId), {
           run_id: runId,
         })
-      : axios.delete(endpoints.develop.datasetRuns.baseline(datasetId));
+      : axios.delete(endpoints.develop?.datasetRuns?.baseline?.(datasetId));
   const changeBaseline = useCallback(
     async (runId, opts = {}) => {
       const previousId = opts.previousId ?? ctx.current.pinnedRunId ?? null;

@@ -120,7 +120,7 @@ export function NumbersLoadError({ onRetry, retrying = false, sx }) {
       sx={{ minWidth: 0, ...sx }}
     >
       <Iconify
-        icon="mdi:alert-circle-outline"
+        icon="solar:danger-circle-linear"
         width={16}
         sx={{ color: "error.main", flexShrink: 0 }}
       />

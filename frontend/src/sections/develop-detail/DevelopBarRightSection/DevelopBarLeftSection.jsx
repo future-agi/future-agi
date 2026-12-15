@@ -191,7 +191,7 @@ const DevelopBarLeftSection = ({
         id: "grid.failed",
         label: "Show failed rows",
         keywords: ["failed only", "fails"],
-        icon: "mdi:close-circle-outline",
+        icon: "solar:close-circle-linear",
         run: () => gridView.setFailedOnly(true),
         when: () => !disabledAll && Boolean(failedRows),
       },
@@ -199,14 +199,14 @@ const DevelopBarLeftSection = ({
         id: "grid.goToRow",
         label: "Go to row…",
         shortcut: "goToRow",
-        icon: "mdi:arrow-down-bold-box-outline",
+        icon: "solar:round-arrow-down-linear",
         run: () => setGoToRow(true),
         when: () => !disabledAll,
       },
       {
         id: "grid.copyLink",
         label: "Copy link to this view",
-        icon: "mdi:link-variant",
+        icon: "solar:link-linear",
         run: copyViewLink,
       },
       {
@@ -214,7 +214,7 @@ const DevelopBarLeftSection = ({
         label: "Filter rows…",
         keywords: ["filter", "conditions"],
         shortcut: "filter",
-        icon: "mdi:filter-outline",
+        icon: "solar:filter-linear",
         run: () => setDevelopFilterOpen(true),
         when: () => !disabledAll,
       },
@@ -340,7 +340,7 @@ const DevelopBarLeftSection = ({
                     },
                   }}
                 >
-                  <Iconify icon="mdi:filter-outline" width={18} />
+                  <Iconify icon="solar:filter-linear" width={18} />
                 </Badge>
               }
               sx={{

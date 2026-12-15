@@ -16,6 +16,8 @@ import { useParams } from "react-router-dom";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import CustomTooltip from "src/components/tooltip";
+import { endpoints } from "src/utils/axios";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { useAuthContext } from "src/auth/hooks";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
@@ -224,7 +226,7 @@ const ArrowPart = ({
         onClick={(e) => onOpen(e.currentTarget)}
         sx={{ px: 0.5, minWidth: 0 }}
       >
-        <Iconify icon="mdi:chevron-down" width={18} />
+        <Iconify icon="solar:alt-arrow-down-linear" width={18} />
       </Button>
     </Box>
   </CustomTooltip>
@@ -277,7 +279,10 @@ const NewExperimentButtonInner = ({
   const [kindAnchor, setKindAnchor] = useState(null);
   // W4 §9 (M6): a run needs run access on the dataset; the server's reason
   // is the tooltip of the disabled button.
-  const access = useDatasetAccess(datasetId);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(datasetId),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   const runReason = canEdit && !access.can.run ? access.reason("run") : null;
   const off = disabled || !canEdit || !access.can.run;
   const kinds = (
@@ -310,7 +315,7 @@ const NewExperimentButtonInner = ({
               sx={{ flexShrink: 0 }}
             >
               <Button
-                startIcon={<Iconify icon="mdi:plus" width={18} />}
+                startIcon={<Iconify icon="solar:add-linear" width={18} />}
                 disabled={off}
                 onClick={open}
                 // The toolbar's 32 px row height. R4: outlined, so the answer's

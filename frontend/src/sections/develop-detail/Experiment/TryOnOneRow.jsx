@@ -64,7 +64,8 @@ const NOT_TRY_KIND =
 // R3 for the quick test's run alone (no pinned baseline): the one example,
 // then that example in full (untruncated output, trial detail, trace).
 const readQuickTestAttempt = async (datasetId, runId) => {
-  const url = endpoints.develop.datasetRuns.results(datasetId);
+  const url = endpoints.develop?.datasetRuns?.results?.(datasetId);
+  if (!url) return null;
   const base = { runs: runId, baseline: "none" };
   const grid = readEnvelope(
     await axios.get(url, { params: { ...base, page: 0, page_size: 1 } }),
@@ -128,7 +129,7 @@ const RowPicker = ({
             startAdornment: (
               <InputAdornment position="start">
                 <Iconify
-                  icon="eva:search-fill"
+                  icon="solar:magnifer-linear"
                   width={16}
                   sx={{ color: "text.disabled" }}
                 />
@@ -317,7 +318,9 @@ const TryOnOneRow = ({
       try {
         let run = null;
         try {
-          const res = await axios.get(endpoints.develop.datasetRuns.run(runId));
+          const runUrl = endpoints.develop?.datasetRuns?.run?.(runId);
+          if (!runUrl) throw new Error("Quick test run read unavailable.");
+          const res = await axios.get(runUrl);
           run = quickTestRunOf(readEnvelope(res));
         } catch (e) {
           // Not visible yet: keep polling until the deadline.
@@ -488,14 +491,14 @@ const TryOnOneRow = ({
               sx={{ "& .MuiButton-root": { typography: "s2", height: 28 } }}
             >
               <Button
-                startIcon={<Iconify icon="mdi:play-outline" width={16} />}
+                startIcon={<Iconify icon="solar:play-linear" width={16} />}
                 onClick={() => start()}
                 sx={{ ...(compact && { px: 1 }) }}
               >
                 Try on one row
               </Button>
               <Button
-                endIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+                endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
                 onClick={(e) => setPickerAnchor(e.currentTarget)}
                 aria-label="Pick a row"
                 aria-haspopup="dialog"
@@ -578,7 +581,7 @@ const TryOnOneRow = ({
           sx={{ mt: 0.75 }}
         >
           <Iconify
-            icon="mdi:information-outline"
+            icon="solar:info-circle-linear"
             width={16}
             sx={{ color: "warning.main", flexShrink: 0 }}
           />
@@ -626,7 +629,7 @@ const TryOnOneRow = ({
           sx={{ mt: 0.75 }}
         >
           <Iconify
-            icon="mdi:alert-outline"
+            icon="solar:danger-triangle-linear"
             width={16}
             sx={{ color: "warning.main", flexShrink: 0 }}
           />
@@ -671,7 +674,7 @@ const TryOnOneRow = ({
           }}
         >
           <Iconify
-            icon="mdi:alert-circle-outline"
+            icon="solar:danger-circle-linear"
             width={16}
             color="error.main"
           />
@@ -710,7 +713,7 @@ const TryOnOneRow = ({
               sx={{ p: 0.25, ml: -0.5 }}
             >
               <Iconify
-                icon={open ? "mdi:chevron-down" : "mdi:chevron-right"}
+                icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
                 width={16}
               />
             </IconButton>
@@ -793,7 +796,7 @@ const TryOnOneRow = ({
                       cursor: "help",
                     }}
                   >
-                    <Iconify icon="mdi:alert-outline" width={14} />
+                    <Iconify icon="solar:danger-triangle-linear" width={14} />
                     {claim.label}
                   </Box>
                 </CustomTooltip>
@@ -877,7 +880,7 @@ const TryOnOneRow = ({
                   size="small"
                   variant="outlined"
                   color="inherit"
-                  startIcon={<Iconify icon="mdi:swap-vertical" width={14} />}
+                  startIcon={<Iconify icon="solar:transfer-vertical-linear" width={14} />}
                   onClick={() => setPickerAnchor(footerRef.current)}
                   sx={{ typography: "s2" }}
                 >
@@ -887,7 +890,7 @@ const TryOnOneRow = ({
                   size="small"
                   variant="text"
                   disabled={!attempt.trace_id}
-                  endIcon={<Iconify icon="mdi:arrow-top-right" width={14} />}
+                  endIcon={<Iconify icon="solar:arrow-right-up-linear" width={14} />}
                   onClick={() => setFullTrace(true)}
                   sx={{ typography: "s2" }}
                 >

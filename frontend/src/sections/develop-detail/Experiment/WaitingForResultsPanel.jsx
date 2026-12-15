@@ -576,7 +576,7 @@ const WaitingForResultsPanel = ({ launched, onDone }) => {
         }}
       >
         <Iconify
-          icon="mdi:timer-sand"
+          icon="solar:hourglass-linear"
           width={20}
           sx={{ color: "status.info.fg", mt: 0.25 }}
         />

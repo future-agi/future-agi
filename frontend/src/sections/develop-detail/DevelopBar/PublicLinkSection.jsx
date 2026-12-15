@@ -20,6 +20,8 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import StatusLine from "src/sections/common/Access/StatusLine";
@@ -189,7 +191,9 @@ export default function PublicLinkSection({ datasetId }) {
     datasetId,
   );
   const { data: versions } = useDatasetVersions(
-    policy?.can_edit ? datasetId : null,
+    policy?.can_edit && isDevelopEndpointOffered(endpoints?.develop?.versions?.list)
+      ? datasetId
+      : null,
   );
   const revoke = useDeleteSharedLink();
   const reissue = useReissueSharedLink();

@@ -1,4 +1,6 @@
 import { useMemo } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import { useCarryOverPreview } from "src/api/develop/experiment-create";
 import { carryOverPreviewBody } from "./experimentBody";
 import { carryMoved, savedVersionIdOf } from "./costEstimateModel";
@@ -46,6 +48,8 @@ export function useCarryPreview({
       evalsKey,
     ],
   );
-  const { preview, failed } = useCarryOverPreview(body, { enabled: on });
+  const { preview, failed } = useCarryOverPreview(body, {
+    enabled: on && isDevelopEndpointOffered(endpoints?.develop?.experiment?.carryOverPreview),
+  });
   return { preview, failed };
 }

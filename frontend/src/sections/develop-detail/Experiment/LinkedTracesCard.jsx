@@ -190,7 +190,7 @@ const LinkedTracesCard = ({
     <RunCardShell
       icon={
         <Iconify
-          icon="mdi:transit-connection-variant"
+          icon="solar:plug-circle-linear"
           width={16}
           sx={{ color: "text.secondary" }}
         />
@@ -225,7 +225,7 @@ const LinkedTracesCard = ({
                 <Button
                   size="small"
                   data-testid="linked-add-filter"
-                  startIcon={<Iconify icon="mdi:plus" width={14} />}
+                  startIcon={<Iconify icon="solar:add-linear" width={14} />}
                   sx={{ typography: "s2" }}
                   onClick={() =>
                     setDraftFilter({ key: "", op: "=", value: "" })
@@ -334,8 +334,8 @@ const LinkedTracesCard = ({
               <Iconify
                 icon={
                   line?.matched
-                    ? "mdi:check-circle-outline"
-                    : "mdi:alert-circle-outline"
+                    ? "solar:check-circle-linear"
+                    : "solar:danger-circle-linear"
                 }
                 width={16}
                 sx={{

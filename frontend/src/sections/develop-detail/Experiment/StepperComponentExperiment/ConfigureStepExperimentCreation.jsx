@@ -328,7 +328,7 @@ const ConfigureStepExperimentCreation = ({
       <Button
         size="small"
         onClick={() => setShowDescription(true)}
-        startIcon={<Iconify icon="mdi:plus" width={14} />}
+        startIcon={<Iconify icon="solar:add-linear" width={14} />}
         sx={{ flexShrink: 0, typography: "s2", color: "text.secondary" }}
       >
         Description
@@ -514,7 +514,7 @@ const ConfigureStepExperimentCreation = ({
               <CircularProgress size={14} sx={{ color: "text.disabled" }} />
             ) : valid ? (
               <Iconify
-                icon="mdi:check-circle"
+                icon="solar:check-circle-bold"
                 width={16}
                 sx={{ color: "success.main" }}
               />

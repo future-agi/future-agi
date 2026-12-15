@@ -132,7 +132,7 @@ export const TargetCell = (params) => {
   return (
     <Cell gap={0.5}>
       <Iconify
-        icon={TARGET_ICON[data.target_type] ?? "mdi:help-circle-outline"}
+        icon={TARGET_ICON[data.target_type] ?? "solar:question-circle-linear"}
         width={16}
         sx={{ color: "text.secondary", flexShrink: 0 }}
       />
@@ -583,7 +583,7 @@ export const CreatedByCell = (params) => {
         }}
       >
         {ci ? (
-          <Iconify icon="mdi:robot-outline" width={13} />
+          <Iconify icon="solar:bot-linear" width={13} />
         ) : (
           who.name
             .split(" ")
@@ -717,7 +717,7 @@ export const IterationNameCell = (params) => {
       >
         {!isRoot ? (
           <Iconify
-            icon="mdi:subdirectory-arrow-right"
+            icon="solar:map-arrow-right-linear"
             width={14}
             sx={{ color: "text.disabled", mr: 0.5, flexShrink: 0 }}
           />
@@ -756,7 +756,7 @@ export const IterationNameCell = (params) => {
             }}
           >
             <Iconify
-              icon="mdi:chevron-right"
+              icon="solar:alt-arrow-right-linear"
               width={16}
               sx={{
                 transition: "transform 120ms",

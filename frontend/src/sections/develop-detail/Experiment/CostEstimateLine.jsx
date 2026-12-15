@@ -1,4 +1,6 @@
 import React, { useMemo, useState } from "react";
+import { endpoints } from "src/utils/axios";
+import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
 import PropTypes from "prop-types";
 import { Box, Button, Popover, Stack, Typography } from "@mui/material";
 import { useWatch } from "react-hook-form";
@@ -44,7 +46,8 @@ function useEstimateInputs(values) {
   } = useExperimentForm();
   // L5 G3: the engine's inputs (agent node models, custom model prices).
   const engine = useEngineCostInputs(values?.promptConfig);
-  const r1 = useRunConfigs(datasetId);
+  const runCatalogOffered = isDevelopEndpointOffered(endpoints?.develop?.datasetRuns?.list);
+  const r1 = useRunConfigs(runCatalogOffered ? datasetId : null, { enabled: runCatalogOffered });
   const history = useMemo(() => historyFromRuns(r1.data?.results), [r1.data]);
   const { preview: carryPreview } = useCarryPreview({
     values,
@@ -129,7 +132,7 @@ const CostEstimateLine = ({ control, setValue }) => {
         sx={{ minWidth: 0 }}
       >
         <Iconify
-          icon={amber ? "mdi:alert-outline" : "mdi:cash-multiple"}
+          icon={amber ? "solar:danger-triangle-linear" : "solar:dollar-linear"}
           width={16}
           sx={{ color: amber ? "amber.700" : "text.secondary", flexShrink: 0 }}
         />

@@ -59,7 +59,8 @@ import {
 import ShareDatasetDialog from "./ShareDatasetDialog";
 import { headerAccessDoors } from "./headerAccessDoors";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
-import { deleteHandoffState } from "src/sections/develop/deleteHandoff";
+import axios, { endpoints } from "src/utils/axios";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import { useRequestDatasetAccess } from "src/api/develop/dataset-access";
 import {
   REQUESTED_LINE,
@@ -129,6 +130,7 @@ export default function DatasetHeaderBar({
   const queryClient = useQueryClient();
   const duplicateInFlight = useRef(false);
   const [duplicating, setDuplicating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // IT-R4 G2 P6: a dataset opens where you left it (DevelopView reads it).
   useEffect(() => {
     rememberLastTab(dataset, currentTab);
@@ -202,7 +204,10 @@ export default function DatasetHeaderBar({
   const canCreate = Boolean(RolePermission.DATASETS[PERMISSIONS.CREATE][role]);
   // W4 §9 (M6): the dataset's access view (Delete needs Manage; New
   // experiment needs run, NewExperimentButton reads it too).
-  const access = useDatasetAccess(dataset);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(dataset),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   const requestAccess = useRequestDatasetAccess(dataset);
   const doors = headerAccessDoors({
     roleDelete: RolePermission.DATASETS[PERMISSIONS.DELETE][role],
@@ -253,7 +258,7 @@ export default function DatasetHeaderBar({
           {
             id: "compare",
             label: "Compare datasets",
-            icon: "mdi:compare-horizontal",
+            icon: "solar:columns-2-linear",
             tooltip:
               "Compare this dataset with up to 2 others, column by column",
             disabled: blocked,
@@ -269,7 +274,7 @@ export default function DatasetHeaderBar({
     {
       id: "optimize",
       label: "Optimize",
-      icon: "mdi:auto-fix",
+      icon: "solar:magic-stick-3-linear",
       tooltip: "Improve a prompt's accuracy on these rows",
       disabled: blocked || !canEdit,
       reason: !canEdit ? "Viewers can't start optimizations" : "Add rows first",
@@ -282,7 +287,7 @@ export default function DatasetHeaderBar({
             id: "configure",
             label: "Dataset settings",
             short: "Settings",
-            icon: "mdi:cog-outline",
+            icon: "solar:settings-linear",
             tooltip:
               settingsReal || !real ? "Name, description and tags" : "Name",
             disabled: !canEdit,
@@ -297,7 +302,7 @@ export default function DatasetHeaderBar({
           {
             id: "share",
             label: "Share",
-            icon: "mdi:share-variant-outline",
+            icon: "solar:share-linear",
             tooltip: "Share a link to this dataset",
             run: () => setDialog("share"),
           },
@@ -320,7 +325,7 @@ export default function DatasetHeaderBar({
         id: "dataset.newExperiment",
         label: "Run an experiment on this dataset",
         keywords: ["new experiment", "compare", "run"],
-        icon: "mdi:flask-outline",
+        icon: "solar:test-tube-linear",
         run: () => {
           if (currentTab !== "data") setCurrentTab?.("data");
           gate("experiment", () =>
@@ -334,20 +339,20 @@ export default function DatasetHeaderBar({
       {
         id: "dataset.copyId",
         label: "Copy dataset id",
-        icon: "mdi:content-copy",
+        icon: "solar:copy-linear",
         run: copyId,
       },
       {
         id: "dataset.duplicate",
         label: "Duplicate dataset",
-        icon: "mdi:content-duplicate",
+        icon: "solar:documents-linear",
         run: duplicate,
         when: () => canCreate && Boolean(item) && !duplicating,
       },
       {
         id: "dataset.delete",
         label: "Delete dataset",
-        icon: "mdi:delete-outline",
+        icon: "solar:trash-bin-trash-linear",
         run: () => setDialog("delete"),
         when: () => canDelete,
       },
@@ -358,7 +363,7 @@ export default function DatasetHeaderBar({
               id: "dataset.auditLog",
               label: "Open the dataset's audit log",
               keywords: ["audit", "history", "who changed"],
-              icon: "mdi:history",
+              icon: "solar:history-linear",
               run: () => setDialog("audit"),
             },
           ]
@@ -413,7 +418,7 @@ export default function DatasetHeaderBar({
           {
             id: "addProduction",
             label: "Add production failures",
-            icon: "mdi:database-import-outline",
+            icon: "solar:database-linear",
             secondary: "Failing production traces become rows",
             disabled: !canEdit,
             reason: "Viewers can't add rows",
@@ -426,7 +431,7 @@ export default function DatasetHeaderBar({
     {
       id: "duplicate",
       label: "Duplicate",
-      icon: "mdi:content-duplicate",
+      icon: "solar:documents-linear",
       disabled: !canCreate || !item || duplicating,
       reason: !canCreate
         ? "Viewers can't create datasets"
@@ -438,7 +443,7 @@ export default function DatasetHeaderBar({
     {
       id: "copyId",
       label: "Copy dataset id",
-      icon: "mdi:content-copy",
+      icon: "solar:copy-linear",
       secondary: shortId(dataset),
       run: copyId,
     },
@@ -451,7 +456,7 @@ export default function DatasetHeaderBar({
             label: doors.requestDownload.requested
               ? "Download requested"
               : "Request download access",
-            icon: "mdi:download-lock-outline",
+            icon: "solar:lock-keyhole-linear",
             secondary: doors.requestDownload.requested
               ? REQUESTED_LINE
               : `Asks ${namesOr(access.ask) || "an admin"}`,
@@ -472,7 +477,7 @@ export default function DatasetHeaderBar({
           {
             id: "auditLog",
             label: "Audit log",
-            icon: "mdi:history",
+            icon: "solar:history-linear",
             secondary: "Versions, labels, access, sharing and reviews",
             run: () => setDialog("audit"),
           },
@@ -481,7 +486,7 @@ export default function DatasetHeaderBar({
     {
       id: "delete",
       label: "Delete",
-      icon: "mdi:delete-outline",
+      icon: "solar:trash-bin-trash-linear",
       danger: true,
       disabled: !canDelete,
       reason: doors.deleteReason,
@@ -544,7 +549,7 @@ export default function DatasetHeaderBar({
             onClick={(e) => setMenuAnchor(e.currentTarget)}
             sx={OUTLINED_ICON_SX}
           >
-            <Iconify icon="mdi:dots-horizontal" width={18} />
+            <Iconify icon="solar:menu-dots-linear" width={18} />
           </IconButton>
         </CustomTooltip>
       )}
@@ -614,7 +619,7 @@ export default function DatasetHeaderBar({
               flexShrink: 0,
             }}
           >
-            <Iconify icon="mdi:arrow-left" width={16} />
+            <Iconify icon="solar:arrow-left-linear" width={16} />
             Datasets
           </Link>
           <Typography typography="s1" color="text.disabled">
@@ -663,7 +668,7 @@ export default function DatasetHeaderBar({
           </Box>
           {copied && (
             <Iconify
-              icon="mdi:check"
+              icon="solar:check-linear"
               width={16}
               sx={{ color: "success.main", flexShrink: 0 }}
             />
@@ -675,7 +680,7 @@ export default function DatasetHeaderBar({
               aria-label="Switch dataset"
               onClick={() => setPickerOpen(true)}
             >
-              <Iconify icon="mdi:chevron-down" width={18} />
+              <Iconify icon="solar:alt-arrow-down-linear" width={18} />
             </IconButton>
           </CustomTooltip>
           <DatasetSelectDropDown
@@ -779,19 +784,43 @@ export default function DatasetHeaderBar({
         <ConfirmDialog
           open
           {...headerDeleteProps(item ?? { id: dataset, name })}
-          onConfirm={() => {
-            if (headerDeleteProps(item ?? { id: dataset, name }).confirmDisabled)
+          onConfirm={async () => {
+            if (
+              deleting ||
+              headerDeleteProps(item ?? { id: dataset, name }).confirmDisabled
+            )
               return;
-            setDialog(null);
-            navigate("/dashboard/develop", {
-              state: deleteHandoffState({
-                id: dataset,
-                name: item?.name ?? name,
-                numberOfExperiments: item?.numberOfExperiments ?? 0,
-              }),
-            });
+            setDeleting(true);
+            try {
+              await axios.delete(endpoints.develop.deleteDataset(), {
+                data: { dataset_ids: [dataset] },
+              });
+              queryClient.invalidateQueries({
+                queryKey: ["develop", "dataset-list"],
+              });
+              queryClient.invalidateQueries({
+                queryKey: ["develop", "dataset-name-list"],
+              });
+              queryClient.invalidateQueries({ queryKey: ["datasets", "list"] });
+              notify(`Deleted "${item?.name ?? name}"`, {
+                variant: "success",
+                key: "dataset-delete",
+              });
+              setDialog(null);
+              navigate("/dashboard/develop");
+            } catch (error) {
+              notify(
+                refusalSentence(
+                  error,
+                  `Couldn't delete "${item?.name ?? name}".`,
+                ),
+                { variant: "error", key: "dataset-delete" },
+              );
+            } finally {
+              setDeleting(false);
+            }
           }}
-          onClose={() => setDialog(null)}
+          onClose={() => !deleting && setDialog(null)}
         />
       )}
       {dialog === "share" && (

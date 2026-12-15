@@ -8,6 +8,8 @@ import SvgColor from "src/components/svg-color";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
 import { useAuthContext } from "src/auth/hooks";
 import { isSurfaceShown } from "src/launch/launchSwitch";
+import { endpoints } from "src/utils/axios";
+import { resolveDevelopDatasetAccess } from "../DataTab/dataAccessGate";
 import useDatasetAccess from "src/sections/common/Access/useDatasetAccess";
 import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import NewExperimentButton from "../Experiment/NewExperimentButton";
@@ -49,7 +51,10 @@ function FirstExperimentAction() {
     searchParams.get("fromScenario") !== "true";
   const { role } = useAuthContext();
   const canEdit = Boolean(RolePermission.DATASETS[PERMISSIONS.UPDATE][role]);
-  const access = useDatasetAccess(hosted ? dataset : undefined);
+  const access = resolveDevelopDatasetAccess(
+    useDatasetAccess(hosted ? dataset : undefined),
+    Boolean(endpoints?.develop?.datasetAccess),
+  );
   const setProcessingComplete = useDatasetOriginStore(
     (state) => state.setProcessingComplete,
   );
