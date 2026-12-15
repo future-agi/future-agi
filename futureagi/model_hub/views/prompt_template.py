@@ -4491,11 +4491,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
+            _check_usage: Any = None
             try:
                 from ee.usage.services.metering import check_usage as _check_usage
             except ImportError:
                 _check_usage = None
-            if _check_usage is not None and organization is not None:
+            if callable(_check_usage) and organization is not None:
                 usage_check = _check_usage(
                     str(organization.id),
                     APICallTypeChoices.PROMPT_BENCH.value,
@@ -4517,7 +4518,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 token_text = f"{token_text} {prompt_instructions}"
             billing_config = {
                 "input_tokens": (
-                    count_text_tokens(token_text) if count_text_tokens else 0
+                    count_text_tokens(token_text) if callable(count_text_tokens) else 0
                 ),
                 "variable_count": variable_count,
             }

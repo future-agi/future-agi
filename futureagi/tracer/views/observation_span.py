@@ -2323,10 +2323,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             workspace_id = getattr(getattr(request, "workspace", None), "id", None)
             created_span_ids = []
 
+            from typing import Any
+
             from tracer.ee_boundary import NOT_BILLED, check_usage
             from tracer.utils.usage_emit import emit_span_ingestion_usage
 
-            span_count = len(data_arr) if isinstance(data_arr, list) else 1
+            raw_spans: Any = data_arr
+            span_count = len(raw_spans) if isinstance(raw_spans, list) else 1
             usage_check = check_usage(
                 str(organization_id),
                 "tracing_event",
