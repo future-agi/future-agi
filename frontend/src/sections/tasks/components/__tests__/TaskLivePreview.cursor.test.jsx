@@ -173,7 +173,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
       expect(
         screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
       ).not.toBeInTheDocument();
-      expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("No matching rows in this window yet"),
+      ).not.toBeInTheDocument();
       await act(async () => vi.advanceTimersByTimeAsync(1_000));
       expect(mocks.get).toHaveBeenCalledTimes(1);
 
@@ -183,7 +185,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
       await act(async () => {
         await vi.advanceTimersByTimeAsync(1);
       });
-      expect(screen.getByText("No matching rows")).toBeVisible();
+      expect(
+        screen.getByText("No matching rows in this window yet"),
+      ).toBeVisible();
       expect(mocks.get).toHaveBeenCalledTimes(1);
       expect(mocks.post).not.toHaveBeenCalled();
       view.unmount();
@@ -240,12 +244,16 @@ describe("TaskLivePreview sparse cursor continuation", () => {
         vi.advanceTimersByTimeAsync(ANALYTICS_REQUEST_TIMEOUT_MS - 10_000 + 1),
       );
       expect(continuationSignal.aborted).toBe(true);
-      expect(screen.getByText("Preparing the exact preview.")).toBeVisible();
+      expect(
+        screen.getByText(`No matching ${rowType} found so far.`),
+      ).toBeVisible();
       expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
       expect(
         screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
       ).not.toBeInTheDocument();
-      expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("No matching rows in this window yet"),
+      ).not.toBeInTheDocument();
 
       // Even a transport that ignores abort must not publish a late terminal
       // result, overwrite the pending cursor, or auto-start another attempt.
@@ -254,13 +262,17 @@ describe("TaskLivePreview sparse cursor continuation", () => {
         await vi.advanceTimersByTimeAsync(1_000);
       });
       expect(listCalls).toBe(2);
-      expect(screen.getByText("Preparing the exact preview.")).toBeVisible();
+      expect(
+        screen.getByText(`No matching ${rowType} found so far.`),
+      ).toBeVisible();
       await act(async () => {
         screen.getByRole("button", { name: "Continue search" }).click();
         await vi.advanceTimersByTimeAsync(1);
       });
       await act(async () => vi.advanceTimersByTimeAsync(10));
-      expect(screen.getByText("No matching rows")).toBeVisible();
+      expect(
+        screen.getByText("No matching rows in this window yet"),
+      ).toBeVisible();
       expect(mocks.get.mock.calls[2][1].params.cursor).toBe(checkpoint);
       expect(mocks.get.mock.calls[2][1].params).not.toHaveProperty(
         "page_number",
@@ -544,7 +556,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
       }),
     );
     await waitFor(() =>
-      expect(screen.queryByText("No matching rows")).not.toBeInTheDocument(),
+      expect(
+        screen.queryByText("No matching rows in this window yet"),
+      ).not.toBeInTheDocument(),
     );
   });
 
@@ -607,7 +621,7 @@ describe("TaskLivePreview sparse cursor continuation", () => {
     expect(
       mocks.get.mock.calls.filter(([url]) => url === "/traces/trace-first/"),
     ).toHaveLength(1);
-    expect(screen.getByText(/≥37 matching total/)).toBeVisible();
+    expect(screen.getByText(/at least 37 rows match/)).toBeVisible();
     const firstListRequest = mocks.get.mock.calls.find(
       ([url]) => url === "/traces/",
     );
@@ -656,7 +670,7 @@ describe("TaskLivePreview sparse cursor continuation", () => {
     await screen.findByText(/Row 2 of 2/);
     await screen.findByText(/trace-second detail/);
     expect(listCalls).toBe(2);
-    expect(screen.getByText(/≥37 matching total/)).toBeVisible();
+    expect(screen.getByText(/at least 37 rows match/)).toBeVisible();
     await waitFor(() =>
       expect(
         queryClient.getQueryCache().findAll({
@@ -839,7 +853,7 @@ describe("TaskLivePreview sparse cursor continuation", () => {
       ).toHaveLength(1),
     );
     expect(listCalls).toBe(1);
-    expect(screen.getByText(/≥37 matching total/)).toBeVisible();
+    expect(screen.getByText(/at least 37 rows match/)).toBeVisible();
     const firstListRequest = mocks.get.mock.calls.filter(
       ([url]) => url === "/calls/",
     )[0];
@@ -893,7 +907,7 @@ describe("TaskLivePreview sparse cursor continuation", () => {
       ).toHaveLength(2),
     );
     expect(listCalls).toBe(2);
-    expect(screen.getByText(/≥37 matching total/)).toBeVisible();
+    expect(screen.getByText(/at least 37 rows match/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Next row" })).toBeDisabled();
   });
 
@@ -1146,7 +1160,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
     expect(
       screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No matching rows in this window yet"),
+    ).not.toBeInTheDocument();
 
     await act(async () => continueSearch.click());
     await screen.findByText("Row 1 of 1");
@@ -1209,10 +1225,12 @@ describe("TaskLivePreview sparse cursor continuation", () => {
       name: "Continue search",
     });
     expect(spanListCalls).toBe(13);
-    expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No matching rows in this window yet"),
+    ).not.toBeInTheDocument();
 
     await act(async () => continueSearch.click());
-    await screen.findByText("No matching rows");
+    await screen.findByText("No matching rows in this window yet");
     expect(
       screen.queryByRole("button", { name: "Continue search" }),
     ).not.toBeInTheDocument();
@@ -1315,7 +1333,8 @@ describe("TaskLivePreview sparse cursor continuation", () => {
     );
 
     await screen.findByText("Row 1 of 1");
-    expect(screen.getByText(/retained preview row/)).toBeVisible();
+    // Row detail loads after the row counter renders; wait for it.
+    expect(await screen.findByText(/retained preview row/)).toBeVisible();
     await act(async () => {
       screen.getByRole("button", { name: "Next row" }).click();
     });
@@ -1323,8 +1342,10 @@ describe("TaskLivePreview sparse cursor continuation", () => {
     const retrySearch = await screen.findByRole("button", {
       name: "Retry search",
     });
-    expect(screen.getByText("The exact preview was paused.")).toBeVisible();
-    expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+    expect(screen.getByText("We couldn't finish the search.")).toBeVisible();
+    expect(
+      screen.queryByText("No matching rows in this window yet"),
+    ).not.toBeInTheDocument();
 
     const failedResumeRequest = mocks.get.mock.calls.filter(
       ([url]) => url === "/spans/",
@@ -1412,7 +1433,7 @@ describe("TaskLivePreview sparse cursor continuation", () => {
 
     await screen.findByText("Row 1 of 1");
     expect(
-      screen.getByText(/preview recovered after cold retry/),
+      await screen.findByText(/preview recovered after cold retry/),
     ).toBeVisible();
     expect(spanListCalls).toBe(2);
   });
@@ -1483,7 +1504,7 @@ describe("TaskLivePreview sparse cursor continuation", () => {
     );
 
     await screen.findByText("Row 1 of 1");
-    expect(screen.getByText(/legacy preview value/)).toBeVisible();
+    expect(await screen.findByText(/legacy preview value/)).toBeVisible();
     expect(spanListCalls).toBe(2);
     const firstSpanRequest = mocks.get.mock.calls.find(
       ([url]) => url === "/spans/",
@@ -1521,7 +1542,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
 
     await screen.findByText(QUERY_FAILED_RETRY_MESSAGE);
     expect(mocks.get).toHaveBeenCalledTimes(2);
-    expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No matching rows in this window yet"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Continue search" }),
     ).not.toBeInTheDocument();
@@ -1566,7 +1589,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
 
     await screen.findByText(QUERY_FAILED_RETRY_MESSAGE);
     expect(spanListCalls).toBe(26);
-    expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No matching rows in this window yet"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Continue search" }),
     ).not.toBeInTheDocument();
@@ -1625,8 +1650,10 @@ describe("TaskLivePreview sparse cursor continuation", () => {
         ),
       );
       expect(oldSignal.aborted).toBe(true);
-      expect(screen.getAllByRole("progressbar")[0]).toBeVisible();
-      expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+      expect(screen.getByText("Finding a matching row…")).toBeVisible();
+      expect(
+        screen.queryByText("No matching rows in this window yet"),
+      ).not.toBeInTheDocument();
       expect(
         screen.queryByText(QUERY_FAILED_RETRY_MESSAGE),
       ).not.toBeInTheDocument();
@@ -1644,7 +1671,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
         ),
       );
       await screen.findByText(/current task preview/);
-      expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
+      expect(
+        screen.queryByText("Finding a matching row…"),
+      ).not.toBeInTheDocument();
       expect(mocks.post).not.toHaveBeenCalled();
     } finally {
       await act(async () => {
@@ -2279,7 +2308,9 @@ describe("TaskLivePreview sparse cursor continuation", () => {
 
     expect(await screen.findByText(SPAN_REFERENCE_ERROR)).toBeVisible();
     expect(screen.queryByText(/DB::Exception/)).not.toBeInTheDocument();
-    expect(screen.queryByText("No matching rows")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No matching rows in this window yet"),
+    ).not.toBeInTheDocument();
   });
 });
 

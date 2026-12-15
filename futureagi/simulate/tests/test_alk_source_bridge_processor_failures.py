@@ -15,8 +15,13 @@ import pytest
 
 from simulate.services import alk_source_bridge
 from simulate.services.hosted_harness import HostedHarnessError
+from simulate.services.hosted_sandbox import SandboxProviderError
+from simulate.tests.sandbox_reads import Oversized, Read, reading_exec
+
+pytestmark = pytest.mark.django_db
 
 PAYLOAD = {"version": "environment-sources.request.v1", "operation": "prepare"}
+RESPONSE_PATH = "/work/source-response.json"
 GOOD_RESPONSE = json.dumps(
     {
         "version": "environment-sources.response.v1",
@@ -28,19 +33,26 @@ GOOD_RESPONSE = json.dumps(
 
 
 class _Sandbox:
+    """Serves ``body`` as the response file through bounded reads; None is absent."""
+
     def __init__(self, exit_code, body, stderr=""):
-        self.downloads = 0
+        self.reads = []
         self.deleted = False
-        self._body = body
+        self.exec_calls = []
         run = SimpleNamespace(exit_code=exit_code, stderr=stderr)
+        files = {} if body is None else {RESPONSE_PATH: body}
         self.fs = SimpleNamespace(
             upload_file=lambda data, path: None, download_file=self._download
         )
-        self.process = SimpleNamespace(exec=lambda command, env=None, timeout=0: run)
+
+        def _run(command, env=None, timeout=0, **kwargs):
+            self.exec_calls.append((command, env, timeout))
+            return run
+
+        self.process = SimpleNamespace(exec=reading_exec(files, _run, reads=self.reads))
 
     def _download(self, path, timeout):
-        self.downloads += 1
-        return self._body
+        raise AssertionError(f"{path} was downloaded whole")
 
     def delete(self):
         self.deleted = True
@@ -86,7 +98,7 @@ def test_a_processor_that_died_is_logged_with_its_exit_code(run_processor, caplo
     assert "exited with an error" in message
     assert "exit code 2" in message
     assert "ModuleNotFoundError" in message
-    assert sandbox.downloads == 0
+    assert sandbox.reads == []
     assert sandbox.deleted
 
 
@@ -124,6 +136,29 @@ def test_the_logged_stderr_is_redacted_and_only_its_tail(run_processor, caplog):
     assert message.count("x") <= alk_source_bridge.STDERR_TAIL_CHARS
 
 
+@pytest.mark.parametrize(
+    "body",
+    [Oversized(4096), None, SandboxProviderError("read failed")],
+    ids=["over-the-cap", "absent", "provider-error"],
+)
+def test_the_response_is_read_no_further_than_the_cap(
+    run_processor, caplog, monkeypatch, body
+):
+    # A small cap keeps the oversized file small here too.
+    monkeypatch.setattr(alk_source_bridge, "MAX_RESPONSE_BYTES", 64)
+    sandbox = run_processor(0, body)
+
+    with pytest.raises(HostedHarnessError) as caught:
+        alk_source_bridge.execute_source_request(PAYLOAD)
+
+    assert caught.value.code == "source_processor_unavailable"
+    assert caught.value.retryable
+    assert _failure_logs(caplog) == []
+    # One read of at most the cap plus one byte, never a whole download.
+    assert sandbox.reads == [Read("head", RESPONSE_PATH, 65)]
+    assert sandbox.deleted
+
+
 def test_a_good_response_is_returned_and_nothing_is_logged(run_processor, caplog):
     run_processor(0, GOOD_RESPONSE)
 
@@ -131,3 +166,35 @@ def test_a_good_response_is_returned_and_nothing_is_logged(run_processor, caplog
 
     assert response["ok"] is True
     assert _failure_logs(caplog) == []
+
+
+@pytest.mark.parametrize("exit_code", [124, 137])
+def test_a_processor_over_its_time_limit_fails_with_a_timeout_reason(
+    run_processor, caplog, exit_code
+):
+    sandbox = run_processor(exit_code, b"", stderr="still parsing")
+
+    with pytest.raises(HostedHarnessError) as caught:
+        alk_source_bridge.execute_source_request(PAYLOAD)
+
+    assert caught.value.code == "source_read_timed_out"
+    assert caught.value.status_code == 504
+    assert caught.value.retryable is False
+    [message] = _failure_logs(caplog)
+    assert "exceeded its time limit" in message
+    assert f"exit code {exit_code}" in message
+    assert sandbox.reads == []
+    assert sandbox.deleted
+
+
+def test_the_processor_command_has_a_time_limit(run_processor):
+    sandbox = run_processor(0, GOOD_RESPONSE)
+
+    alk_source_bridge.execute_source_request(PAYLOAD)
+
+    assert len(sandbox.exec_calls) == 1
+    command, _env, exec_timeout = sandbox.exec_calls[0]
+    assert command.startswith(
+        f"timeout --kill-after=10 {alk_source_bridge.READ_LIMIT_SECONDS} "
+    )
+    assert alk_source_bridge.READ_LIMIT_SECONDS < exec_timeout

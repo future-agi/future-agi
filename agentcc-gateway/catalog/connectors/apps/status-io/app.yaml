@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "status-io"
+version: "1.0.0"
+name: "Status.io"
+description: "Automate Status.io customer status pages, service components, incident updates, and maintenances."
+vendor:
+  name: "Status.io"
+  domains:
+    - "status.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "status-pages"
+  - "incident-communication"
+  - "observability"
+tags:
+  - "status-io"
+  - "statuspage"
+  - "components"
+  - "maintenance"
+docsUrl: "https://kb.status.io/developers/public-status-api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://kb.status.io/developers/public-status-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

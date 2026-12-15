@@ -4,6 +4,9 @@ import { htmlTreeAsString } from "@sentry/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as projection from "../saml-telemetry-urls";
 import * as insights from "../insights-telemetry";
+import * as embedGuard from "src/sections/omega/embed/telemetry/guard";
+import * as embedGuards from "src/sections/omega/embed/telemetry/sdk-guards";
+import { guardSentryTransport } from "src/sections/omega/embed/telemetry/sentry-replay-transport";
 import * as linkEvents from "../replay-link-events";
 
 const main = readFileSync("src/main.jsx", "utf8");
@@ -21,14 +24,28 @@ function sentryOptions(hooks = {}) {
   runInNewContext(source, {
     ...projection,
     ...insights,
+    ...embedGuard,
+    ...embedGuards,
+    guardSentryTransport,
     ...linkEvents,
     ...hooks,
     Sentry: {
       init(value) {
         options = value;
       },
-      browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
+      reactRouterV6BrowserTracingIntegration: (value) => ({
+        name: "Tracing",
+        ...value,
+      }),
+      spotlightBrowserIntegration: () => ({ name: "Spotlight" }),
+      makeFetchTransport: (value) => value,
     },
+    React: { useEffect() {} },
+    useLocation() {},
+    useNavigationType() {},
+    createRoutesFromChildren() {},
+    matchRoutes() {},
+    SENTRY_SPOTLIGHT_ENABLED: false,
     SENTRY_DSN: "",
     CURRENT_ENVIRONMENT: "local",
     HOST_API: "https://api.invalid",
@@ -566,18 +583,19 @@ describe("core click breadcrumbs inside a replay block", () => {
     expect(breadcrumb.message).not.toContain("aria-label");
   });
 
-  it("keeps a click outside any block as it is", () => {
+  it("keeps a click outside any block except element titles", () => {
     const button = document.createElement("button");
+    button.setAttribute("type", "button");
     button.setAttribute("title", "Download file");
     document.body.append(button);
     const message = htmlTreeAsString(button);
     const breadcrumb = { category: "ui.click", message };
-    expect(
-      sentryOptions().beforeBreadcrumb(breadcrumb, {
-        event: { target: button },
-      }),
-    ).toEqual(breadcrumb);
     expect(message).toContain('[title="Download file"]');
+    const result = sentryOptions().beforeBreadcrumb(breadcrumb, {
+      event: { target: button },
+    });
+    expect(result.message).not.toContain("Download file");
+    expect(result.message).toContain('button[type="button"]');
   });
 });
 

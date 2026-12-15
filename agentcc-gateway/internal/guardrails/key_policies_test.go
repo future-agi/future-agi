@@ -110,9 +110,11 @@ func TestKeyPolicyMonitorDoesNotChangeRequestOrResponseMetadata(t *testing.T) {
 		})
 	}
 }
+func kpBoolPtr(v bool) *bool { return &v }
+
 func TestKeyPolicyMonitorTimeoutFailClosed(t *testing.T) {
 	g := &keyTestCheck{name: "secret", delay: true}
-	p := keyTestPlugin(&tenant.GuardrailConfig{TimeoutMs: 10, FailOpen: false, KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("monitor", "monitor", "block", false)}}, map[string]Guardrail{"secret": g})
+	p := keyTestPlugin(&tenant.GuardrailConfig{TimeoutMs: 10, FailOpen: kpBoolPtr(false), KeyPolicies: []*tenant.KeyGuardrailPolicy{keyTestPolicy("monitor", "monitor", "block", false)}}, map[string]Guardrail{"secret": g})
 	rc := keyTestContext("key-a")
 	defer rc.Release()
 	if res := p.ProcessRequest(context.Background(), rc); res.Action != pipeline.Continue {

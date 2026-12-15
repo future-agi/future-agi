@@ -1,0 +1,732 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.ebay.com/docs",
+    "sha256": "e8a91b6e942a8d709bdfa13e7eec18cb04018d378b6abed620ec6a5a72e9e100"
+  },
+  "tools": [
+    {
+      "name": "list_ebay_inventory_items",
+      "title": "List eBay ebay inventory items",
+      "description": "Retrieve a paginated list of ebay inventory items from eBay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/inventory/v1/inventory_item"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ebay inventory items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ebay_inventory_item",
+      "title": "Get eBay ebay inventory item",
+      "description": "Fetch full details for one eBay ebay inventory item by sku.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/inventory/v1/inventory_item/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "eBay ebay inventory item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ebay_inventory_item",
+      "title": "Create eBay ebay inventory item",
+      "description": "Create a new ebay inventory item record in eBay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sell/inventory/v1/inventory_item"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Merchant SKU"
+          },
+          "product": {
+            "type": "object",
+            "description": "Title, aspects, and images"
+          },
+          "availability": {
+            "type": "object",
+            "description": "Ship-to-location quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "sku",
+          "product",
+          "availability"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ebay_inventory_item",
+      "title": "Update eBay ebay inventory item",
+      "description": "Update fields on an existing eBay ebay inventory item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sell/inventory/v1/inventory_item/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Merchant SKU"
+          },
+          "product": {
+            "type": "object",
+            "description": "Title, aspects, and images"
+          },
+          "availability": {
+            "type": "object",
+            "description": "Ship-to-location quantity"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ebay_inventory_item",
+      "title": "Delete eBay ebay inventory item",
+      "description": "Permanently delete a ebay inventory item from eBay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sell/inventory/v1/inventory_item/{sku}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "eBay ebay inventory item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "sku"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ebay_offers",
+      "title": "List eBay ebay offers",
+      "description": "Retrieve a paginated list of ebay offers from eBay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/inventory/v1/offer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ebay offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ebay_offer",
+      "title": "Get eBay ebay offer",
+      "description": "Fetch full details for one eBay ebay offer by offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/inventory/v1/offer/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "eBay ebay offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ebay_offer",
+      "title": "Create eBay ebay offer",
+      "description": "Create a new ebay offer record in eBay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sell/inventory/v1/offer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sku": {
+            "type": "string",
+            "description": "Inventory SKU"
+          },
+          "marketplace_id": {
+            "type": "string",
+            "description": "EBAY_US or EBAY_GB"
+          },
+          "pricing_summary": {
+            "type": "object",
+            "description": "Offer price object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "sku",
+          "marketplace_id",
+          "pricing_summary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ebay_offer",
+      "title": "Update eBay ebay offer",
+      "description": "Update fields on an existing eBay ebay offer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sell/inventory/v1/offer/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "eBay ebay offer identifier"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Inventory SKU"
+          },
+          "marketplace_id": {
+            "type": "string",
+            "description": "EBAY_US or EBAY_GB"
+          },
+          "pricing_summary": {
+            "type": "object",
+            "description": "Offer price object"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ebay_offer",
+      "title": "Delete eBay ebay offer",
+      "description": "Permanently delete a ebay offer from eBay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/sell/inventory/v1/offer/{offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "eBay ebay offer identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ebay_orders",
+      "title": "List eBay ebay orders",
+      "description": "Retrieve a paginated list of ebay orders from eBay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/fulfillment/v1/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ebay orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ebay_order",
+      "title": "Get eBay ebay order",
+      "description": "Fetch full details for one eBay ebay order by order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/fulfillment/v1/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "eBay ebay order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ebay_orders",
+      "title": "Search eBay ebay orders",
+      "description": "Search and filter eBay ebay orders by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/fulfillment/v1/order/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ebay orders"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ebay_order",
+      "title": "Update eBay ebay order",
+      "description": "Update fields on an existing eBay ebay order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sell/fulfillment/v1/order/{order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "eBay ebay order identifier"
+          },
+          "order_fulfillment_status": {
+            "type": "string",
+            "description": "NOT_STARTED or FULFILLED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ebay_campaigns",
+      "title": "List eBay ebay campaigns",
+      "description": "Retrieve a paginated list of ebay campaigns from eBay.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/marketing/v1/ad_campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ebay campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ebay_campaign",
+      "title": "Get eBay ebay campaign",
+      "description": "Fetch full details for one eBay ebay campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/sell/marketing/v1/ad_campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "eBay ebay campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ebay_campaign",
+      "title": "Create eBay ebay campaign",
+      "description": "Create a new ebay campaign record in eBay.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sell/marketing/v1/ad_campaign"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_name": {
+            "type": "string",
+            "description": "Promoted Listings campaign"
+          },
+          "marketplace_id": {
+            "type": "string",
+            "description": "Marketplace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "campaign_name",
+          "marketplace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ebay_campaign",
+      "title": "Update eBay ebay campaign",
+      "description": "Update fields on an existing eBay ebay campaign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/sell/marketing/v1/ad_campaign/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "eBay ebay campaign identifier"
+          },
+          "campaign_name": {
+            "type": "string",
+            "description": "Promoted Listings campaign"
+          },
+          "marketplace_id": {
+            "type": "string",
+            "description": "Marketplace ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_ebay_offer",
+      "title": "Publish eBay marketplace offer",
+      "description": "Convert a staged eBay inventory offer into an active live marketplace listing.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sell/inventory/v1/offer/{offer_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "offer_id": {
+            "type": "string",
+            "description": "Offer ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ship_ebay_order",
+      "title": "Create eBay shipping fulfillment",
+      "description": "Upload carrier tracking numbers to mark an eBay marketplace order shipped.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/sell/fulfillment/v1/order/{order_id}/shipping_fulfillment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "description": "Order ID"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Carrier tracking code"
+          },
+          "shipping_carrier_code": {
+            "type": "string",
+            "description": "USPS, UPS, or FEDEX"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ebay.com",
+        "required": [
+          "order_id",
+          "tracking_number",
+          "shipping_carrier_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

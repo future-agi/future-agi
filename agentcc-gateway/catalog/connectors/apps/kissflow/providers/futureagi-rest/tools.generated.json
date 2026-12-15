@@ -1,0 +1,851 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.kissflow.com",
+    "sha256": "afc6e4eea3e33ea79d284e51367c6a82cc23a83dcb956c3797ef57afd8596dff"
+  },
+  "tools": [
+    {
+      "name": "list_kf_process_items",
+      "title": "List Kissflow kf process items",
+      "description": "Retrieve a paginated list of kf process items from Kissflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/process/2/{account_id}/{process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kf process items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "process_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kf_process_item",
+      "title": "Get Kissflow kf process item",
+      "description": "Fetch full details for one Kissflow kf process item by kf_process_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/process/2/{account_id}/{process_id}/{kf_process_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process slug"
+          },
+          "kf_process_item_id": {
+            "type": "string",
+            "description": "Kissflow kf process item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "process_id",
+          "kf_process_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kf_process_item",
+      "title": "Create Kissflow kf process item",
+      "description": "Create a new kf process item record in Kissflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/process/2/{account_id}/{process_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process slug"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Process form fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "process_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kf_process_item",
+      "title": "Update Kissflow kf process item",
+      "description": "Update fields on an existing Kissflow kf process item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/process/2/{account_id}/{process_id}/{kf_process_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process slug"
+          },
+          "kf_process_item_id": {
+            "type": "string",
+            "description": "Kissflow kf process item identifier"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Process form fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "process_id",
+          "kf_process_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kf_process_item",
+      "title": "Delete Kissflow kf process item",
+      "description": "Permanently delete a kf process item from Kissflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/process/2/{account_id}/{process_id}/{kf_process_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process slug"
+          },
+          "kf_process_item_id": {
+            "type": "string",
+            "description": "Kissflow kf process item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "process_id",
+          "kf_process_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kf_board_items",
+      "title": "List Kissflow kf board items",
+      "description": "Retrieve a paginated list of kf board items from Kissflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/case/2/{account_id}/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kf board items per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kf_board_item",
+      "title": "Get Kissflow kf board item",
+      "description": "Fetch full details for one Kissflow kf board item by kf_board_item_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/case/2/{account_id}/{board_id}/{kf_board_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board slug"
+          },
+          "kf_board_item_id": {
+            "type": "string",
+            "description": "Kissflow kf board item identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "board_id",
+          "kf_board_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kf_board_item",
+      "title": "Create Kissflow kf board item",
+      "description": "Create a new kf board item record in Kissflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/case/2/{account_id}/{board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Board case title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Case field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "board_id",
+          "title",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kf_board_item",
+      "title": "Update Kissflow kf board item",
+      "description": "Update fields on an existing Kissflow kf board item.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/case/2/{account_id}/{board_id}/{kf_board_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board slug"
+          },
+          "kf_board_item_id": {
+            "type": "string",
+            "description": "Kissflow kf board item identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Board case title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Case field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "board_id",
+          "kf_board_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kf_board_item",
+      "title": "Delete Kissflow kf board item",
+      "description": "Permanently delete a kf board item from Kissflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/case/2/{account_id}/{board_id}/{kf_board_item_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board slug"
+          },
+          "kf_board_item_id": {
+            "type": "string",
+            "description": "Kissflow kf board item identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "board_id",
+          "kf_board_item_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kf_dataset_records",
+      "title": "List Kissflow kf dataset records",
+      "description": "Retrieve a paginated list of kf dataset records from Kissflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dataset/2/{account_id}/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kf dataset records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "dataset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kf_dataset_record",
+      "title": "Get Kissflow kf dataset record",
+      "description": "Fetch full details for one Kissflow kf dataset record by kf_dataset_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/dataset/2/{account_id}/{dataset_id}/{kf_dataset_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset slug"
+          },
+          "kf_dataset_record_id": {
+            "type": "string",
+            "description": "Kissflow kf dataset record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "dataset_id",
+          "kf_dataset_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kf_dataset_record",
+      "title": "Create Kissflow kf dataset record",
+      "description": "Create a new kf dataset record record in Kissflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/dataset/2/{account_id}/{dataset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset slug"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Dataset row fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "dataset_id",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kf_dataset_record",
+      "title": "Update Kissflow kf dataset record",
+      "description": "Update fields on an existing Kissflow kf dataset record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/dataset/2/{account_id}/{dataset_id}/{kf_dataset_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "dataset_id": {
+            "type": "string",
+            "description": "Dataset slug"
+          },
+          "kf_dataset_record_id": {
+            "type": "string",
+            "description": "Kissflow kf dataset record identifier"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Dataset row fields"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "dataset_id",
+          "kf_dataset_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kf_users",
+      "title": "List Kissflow kf users",
+      "description": "Retrieve a paginated list of kf users from Kissflow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/2/{account_id}/users"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kf users per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kf_user",
+      "title": "Get Kissflow kf user",
+      "description": "Fetch full details for one Kissflow kf user by kf_user_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/2/{account_id}/users/{kf_user_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "kf_user_id": {
+            "type": "string",
+            "description": "Kissflow kf user identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "kf_user_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kf_users",
+      "title": "Search Kissflow kf users",
+      "description": "Search and filter Kissflow kf users by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/admin/2/{account_id}/users/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for kf users"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "submit_kf_process_step",
+      "title": "Submit Kissflow process step",
+      "description": "Complete and route an active Kissflow workflow item to the next step.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/process/2/{account_id}/{process_id}/{instance_id}/{activity_id}/submit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process slug"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "activity_id": {
+            "type": "string",
+            "description": "Activity ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "process_id",
+          "instance_id",
+          "activity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "reject_kf_process_step",
+      "title": "Reject Kissflow approval item",
+      "description": "Reject a Kissflow workflow approval item with a reason note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/process/2/{account_id}/{process_id}/{instance_id}/{activity_id}/reject"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "process_id": {
+            "type": "string",
+            "description": "Process slug"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "activity_id": {
+            "type": "string",
+            "description": "Activity ID"
+          },
+          "note": {
+            "type": "string",
+            "description": "Rejection note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.kissflow.com",
+        "required": [
+          "account_id",
+          "process_id",
+          "instance_id",
+          "activity_id",
+          "note"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

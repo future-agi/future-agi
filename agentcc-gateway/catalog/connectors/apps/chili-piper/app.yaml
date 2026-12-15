@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "chili-piper"
+version: "1.0.0"
+name: "Chili Piper"
+description: "Demand conversion platform for instant inbound lead qualification, routing, and booking."
+vendor:
+  name: "Chili Piper"
+  domains:
+    - "chilipiper.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "lead-routing"
+  - "scheduling"
+  - "revenue-ops"
+tags:
+  - "routing"
+  - "round-robin"
+  - "inbound"
+  - "scheduling"
+docsUrl: "https://developers.chilipiper.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.chilipiper.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -12,16 +12,28 @@ from tracer.views.annotation import (
     GetAnnotationLabelsView,
     TraceAnnotationView,
 )
+from tracer.views.bulk_export import BulkExportCreateView, BulkExportDetailView
 from tracer.views.charts import ChartsView
 from tracer.views.custom_eval_config import CustomEvalConfigView
 from tracer.views.dashboard import DashboardViewSet, DashboardWidgetViewSet
 from tracer.views.dataset import DatasetView
 from tracer.views.derived_metric import DerivedMetricRunViewSet, DerivedMetricViewSet
+from tracer.views.embedding_projection import EmbeddingProjectionView
 from tracer.views.error_analysis import (
     TraceErrorAnalysisView,
     TraceErrorTaskView,
 )
 from tracer.views.eval_task import EvalTaskView
+from tracer.views.eval_task_dataset_source import (
+    EvalTaskDatasetProgressView,
+    EvalTaskDatasetRunView,
+    EvalTaskDatasetSourceCreateView,
+)
+from tracer.views.export_schedule import (
+    ExportScheduleConnectionTestView,
+    ExportScheduleDetailView,
+    ExportScheduleListView,
+)
 from tracer.views.feed import (
     CreateLinearIssueView,
     FeedDeepAnalysisView,
@@ -64,10 +76,24 @@ from tracer.views.instant_eval_scale import (
 from tracer.views.monitor import UserAlertMonitorLogView, UserAlertMonitorView
 from tracer.views.observability_provider import ObservabilityProviderViewSet
 from tracer.views.observation_span import ObservationSpanView
+from tracer.views.observe_comment import (
+    ObserveCommentCountsView,
+    ObserveCommentDetailView,
+    ObserveCommentListView,
+)
+from tracer.views.observe_media import ObserveMediaCollectorView, ObserveMediaUrlView
 from tracer.views.otlp import OTLPHealthView
+from tracer.views.otlp_forwarding import (
+    ProjectOtlpForwardingTestView,
+    ProjectOtlpForwardingView,
+)
 from tracer.views.project import ProjectView
 from tracer.views.project_version import ProjectVersionView
 from tracer.views.replay_session import ReplaySessionView
+from tracer.views.run_summary import (
+    ProjectRunSummaryBatchView,
+    ProjectRunSummaryView,
+)
 from tracer.views.saved_view import SavedViewViewSet
 from tracer.views.shared_link import (
     SharedIssueSidebarView,
@@ -152,6 +178,92 @@ urlpatterns = [
         "trace/skill-projection/",
         TraceSkillsView.as_view(),
         name="trace-skill-projection",
+    ),
+    path(
+        "observe-comments/",
+        ObserveCommentListView.as_view(),
+        name="observe-comment-list",
+    ),
+    path(
+        "observe-comments/counts/",
+        ObserveCommentCountsView.as_view(),
+        name="observe-comment-counts",
+    ),
+    path(
+        "observe-comments/<uuid:comment_id>/",
+        ObserveCommentDetailView.as_view(),
+        name="observe-comment-detail",
+    ),
+    path(
+        "observe-media/<uuid:media_id>/url/",
+        ObserveMediaUrlView.as_view(),
+        name="observe-media-url",
+    ),
+    path(
+        "project/<uuid:project_id>/otlp-forwarding/",
+        ProjectOtlpForwardingView.as_view(),
+        name="project-otlp-forwarding",
+    ),
+    path(
+        "project/<uuid:project_id>/otlp-forwarding/test/",
+        ProjectOtlpForwardingTestView.as_view(),
+        name="project-otlp-forwarding-test",
+    ),
+    path(
+        "project/run-summary/",
+        ProjectRunSummaryBatchView.as_view(),
+        name="project-run-summary-batch",
+    ),
+    path(
+        "project/<uuid:project_id>/run-summary/",
+        ProjectRunSummaryView.as_view(),
+        name="project-run-summary",
+    ),
+    path(
+        "internal/observe-media/",
+        ObserveMediaCollectorView.as_view(),
+        name="observe-media-collector",
+    ),
+    path(
+        "export-schedules/",
+        ExportScheduleListView.as_view(),
+        name="export-schedule-list",
+    ),
+    path(
+        "export-schedules/test-connection/",
+        ExportScheduleConnectionTestView.as_view(),
+        name="export-schedule-test-connection",
+    ),
+    path(
+        "export-schedules/<uuid:schedule_id>/",
+        ExportScheduleDetailView.as_view(),
+        name="export-schedule-detail",
+    ),
+    path("bulk-exports/", BulkExportCreateView.as_view(), name="bulk-export-create"),
+    path(
+        "bulk-exports/<uuid:job_id>/",
+        BulkExportDetailView.as_view(),
+        name="bulk-export-detail",
+    ),
+    path(
+        "embedding-projection/",
+        EmbeddingProjectionView.as_view(),
+        name="embedding-projection",
+    ),
+    path(
+        "eval-task/dataset-source/",
+        EvalTaskDatasetSourceCreateView.as_view(),
+        name="eval-task-dataset-source",
+    ),
+    path(
+        "eval-task/<uuid:task_id>/dataset-run/",
+        EvalTaskDatasetRunView.as_view(),
+        name="eval-task-dataset-run",
+    ),
+    path(
+        "eval-task/<uuid:task_id>/dataset-progress/",
+        EvalTaskDatasetProgressView.as_view(),
+        name="eval-task-dataset-progress",
     ),
     path("alerts/", AlertView.as_view(), name="alerts"),
     path("alerts/options/", AlertOptionsView.as_view(), name="alert-options"),

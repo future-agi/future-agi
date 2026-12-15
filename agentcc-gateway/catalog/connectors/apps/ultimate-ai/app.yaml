@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ultimate-ai"
+version: "1.0.0"
+name: "Ultimate"
+description: "Multilingual customer service automation platform resolving repetitive support tickets via AI."
+vendor:
+  name: "Zendesk"
+  domains:
+    - "ultimate.ai"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ai-support"
+  - "support-automation"
+  - "cx"
+tags:
+  - "chat-automation"
+  - "multilingual"
+  - "deflection"
+  - "cx"
+docsUrl: "https://docs.ultimate.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ultimate.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

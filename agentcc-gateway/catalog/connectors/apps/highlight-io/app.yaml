@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "highlight-io"
+version: "1.0.0"
+name: "Highlight.io"
+description: "Query Highlight.io OpenTelemetry traces, structured logs, frontend error groups, and alert rules."
+vendor:
+  name: "Highlight"
+  domains:
+    - "highlight.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "observability"
+  - "session-replay"
+  - "error-tracking"
+tags:
+  - "highlight"
+  - "opentelemetry"
+  - "logs"
+  - "sessions"
+docsUrl: "https://www.highlight.io/docs/general/company/open-source/hosting/self-host-enterprise"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.highlight.io/docs/general/company/open-source/hosting/self-host-enterprise"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

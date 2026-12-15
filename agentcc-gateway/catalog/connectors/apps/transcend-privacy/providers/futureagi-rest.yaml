@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "transcend-privacy"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/transcend-privacy/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Transcend API key"
+      help: "API credential from your Transcend developer settings."
+      helpUrl: "https://docs.transcend.io/docs/api-reference"
+  verify:
+    tool: "list_tr_dsr_requests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.transcend.io/docs/api-reference"
+    format: "openapi-3"
+    sha256: "17fc4828dcaae68accebe3a3ae2763603835ba4e2de73865c80aeaf09478fd36"
+    licence: "Vendor API specification at transcend.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.transcend.io/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

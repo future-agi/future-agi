@@ -143,6 +143,60 @@ describe("RunsSummary", () => {
     expect(screen.queryByText(/^Runs \(/)).toBeNull();
   });
 
+  it("keeps adaptation in the existing table and restores result controls on execution handoff", () => {
+    const pending = {
+      id: "adapt-1",
+      adaptationJobId: "adapt-1",
+      executionId: null,
+      label: "Selected scenarios",
+      runState: "booting",
+      statusLabel: "Adapting",
+      canCancel: true,
+      scores: {},
+    };
+    chartProps.mockClear();
+    const view = renderSummary({}, [pending]);
+    expect(screen.getByRole("table")).toBeInTheDocument();
+    expect(screen.getByText("Selected scenarios")).toBeInTheDocument();
+    expect(screen.getByText("Adapting")).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "View adaptation" }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/simulate/environments/adapt-1?view=adaptation",
+    );
+    expect(
+      screen.getByText(/Your run starts automatically/),
+    ).toBeInTheDocument();
+    expect(chartProps).not.toHaveBeenCalled();
+    expect(screen.queryByText(/across 0 scenarios/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Compare" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Add evals" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+
+    useEnvironmentRuns.mockReturnValue({
+      runs: RUNS,
+      count: RUNS.length,
+      isLoading: false,
+    });
+    useRunFilterIndex.mockReturnValue({
+      runs: RUNS,
+      count: RUNS.length,
+      isLoading: false,
+    });
+    view.rerender();
+    expect(chartProps).toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Compare" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Add evals" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Selected scenarios")).not.toBeInTheDocument();
+  });
+
   it("titles the runs table with the run and scenario counts, with no heading repeating the tab", () => {
     renderSummary();
     expect(screen.queryByText("Simulations summary")).toBeNull();
@@ -646,9 +700,7 @@ describe("RunsSummary compare", () => {
     fireEvent.click(box("Run 2"));
     fireEvent.click(screen.getByRole("button", { name: "Set as baseline" }));
 
-    expect(
-      screen.getByText("changes vs Run 2 (baseline)"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("changes vs Run 2 (baseline)")).toBeInTheDocument();
     expect(screen.getByLabelText("+10 pts vs Run 2")).toBeInTheDocument();
     expect(screen.getByLabelText("−20 pts vs Run 2")).toBeInTheDocument();
 
@@ -1038,16 +1090,24 @@ describe("RunsSummary compare", () => {
 
   it("shows an inline retry error in the Filter popover when the filter index fails", async () => {
     const retry = vi.fn();
-    renderSummary({}, RUNS, false, {}, {
-      runs: [],
-      count: null,
-      isLoading: false,
-      error: new Error("index failed"),
-      refetch: retry,
-    });
+    renderSummary(
+      {},
+      RUNS,
+      false,
+      {},
+      {
+        runs: [],
+        count: null,
+        isLoading: false,
+        error: new Error("index failed"),
+        refetch: retry,
+      },
+    );
 
     fireEvent.click(screen.getByRole("button", { name: "Filter" }));
-    expect(await screen.findByText("Couldn't load filters.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Couldn't load filters."),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/No properties found/i)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));

@@ -26,12 +26,15 @@ from model_hub.services.custom_endpoint import post_custom_endpoint
 from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
+    VERTEX_SIGN_IN_FAILED,
+    CustomModelCredentialError,
     api_key_kwargs,
     bedrock_api_keys,
     check_litellm_payload_credentials,
     custom_model_credential_error,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
     vertex_token_exchange_error,
 )
 from sockets.targets import relay_delivery
@@ -514,6 +517,13 @@ def validate_model_working(model_name, api_key, provider):
         # error to the caller as an Exception (-> clean 400), so log at WARNING
         # to keep it out of Sentry (event_level=ERROR) while preserving a
         # breadcrumb. See CORE-BACKEND-119X.
+        if vertex_sign_in_failed(e):
+            # A fixed message; Google's token endpoint reply is not shown.
+            logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
+            return Exception(VERTEX_SIGN_IN_FAILED)
+        if isinstance(e, CustomModelCredentialError):
+            # Our own fixed message (e.g. an invalid saved Vertex AI location).
+            return Exception(str(e))
         logger.warning(f"An error occurred: {str(e)}")
         status = False
         try:
@@ -527,11 +537,22 @@ def validate_model_working(model_name, api_key, provider):
                 return Exception(str(e))
 
 
-async def send_message_to_channel_async(organization_id, message):
+async def send_message_to_channel_async(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name, event = relay_delivery(organization_id, message)
+    channel_name, event = relay_delivery(
+        organization_id,
+        message,
+        workspace_id=workspace_id,
+        workspace_scoped=workspace_scoped,
+    )
     channel_layer = get_channel_layer()
     try:
         await channel_layer.group_send(channel_name, event)
@@ -572,13 +593,24 @@ async def broadcast_to_uuid_async(uuid, data, organization_id=None):
     )
 
 
-def send_message_to_channel(organization_id, message):
+def send_message_to_channel(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     """
     Synchronous wrapper for send_message_to_channel_async
     """
     try:
         # Try using async_to_sync first
-        async_to_sync(send_message_to_channel_async)(organization_id, message)
+        async_to_sync(send_message_to_channel_async)(
+            organization_id,
+            message,
+            workspace_id=workspace_id,
+            workspace_scoped=workspace_scoped,
+        )
     except RuntimeError:
         # If that fails (which can happen in Celery), use a more
         # careful approach to event loop management
@@ -589,7 +621,12 @@ def send_message_to_channel(organization_id, message):
 
         try:
             new_loop.run_until_complete(
-                send_message_to_channel_async(organization_id, message)
+                send_message_to_channel_async(
+                    organization_id,
+                    message,
+                    workspace_id=workspace_id,
+                    workspace_scoped=workspace_scoped,
+                )
             )
         finally:
             # Clean up

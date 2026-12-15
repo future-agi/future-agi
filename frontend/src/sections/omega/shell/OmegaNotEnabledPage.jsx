@@ -1,0 +1,108 @@
+/* eslint-disable react-refresh/only-export-components */
+import React from "react";
+import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
+import { Helmet } from "react-helmet-async";
+
+import { useAuthContext } from "src/auth/hooks";
+
+import FeatureOffState from "src/components/feature-off-state";
+
+// Shown at every console path when the console switch is off (flags.js). The
+// paths stay registered with this page (routes/sections/omega.jsx), so a deep
+// link says why instead of falling to the 404. It is the app's one off-state
+// shape (components/feature-off-state): a page header naming the feature and
+// what it does, a card that says it is off and who can turn it on (once),
+// the self-host guide and a link to send to an admin. The switch's name and
+// the restart sit in the collapsed "For admins" section only.
+// The heading is the sidebar label that stays lit on these pages.
+export const OMEGA_NOT_ENABLED_HEADER = "Sandboxes";
+export const OMEGA_NOT_ENABLED_SUMMARY =
+  "Run AI agents and give them isolated sandboxes for running code.";
+export const OMEGA_NOT_ENABLED_TITLE = "Agents and sandboxes aren't turned on";
+export const OMEGA_NOT_ENABLED_LINE =
+  "An administrator can turn them on for this deployment.";
+export const OMEGA_MEMBER_LINE = "Ask a workspace admin to turn this on";
+// The roles the app's settings pages treat as workspace admins.
+const ADMIN_ROLES = ["Owner", "Admin"];
+export const OMEGA_SETUP_DOCS = "https://docs.futureagi.com/docs/self-hosting";
+
+export const OMEGA_GATEWAY_GUIDE =
+  "https://github.com/future-agi/future-agi/blob/main/INSTALLATION.md#omega-gateway-optional";
+
+// Every step the switch needs, in order. The switch alone is not enough: the
+// gateway must answer at /omega/api, and the server admits each organization
+// to each product (omega_rollout). A product not admitted on a self-hosted
+// install says so on its own page (SandboxesNotAdmitted.jsx), not a 404.
+const ADMIN_DETAILS = (
+  <>
+    <p>
+      Agents and sandboxes need the Sandboxes gateway on this site at{" "}
+      <code>/omega/api</code>. With Helm, set <code>omega.enabled: true</code>.
+      Docker Compose doesn&apos;t start it: start it and route{" "}
+      <code>/omega/api</code> to it as the{" "}
+      <a href={OMEGA_GATEWAY_GUIDE} target="_blank" rel="noopener noreferrer">
+        gateway setup guide
+      </a>{" "}
+      shows.
+    </p>
+    <p>
+      Left empty, the frontend turns them on by itself when the agent gateway
+      answers its health check. It asks once per page load, so reload the page
+      after the gateway answers. No restart is needed.
+    </p>
+    <p>
+      To turn them on without asking, set <code>VITE_OMEGA_CONSOLE=1</code> in
+      the frontend&apos;s runtime config. Then restart the frontend.
+    </p>
+    <p>
+      Then admit your organization to each product. In the API container, staff
+      holding <code>omega_rollout.operate_rollout</code> runs{" "}
+      <code>
+        python manage.py omega_rollout allow sandboxes --org &lt;organization
+        id&gt; --cohort staff --actor &lt;their email&gt; --reason
+        &quot;...&quot;
+      </code>
+      . Until then, Sandboxes says the organization isn&apos;t admitted.
+    </p>
+  </>
+);
+
+export default function OmegaNotEnabledPage({ standalone = false }) {
+  const { user } = useAuthContext() || {};
+  const isAdmin = ADMIN_ROLES.includes(user?.organization_role);
+  const state = (
+    <>
+      <Helmet>
+        <title>{OMEGA_NOT_ENABLED_HEADER}</title>
+      </Helmet>
+      <FeatureOffState
+        testId="omega-not-enabled"
+        title={OMEGA_NOT_ENABLED_HEADER}
+        summary={OMEGA_NOT_ENABLED_SUMMARY}
+        status={OMEGA_NOT_ENABLED_TITLE}
+        adminLine={isAdmin ? OMEGA_NOT_ENABLED_LINE : OMEGA_MEMBER_LINE}
+        docsHref={OMEGA_SETUP_DOCS}
+        adminDetails={isAdmin ? ADMIN_DETAILS : null}
+      />
+    </>
+  );
+  if (!standalone) return state;
+  // /dashboard/console/* renders outside DashboardLayout: the plain page.
+  return (
+    <Box
+      sx={{
+        minHeight: "100vh",
+        display: "flex",
+        flexDirection: "column",
+        bgcolor: "background.default",
+      }}
+    >
+      {state}
+    </Box>
+  );
+}
+
+OmegaNotEnabledPage.propTypes = {
+  standalone: PropTypes.bool,
+};
