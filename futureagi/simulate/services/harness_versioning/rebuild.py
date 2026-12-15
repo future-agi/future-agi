@@ -2211,6 +2211,7 @@ def retry_deferred_activations(version_id: Any) -> dict[str, str]:
         production_requests,
         quiet_requests,
     )
+    from simulate.services.harness_versioning.first_build import never_built_failed
     from simulate.services.harness_versioning.versions import UNREADY_STATES
 
     version = AgentVersion._base_manager.filter(id=version_id).first()
@@ -2228,6 +2229,8 @@ def retry_deferred_activations(version_id: Any) -> dict[str, str]:
                 if head.state in UNREADY_STATES
                 else "environment_busy"
             )
+            if never_built_failed(head):
+                nudges.schedule_reconcile(head.id)
     _record_activation(version_id, waiting)
     if not ready:
         return {}

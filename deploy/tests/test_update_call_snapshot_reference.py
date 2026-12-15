@@ -50,6 +50,7 @@ class CallSnapshotReferenceTests(unittest.TestCase):
         self.assertEqual(len(rows['Test']), 25)
         self.assertEqual(len(rows['Call']), 2500)
         self.assertEqual(len(rows['Snapshot']), 2500)
+        self.assertEqual(len({row['id'] for row in rows['Call']}), 2500)
         tests = {row['id']: row for row in rows['Test']}
         calls = {row['id']: row for row in rows['Call']}
         cohort_counts = collections.Counter()
@@ -92,6 +93,10 @@ class CallSnapshotReferenceTests(unittest.TestCase):
     def test_container_programs_compile_against_source_inventory(self):
         for program in (reference.PREPARE, reference.CHUNK, reference.VERIFY):
             compile(shipping.DJANGO_PREFIX + program, '<call-snapshot-product-operation>', 'exec')
+        # The released snapshot inventory includes the customer cost fields
+        # (simulate 0129), but the fixture never writes them: they stay empty.
+        self.assertLessEqual({'customer_cost_cents', 'customer_cost_breakdown'}, set(reference.SNAPSHOT_FIELDS))
+        for program in (reference.ROWS, reference.CHUNK, reference.VERIFY):
             self.assertNotIn('customer_cost_cents', program)
             self.assertNotIn('customer_cost_breakdown', program)
         self.assertIn('mapped==columns', reference.PREPARE)

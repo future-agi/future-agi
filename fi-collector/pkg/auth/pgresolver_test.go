@@ -71,6 +71,21 @@ CREATE TABLE tracer_observability_provider (
 	deleted_at timestamptz NULL
 );
 
+CREATE TABLE accounts_user (
+	id uuid PRIMARY KEY,
+	email varchar(255) NOT NULL,
+	organization_id uuid NULL,
+	is_active boolean NOT NULL
+);
+
+CREATE TABLE accounts_organization_membership (
+	id uuid PRIMARY KEY,
+	user_id uuid NOT NULL,
+	organization_id uuid NOT NULL,
+	is_active boolean NOT NULL,
+	deleted boolean NOT NULL
+);
+
 CREATE TABLE accounts_orgapikey (
 	id uuid PRIMARY KEY,
 	name varchar(100) NOT NULL,

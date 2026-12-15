@@ -35,9 +35,13 @@ def _validate_uuid(value):
 
 
 def _selection_write_refusal(request, organization_id):
-    """Refuse API-key writes and cross-organization switches before any lookup."""
+    """Refuse API-key, read-only session, and cross-organization switches before any lookup."""
+    from accounts.authentication import is_support_session
+
     if getattr(request, "org_api_key", None) is not None:
         return "Organization API keys cannot change the saved organization selection."
+    if is_support_session(request):
+        return "Read-only sessions cannot change the saved organization selection."
     bound_id = credential_organization_id(request)
     if bound_id is not None and str(bound_id) != str(organization_id):
         return "You don't have access to this organization"

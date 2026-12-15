@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "appcircle"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/appcircle/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Appcircle API key"
+      help: "API credential from your Appcircle developer settings."
+      helpUrl: "https://docs.appcircle.io/appcircle-api/api-overview"
+  verify:
+    tool: "list_acircle_profiles"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.appcircle.io/appcircle-api/api-overview"
+    format: "openapi-3"
+    sha256: "e737823d2c8a3064e8b94f170cd2f632e595c545f368e48fb1ee851c0e4ffb7b"
+    licence: "Vendor API specification at appcircle.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.appcircle.io/appcircle-api/api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

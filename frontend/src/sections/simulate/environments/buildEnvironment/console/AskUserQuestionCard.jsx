@@ -10,7 +10,9 @@ import {
   Radio,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { isTrustedBuildQuestionPayload } from "src/api/simulate-environments/conversationProjection";
 
+import BuildQuestionCard from "./BuildQuestionCard";
 import ChatMarkdown from "./ChatMarkdown";
 
 // Prompts are the model's free text. Plain questions must show exactly as written,
@@ -75,6 +77,78 @@ Prompt.propTypes = { text: PropTypes.string, sx: PropTypes.object };
  * onSubmit(answers) — chosen labels (+ any "Other" text)
  */
 export default function AskUserQuestionCard({
+  question,
+  blockingInput,
+  onSubmit,
+  onAnswer,
+  onAnswerSecret,
+  onStop,
+  onSkip,
+  resolved: resolvedProp = false,
+  answerText,
+  answerFailed,
+  closed,
+}) {
+  const buildQuestion = isTrustedBuildQuestionPayload(blockingInput)
+    ? blockingInput
+    : isTrustedBuildQuestionPayload(question)
+      ? question
+      : null;
+
+  if (buildQuestion) {
+    if (closed && !resolvedProp) {
+      return (
+        <ClosedSummary
+          question={{
+            prompt: buildQuestion.title || buildQuestion.subject || "",
+          }}
+          reason={closed.reason}
+        />
+      );
+    }
+    if (resolvedProp) {
+      return (
+        <ResolvedSummary
+          question={{
+            prompt: buildQuestion.title || buildQuestion.subject || "",
+            options: [],
+          }}
+          answer={{ external: true }}
+          text={answerText}
+          failed={answerFailed}
+        />
+      );
+    }
+    return (
+      <BuildQuestionCard
+        question={buildQuestion}
+        onAnswer={
+          onAnswer ||
+          ((value) => onSubmit?.(Array.isArray(value) ? value : [value]))
+        }
+        onAnswerSecret={
+          onAnswerSecret ||
+          (() => Promise.reject(new Error("Secret submission is unavailable.")))
+        }
+        onStop={onStop || (() => {})}
+      />
+    );
+  }
+
+  return (
+    <GuidedQuestionCard
+      question={question}
+      onSubmit={onSubmit}
+      onSkip={onSkip}
+      resolved={resolvedProp}
+      answerText={answerText}
+      answerFailed={answerFailed}
+      closed={closed}
+    />
+  );
+}
+
+function GuidedQuestionCard({
   question,
   onSubmit,
   onSkip,
@@ -273,14 +347,27 @@ export default function AskUserQuestionCard({
   );
 }
 AskUserQuestionCard.propTypes = {
-  question: PropTypes.object.isRequired,
+  question: PropTypes.object,
+  blockingInput: PropTypes.object,
   onSubmit: PropTypes.func,
+  onAnswer: PropTypes.func,
+  onAnswerSecret: PropTypes.func,
+  onStop: PropTypes.func,
   onSkip: PropTypes.func,
   // When the conversation returns an already-answered question, the card renders
   // its resolved summary from these props instead of internal submit state.
   resolved: PropTypes.bool,
   answerText: PropTypes.string,
   // The server did not take the answer: shown failed with its reason.
+  answerFailed: PropTypes.shape({ reason: PropTypes.string }),
+  closed: PropTypes.shape({ reason: PropTypes.string }),
+};
+GuidedQuestionCard.propTypes = {
+  question: PropTypes.object.isRequired,
+  onSubmit: PropTypes.func,
+  onSkip: PropTypes.func,
+  resolved: PropTypes.bool,
+  answerText: PropTypes.string,
   answerFailed: PropTypes.shape({ reason: PropTypes.string }),
   closed: PropTypes.shape({ reason: PropTypes.string }),
 };

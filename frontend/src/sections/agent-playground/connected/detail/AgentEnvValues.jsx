@@ -25,6 +25,7 @@ import { useUploadSecretFile } from "src/api/simulate-environments/environments"
 import { errorMessage } from "src/pages/dashboard/harness/harnessShared";
 import { parseDotEnv } from "src/pages/dashboard/harness/dotenv";
 import { HintLine } from "src/sections/simulate/environments/buildDrawer/forms/formBits";
+import { choiceNeededText } from "src/sections/agent-playground/connect/envChoices";
 import { LineSkeleton } from "./bits";
 import { MONO } from "./format";
 import { agentDetailPath } from "./agentDetailTabs";
@@ -44,6 +45,7 @@ import {
   setValue,
   summaryLines,
   undoName,
+  valueChoices,
   valuesToUpdate,
   withoutSaved,
   rejectedOnSave,
@@ -290,6 +292,19 @@ function ValueRow({ row, draft, editable, checkLabel, setDraft, rejected }) {
           }`}
         </Typography>
       )}
+      {row.choice && !removed && (
+        <Typography
+          data-testid={`agent-env-choice-${row.name}`}
+          sx={{
+            typography: "s2",
+            color: "text.secondary",
+            mt: 0.5,
+            pl: { sm: `${KEY_W + 12}px` },
+          }}
+        >
+          {choiceNeededText(row.choice)}
+        </Typography>
+      )}
       {row.madeByEnvironment && !removed && (
         <Typography
           sx={{
@@ -330,6 +345,10 @@ ValueRow.propTypes = {
     problem: PropTypes.string,
     providerKey: PropTypes.bool,
     madeByEnvironment: PropTypes.bool,
+    choice: PropTypes.shape({
+      names: PropTypes.arrayOf(PropTypes.string).isRequired,
+      label: PropTypes.string.isRequired,
+    }),
   }).isRequired,
   draft: PropTypes.object.isRequired,
   editable: PropTypes.bool,
@@ -493,13 +512,21 @@ export default function AgentEnvValues({ agentId, agent, versionId, canEdit }) {
   const editable = canEdit && !managed && onBase && !loading && !failed;
   const toUpdate = onBase ? valuesToUpdate(newest) : [];
   const madeByEnvironment = values.data?.madeByEnvironment ?? [];
+  const requiredChoices = values.data?.requiredChoices ?? [];
+  const missingRequiredChoices = values.data?.missingRequiredChoices ?? [];
   const rows = envValueRows({
     stored: values.data?.names ?? [],
     missingRequired: values.data?.missingRequired ?? [],
+    requiredChoices,
+    missingRequiredChoices,
     toUpdate,
     draft: editable ? draft : emptyDraft(),
   });
-  const count = requiredCount(rows, editable ? draft : emptyDraft());
+  const count = requiredCount(
+    rows,
+    editable ? draft : emptyDraft(),
+    valueChoices(requiredChoices, missingRequiredChoices),
+  );
   const summary = draftSummary(draft, values.data?.names ?? []);
 
   const takeEnv = (raw) => {

@@ -1,4 +1,5 @@
 import EmptyState from "src/components/empty-state";
+import { HOST_API } from "src/config-global";
 import React, { useState, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
@@ -218,6 +219,7 @@ export default function ConnectorSettingsPage() {
     notice: signInNotice,
     startSignIn,
     continueSignIn,
+    cancelPendingSignIn,
   } = useOAuthPopup({
     onCallback: handleOAuthCallback,
     isSignedIn: isConnectorSignedIn,
@@ -461,6 +463,7 @@ export default function ConnectorSettingsPage() {
               signInNotice={signInNotice}
               onStartSignIn={startSignIn}
               onContinueSignIn={continueSignIn}
+              onCancelSignIn={cancelPendingSignIn}
               signInError={signInErrors[selected.id]}
               onSignInError={setSignInError}
             />
@@ -511,6 +514,7 @@ function ConnectorDetail({
   signInNotice,
   onStartSignIn,
   onContinueSignIn,
+  onCancelSignIn,
   signInError,
   onSignInError,
 }) {
@@ -610,8 +614,12 @@ function ConnectorDetail({
   };
 
   const handleReauth = async () => {
+    onCancelSignIn?.();
     setFeedback(null);
     onSignInError?.(connector.id, null);
+    const alreadyConnected = Boolean(
+      connector?.is_verified && !connector?.last_error,
+    );
     setReauthing(true);
     try {
       const result = await authenticateConnector(connector.id);
@@ -627,7 +635,7 @@ function ConnectorDetail({
       if (safeAuthUrl) {
         // A blocked popup becomes a notice whose Continue button reuses this
         // url; one that closes without reporting back offers a new sign-in.
-        onStartSignIn(connector.id, safeAuthUrl.href);
+        onStartSignIn(connector.id, safeAuthUrl.href, { alreadyConnected });
       } else if (authUrl) {
         setFeedback({
           severity: "error",
@@ -966,6 +974,7 @@ ConnectorDetail.propTypes = {
   }),
   onStartSignIn: PropTypes.func,
   onContinueSignIn: PropTypes.func,
+  onCancelSignIn: PropTypes.func,
   signInError: PropTypes.shape({
     message: PropTypes.string,
     serverMessage: PropTypes.string,

@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.atlan.com",
+    "sha256": "5a9e4056ffd8c9f53b5150e830738f61a8650d96835c51b55be501faf133f83d"
+  },
+  "tools": [
+    {
+      "name": "list_catalog_assets",
+      "title": "List Atlan catalog assets",
+      "description": "Retrieve a paginated list of catalog assets from Atlan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/entity/bulk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum catalog assets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_catalog_asset",
+      "title": "Get Atlan catalog asset",
+      "description": "Fetch full details for one Atlan catalog asset by catalog_asset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/entity/bulk/{catalog_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_asset_id": {
+            "type": "string",
+            "description": "Atlan catalog asset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "catalog_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_catalog_asset",
+      "title": "Create Atlan catalog asset",
+      "description": "Create a new catalog asset record in Atlan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/meta/entity/bulk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "qualified_name": {
+            "type": "string",
+            "description": "Unique Atlan qualifiedName"
+          },
+          "type_name": {
+            "type": "string",
+            "description": "Asset type (Table, Column, View)"
+          },
+          "description": {
+            "type": "string",
+            "description": "Asset business description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "qualified_name",
+          "type_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_catalog_asset",
+      "title": "Update Atlan catalog asset",
+      "description": "Update fields on an existing Atlan catalog asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/meta/entity/bulk/{catalog_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_asset_id": {
+            "type": "string",
+            "description": "Atlan catalog asset identifier"
+          },
+          "qualified_name": {
+            "type": "string",
+            "description": "Unique Atlan qualifiedName"
+          },
+          "type_name": {
+            "type": "string",
+            "description": "Asset type (Table, Column, View)"
+          },
+          "description": {
+            "type": "string",
+            "description": "Asset business description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "catalog_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_catalog_asset",
+      "title": "Delete Atlan catalog asset",
+      "description": "Permanently delete a catalog asset from Atlan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/meta/entity/bulk/{catalog_asset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "catalog_asset_id": {
+            "type": "string",
+            "description": "Atlan catalog asset identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "catalog_asset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_glossary_terms",
+      "title": "List Atlan glossary terms",
+      "description": "Retrieve a paginated list of glossary terms from Atlan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/glossary/terms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum glossary terms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_glossary_term",
+      "title": "Get Atlan glossary term",
+      "description": "Fetch full details for one Atlan glossary term by glossary_term_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/glossary/terms/{glossary_term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glossary_term_id": {
+            "type": "string",
+            "description": "Atlan glossary term identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "glossary_term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_glossary_term",
+      "title": "Create Atlan glossary term",
+      "description": "Create a new glossary term record in Atlan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/meta/glossary/terms"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Business glossary term"
+          },
+          "glossary_guid": {
+            "type": "string",
+            "description": "Parent glossary GUID"
+          },
+          "certificate_status": {
+            "type": "string",
+            "description": "VERIFIED, DRAFT, or DEPRECATED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "name",
+          "glossary_guid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_glossary_term",
+      "title": "Update Atlan glossary term",
+      "description": "Update fields on an existing Atlan glossary term.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/meta/glossary/terms/{glossary_term_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "glossary_term_id": {
+            "type": "string",
+            "description": "Atlan glossary term identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Business glossary term"
+          },
+          "glossary_guid": {
+            "type": "string",
+            "description": "Parent glossary GUID"
+          },
+          "certificate_status": {
+            "type": "string",
+            "description": "VERIFIED, DRAFT, or DEPRECATED"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "glossary_term_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_data_domains",
+      "title": "List Atlan data domains",
+      "description": "Retrieve a paginated list of data domains from Atlan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum data domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_data_domain",
+      "title": "Get Atlan data domain",
+      "description": "Fetch full details for one Atlan data domain by data_domain_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/domains/{data_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_domain_id": {
+            "type": "string",
+            "description": "Atlan data domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "data_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_data_domain",
+      "title": "Create Atlan data domain",
+      "description": "Create a new data domain record in Atlan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/meta/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Data mesh domain name"
+          },
+          "owner_users": {
+            "type": "array",
+            "description": "Domain steward usernames",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_data_domain",
+      "title": "Update Atlan data domain",
+      "description": "Update fields on an existing Atlan data domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/meta/domains/{data_domain_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "data_domain_id": {
+            "type": "string",
+            "description": "Atlan data domain identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data mesh domain name"
+          },
+          "owner_users": {
+            "type": "array",
+            "description": "Domain steward usernames",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "data_domain_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_atlan_tags",
+      "title": "List Atlan atlan tags",
+      "description": "Retrieve a paginated list of atlan tags from Atlan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/classifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum atlan tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_atlan_tag",
+      "title": "Get Atlan atlan tag",
+      "description": "Fetch full details for one Atlan atlan tag by atlan_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/meta/classifications/{atlan_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "atlan_tag_id": {
+            "type": "string",
+            "description": "Atlan atlan tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "atlan_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_atlan_tag",
+      "title": "Create Atlan atlan tag",
+      "description": "Create a new atlan tag record in Atlan.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/meta/classifications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "description": "Governance classification tag"
+          },
+          "color": {
+            "type": "string",
+            "description": "Badge color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "display_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_asset_lineage",
+      "title": "Query Atlan asset lineage",
+      "description": "Traverse upstream and downstream lineage graph for a catalog asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/meta/lineage/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guid": {
+            "type": "string",
+            "description": "Asset GUID"
+          },
+          "direction": {
+            "type": "string",
+            "description": "INPUT, OUTPUT, or BOTH"
+          },
+          "depth": {
+            "type": "integer",
+            "description": "Traversal depth"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "guid",
+          "direction"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "certify_catalog_asset",
+      "title": "Certify Atlan asset",
+      "description": "Set verification badge and steward message on a data asset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/meta/entity/{guid}/certificate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "guid": {
+            "type": "string",
+            "description": "Asset GUID"
+          },
+          "status": {
+            "type": "string",
+            "description": "VERIFIED or DRAFT"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.atlan.com",
+        "required": [
+          "guid",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

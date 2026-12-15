@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "process-street"
+version: "1.0.0"
+name: "Process Street"
+description: "Standard operating procedure workflows, checklist runs, and approval tasks."
+vendor:
+  name: "Process Street"
+  domains:
+    - "process.st"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "sop-workflows"
+  - "checklists"
+  - "operations"
+tags:
+  - "process-street"
+  - "workflows"
+  - "checklists"
+  - "sops"
+docsUrl: "https://developer.process.st"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.process.st"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "brightpearl"
+version: "1.0.0"
+name: "Brightpearl"
+description: "Retail operating platform automating post-purchase ecommerce orders, inventory, and fulfillment."
+vendor:
+  name: "Sage"
+  domains:
+    - "brightpearl.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "retail-operations"
+  - "oms"
+  - "ecommerce"
+tags:
+  - "brightpearl"
+  - "retail-ops"
+  - "orders"
+  - "warehouses"
+docsUrl: "https://api-docs.brightpearl.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api-docs.brightpearl.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

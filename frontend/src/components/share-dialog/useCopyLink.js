@@ -5,11 +5,13 @@ import { useGenerationReset } from "./useDialogGeneration";
 const COPIED_RESET_MS = 2000;
 
 // Copies the share URL one write at a time and reports success only after
-// the clipboard write resolves for the session that started it.
+// the clipboard write resolves for the URL and session that started it.
 export default function useCopyLink({ url, ready, generation }) {
   const [copied, setCopied] = useState(false);
-  const copyInFlight = useRef(false);
+  const copyInFlight = useRef(null);
   const copiedTimer = useRef(null);
+  const currentUrl = useRef(url);
+  currentUrl.current = url;
 
   const clearCopiedTimer = useCallback(() => {
     if (copiedTimer.current) {
@@ -19,12 +21,18 @@ export default function useCopyLink({ url, ready, generation }) {
   }, []);
 
   useGenerationReset(generation, () => {
-    copyInFlight.current = false;
+    copyInFlight.current = null;
     clearCopiedTimer();
     setCopied(false);
   });
 
-  useEffect(() => clearCopiedTimer, [clearCopiedTimer]);
+  useEffect(() => {
+    setCopied(false);
+    return () => {
+      copyInFlight.current = null;
+      clearCopiedTimer();
+    };
+  }, [url, clearCopiedTimer]);
 
   const copy = useCallback(async () => {
     if (!ready || copyInFlight.current) return;
@@ -36,10 +44,15 @@ export default function useCopyLink({ url, ready, generation }) {
       );
       return;
     }
-    copyInFlight.current = true;
+    const ticket = { url, gen };
+    copyInFlight.current = ticket;
+    const current = () =>
+      copyInFlight.current === ticket &&
+      currentUrl.current === url &&
+      generation.current === gen;
     try {
       await navigator.clipboard.writeText(url);
-      if (gen !== generation.current) return;
+      if (!current()) return;
       setCopied(true);
       enqueueSnackbar("Link copied!", {
         variant: "success",
@@ -51,13 +64,13 @@ export default function useCopyLink({ url, ready, generation }) {
         setCopied(false);
       }, COPIED_RESET_MS);
     } catch {
-      if (gen !== generation.current) return;
+      if (!current()) return;
       enqueueSnackbar(
         "Couldn't copy the link. Select it and copy it manually.",
         { variant: "warning" },
       );
     } finally {
-      if (gen === generation.current) copyInFlight.current = false;
+      if (copyInFlight.current === ticket) copyInFlight.current = null;
     }
   }, [ready, url, generation, clearCopiedTimer]);
 

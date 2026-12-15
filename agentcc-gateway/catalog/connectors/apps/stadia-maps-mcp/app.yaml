@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stadia-maps-mcp"
+version: "1.0.0"
+name: "Stadia Maps MCP"
+description: "Run Valhalla multimodal routing, Pelias geocoding, and vector map tiles via Stadia Maps MCP."
+vendor:
+  name: "Stadia Maps"
+  domains:
+    - "stadiamaps.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "geospatial"
+  - "routing"
+  - "mapping"
+tags:
+  - "stadia"
+  - "valhalla"
+  - "pelias"
+  - "mcp"
+docsUrl: "https://docs.stadiamaps.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.stadiamaps.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

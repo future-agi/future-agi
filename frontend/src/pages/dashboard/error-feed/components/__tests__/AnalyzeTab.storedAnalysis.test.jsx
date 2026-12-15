@@ -70,7 +70,9 @@ describe("Root cause tab", () => {
       screen.getByRole("button", { name: "Explain in depth" }),
     );
 
-    expect(pendingRuns()).toEqual({ [grouped.cluster_id]: true });
+    expect(pendingRuns()).toEqual({
+      [grouped.cluster_id]: expect.any(Function),
+    });
   });
 
   it("shows an eval issue's explanation and says why nothing else is stored", () => {

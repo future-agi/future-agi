@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "cribl-cloud"
+version: "1.0.0"
+name: "Cribl Stream"
+description: "Manage Cribl Stream worker groups, telemetry routes, data pipelines, sources, and destinations."
+vendor:
+  name: "Cribl"
+  domains:
+    - "cribl.io"
+    - "cribl.cloud"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "telemetry-pipeline"
+  - "observability"
+  - "log-routing"
+tags:
+  - "cribl"
+  - "stream"
+  - "worker-groups"
+  - "routes"
+docsUrl: "https://docs.cribl.io/stream/api-tutorials/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cribl.io/stream/api-tutorials/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
