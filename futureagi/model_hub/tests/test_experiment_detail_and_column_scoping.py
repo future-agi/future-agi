@@ -1,7 +1,6 @@
 """Regression tests for experiment detail template readability and experiment dataset column scoping."""
 
 import uuid
-
 from contextlib import contextmanager
 
 import pytest
