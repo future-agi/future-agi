@@ -1,3 +1,4 @@
+import { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import { useDeploymentMode } from "src/hooks/useDeploymentMode";
 import { isGatewayControlHidden } from "src/sections/gateway/shell/page-status";
@@ -80,11 +81,19 @@ function isLedgerUnavailable(error) {
  * show the link do not ask.
  */
 export function useCentralBilling({ enabled = true } = {}) {
-  const { isCloud, isLoading: modeLoading } = useDeploymentMode();
+  const hasDeploymentInfoEndpoint = Boolean(
+    endpoints?.settings?.v2?.deploymentInfo,
+  );
+  const { isCloud: detectedCloud, isLoading: modeLoading } = useDeploymentMode();
+  const isCloud = hasDeploymentInfoEndpoint ? detectedCloud : true;
   const { user } = useAuthContext();
+  const hasManagedCreditsEndpoint = Boolean(
+    endpoints?.gateway?.managedCredits,
+  );
   const askLedger =
     enabled &&
     !CREDITS_HIDDEN &&
+    hasManagedCreditsEndpoint &&
     ["Owner", "Admin"].includes(user?.organization_role);
   const credits = useGatewayCreditSummary({ enabled: askLedger });
   const ledgerUnavailable =
@@ -108,6 +117,6 @@ export function useCentralBilling({ enabled = true } = {}) {
     retryCredits: credits.refetch,
     creditsRetrying: credits.isFetching,
     visible: isCloud || creditsAvailable || creditsError,
-    isLoading: modeLoading || (askLedger && credits.isLoading),
+    isLoading: (hasDeploymentInfoEndpoint && modeLoading) || (askLedger && credits.isLoading),
   };
 }
