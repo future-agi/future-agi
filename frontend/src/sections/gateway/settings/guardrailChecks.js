@@ -157,6 +157,17 @@ export const PII_REMEDIATION_OPTIONS = [
 export const PII_REMEDIATION_HELPER =
   "Rewrites detected PII on chat routes when action is Warn or Log. Content is not redacted on pass-through routes.";
 
+// The PII check's remediation setting, as the Settings and Rules editors
+// offer it.
+export const PII_REMEDIATION_FIELD = {
+  key: "remediation",
+  label: "PII Remediation",
+  type: "select",
+  defaultValue: "none",
+  options: PII_REMEDIATION_OPTIONS,
+  helperText: PII_REMEDIATION_HELPER,
+};
+
 export function isCloudFutureAgiBaseUrl(rawUrl) {
   const value = String(rawUrl || "").trim();
   if (!value) return false;
@@ -415,16 +426,7 @@ export const GUARDRAIL_CHECKS = [
     name: "pii-detection",
     label: "PII Detection",
     icon: "solar:shield-user-linear",
-    fields: [
-      {
-        key: "remediation",
-        label: "PII Remediation",
-        type: "select",
-        defaultValue: "none",
-        options: PII_REMEDIATION_OPTIONS,
-        helperText: PII_REMEDIATION_HELPER,
-      },
-    ],
+    fields: [PII_REMEDIATION_FIELD],
   },
   {
     name: "content-moderation",

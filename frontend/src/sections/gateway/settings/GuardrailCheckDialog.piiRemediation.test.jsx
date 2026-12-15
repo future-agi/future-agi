@@ -100,11 +100,9 @@ describe("OME-1851: PII remediation saves config.remediation in Rules/Settings e
       />,
     );
 
-    let card = screen.getByText("PII Detection");
-    while (card && within(card).queryAllByRole("button").length === 0) {
-      card = card.parentElement;
-    }
-    fireEvent.click(within(card).getAllByRole("button")[0]);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Configure PII detection" }),
+    );
     const dialog = await screen.findByRole("dialog");
 
     fireEvent.mouseDown(within(dialog).getByLabelText(/PII Remediation/i));
