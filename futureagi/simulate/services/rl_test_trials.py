@@ -249,10 +249,14 @@ def counts(evaluation: RlEvaluation):
     from simulate.services.rl_evaluations import Counts
 
     result = Counts()
-    for state, reward, code in evaluation.trial_rows.filter(
+    for task, state, reward, code in evaluation.trial_rows.filter(
         state__in=(Trial.State.GRADED, Trial.State.UNGRADED)
-    ).values_list("state", "reward", "ungraded_code"):
-        result.add(reward if state == Trial.State.GRADED else None, code)
+    ).values_list("task", "state", "reward", "ungraded_code"):
+        result.add(
+            reward if state == Trial.State.GRADED else None,
+            code,
+            task_key=task,
+        )
     return result
 
 

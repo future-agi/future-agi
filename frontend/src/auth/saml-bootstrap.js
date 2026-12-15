@@ -43,33 +43,39 @@ export function isSafeSamlNext(next) {
   );
 }
 
-export function bootstrapSamlSession() {
-  const query = new URLSearchParams(window.location.search);
-  const token = query.get("sso_token");
-  if (!token || query.get("auth") !== "saml") return false;
-
+// A new sign-in replaces any prior browser session before providers render:
+// a new sign-in generation (other tabs sign out on it), the new access token,
+// no organization or workspace pins and the new bearer on the API client.
+export function replaceBrowserSession(accessToken) {
   const generation = crypto.randomUUID();
   sessionStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
   localStorage.setItem(SAML_AUTH_GENERATION_KEY, generation);
 
-  localStorage.setItem("accessToken", token);
-  localStorage.removeItem("refreshToken");
-  localStorage.removeItem("rememberMe");
-  localStorage.removeItem("sosMode");
-  localStorage.removeItem("redirectUrl");
+  localStorage.setItem("accessToken", accessToken);
 
   SESSION_KEYS_TO_CLEAR.forEach((key) => sessionStorage.removeItem(key));
   sessionStorage.removeItem(SAML_NEXT_KEY);
 
   delete axios.defaults.headers.common["X-Organization-Id"];
   delete axios.defaults.headers.common["X-Workspace-Id"];
-  axios.defaults.headers.common.Authorization = `Bearer ${token}`;
+  axios.defaults.headers.common.Authorization = `Bearer ${accessToken}`;
+}
 
-  const next = query.get("next");
+// Starts the session a SAML sign-in handoff returned (src/auth/
+// handoff-redeem.js). The SAML session has no refresh token and does not
+// carry over a remembered sign-in, a support session or a stored return path;
+// a safe `next` is kept for the auth guard to open once signed in.
+export function bootstrapSamlSession({ accessToken, next } = {}) {
+  if (typeof accessToken !== "string" || !accessToken) return false;
+
+  replaceBrowserSession(accessToken);
+  localStorage.removeItem("refreshToken");
+  localStorage.removeItem("rememberMe");
+  localStorage.removeItem("sosMode");
+  localStorage.removeItem("redirectUrl");
+
   if (isSafeSamlNext(next)) {
     sessionStorage.setItem(SAML_NEXT_KEY, next);
   }
-
-  history.replaceState(null, "", location.pathname);
   return true;
 }

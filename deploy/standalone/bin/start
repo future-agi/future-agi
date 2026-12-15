@@ -43,6 +43,22 @@ resolve_standalone_worker_mode() {
   esac
 }
 
+# Resolve soft Go memory limits interpolated by supervisord.conf.
+# AGENTCC_GOMEMLIMIT defaults to 768MiB (256MiB starved GC during gateway startup).
+# FI_COLLECTOR_GOMEMLIMIT defaults to 512MiB and may be raised on larger hosts
+# together with FI_INGEST_BUDGET_MIB / FI_INSERT_CONCURRENCY for higher throughput.
+resolve_standalone_memory_limits() {
+  local name val
+  export AGENTCC_GOMEMLIMIT="${AGENTCC_GOMEMLIMIT:-768MiB}"
+  export FI_COLLECTOR_GOMEMLIMIT="${FI_COLLECTOR_GOMEMLIMIT:-512MiB}"
+  for name in AGENTCC_GOMEMLIMIT FI_COLLECTOR_GOMEMLIMIT; do
+    val="${!name}"
+    if [[ ! "$val" =~ ^[1-9][0-9]*(B|KiB|MiB|GiB|TiB)?$ ]]; then
+      fail "${name} must be a positive Go memory limit (e.g. 512MiB, 768MiB, 2GiB), got '${val}'"
+    fi
+  done
+}
+
 # Build a split-worker supervisord config from the stock template when opted in.
 # Only [program:api] is rewritten (leaving [program:sandbox]'s --workers 1 and
 # every other section intact) and [program:worker] is appended with autostart=true
@@ -62,8 +78,8 @@ write_split_worker_supervisor_conf() {
         replaced_workers = 1
       }
     }
-    in_api && /^environment=FI_EMBEDDED_TEMPORAL_WORKER="true"$/ {
-      $0 = "environment=FI_EMBEDDED_TEMPORAL_WORKER=\"false\""
+    in_api && /^environment=.*FI_EMBEDDED_TEMPORAL_WORKER="true"/ {
+      sub(/FI_EMBEDDED_TEMPORAL_WORKER="true"/, "FI_EMBEDDED_TEMPORAL_WORKER=\"false\"")
       replaced_env = 1
     }
     { print }
@@ -78,6 +94,8 @@ write_split_worker_supervisor_conf() {
 
 [program:worker]
 command=/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker
+user=appuser
+environment=HOME="/home/appuser"
 directory=/app/backend
 priority=35
 autostart=true
@@ -90,6 +108,153 @@ stdout_logfile_maxbytes=0
 redirect_stderr=true
 EOF
   chmod 0644 "$dst"
+}
+
+# Ownership and modes of the data directory ($1, /data) and of the object
+# store's directories in it (see the main section below).
+#
+# An objects directory that holds data written by the bundled MinIO store of
+# earlier releases (it has a .minio.sys, the check bin/objects-store makes)
+# stays exactly as it is, ownership and modes included, until
+# deploy/standalone/migrate-object-store moves it: the release it came from
+# reads it as it was. bin/objects-store runs as `objects`, which may not be
+# able to look inside it (v1.66.0 runs MinIO as root on a 0700 directory),
+# so FI_OBJECTS_LEGACY_MINIO=true tells it.
+prepare_object_store_dirs() {
+  local data="$1"
+  local dirs=("$data/objects" "$data/objects-meta")
+  FI_OBJECTS_LEGACY_MINIO=false
+  if [ -e "$data/objects/.minio.sys" ] || [ -L "$data/objects/.minio.sys" ]; then
+    FI_OBJECTS_LEGACY_MINIO=true
+    dirs=("$data/objects-meta")
+  fi
+  export FI_OBJECTS_LEGACY_MINIO
+  if id -u objects >/dev/null 2>&1; then
+    if ! chown root:objects "$data" 2>/dev/null; then
+      fail "cannot set ownership of $data to root:objects; check $data volume mount permissions (e.g. root_squash NFS or read-only mount)"
+    fi
+    if id -Gn appuser 2>/dev/null | tr " " "\n" | grep -qx objects; then
+      chmod 710 "$data" || fail "cannot set permissions 0710 on $data"
+    else
+      # Fallback for base images where appuser is not in group objects: allow traverse only.
+      chmod 711 "$data" || fail "cannot set permissions 0711 on $data"
+    fi
+    if [ "$FI_OBJECTS_LEGACY_MINIO" = false ] \
+      && ! find "$data/objects" \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
+      fail "cannot set ownership of $data/objects to objects:objects; check $data volume mount permissions"
+    fi
+    if ! find "$data/objects-meta" \( ! -user objects -o ! -group objects \) -exec chown objects:objects {} + 2>/dev/null; then
+      fail "cannot set ownership of $data/objects-meta to objects:objects; check $data volume mount permissions"
+    fi
+    chmod 700 "${dirs[@]}" || fail "cannot set permissions 0700 on ${dirs[0]}"
+  else
+    chown appuser:appuser "$data" "${dirs[@]}" 2>/dev/null || true
+    chmod 700 "$data" "${dirs[@]}"
+  fi
+}
+
+# Whether the app's object storage is the one bundled in this container, by
+# the checks tfc/utils/storage_client.py makes for BUNDLED_VERSITYGW (and
+# tfc/settings/bundled_object_storage.py repeats).
+standalone_app_uses_bundled_store() {
+  local endpoint
+  [ "$(printf '%s' "${STORAGE_BACKEND:-}" | tr '[:upper:]' '[:lower:]')" = minio ] || return 1
+  [ "$(printf '%s' "${STORAGE_BUNDLED:-}" | tr '[:upper:]' '[:lower:]')" = true ] || return 1
+  endpoint=$(printf '%s' "${S3_ENDPOINT:-${S3_ENDPOINT_URL:-}}" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+  endpoint="${endpoint#http://}"
+  endpoint="${endpoint#https://}"
+  endpoint="${endpoint%%[/?#]*}"
+  case "$endpoint" in
+    127.0.0.1:9005 | 127.0.0.1:9007 | localhost:9005 | localhost:9007 | '[::1]:9005' | '[::1]:9007') return 0 ;;
+  esac
+  return 1
+}
+
+# file: sets the caller's `access` and `secret` to the keys it holds, or both
+# to "" when it is missing or does not hold two keys of 16 to 128 letters and
+# digits (tfc/settings/bundled_object_storage.py reads it by the same rules).
+standalone_read_object_storage_keys() {
+  local line
+  access=""
+  secret=""
+  [ -f "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      access_key=*) access="${line#access_key=}" ;;
+      secret_key=*) secret="${line#secret_key=}" ;;
+    esac
+  done < "$1"
+  if ! [[ "$access" =~ ^[A-Za-z0-9]{16,128}$ && "$secret" =~ ^[A-Za-z0-9]{16,128}$ ]]; then
+    access=""
+    secret=""
+  fi
+}
+
+# key: whether it is a value this repository ships rather than one chosen for
+# the install: the compose default "futureagi", or a placeholder starting with
+# "CHANGEME-" (.env.example ships
+# MINIO_ROOT_PASSWORD=CHANGEME-set-by-bin-install, which compose also passes
+# as S3_SECRET_KEY; bin/lib/secrets.sh counts any CHANGEME- value as unset).
+# tfc/settings/bundled_object_storage.py (is_shipped_key) applies the same
+# test.
+standalone_is_shipped_object_storage_key() {
+  [ "$1" = futureagi ] || [[ "$1" == CHANGEME-* ]]
+}
+
+# dir, group: the bundled object storage's (VersityGW's) root keys. They come
+# from ROOT_ACCESS_KEY_ID and ROOT_SECRET_ACCESS_KEY, else S3_ACCESS_KEY and
+# S3_SECRET_KEY, else MINIO_ROOT_USER and MINIO_ROOT_PASSWORD, as
+# docker-compose.yml passes them, and ./bin/install writes a random
+# MINIO_ROOT_PASSWORD to .env. When both resolve to shipped values (the
+# compose default "futureagi" or a CHANGEME- placeholder, such as the password
+# of an .env.example copied without ./bin/install), the store gets a random
+# pair instead: written to dir/object-storage on the first start and read
+# back on every later one, so the keys stay the same across restarts. The app
+# gets the same pair when its endpoint is this store; `docker compose exec`
+# sessions read it from the file (tfc/settings/bundled_object_storage.py),
+# which tells shipped values apart by the same test. The file is owned by
+# root and group (the app's user), mode 0640, in a directory of mode 0750: no
+# other user, the code-evals one included, can read it. Keys an operator set are
+# used as they are, and no file is written. The keys never reach a log or a
+# command line.
+resolve_standalone_object_storage_credentials() {
+  local dir="$1" group="$2" file tmp access secret
+  file="$dir/object-storage"
+  export ROOT_ACCESS_KEY_ID="${ROOT_ACCESS_KEY_ID:-${S3_ACCESS_KEY:-${MINIO_ROOT_USER:-futureagi}}}"
+  export ROOT_SECRET_ACCESS_KEY="${ROOT_SECRET_ACCESS_KEY:-${S3_SECRET_KEY:-${MINIO_ROOT_PASSWORD:-futureagi}}}"
+  if [ "${STORAGE_BUNDLED_SERVER:-}" != versitygw ] \
+    || ! standalone_is_shipped_object_storage_key "$ROOT_ACCESS_KEY_ID" \
+    || ! standalone_is_shipped_object_storage_key "$ROOT_SECRET_ACCESS_KEY"; then
+    return 0
+  fi
+  mkdir -p "$dir" || fail "cannot create $dir for the object storage keys"
+  if chown "root:$group" "$dir" 2>/dev/null; then
+    chmod 0750 "$dir" || fail "cannot set permissions 0750 on $dir"
+  else
+    chmod 0700 "$dir" || fail "cannot set permissions 0700 on $dir"
+  fi
+  standalone_read_object_storage_keys "$file"
+  if [ -z "$access" ]; then
+    access=$(od -An -N10 -tx1 /dev/urandom | tr -d ' \n' | tr 'a-f' 'A-F')
+    secret=$(od -An -N20 -tx1 /dev/urandom | tr -d ' \n')
+    tmp=$(umask 077 && mktemp "$dir/.object-storage.XXXXXX") \
+      || fail "cannot write the object storage keys to $dir"
+    printf 'access_key=%s\nsecret_key=%s\n' "$access" "$secret" > "$tmp"
+    mv -f "$tmp" "$file" || fail "cannot write the object storage keys to $file"
+    standalone_read_object_storage_keys "$file"
+    [ -n "$access" ] || fail "cannot read the object storage keys back from $file"
+    echo "[start] MINIO_ROOT_USER and MINIO_ROOT_PASSWORD are the defaults or CHANGEME- placeholders: the bundled object storage uses keys generated for this install, kept in $file" >&2
+  fi
+  if chown "root:$group" "$file" 2>/dev/null; then
+    chmod 0640 "$file" || fail "cannot set permissions 0640 on $file"
+  else
+    chmod 0600 "$file" || fail "cannot set permissions 0600 on $file"
+  fi
+  export ROOT_ACCESS_KEY_ID="$access" ROOT_SECRET_ACCESS_KEY="$secret"
+  if standalone_app_uses_bundled_store; then
+    export S3_ACCESS_KEY="$access" S3_SECRET_KEY="$secret" \
+      MINIO_ROOT_USER="$access" MINIO_ROOT_PASSWORD="$secret"
+  fi
 }
 
 if [ "${BASH_SOURCE[0]}" != "$0" ]; then
@@ -105,9 +270,26 @@ if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
 
-# Eval code runs as the unprivileged `sandbox` user; keep stored state private.
-mkdir -p /data/temporal /data/objects /data/collector /data/telemetry
-chmod 700 /data /data/temporal /data/objects /data/collector /data/telemetry
+# Eval code runs as the unprivileged `sandbox` user (uid 18060); keep stored
+# state private. Service dirs belong to non-root `appuser` (uid 1000) while
+# object storage runs as its own unprivileged `objects` user: /data is 0710
+# root:objects (objects can traverse into /data/objects without listing /data,
+# and sandbox has no access at all). A /data/objects with MinIO data from
+# earlier releases keeps its ownership and modes (prepare_object_store_dirs).
+mkdir -p /data/temporal /data/objects /data/objects-meta /data/collector /data/telemetry /app/backend/tfc/logs
+touch /app/backend/tfc/logs/wsgi.log
+chown -R appuser:appuser /data/temporal /data/collector /data/telemetry /app/backend/tfc/logs 2>/dev/null || true
+chmod 700 /data/temporal /data/collector /data/telemetry
+prepare_object_store_dirs /data
+# Root keys of the bundled VersityGW process, and the app's keys for it.
+resolve_standalone_object_storage_credentials /data/secrets appuser
+
+# Ensure API/worker log directory and wsgi.log belong to appuser before bootstrap writes logs as root.
+if [ -d /app/backend/tfc ]; then
+  install -d -m 0755 /app/backend/tfc/logs
+  touch /app/backend/tfc/logs/wsgi.log
+  chown -R appuser:appuser /app/backend/tfc/logs 2>/dev/null || true
+fi
 # api and collector start only after this boot's bootstrap succeeds.
 rm -f /data/.bootstrap-ok
 
@@ -125,12 +307,14 @@ chmod 0644 /run/futureagi/status.json
 # /tmp survives a container restart. Drop what code evals left there, so a
 # planted file cannot outlive the run that made it.
 find /tmp -mindepth 1 -user sandbox -delete 2>/dev/null || true
-# Root-only runtime files (Redis config) and nginx's temp directories.
-install -d -m 0700 /etc/futureagi/secrets
+# Service-group-only runtime secrets (readable by root and appuser, never sandbox)
+# and nginx's temp directories.
+install -d -m 0750 -o root -g appuser /etc/futureagi/secrets 2>/dev/null || install -d -m 0700 /etc/futureagi/secrets
 install -d -m 0755 /var/lib/nginx
 
 # Values supervisord.conf interpolates; defaults cover runs outside Compose.
 resolve_standalone_worker_mode
+resolve_standalone_memory_limits
 export GOOGLE_API_KEY="${GOOGLE_API_KEY:-}"
 # Empty: code-executor/server.py's default, 80,443.
 export CODE_EXECUTOR_EGRESS_PORTS="${CODE_EXECUTOR_EGRESS_PORTS:-}"
@@ -182,7 +366,7 @@ case "$REDIS_PASSWORD" in
     fail "REDIS_PASSWORD may only contain letters, digits and . _ ~ - (it is part of the Redis URLs)" ;;
 esac
 (
-  umask 077
+  umask 037
   cat > /etc/futureagi/secrets/redis.conf <<EOF
 bind 127.0.0.1
 port 6379
@@ -197,6 +381,8 @@ EOF
   else
     echo "[start] REDIS_PASSWORD is empty: Redis accepts clients without a password" >&2
   fi
+  chgrp appuser /etc/futureagi/secrets/redis.conf 2>/dev/null || true
+  chmod 0640 /etc/futureagi/secrets/redis.conf 2>/dev/null || true
 )
 # fi-collector builds without FI_AUTH_REDIS_PASSWORD cannot log in to Redis.
 # They run without it: API-key revocation then reaches the collector through
@@ -251,11 +437,28 @@ esac
 # GOOGLE_APPLICATION_CREDENTIALS from .env is its path on the host. Without a
 # key (the /dev/null mount) the variable is dropped, so Google's other
 # credential sources keep working.
+# Stage bind-mounted gateway secrets when the host file owner/mode blocks appuser.
+install -d -m 0750 -o root -g appuser /run/futureagi/secrets 2>/dev/null || install -d -m 0700 /run/futureagi/secrets
+AGENTCC_CONFIG_FILE=/etc/futureagi/secrets/agentcc.yaml
+if [ -f /etc/futureagi/secrets/agentcc.yaml ] && id -u appuser >/dev/null 2>&1 \
+  && ! su -s /bin/sh appuser -c "test -r /etc/futureagi/secrets/agentcc.yaml" 2>/dev/null; then
+  install -m 0640 -o root -g appuser /etc/futureagi/secrets/agentcc.yaml /run/futureagi/secrets/agentcc.yaml
+  AGENTCC_CONFIG_FILE=/run/futureagi/secrets/agentcc.yaml
+fi
+export AGENTCC_CONFIG_FILE
+
+STANDALONE_VERTEX_CREDENTIALS=/etc/futureagi/secrets/vertex.json
 if [ -s /etc/futureagi/secrets/vertex.json ]; then
-  export GOOGLE_APPLICATION_CREDENTIALS=/etc/futureagi/secrets/vertex.json
+  if id -u appuser >/dev/null 2>&1 \
+    && ! su -s /bin/sh appuser -c "test -r /etc/futureagi/secrets/vertex.json" 2>/dev/null; then
+    install -m 0640 -o root -g appuser /etc/futureagi/secrets/vertex.json /run/futureagi/secrets/vertex.json
+    STANDALONE_VERTEX_CREDENTIALS=/run/futureagi/secrets/vertex.json
+  fi
+  export GOOGLE_APPLICATION_CREDENTIALS="$STANDALONE_VERTEX_CREDENTIALS"
 else
   unset GOOGLE_APPLICATION_CREDENTIALS
 fi
+export STANDALONE_VERTEX_CREDENTIALS
 
 # The gateway posts its request logs to the API with this shared secret. Both
 # run in this container, so without one in .env, a random one for this start
@@ -280,6 +483,7 @@ esac
 # checks still see what .env says. FRONTEND_CONFIG_ONLY skips the frontend
 # image's listener checks: nginx.conf here sets the listener.
 VITE_HOST_API="${VITE_HOST_API:-http://localhost:${BACKEND_PORT:-8000}}" \
+  AGENTCC_GATEWAY_PORT="${AGENTCC_GATEWAY_PORT:-8090}" \
   CONFIG_PATH=/srv/frontend/config.js FRONTEND_CONFIG_ONLY=true \
   /opt/futureagi/bin/frontend-config true
 

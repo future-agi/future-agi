@@ -57,6 +57,7 @@ from simulate.services.agent_definition import (
     merge_websocket_secrets,
     resolve_stored_api_key,
     sync_provider_credentials,
+    validate_agent_knowledge_base,
 )
 from simulate.services.agent_epoch_constraints import set_epoch_constraints
 from simulate.services.agent_overview import (
@@ -66,6 +67,7 @@ from simulate.services.agent_overview import (
     hydrate_agent_rows,
     observability_on,
     observe_project_detail,
+    public_benchmark_placeholder_ids,
     recent_agent_runs,
     version_list_context,
 )
@@ -129,6 +131,7 @@ from tracer.services.observability_providers import (
     OBSERVABILITY_VERIFY_TIMEOUT_SECONDS,
 )
 from tracer.services.observability_switch import (
+    ObservabilityProjectError,
     ObservabilityRefused,
     lock_org_project_links,
     observability_is_on,
@@ -382,6 +385,11 @@ class AgentDefinitionView(APIView):
                 validated,
                 workspace=workspace,
             ).select_related("observability_provider__project", "production_project")
+            placeholder_ids = public_benchmark_placeholder_ids(
+                user_organization, workspace=workspace
+            )
+            if placeholder_ids:
+                agents = agents.exclude(id__in=placeholder_ids)
 
             # Apply search filter
             if search_query:
@@ -402,21 +410,20 @@ class AgentDefinitionView(APIView):
                 except AgentDefinition.DoesNotExist:
                     pass
 
-            page = int(request.query_params.get("page", 1))
-            if required_agent and page == 1:
-                agents = agents.exclude(id=required_agent.id).order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
-                paginator.page.paginator.count += 1
-                result_page = [required_agent] + (result_page or [])[
-                    : paginator.get_page_size(request) - 1
-                ]
+            # Pinning only reorders rows; every page slices the same ordering so
+            # no agent is dropped between pages.
+            if required_agent:
+                agents = agents.annotate(
+                    pin_rank=models.Case(
+                        models.When(id=required_agent.id, then=models.Value(0)),
+                        default=models.Value(1),
+                        output_field=models.IntegerField(),
+                    )
+                ).order_by("pin_rank", "-created_at", "-id")
             else:
-                if required_agent:
-                    agents = agents.exclude(id=required_agent.id)
                 agents = agents.order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
+            paginator = ExtendedPageNumberPagination()
+            result_page = paginator.paginate_queryset(agents, request)
 
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
@@ -508,6 +515,11 @@ class CreateAgentDefinitionView(APIView):
             )
             workspace = getattr(request, "workspace", None) or getattr(
                 request.user, "workspace", None
+            )
+            validate_agent_knowledge_base(
+                validated.get("knowledge_base"),
+                organization=organization,
+                workspace=workspace,
             )
             user_id = str(request.user.id)
             project_selection = extract_project_selection(validated, request.data)
@@ -644,6 +656,8 @@ class CreateAgentDefinitionView(APIView):
             }
             return Response(response_data, status=status.HTTP_201_CREATED)
 
+        except serializers.ValidationError as error:
+            return self._gm.bad_request(error.detail)
         except CredentialsNeedReentry as error:
             return self._gm.bad_request(error)
         except HostedHarnessError as exc:
@@ -658,9 +672,15 @@ class CreateAgentDefinitionView(APIView):
             return Response(conflict_body(error), status=status.HTTP_409_CONFLICT)
         except ProductionProjectError as error:
             return self._gm.bad_request(str(error))
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("create_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to create agent definition: {str(e)}"
+                f"Failed to create agent definition: {error}"
+            )
+        except Exception:
+            logger.exception("create_agent_definition_failed")
+            return self._gm.internal_server_error_response(
+                "Failed to create agent definition"
             )
 
     def _create_agent(
@@ -1202,6 +1222,11 @@ class EditAgentDefinitionView(APIView):
                         lock_project_row(request_org.pk, project_selection.project_id)
                 agent, workspace = lock_request_agent(request, agent_id, editing=True)
                 validate_agent_edit_changes(agent, validated)
+                if "knowledge_base" in validated:
+                    validate_agent_knowledge_base(
+                        validated["knowledge_base"],
+                        agent=agent,
+                    )
                 validated.update(
                     merge_websocket_secrets(
                         cast(WebsocketFields, validated),
@@ -1314,9 +1339,19 @@ class EditAgentDefinitionView(APIView):
             first = error.errors()[0] if error.errors() else None
             detail = first.get("msg") if isinstance(first, dict) else str(error)
             return self._gm.bad_request(f"Invalid epoch constraints: {detail}")
-        except Exception as e:
+        except ObservabilityProjectError as error:
+            logger.exception("update_agent_definition_failed")
             return self._gm.internal_server_error_response(
-                f"Failed to update agent definition: {str(e)}"
+                f"Failed to update agent definition: {error}"
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.error(
+                "update_agent_definition_failed",
+                agent_id=str(agent_id),
+                error_type=type(e).__name__,
+            )
+            return self._gm.internal_server_error_response(
+                "Failed to update agent definition"
             )
 
 

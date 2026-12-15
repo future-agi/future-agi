@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onelogin"
+version: "1.0.0"
+name: "OneLogin"
+description: "Cloud identity and access management suite providing workforce SSO, directory sync, and Smart MFA."
+vendor:
+  name: "One Identity"
+  domains:
+    - "onelogin.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "iam"
+  - "sso"
+  - "directory"
+tags:
+  - "onelogin"
+  - "saml"
+  - "smart-mfa"
+  - "provisioning"
+docsUrl: "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.onelogin.com/api-docs/2/getting-started/dev-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

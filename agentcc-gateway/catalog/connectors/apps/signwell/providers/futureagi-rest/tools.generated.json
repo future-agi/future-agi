@@ -1,0 +1,718 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.signwell.com/reference/getting-started-with-your-api",
+    "sha256": "88be9d8c6f75edb3e734c62e9fb10c43f2bf1f2c0abf8d9b3095b3e1bf4c7f91"
+  },
+  "tools": [
+    {
+      "name": "list_swl_documents",
+      "title": "List SignWell swl documents",
+      "description": "Retrieve a paginated list of swl documents from SignWell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Sent/Completed/Declined"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swl documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swl_document",
+      "title": "Get SignWell swl document",
+      "description": "Fetch full details for one SignWell swl document by swl_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/documents/{swl_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Sent/Completed/Declined"
+          },
+          "swl_document_id": {
+            "type": "string",
+            "description": "SignWell swl document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swl_document",
+      "title": "Create SignWell swl document",
+      "description": "Create a new swl document record in SignWell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/documents"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Sent/Completed/Declined"
+          },
+          "name": {
+            "type": "string",
+            "description": "Document name"
+          },
+          "files": {
+            "type": "array",
+            "description": "PDF file payloads",
+            "items": {
+              "type": "string"
+            }
+          },
+          "recipients": {
+            "type": "array",
+            "description": "Signer definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "name",
+          "files",
+          "recipients"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swl_document",
+      "title": "Delete SignWell swl document",
+      "description": "Permanently delete a swl document from SignWell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/documents/{swl_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Draft/Sent/Completed/Declined"
+          },
+          "swl_document_id": {
+            "type": "string",
+            "description": "SignWell swl document identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_swl_templates",
+      "title": "List SignWell swl templates",
+      "description": "Retrieve a paginated list of swl templates from SignWell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/document_templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Available"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swl templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swl_template",
+      "title": "Get SignWell swl template",
+      "description": "Fetch full details for one SignWell swl template by swl_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/document_templates/{swl_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Available"
+          },
+          "swl_template_id": {
+            "type": "string",
+            "description": "SignWell swl template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swl_template",
+      "title": "Create SignWell swl template",
+      "description": "Create a new swl template record in SignWell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/document_templates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Available"
+          },
+          "name": {
+            "type": "string",
+            "description": "Template name"
+          },
+          "files": {
+            "type": "array",
+            "description": "Template PDF files",
+            "items": {
+              "type": "string"
+            }
+          },
+          "placeholders": {
+            "type": "array",
+            "description": "Signer role placeholders",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "name",
+          "files",
+          "placeholders"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swl_template",
+      "title": "Delete SignWell swl template",
+      "description": "Permanently delete a swl template from SignWell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/document_templates/{swl_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Available"
+          },
+          "swl_template_id": {
+            "type": "string",
+            "description": "SignWell swl template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_swl_bulk_sends",
+      "title": "List SignWell swl bulk sends",
+      "description": "Retrieve a paginated list of swl bulk sends from SignWell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/bulk_sends"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Processing/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swl bulk sends per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swl_bulk_send",
+      "title": "Get SignWell swl bulk send",
+      "description": "Fetch full details for one SignWell swl bulk send by swl_bulk_send_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/bulk_sends/{swl_bulk_send_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Processing/Completed"
+          },
+          "swl_bulk_send_id": {
+            "type": "string",
+            "description": "SignWell swl bulk send identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_bulk_send_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swl_bulk_send",
+      "title": "Create SignWell swl bulk send",
+      "description": "Create a new swl bulk send record in SignWell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/bulk_sends"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Processing/Completed"
+          },
+          "template_ids": {
+            "type": "array",
+            "description": "Source template UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bulk_send_csv": {
+            "type": "string",
+            "description": "Base64 recipient CSV"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "template_ids",
+          "bulk_send_csv"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_swl_bulk_send",
+      "title": "Update SignWell swl bulk send",
+      "description": "Update fields on an existing SignWell swl bulk send.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/bulk_sends/{swl_bulk_send_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Created/Processing/Completed"
+          },
+          "swl_bulk_send_id": {
+            "type": "string",
+            "description": "SignWell swl bulk send identifier"
+          },
+          "template_ids": {
+            "type": "array",
+            "description": "Source template UUIDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bulk_send_csv": {
+            "type": "string",
+            "description": "Base64 recipient CSV"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_bulk_send_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_swl_webhooks",
+      "title": "List SignWell swl webhooks",
+      "description": "Retrieve a paginated list of swl webhooks from SignWell.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/hooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_application_id": {
+            "type": "string",
+            "description": "Filter by API app"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum swl webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_swl_webhook",
+      "title": "Get SignWell swl webhook",
+      "description": "Fetch full details for one SignWell swl webhook by swl_webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/hooks/{swl_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_application_id": {
+            "type": "string",
+            "description": "Filter by API app"
+          },
+          "swl_webhook_id": {
+            "type": "string",
+            "description": "SignWell swl webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_swl_webhook",
+      "title": "Create SignWell swl webhook",
+      "description": "Create a new swl webhook record in SignWell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/hooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_application_id": {
+            "type": "string",
+            "description": "Filter by API app"
+          },
+          "callback_url": {
+            "type": "string",
+            "description": "HTTPS webhook endpoint"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "callback_url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_swl_webhook",
+      "title": "Delete SignWell swl webhook",
+      "description": "Permanently delete a swl webhook from SignWell.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/hooks/{swl_webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "api_application_id": {
+            "type": "string",
+            "description": "Filter by API app"
+          },
+          "swl_webhook_id": {
+            "type": "string",
+            "description": "SignWell swl webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "swl_webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "remind_swl_signers",
+      "title": "Send SignWell Signer Reminder",
+      "description": "Trigger reminder email to pending recipients of a SignWell document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/documents/{doc_id}/remind"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "SignWell document UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_swl_completed_pdf",
+      "title": "Fetch SignWell Completed PDF",
+      "description": "Download final signed PDF with embedded ESIGN audit page.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/documents/{doc_id}/completed_pdf"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "doc_id": {
+            "type": "string",
+            "description": "SignWell document UUID"
+          },
+          "audit_page": {
+            "type": "boolean",
+            "description": "Include audit page"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://www.signwell.com",
+        "required": [
+          "doc_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

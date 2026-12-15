@@ -36,21 +36,27 @@ describe("SAML bootstrap barrier", () => {
   it("replaces a prior browser session before providers can render", () => {
     localStorage.setItem("refreshToken", "old-refresh");
     localStorage.setItem("rememberMe", "true");
+    localStorage.setItem("redirectUrl", "/dashboard/observe");
     sessionStorage.setItem("organizationId", "org-b");
     sessionStorage.setItem("workspaceId", "workspace-b");
-    window.history.replaceState(
-      null,
-      "",
-      "/?sso_token=saml-token&auth=saml&next=%2Fdashboard%2Fdevelop%2Fruns",
-    );
 
-    expect(bootstrapSamlSession()).toBe(true);
+    expect(
+      bootstrapSamlSession({
+        accessToken: "saml-token",
+        next: "/dashboard/develop/runs",
+      }),
+    ).toBe(true);
 
     expect(localStorage.getItem("accessToken")).toBe("saml-token");
     expect(localStorage.getItem("refreshToken")).toBeNull();
+    expect(localStorage.getItem("rememberMe")).toBeNull();
+    expect(localStorage.getItem("redirectUrl")).toBeNull();
     expect(sessionStorage.getItem("organizationId")).toBeNull();
     expect(sessionStorage.getItem("workspaceId")).toBeNull();
     expect(sessionStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBe(
+      "saml-generation",
+    );
+    expect(localStorage.getItem(SAML_AUTH_GENERATION_KEY)).toBe(
       "saml-generation",
     );
     expect(sessionStorage.getItem("fai_saml_next")).toBe(
@@ -59,14 +65,32 @@ describe("SAML bootstrap barrier", () => {
     expect(axios.defaults.headers.common).toEqual({
       Authorization: "Bearer saml-token",
     });
-    expect(window.location.search).toBe("");
   });
 
-  it("does not treat OAuth redirects as a SAML bootstrap", () => {
-    window.history.replaceState(null, "", "/?sso_token=oauth-token");
+  it("starts no session without an access token from the handoff", () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/?sso_token=address-token&auth=saml&next=%2Fdashboard",
+    );
 
     expect(bootstrapSamlSession()).toBe(false);
+    expect(bootstrapSamlSession({ accessToken: "" })).toBe(false);
     expect(localStorage.getItem("accessToken")).toBeNull();
+    expect(sessionStorage.getItem("fai_saml_next")).toBeNull();
+    expect(axios.defaults.headers.common.Authorization).toBe(
+      "Bearer old-token",
+    );
+  });
+
+  it("keeps no unsafe next path", () => {
+    expect(
+      bootstrapSamlSession({
+        accessToken: "saml-token",
+        next: "//evil.example",
+      }),
+    ).toBe(true);
+    expect(sessionStorage.getItem("fai_saml_next")).toBeNull();
   });
 
   it.each(["//evil.example", "https://evil.example", "/safe\\evil", "x"])(

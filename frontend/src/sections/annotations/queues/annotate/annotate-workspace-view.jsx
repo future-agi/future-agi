@@ -1499,11 +1499,15 @@ export default function AnnotateWorkspaceView() {
     queueStatus === "completed" && detail?.item?.status === "skipped";
   const canEditCompletedItem =
     queueStatus === "completed" && detail?.item?.status === "completed";
+  const canViewCompletedSubmissions =
+    queueStatus === "completed" &&
+    (isReviewWorkspaceMode || includeCompletedItems);
   if (
     queueStatus &&
     queueStatus !== "active" &&
     !canResumeCompletedSkipped &&
-    !canEditCompletedItem
+    !canEditCompletedItem &&
+    !canViewCompletedSubmissions
   ) {
     return (
       <Box

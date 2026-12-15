@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
+    MODEL_CALL_FAILED,
     input_too_large_refusal,
 )
 from simulate.utils.llm import (
@@ -15,6 +16,12 @@ from tfc.utils.evaluation_denials import (
     EvaluationDenied,
     NothingMeasured,
     raise_if_evaluation_denied,
+)
+
+from .direct_evaluator import (
+    ExecutionModelCallFailed,
+    run_member,
+    scope_agent_evaluator,
 )
 
 # Type for the per-trial callback: (trial_data, trial_number, stepper_state, is_baseline) -> None
@@ -57,25 +64,36 @@ from simulate.models import SimulateEvalConfig
 
 
 def _stop_if_nothing_measured(results: list[EvaluationResult]) -> None:
-    """Stop for good when the baseline measured no row of the dataset.
+    """Stop when the baseline measured no row of the dataset.
 
-    The baseline runs on every row, so if each one was refused before
-    anything was sent, no prompt can be scored. A row refused on its own is
-    only left out; a trial pass is never stopped this way, as it may hold one
-    row or a sample.
+    The baseline runs on every row, so if none was measured, no prompt can be
+    scored. A row left out on its own is only left out; a trial pass is never
+    stopped this way, as it may hold one row or a sample.
+
+    If every row was refused before anything was sent, the run stops for
+    good: a retry would be refused the same way. If any row's model call
+    failed instead, the stop is that failure, which the activity retries.
     """
     if not results or any(result.measured for result in results):
         return
+    # A row without a code was refused as too large: only the direct
+    # evaluator's whole-row results carry one.
+    codes = [
+        result.metadata.get("not_measured_code") or INPUT_TOO_LARGE_NOT_SENT
+        for result in results
+    ]
+    code = MODEL_CALL_FAILED if MODEL_CALL_FAILED in codes else codes[0]
+    stopped = [row for row, own in zip(results, codes, strict=True) if own == code]
     reasons = [
         entry.get("reason")
-        for result in results
+        for result in stopped
         for entry in result.metadata.get("not_measured") or []
     ]
-    message = next((reason for reason in reasons if reason), results[0].reason)
-    raise NothingMeasured(
-        f"No row could be graded, so nothing was optimised: {message}",
-        code=INPUT_TOO_LARGE_NOT_SENT,
-    )
+    message = next((reason for reason in reasons if reason), stopped[0].reason)
+    stop = f"No row could be graded, so nothing was optimised: {message}"
+    if code == MODEL_CALL_FAILED:
+        raise ExecutionModelCallFailed(stop)
+    raise NothingMeasured(stop, code=code)
 
 
 def _not_measured_eval(reason: str) -> dict[str, Any]:
@@ -109,6 +127,7 @@ class SimulationEvaluator(Evaluator):
         workspace: Optional[Any] = None,
         eval_source: str = "fix_your_agent",
         use_temporal_evaluation: bool = False,
+        member: Any | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.issues = issues or []
@@ -120,6 +139,8 @@ class SimulationEvaluator(Evaluator):
         self.use_evals = use_evals
         self.organization = organization
         self.workspace = workspace
+        # The run's own member; agent evaluators' tools act as them.
+        self.member = run_member(member, organization)
         self.eval_source = eval_source
         self._eval_template_cache: Dict[str, Any] = {}
         # Track initial prompt to decide when to use existing transcripts
@@ -543,6 +564,7 @@ class SimulationEvaluator(Evaluator):
             organization=self.organization,
             workspace=self.workspace,
             eval_source=self.eval_source,
+            member=getattr(self, "member", None),
         )
 
         # Serialize scenarios
@@ -827,6 +849,7 @@ class SimulationEvaluator(Evaluator):
                         error_localizer=error_localizer,
                         workspace=self.workspace,
                         source=self.eval_source,
+                        user=getattr(self, "member", None),
                         **run_kwargs,
                     )
 
@@ -901,6 +924,18 @@ class SimulationEvaluator(Evaluator):
             from evaluations.engine.instance import refuse_decision_model
 
             refuse_decision_model(config.get("model"))
+
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                scope_agent_evaluator(
+                    config,
+                    eval_template,
+                    getattr(self, "member", None),
+                    getattr(self, "organization", None),
+                    getattr(self, "workspace", None),
+                )
 
             # Some evals expect specific config keys
             try:
@@ -1164,6 +1199,7 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        member: Any | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent definition prompt.
@@ -1181,6 +1217,9 @@ class FixYourAgent:
             organization: Organization instance for evaluation context
             workspace: Workspace instance for evaluation context
             eval_source: Usage logging source string (used when organization is set)
+            member: The member recorded on the run; agent evaluators' tools act
+                as them while an active member of the organization, and as no
+                one otherwise
 
         Returns:
             OptimizationResult with the best prompt and optimization history
@@ -1281,6 +1320,7 @@ class FixYourAgent:
                 eval_source=eval_source,
                 template_variables=template_vars if template_vars else None,
                 max_parallel_evals=sample_size,
+                member=member,
             )
         else:
             # Use SimulationEvaluator for multi-turn conversation simulation
@@ -1297,6 +1337,7 @@ class FixYourAgent:
                 workspace=workspace,
                 eval_source=eval_source,
                 use_temporal_evaluation=use_temporal_evaluation,
+                member=member,
             )
 
         # 3. Create the data mapper
@@ -1418,6 +1459,14 @@ class FixYourAgent:
                     agent_optimiser_run_steps, 2, status="failed", error=str(denial)
                 )
                 logger.warning("baseline_evaluation_denied", code=denial.code)
+                raise
+            except ExecutionModelCallFailed as failed:
+                # Raised, not replaced by an empty baseline: the activity
+                # retries the run.
+                update_agent_optimiser_run_step(
+                    agent_optimiser_run_steps, 2, status="failed", error=str(failed)
+                )
+                logger.warning("baseline_model_calls_failed", code=failed.code)
                 raise
             except Exception as e:
                 logger.error(f"Baseline evaluation failed: {e}", exc_info=True)
@@ -1604,6 +1653,7 @@ class FixYourAgent:
         use_direct_evaluation: bool = False,
         execution_model: str = "gpt-4o",
         api_key_provider: str | None = None,
+        member: Any | None = None,
     ) -> OptimizationResult:
         """
         Optimize an agent based on a previous test execution.
@@ -1772,4 +1822,5 @@ class FixYourAgent:
             use_direct_evaluation=use_direct_evaluation,
             execution_model=execution_model,
             api_key_provider=api_key_provider,
+            member=member,
         )

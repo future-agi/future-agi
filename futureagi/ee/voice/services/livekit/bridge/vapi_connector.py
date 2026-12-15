@@ -11,12 +11,16 @@ Vapi WebSocket protocol:
 """
 
 import logging
+from typing import TYPE_CHECKING
 
 import aiohttp
 
 from ee.voice.services.livekit.bridge.audio_utils import resample_pcm
 from ee.voice.services.livekit.bridge.connector import ProviderConnector
 from tracer.services.simulation_mark import simulation_provider_metadata
+
+if TYPE_CHECKING:
+    from ee.voice.services.livekit.bridge.connector import ConnectorConfig
 
 logger = logging.getLogger(__name__)
 

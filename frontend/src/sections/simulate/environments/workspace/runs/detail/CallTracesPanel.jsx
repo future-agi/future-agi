@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Button, ButtonBase, Stack, Typography } from "@mui/material";
 import { fDateTime } from "src/utils/format-time";
@@ -13,6 +13,17 @@ import { CALL_TRACES_COPY } from "./callTraces.constants";
 import { linkSx } from "./participants/sequenceLayout";
 
 const MONO = "ui-monospace, Menlo, monospace";
+const MISSING_ROOT_POLL_MS = 3000;
+const MAX_MISSING_ROOT_POLLS = 10;
+const ROOT_POLL_GRACE_MS = 10 * 60 * 1000;
+
+function isWithinRootGrace(completedAt, nowMs = Date.now()) {
+  if (typeof completedAt !== "string") return false;
+  const completedMs = Date.parse(completedAt);
+  return (
+    Number.isFinite(completedMs) && nowMs - completedMs <= ROOT_POLL_GRACE_MS
+  );
+}
 
 // A span status as the tracer sends it ("OK", "ERROR"), in sentence case.
 const statusLabel = (status) =>
@@ -24,10 +35,14 @@ export default function CallTracesPanel({
   traces,
   projectId,
   testExecutionId,
+  callExecutionId = null,
+  isCallLive = false,
+  runCompletedAt,
   isError = false,
   isLoading = false,
   isFetching = false,
   onRetry,
+  onPoll,
   onMountedChange,
   openTrace = null,
 }) {
@@ -70,6 +85,42 @@ export default function CallTracesPanel({
 
   // Called with no arguments, so the click event never reaches refetch as its options.
   const retry = onRetry ? () => onRetry() : undefined;
+  const poll = onPoll ?? onRetry;
+  // Kept in a ref so parent re-renders never reset the 3 s poll timer.
+  const pollRef = useRef(poll);
+  useEffect(() => {
+    pollRef.current = poll;
+  }, [poll]);
+
+  // Include liveness so a long live call gets a fresh post-completion grace budget.
+  const pollKey = `${testExecutionId ?? ""}:${callExecutionId ?? ""}:${isCallLive ? "live" : "done"}`;
+  const [pollState, setPollState] = useState({ key: pollKey, attempts: 0 });
+  if (pollState.key !== pollKey) {
+    setPollState({ key: pollKey, attempts: 0 });
+  }
+
+  const hasMissingRoot = traces.some((trace) => trace.name == null);
+  const withinPollWindow = isCallLive || isWithinRootGrace(runCompletedAt);
+  const canPoll =
+    Boolean(poll) &&
+    hasMissingRoot &&
+    !isError &&
+    !isFetching &&
+    withinPollWindow &&
+    pollState.attempts < MAX_MISSING_ROOT_POLLS;
+
+  useEffect(() => {
+    if (!canPoll) return undefined;
+    const timer = setTimeout(() => {
+      setPollState((prev) =>
+        prev.key === pollKey
+          ? { key: prev.key, attempts: prev.attempts + 1 }
+          : prev,
+      );
+      pollRef.current?.();
+    }, MISSING_ROOT_POLL_MS);
+    return () => clearTimeout(timer);
+  }, [canPoll, pollKey, pollState.attempts]);
   // A read in flight with nothing to show: the first read, or a read again after a failed one. It is said as
   // loading, never as "No trace for this call", and Retry is offered again only once that read has failed.
   // A successful empty result keeps saying so while it refreshes.
@@ -112,22 +163,23 @@ export default function CallTracesPanel({
           {isError && !isFetching ? <RefreshFailed onRetry={retry} /> : null}
           <Stack
             divider={
-              <Box
-                sx={{ borderBottom: "1px solid", borderColor: "divider" }}
-              />
+              <Box sx={{ borderBottom: "1px solid", borderColor: "divider" }} />
             }
           >
             {traces.map((trace) => (
               <TraceRow
                 key={trace.traceId}
                 trace={trace}
-                onOpen={() =>
+                onOpen={() => {
                   setTraceDetailDrawerOpen({
                     traceId: trace.traceId,
                     projectId,
                     testExecutionId,
-                  })
-                }
+                  });
+                  if (trace.name == null && !isFetching) {
+                    retry?.();
+                  }
+                }}
               />
             ))}
           </Stack>
@@ -149,11 +201,15 @@ CallTracesPanel.propTypes = {
   ).isRequired,
   projectId: PropTypes.string,
   testExecutionId: PropTypes.string,
+  callExecutionId: PropTypes.string,
+  isCallLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
   isError: PropTypes.bool,
   isLoading: PropTypes.bool,
   isFetching: PropTypes.bool,
   // Reads the call's traces again; without it the failure is said with no Retry.
   onRetry: PropTypes.func,
+  onPoll: PropTypes.func,
   onMountedChange: PropTypes.func,
   openTrace: PropTypes.shape({
     traceId: PropTypes.string.isRequired,

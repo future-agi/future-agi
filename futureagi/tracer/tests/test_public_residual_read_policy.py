@@ -88,13 +88,23 @@ def test_public_pg_read_uses_uncapped_scope(monkeypatch, family, outer):
     assert pg.timeout == "750ms" and pg.in_atomic_block is outer and not pg.wrappers
 
 
+# Families whose reads, outside an outer transaction, commit each statement in
+# its own transaction: that commit ends the statement setting, so no restore
+# runs after the statement.
+PER_STATEMENT_FAMILIES = ("sessions", "session_picker")
+
+
 @pytest.mark.parametrize("family", PG_FAMILIES)
 @pytest.mark.parametrize("outer", [False, True])
 @pytest.mark.parametrize("failure", ["install", "statement", "restore"])
 def test_public_pg_failure_restores_and_propagates(monkeypatch, family, outer, failure):
     pg = StatementPostgres(outer=outer, failure=failure)
-    with pytest.raises(DatabaseError):
-        run_pg_family(monkeypatch, family, pg)
+    if failure == "restore" and not outer and family in PER_STATEMENT_FAMILIES:
+        # No restore runs, so there is none to fail; the read keeps its rows.
+        assert run_pg_family(monkeypatch, family, pg) == "SELECT owned_metadata"
+    else:
+        with pytest.raises(DatabaseError):
+            run_pg_family(monkeypatch, family, pg)
     assert pg.timeout == "750ms" and pg.in_atomic_block is outer and not pg.wrappers
     if outer:
         assert pg.prior_outer_work == ["unrelated write before read scope"]

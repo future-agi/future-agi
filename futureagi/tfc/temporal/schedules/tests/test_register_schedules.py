@@ -769,3 +769,58 @@ def test_the_github_head_poll_is_scheduled_every_ten_minutes():
     assert schedule.activity_name == "poll_harness_github_heads"
     assert schedule.interval_seconds == 600
     assert schedule.queue == "default"
+
+
+def test_the_webhooks_schedules_are_registered_once_on_the_webhooks_queue():
+    from tfc.temporal.schedules import ALL_SCHEDULES
+    from webhooks.temporal import QUEUE, get_activities, get_workflows
+    from webhooks.temporal.workflows import (
+        WebhooksHealthWorkflow,
+        WebhooksRetentionWorkflow,
+    )
+
+    ids = [schedule.schedule_id for schedule in ALL_SCHEDULES]
+    assert len(ids) == len(set(ids))
+    expected = {
+        "webhooks-health": (WebhooksHealthWorkflow, "webhooks_health_pass"),
+        "webhooks-retention": (WebhooksRetentionWorkflow, "webhooks_retention_pass"),
+    }
+    # What the registry registers for the webhooks queue's worker.
+    activity_names = {
+        defn.name
+        for act in get_activities()
+        if (defn := getattr(act, "__temporal_activity_definition", None))
+    }
+    for schedule_id, (workflow_class, activity_name) in expected.items():
+        assert ids.count(schedule_id) == 1
+        [schedule] = [s for s in ALL_SCHEDULES if s.schedule_id == schedule_id]
+        assert schedule.queue == QUEUE
+        assert schedule.workflow_class is workflow_class
+        assert workflow_class in get_workflows()
+        assert activity_name in activity_names
+        built = _build_schedule_for_config(schedule)
+        assert built.action.task_queue == QUEUE
+        assert built.action.id == f"scheduled-{schedule_id}"
+
+
+def test_webhooks_schedules_are_opt_in_on_hosted(monkeypatch):
+    from tfc.temporal.schedules import get_all_schedules
+    from webhooks import config as webhooks_config
+
+    monkeypatch.delenv("WEBHOOKS_SCHEDULES_ENABLED", raising=False)
+    monkeypatch.setattr(webhooks_config, "is_hosted", lambda: True)
+
+    hosted_default_ids = {s.schedule_id for s in get_all_schedules()}
+    assert "webhooks-health" not in hosted_default_ids
+    assert "webhooks-retention" not in hosted_default_ids
+
+    monkeypatch.setenv("WEBHOOKS_SCHEDULES_ENABLED", "true")
+    hosted_opt_in_ids = {s.schedule_id for s in get_all_schedules()}
+    assert "webhooks-health" in hosted_opt_in_ids
+    assert "webhooks-retention" in hosted_opt_in_ids
+
+    monkeypatch.delenv("WEBHOOKS_SCHEDULES_ENABLED", raising=False)
+    monkeypatch.setattr(webhooks_config, "is_hosted", lambda: False)
+    self_hosted_ids = {s.schedule_id for s in get_all_schedules()}
+    assert "webhooks-health" in self_hosted_ids
+    assert "webhooks-retention" in self_hosted_ids

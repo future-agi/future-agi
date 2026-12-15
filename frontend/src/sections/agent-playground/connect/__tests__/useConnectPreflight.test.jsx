@@ -5,10 +5,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { preflightHarnessJob } from "src/api/harness/harness";
 import { prepareSourceForBuild } from "src/sections/simulate/environments/hooks/prepareSourceForBuild";
-import useConnectPreflight, {
-  hasRejectedKeys,
-  uncheckedKeys,
-} from "../useConnectPreflight";
+import useConnectPreflight from "../useConnectPreflight";
 
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
 vi.mock("src/pages/dashboard/harness/harnessShared", () => ({
@@ -80,135 +77,98 @@ describe("useConnectPreflight inside a flow that resets on input changes", () =>
 });
 
 const failed = (id, missing = []) => ({ id, status: "failed", missing });
-const passed = (id) => ({ id, status: "passed", missing: [] });
 
-describe("uncheckedKeys", () => {
-  it("names the keys when they are all that failed", () => {
-    expect(
-      uncheckedKeys({
-        ready_to_submit: false,
-        checks: [
-          passed("source"),
-          failed("credentials_present", ["OPENAI_API_KEY"]),
-          failed("credentials_valid", ["VAPI_API_KEY"]),
-        ],
-        credentials: {
-          probe: [
-            {
-              provider: "anthropic",
-              ok: false,
-              unverified: true,
-              aliases: ["ANTHROPIC_API_KEY"],
-            },
-            { provider: "vapi_target", ok: false, aliases: ["VAPI_AGENT"] },
-          ],
-        },
-      }),
-    ).toEqual(["OPENAI_API_KEY", "VAPI_API_KEY", "ANTHROPIC_API_KEY"]);
-  });
+describe("useConnectPreflight key gate", () => {
+  const runWith = async (report) => {
+    preflightHarnessJob.mockResolvedValue(report);
+    const { result } = renderHook(() => useConnectPreflight(), { wrapper });
+    await act(() => result.current.run({}));
+    await waitFor(() => expect(result.current.status).toBe("done"));
+    return result.current;
+  };
 
-  it("counts keys stored on the connected agent as keys", () => {
-    expect(
-      uncheckedKeys({
-        ready_to_submit: false,
-        checks: [failed("connected_agent_keys", ["RETELL_API_KEY"])],
-      }),
-    ).toEqual(["RETELL_API_KEY"]);
-  });
-
-  it("is null when the source, packaging or agent lookup failed too", () => {
-    ["source", "packaging", "provider_target", "credential_files"].forEach(
-      (id) =>
-        expect(
-          uncheckedKeys({
-            ready_to_submit: false,
-            checks: [failed("credentials_present", ["X_KEY"]), failed(id)],
-          }),
-        ).toBeNull(),
-    );
-  });
-
-  it("is null when preflight passed or reported no failed check", () => {
-    expect(uncheckedKeys({ ready_to_submit: true, checks: [] })).toBeNull();
-    expect(
-      uncheckedKeys({ ready_to_submit: false, checks: [passed("source")] }),
-    ).toBeNull();
-    expect(uncheckedKeys(undefined)).toBeNull();
-  });
-});
-
-describe("hasRejectedKeys", () => {
-  it("is true when a key probe failed and is not retryable", () => {
-    expect(
-      hasRejectedKeys({
-        ready_to_submit: false,
-        credentials: {
-          probe: [
-            {
-              provider: "anthropic",
-              ok: false,
-              retryable: false,
-              aliases: ["ANTHROPIC_API_KEY"],
-            },
-          ],
-        },
-      }),
-    ).toBe(true);
-  });
-
-  it("is false for retryable probes, target probes, or ready results", () => {
-    expect(
-      hasRejectedKeys({
-        ready_to_submit: false,
-        credentials: {
-          probe: [
-            {
-              provider: "anthropic",
-              ok: false,
-              retryable: true,
-              aliases: ["ANTHROPIC_API_KEY"],
-            },
-            {
-              provider: "vapi_target",
-              ok: false,
-              retryable: false,
-              aliases: ["VAPI_AGENT"],
-            },
-          ],
-        },
-      }),
-    ).toBe(false);
-    expect(
-      hasRejectedKeys({
-        ready_to_submit: true,
-        credentials: {
-          probe: [{ provider: "anthropic", ok: false, retryable: false }],
-        },
-      }),
-    ).toBe(false);
-  });
-
-  it("sets keysRejected on the hook when only a rejected key failed preflight", async () => {
-    preflightHarnessJob.mockResolvedValue({
+  it("blocks Connect when the provider rejected a key", async () => {
+    const check = await runWith({
       ready_to_submit: false,
       checks: [failed("credentials_valid", ["ANTHROPIC_API_KEY"])],
       credentials: {
         probe: [
           {
             provider: "anthropic",
+            label: "Anthropic",
             ok: false,
-            retryable: false,
+            rejected: true,
             aliases: ["ANTHROPIC_API_KEY"],
           },
         ],
       },
     });
+
+    expect(check.keys).toMatchObject({
+      blocked: true,
+      proceed: false,
+      rejected: ["ANTHROPIC_API_KEY"],
+      unchecked: [],
+      reason: "Anthropic rejected ANTHROPIC_API_KEY. Paste a new value.",
+    });
+  });
+
+  it("lets Connect go ahead when a key could not be checked", async () => {
+    const check = await runWith({
+      ready_to_submit: false,
+      checks: [failed("credentials_valid", [])],
+      credentials: {
+        probe: [
+          {
+            provider: "anthropic",
+            label: "Anthropic",
+            ok: false,
+            retryable: true,
+            aliases: ["ANTHROPIC_API_KEY"],
+          },
+        ],
+      },
+    });
+
+    expect(check.ready).toBe(false);
+    expect(check.keys).toMatchObject({
+      blocked: false,
+      proceed: true,
+      unchecked: ["ANTHROPIC_API_KEY"],
+    });
+  });
+
+  it("has no key gate until a check has finished", () => {
     const { result } = renderHook(() => useConnectPreflight(), { wrapper });
 
-    await act(() => result.current.run({}));
+    expect(result.current.keys).toBeNull();
+  });
 
-    await waitFor(() => expect(result.current.status).toBe("done"));
-    expect(result.current.keysUnchecked).toEqual(["ANTHROPIC_API_KEY"]);
-    expect(result.current.keysRejected).toBe(true);
+  it("keeps ready and keys.proceed false when any check has status=block alongside failed or unchecked credentials", async () => {
+    const check = await runWith({
+      ready_to_submit: false,
+      checks: [
+        {
+          id: "source.secret_in_repo",
+          status: "block",
+          reason_code: "secret_in_repo",
+        },
+        failed("credentials_valid", []),
+      ],
+      credentials: {
+        probe: [
+          {
+            provider: "openai",
+            label: "OpenAI",
+            ok: false,
+            retryable: true,
+            aliases: ["OPENAI_API_KEY"],
+          },
+        ],
+      },
+    });
+
+    expect(check.ready).toBe(false);
+    expect(check.keys.proceed).toBe(false);
   });
 });

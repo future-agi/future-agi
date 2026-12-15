@@ -5,7 +5,6 @@ import {
   Box,
   Button,
   ButtonBase,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
@@ -13,6 +12,7 @@ import {
 } from "@mui/material";
 import { useNavigate } from "react-router";
 import Iconify from "src/components/iconify";
+import SideDrawer from "src/components/side-drawer";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { EvidenceQuote } from "./Citation";
 import { useCitedImage, useRunUnit } from "./insightsApi";
@@ -363,12 +363,11 @@ export default function ExamplePanel({ open, unitId, onClose }) {
   const metrics = metricParts(data?.metrics, unit);
 
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
       onClose={onClose}
+      size="md"
       PaperProps={{
-        sx: { width: EXAMPLE_PANEL_WIDTH, maxWidth: "100vw" },
         "aria-label": `Example ${noun}`,
       }}
     >
@@ -639,7 +638,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
           </Stack>
         )}
       </Stack>
-    </Drawer>
+    </SideDrawer>
   );
 }
 

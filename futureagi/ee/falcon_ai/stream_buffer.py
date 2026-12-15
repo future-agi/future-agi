@@ -6,7 +6,11 @@ import structlog
 
 logger = structlog.get_logger(__name__)
 
-REDIS_URL = os.environ.get("REDIS_URL", "redis://redis:6379/0")
+# Standalone points FALCON_STREAM_REDIS_URL at the evicting cache Redis, so
+# replay buffers never fill the gateway's non-evicting store (REDIS_URL).
+REDIS_URL = os.environ.get("FALCON_STREAM_REDIS_URL") or os.environ.get(
+    "REDIS_URL", "redis://redis:6379/0"
+)
 STREAM_TTL = 300  # 5 minutes after agent completes
 STREAM_PREFIX = "falcon:stream:"
 STATUS_PREFIX = "falcon:status:"

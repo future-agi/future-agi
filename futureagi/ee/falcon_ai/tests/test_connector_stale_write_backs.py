@@ -30,6 +30,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from asgiref.sync import async_to_sync
+from channels.db import database_sync_to_async
 from django.contrib import admin as django_admin
 from django.contrib.admin.models import LogEntry
 from django.contrib.messages import get_messages
@@ -43,8 +45,9 @@ from accounts.models.user import User
 from accounts.models.workspace import WorkspaceMembership
 from agentcc.services.credential_manager import decrypt_token, encrypt_token
 from conftest import WorkspaceAwareAPIClient
-from ee.falcon_ai import models, oauth_client, outbound, views_connectors
+from ee.falcon_ai import oauth_client, outbound, views_connectors
 from ee.falcon_ai.admin import MCPConnectorAdmin
+from ee.falcon_ai.credentials import AUTH_REQUIRED, FalconCredentialError
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.views_connectors import MCPConnectorListView
@@ -152,11 +155,13 @@ def old_server(monkeypatch):
         if url == OLD_SERVER_URL and state.status != 200:
             return httpx.Response(state.status)
         if url == OLD_SERVER_URL:
+            # An answer carries the id of the request it answers.
+            body = json.loads(request.content or b"{}")
             return httpx.Response(
                 200,
                 json={
                     "jsonrpc": "2.0",
-                    "id": 1,
+                    "id": body.get("id"),
                     "result": {"tools": [{"name": SERVER_TOOL}]},
                 },
             )
@@ -244,13 +249,13 @@ class TestTokenRefresh:
         connector = _connector(user, workspace)
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError):
             oauth_client.refresh_access_token(connector)
 
         _assert_row_keeps_the_repoint(connector)
-        # The copy in use carries nothing from the old server either.
-        assert connector.oauth_access_token == ""
-        assert connector.oauth_refresh_token == ""
+        # The copy in use carries nothing returned by the old server either.
+        assert _decoded(connector.oauth_access_token) != NEW_ACCESS
+        assert _decoded(connector.oauth_refresh_token) != NEW_REFRESH
 
     def test_a_refresh_with_no_repoint_is_saved(self, user, workspace, old_server):
         connector = _connector(user, workspace)
@@ -275,7 +280,11 @@ class TestTokenRefresh:
 
         result = MCPConnectorProxy().discover_tools_sync(connector)
 
-        assert result == {"success": False, "error": models.CONNECTOR_CHANGED}
+        assert result == {
+            "success": False,
+            "error": AUTH_REQUIRED,
+            "code": AUTH_REQUIRED,
+        }
         # Nothing at all goes to the server: not the old token, and not a
         # request without one either.
         sent = [auth for url, auth in old_server.requests if url == OLD_SERVER_URL]
@@ -338,7 +347,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _newer_sign_in_same_registration
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -354,7 +363,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _new_metadata_only
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -369,7 +378,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _new_authorization_server
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -385,7 +394,7 @@ class TestRefreshBoundToItsSignIn:
         old_server.connector, old_server.repoint_on = connector, TOKEN_URL
         old_server.edit = _repoint_and_back
 
-        with pytest.raises(models.ConnectorChanged):
+        with pytest.raises(FalconCredentialError):
             oauth_client.refresh_access_token(connector)
 
         row = _row(connector)
@@ -446,8 +455,8 @@ class TestRefreshLosingDuringACall:
             f"{LIST_URL}{connector.id}/discover/", {}, format="json"
         )
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         assert TOKEN_URL in [url for url, _ in server.requests]
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
@@ -459,7 +468,11 @@ class TestRefreshLosingDuringACall:
 
         result = MCPConnectorProxy().discover_tools_sync(connector)
 
-        assert result == {"success": False, "error": models.CONNECTOR_CHANGED}
+        assert result == {
+            "success": False,
+            "error": AUTH_REQUIRED,
+            "code": AUTH_REQUIRED,
+        }
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
 
@@ -468,8 +481,8 @@ class TestRefreshLosingDuringACall:
 
         resp = auth_client.post(f"{LIST_URL}{connector.id}/test/", {}, format="json")
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
 
@@ -479,9 +492,38 @@ class TestRefreshLosingDuringACall:
         result = MCPConnectorProxy().execute_tool_sync(connector, SERVER_TOOL, {})
 
         assert result["is_error"] is True
-        assert models.CONNECTOR_CHANGED in result["content"]
+        assert result["code"] == AUTH_REQUIRED
+        assert AUTH_REQUIRED in result["content"]
         assert self._calls_to_the_server(server) == []
         self._assert_row_untouched_by_the_call(connector)
+
+
+@pytest.mark.django_db
+class TestRefreshAfterTheViewCheck:
+    """Discover and Test refresh a due token only after the view has checked
+    that the caller may manage the connector: a caller it refuses sends
+    nothing, not even a token request."""
+
+    @pytest.mark.parametrize("action", ["discover", "test"])
+    def test_a_caller_who_may_not_manage_sends_no_token_request(
+        self, user, workspace, old_server, monkeypatch, action
+    ):
+        connector = _expired_verified_connector(user, workspace)
+        refreshes = []
+        monkeypatch.setattr(
+            oauth_client, "refresh_access_token", lambda row: refreshes.append(row)
+        )
+        client = WorkspaceAwareAPIClient()
+        client.force_authenticate(user=_member(workspace))
+        client.set_workspace(workspace)
+
+        resp = client.post(f"{LIST_URL}{connector.id}/{action}/", {}, format="json")
+
+        assert resp.status_code == 403, resp.content
+        assert views_connectors.CHANGE_NEEDS_OWNER_OR_ADMIN in resp.content.decode()
+        assert refreshes == []
+        assert old_server.requests == []
+        assert _decoded(_row(connector).oauth_access_token) == "synthetic-access"
 
 
 @pytest.mark.django_db
@@ -511,8 +553,8 @@ class TestStartingSignIn:
 
         resp = self._authenticate(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         assert "authorization_url" not in resp.json()
         _assert_row_keeps_the_repoint(connector)
 
@@ -562,8 +604,8 @@ class TestFinishingSignIn:
 
         resp = self._callback(auth_client, connector)
 
-        assert resp.status_code == 502
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409
+        assert AUTH_REQUIRED in resp.content.decode()
         _assert_row_keeps_the_repoint(connector)
         assert OLD_SERVER_URL not in [url for url, _ in old_server.requests]
 
@@ -591,8 +633,8 @@ class TestFinishingSignIn:
 
         resp = self._callback(auth_client, connector)
 
-        assert resp.status_code == 502
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409
+        assert AUTH_REQUIRED in resp.content.decode()
         row = _row(connector)
         assert row.server_url == OLD_SERVER_URL
         assert row.oauth_access_token == ""
@@ -634,7 +676,8 @@ class TestToolSelection:
 
         resp = self._select(auth_client, connector, [SERVER_TOOL])
 
-        assert resp.status_code == 502, resp.content
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         _assert_row_keeps_the_repoint(connector)
 
     def test_with_no_repoint_the_selection_is_saved(self, auth_client, user, workspace):
@@ -666,8 +709,8 @@ class TestDiscovery:
 
         resp = self._discover(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         _assert_row_keeps_the_repoint(connector)
 
     def test_with_no_repoint_the_tools_are_saved(
@@ -696,6 +739,64 @@ class TestDiscovery:
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).last_error == ""
 
+    # database_sync_to_async closes stale connections around each call, which
+    # would close the test's own connection inside a non-transactional test.
+    @pytest.mark.django_db(transaction=True)
+    def test_tools_answered_to_the_async_discovery_after_a_repoint_are_not_saved(
+        self, user, workspace, monkeypatch
+    ):
+        # The async discovery Falcon's chat uses saves through the same
+        # checked save as the view's discovery.
+        connector = _connector(user, workspace, auth_type="none")
+        proxy = MCPConnectorProxy()
+
+        async def tools_after_a_repoint(record, payload, headers, needs):
+            await database_sync_to_async(_repoint)(record)
+            return OLD_SERVER_URL, {
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {"tools": [{"name": SERVER_TOOL}]},
+            }
+
+        monkeypatch.setattr(proxy, "_async_post_with_fallback", tools_after_a_repoint)
+
+        result = async_to_sync(proxy.discover_tools)(connector)
+
+        assert result == {
+            "success": False,
+            "error": AUTH_REQUIRED,
+            "code": AUTH_REQUIRED,
+        }
+        _assert_row_keeps_the_repoint(connector)
+
+    @pytest.mark.django_db(transaction=True)
+    def test_with_no_repoint_the_async_discovery_saves_the_tools(
+        self, user, workspace, monkeypatch
+    ):
+        connector = _connector(user, workspace, auth_type="none")
+        proxy = MCPConnectorProxy()
+
+        async def tools(record, payload, headers, needs):
+            return OLD_SERVER_URL, {
+                "jsonrpc": "2.0",
+                "id": payload["id"],
+                "result": {"tools": [{"name": SERVER_TOOL}]},
+            }
+
+        monkeypatch.setattr(proxy, "_async_post_with_fallback", tools)
+
+        result = async_to_sync(proxy.discover_tools)(connector)
+
+        assert result == {
+            "success": True,
+            "tools": [{"name": SERVER_TOOL}],
+            "count": 1,
+        }
+        row = _row(connector)
+        assert row.discovered_tools == [{"name": SERVER_TOOL}]
+        assert row.enabled_tool_names == [SERVER_TOOL]
+        assert row.is_verified is True
+
 
 @pytest.mark.django_db
 class TestAuthenticateWithoutOAuth:
@@ -717,8 +818,8 @@ class TestAuthenticateWithoutOAuth:
 
         resp = self._authenticate(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).auth_header_value == ""
 
@@ -731,8 +832,8 @@ class TestAuthenticateWithoutOAuth:
 
         resp = self._authenticate(auth_client, connector)
 
-        assert resp.status_code == 502, resp.content
-        assert models.CONNECTOR_CHANGED in resp.content.decode()
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         _assert_row_keeps_the_repoint(connector)
         assert _row(connector).auth_type == "none"
 
@@ -1092,10 +1193,11 @@ class TestConcurrentEdits:
             format="json",
         )
 
-        assert resp.status_code == 200, resp.content
+        assert resp.status_code == 409, resp.content
+        assert AUTH_REQUIRED in resp.content.decode()
         row = _row(connector)
-        assert row.server_url == OLD_SERVER_URL
-        assert row.auth_header_value == ""
+        assert row.server_url == NEW_SERVER_URL
+        assert decrypt_token(row.auth_header_value) == "synthetic-new-header"
 
     def test_with_no_other_edit_a_new_header_is_kept(
         self, auth_client, user, workspace, dns
@@ -1307,7 +1409,10 @@ def _unsaved_connector(server_url, transport, **credentials):
 
 
 CREDENTIALS = {
-    "header": {"auth_type": "bearer", "auth_header_value": "synthetic-header"},
+    "header": {
+        "auth_type": "bearer",
+        "auth_header_value": oauth_client._encode_token("synthetic-header"),
+    },
     "access_token": {
         "auth_type": "oauth",
         "oauth_access_token": oauth_client._encode_token("synthetic-access"),

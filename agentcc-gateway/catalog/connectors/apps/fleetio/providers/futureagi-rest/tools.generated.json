@@ -1,0 +1,727 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.fleetio.com/docs/getting-started",
+    "sha256": "ffd3522db9e10aaeb1ff15ccaa2a9216e5ec7697f27425144c365b85af51b04f"
+  },
+  "tools": [
+    {
+      "name": "list_fleetio_vehicles",
+      "title": "List Fleetio fleetio vehicles",
+      "description": "Retrieve a paginated list of fleetio vehicles from Fleetio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleetio vehicles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleetio_vehicle",
+      "title": "Get Fleetio fleetio vehicle",
+      "description": "Fetch full details for one Fleetio fleetio vehicle by vehicle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Fleetio fleetio vehicle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fleetio_vehicles",
+      "title": "Search Fleetio fleetio vehicles",
+      "description": "Search and filter Fleetio fleetio vehicles by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/vehicles/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fleetio vehicles"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fleetio_vehicle",
+      "title": "Create Fleetio fleetio vehicle",
+      "description": "Create a new fleetio vehicle record in Fleetio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/vehicles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Asset unit label"
+          },
+          "vehicle_type_id": {
+            "type": "integer",
+            "description": "Fleetio vehicle category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "name",
+          "vehicle_type_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fleetio_vehicle",
+      "title": "Update Fleetio fleetio vehicle",
+      "description": "Update fields on an existing Fleetio fleetio vehicle.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/vehicles/{vehicle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Fleetio fleetio vehicle identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Asset unit label"
+          },
+          "vehicle_type_id": {
+            "type": "integer",
+            "description": "Fleetio vehicle category ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_shop_work_orders",
+      "title": "List Fleetio shop work orders",
+      "description": "Retrieve a paginated list of shop work orders from Fleetio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/work_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum shop work orders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_shop_work_order",
+      "title": "Get Fleetio shop work order",
+      "description": "Fetch full details for one Fleetio shop work order by work_order_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/work_orders/{work_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_order_id": {
+            "type": "string",
+            "description": "Fleetio shop work order identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "work_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_shop_work_order",
+      "title": "Create Fleetio shop work order",
+      "description": "Create a new shop work order record in Fleetio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/work_orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "integer",
+            "description": "Vehicle ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Maintenance repair scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "vehicle_id",
+          "description"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_shop_work_order",
+      "title": "Update Fleetio shop work order",
+      "description": "Update fields on an existing Fleetio shop work order.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/work_orders/{work_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_order_id": {
+            "type": "string",
+            "description": "Fleetio shop work order identifier"
+          },
+          "vehicle_id": {
+            "type": "integer",
+            "description": "Vehicle ID"
+          },
+          "description": {
+            "type": "string",
+            "description": "Maintenance repair scope"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "work_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_shop_work_order",
+      "title": "Delete Fleetio shop work order",
+      "description": "Permanently delete a shop work order from Fleetio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/work_orders/{work_order_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "work_order_id": {
+            "type": "string",
+            "description": "Fleetio shop work order identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "work_order_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_service_reminders",
+      "title": "List Fleetio service reminders",
+      "description": "Retrieve a paginated list of service reminders from Fleetio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/service_reminders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum service reminders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_service_reminder",
+      "title": "Get Fleetio service reminder",
+      "description": "Fetch full details for one Fleetio service reminder by reminder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/service_reminders/{reminder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reminder_id": {
+            "type": "string",
+            "description": "Fleetio service reminder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "reminder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_service_reminder",
+      "title": "Create Fleetio service reminder",
+      "description": "Create a new service reminder record in Fleetio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/service_reminders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "integer",
+            "description": "Vehicle ID"
+          },
+          "meter_interval": {
+            "type": "integer",
+            "description": "Mileage service interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "vehicle_id",
+          "meter_interval"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_service_reminder",
+      "title": "Update Fleetio service reminder",
+      "description": "Update fields on an existing Fleetio service reminder.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/service_reminders/{reminder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "reminder_id": {
+            "type": "string",
+            "description": "Fleetio service reminder identifier"
+          },
+          "vehicle_id": {
+            "type": "integer",
+            "description": "Vehicle ID"
+          },
+          "meter_interval": {
+            "type": "integer",
+            "description": "Mileage service interval"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "reminder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fleet_issues",
+      "title": "List Fleetio fleet issues",
+      "description": "Retrieve a paginated list of fleet issues from Fleetio.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fleet issues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fleet_issue",
+      "title": "Get Fleetio fleet issue",
+      "description": "Fetch full details for one Fleetio fleet issue by issue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "description": "Fleetio fleet issue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fleet_issue",
+      "title": "Create Fleetio fleet issue",
+      "description": "Create a new fleet issue record in Fleetio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/issues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "asset_id": {
+            "type": "integer",
+            "description": "Affected vehicle ID"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Reported mechanical fault"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "asset_id",
+          "summary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fleet_issue",
+      "title": "Update Fleetio fleet issue",
+      "description": "Update fields on an existing Fleetio fleet issue.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/issues/{issue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "issue_id": {
+            "type": "string",
+            "description": "Fleetio fleet issue identifier"
+          },
+          "asset_id": {
+            "type": "integer",
+            "description": "Affected vehicle ID"
+          },
+          "summary": {
+            "type": "string",
+            "description": "Reported mechanical fault"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "issue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "log_meter_reading",
+      "title": "Record Fleetio odometer reading",
+      "description": "Post a verified vehicle mileage or engine-hour meter entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/meter_entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "integer",
+            "description": "Fleetio vehicle ID"
+          },
+          "value": {
+            "type": "number",
+            "description": "Odometer mileage reading"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD reading date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "vehicle_id",
+          "value",
+          "date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tco_summary",
+      "title": "Fetch Fleetio cost-per-mile stats",
+      "description": "Retrieve total fuel, maintenance, and depreciation cost per mile.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/vehicles/{vehicle_id}/cost_summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "vehicle_id": {
+            "type": "string",
+            "description": "Fleetio vehicle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://secure.fleetio.com",
+        "required": [
+          "vehicle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

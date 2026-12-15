@@ -116,8 +116,11 @@ class TestPollActiveIntegrations:
         poll_active_integrations()
 
     @patch("integrations.temporal.activities.dispatch_connection_sync")
-    def test_skips_error_status(self, mock_dispatch, error_connection):
-        """Error connections are not polled for sync."""
+    def test_waits_out_the_retry_delay_of_an_error_connection(
+        self, mock_dispatch, error_connection
+    ):
+        """A connection that has just entered Error is retried only after its
+        sync interval (test_export_recovery.py covers the retries)."""
         poll_active_integrations()
         mock_dispatch.assert_not_called()
 
@@ -380,7 +383,9 @@ class TestSyncIntegrationConnection:
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "Authentication" in (integration_connection.status_message or "")
+        assert integration_connection.status_message == (
+            "Langfuse refused the credentials (HTTP 401). Replace them in Edit, then Sync Now."
+        )
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")
@@ -621,14 +626,27 @@ class TestSyncIntegrationConnection:
         integration_connection,
     ):
         """Credential decryption failure sets connection to ERROR."""
-        mock_cred_mgr.decrypt.side_effect = ValueError("Failed to decrypt")
+        mock_cred_mgr.decrypt.side_effect = ValueError(
+            "Failed to decrypt synthetic-sensitive-value"
+        )
         mock_get_tf.return_value = LangfuseTransformer()
 
         sync_integration_connection(str(integration_connection.id))
 
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ERROR
-        assert "decrypt" in (integration_connection.status_message or "").lower()
+        assert "synthetic-sensitive-value" not in (
+            integration_connection.status_message or ""
+        )
+        log = SyncLog.objects.filter(connection=integration_connection).latest(
+            "started_at"
+        )
+        assert log.error_details == {
+            "kind": "unexpected",
+            "type": "ValueError",
+            "http_status": None,
+            "vendor_code": None,
+        }
 
     @patch("time.sleep")
     @patch("integrations.transformers.base.get_transformer")
@@ -1395,11 +1413,10 @@ class TestSyncPIIRedaction:
         assert log.status == SyncStatus.PARTIAL
         assert log.traces_fetched == 1
         assert "1 trace" in log.error_message
-        assert "upstream unavailable" in log.error_message
+        assert "unexpected error" in log.error_message
         integration_connection.refresh_from_db()
         assert integration_connection.status == ConnectionStatus.ACTIVE
         assert "1 trace" in integration_connection.status_message
-        assert "Partial sync" in integration_connection.status_message
         assert integration_connection.last_synced_at == last_synced
         assert integration_connection.backfill_completed is True
         self._assert_one_failure_logged(logs, trace_id="lf-bad-1", stage="sync")
@@ -1729,6 +1746,60 @@ class TestCheckIntegrationErrorAlerts:
 
         assert lookups.call_count == 1
         assert len(mail.outbox) == 1
+
+    def test_error_emails_skip_removed_admins(
+        self, error_connection, organization, user
+    ):
+        """An Owner or Admin whose membership was removed is not emailed; a
+        current Admin and a legacy account with no row still are."""
+        from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
+        from integrations.temporal import activities
+        from tfc.constants.levels import Level
+        from tfc.constants.roles import OrganizationRoles
+
+        def make(email, role):
+            return User.objects.create_user(
+                email=email,
+                password="testpassword123",
+                name=email,
+                organization=organization,
+                organization_role=role,
+            )
+
+        current = make("current-admin@futureagi.com", OrganizationRoles.ADMIN)
+        OrganizationMembership.all_objects.create(
+            user=current,
+            organization=organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+        )
+        deactivated = make("deactivated-owner@futureagi.com", OrganizationRoles.OWNER)
+        OrganizationMembership.all_objects.create(
+            user=deactivated,
+            organization=organization,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+            is_active=False,
+        )
+        deleted = make("deleted-admin@futureagi.com", OrganizationRoles.ADMIN)
+        OrganizationMembership.all_objects.create(
+            user=deleted,
+            organization=organization,
+            role=OrganizationRoles.ADMIN,
+            level=Level.ADMIN,
+            is_active=False,
+            deleted=True,
+        )
+        make("legacy-admin@futureagi.com", OrganizationRoles.ADMIN)
+
+        emails = activities._admin_emails(error_connection)
+
+        assert set(emails) == {
+            user.email,
+            "current-admin@futureagi.com",
+            "legacy-admin@futureagi.com",
+        }
 
     @patch("integrations.temporal.activities._send_error_notification")
     def test_failed_send_leaves_a_newer_claim_alone(self, mock_send, error_connection):

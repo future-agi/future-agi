@@ -18,13 +18,16 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import ANY, Mock
 
 import pytest
+from django.conf import settings
 from rest_framework import status
 
+from accounts.invite_tokens import invite_join_token_generator
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
+from accounts.services.invite_grants import InviteGrantRefused
 from conftest import WorkspaceAwareAPIClient
 from tfc.constants.levels import INVITE_VALIDITY_DAYS, Level
 from tfc.constants.roles import OrganizationRoles
@@ -951,6 +954,172 @@ class TestWorkspaceInviteAPIView:
         )
         assert row.is_active is True
         assert row.level == Level.MEMBER
+
+    @staticmethod
+    def _account_that_can_sign_in(organization, email):
+        """An active account of this organization with no membership row
+        here, as an older account has."""
+        account = User.objects.create_user(
+            email=email,
+            password="existing-password-123",
+            name="Existing Account",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER_VIEW_ONLY,
+        )
+        assert account.is_active is True
+        assert not OrganizationMembership.all_objects.filter(
+            user=account, organization=organization
+        ).exists()
+        return account
+
+    def test_active_account_with_pending_invite_joins_only_from_the_link(
+        self,
+        auth_client,
+        user,
+        organization,
+        workspace,
+        second_workspace,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        """An account that can sign in and is not an active member here is
+        not added at once: the requested workspaces go onto its pending
+        invite, never lowering a seat the invite offers, and the invite email
+        carries the link it joins from."""
+        import accounts.views.workspace_management as wm
+
+        account = self._account_that_can_sign_in(
+            organization, "existingaccount@futureagi.com"
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=account.email,
+            level=Level.VIEWER,
+            workspace_access=[
+                {
+                    "workspace_id": str(second_workspace.id),
+                    "level": Level.WORKSPACE_MEMBER,
+                }
+            ],
+            invited_by=user,
+            status=InviteStatus.PENDING,
+        )
+        sent_at = datetime.now(UTC) - timedelta(days=2)
+        OrganizationInvite.objects.filter(pk=invite.pk).update(created_at=sent_at)
+        offers = []
+        real_send_invite_email = wm.send_invite_email
+
+        def send_invite_email(*args, **kwargs):
+            offers.append(kwargs.get("offer"))
+            return real_send_invite_email(*args, **kwargs)
+
+        monkeypatch.setattr(wm, "send_invite_email", send_invite_email)
+        mail = Mock()
+        monkeypatch.setattr("accounts.utils.email_helper", mail)
+
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/accounts/workspace/invite/",
+                {
+                    "emails": [account.email],
+                    "role": OrganizationRoles.WORKSPACE_VIEWER,
+                    "workspace_ids": [str(workspace.id), str(second_workspace.id)],
+                    "select_all": False,
+                },
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        row = response.json()["result"]["results"][0]
+        assert row["email"] == account.email
+        assert row["status"] == "invited"
+        assert not OrganizationMembership.all_objects.filter(
+            user=account, organization=organization, is_active=True
+        ).exists()
+        assert not WorkspaceMembership._base_manager.filter(user=account).exists()
+
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.level == Level.VIEWER
+        access = {
+            entry["workspace_id"]: entry["level"] for entry in invite.workspace_access
+        }
+        assert access == {
+            str(workspace.id): Level.WORKSPACE_VIEWER,
+            str(second_workspace.id): Level.WORKSPACE_MEMBER,
+        }
+        assert invite.created_at > sent_at
+        assert not invite.is_expired
+
+        assert [offer.pk for offer in offers] == [invite.pk]
+        mail.assert_called_once()
+        _, template, context, recipients = mail.call_args.args
+        assert template == "existing_user_invite.html"
+        assert recipients == [account.email]
+        prefix = f"{settings.APP_BASE_URL}/invite/join/{invite.id}/"
+        assert context["join_link"].startswith(prefix)
+        token = context["join_link"][len(prefix) :]
+        assert invite_join_token_generator.check_join_token(invite, account, token)
+
+    def test_account_not_yet_active_is_still_added_at_once(
+        self, auth_client, user, organization, workspace, monkeypatch
+    ):
+        """An account made by an invite that has never signed in joins
+        through its activation link, so a workspace invite still turns its
+        membership on and adds the seat, and leaves its invite as it was."""
+        import accounts.views.workspace_management as wm
+
+        invitee, row = _never_joined_invitee(
+            organization, user, "notyetactive@futureagi.com"
+        )
+        invite = _invite_for(organization, user, invitee.email, InviteStatus.PENDING)
+        sent = Mock()
+        monkeypatch.setattr(wm, "send_invite_email", sent)
+
+        response = _workspace_invite(
+            auth_client, invitee.email, workspace, OrganizationRoles.WORKSPACE_MEMBER
+        )
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        assert response.json()["result"]["results"][0]["status"] == "added"
+        row = OrganizationMembership.all_objects.get(pk=row.pk)
+        assert row.is_active is True
+        assert _has_active_ws_row(invitee, workspace)
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.workspace_access == []
+        sent.assert_not_called()
+
+    def test_pending_invite_the_inviter_may_not_change_is_left_as_it_was(
+        self, ws_admin_client, user, organization, workspace, monkeypatch
+    ):
+        """Below org Admin, an inviter changes only an invite whose
+        workspaces they administer. Any other is refused, with nothing
+        written and no email sent."""
+        import accounts.views.workspace_management as wm
+
+        account = self._account_that_can_sign_in(
+            organization, "othersinvite@futureagi.com"
+        )
+        invite = _invite_for(organization, user, account.email, InviteStatus.PENDING)
+        sent = Mock()
+        monkeypatch.setattr(wm, "send_invite_email", sent)
+
+        response = _workspace_invite(
+            ws_admin_client,
+            account.email,
+            workspace,
+            OrganizationRoles.WORKSPACE_MEMBER,
+        )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        assert InviteGrantRefused.message in str(response.json())
+        invite.refresh_from_db()
+        assert invite.status == InviteStatus.PENDING
+        assert invite.workspace_access == []
+        assert invite.invited_by_id == user.id
+        assert not WorkspaceMembership._base_manager.filter(user=account).exists()
+        sent.assert_not_called()
 
 
 # =============================================================================
@@ -2457,11 +2626,21 @@ class TestResendInviteAPIView:
         assert len(sent) == 1
 
     def test_resend_invite_as_admin(
-        self, admin_client, organization, inactive_user, monkeypatch
+        self, admin_client, admin_user, organization, inactive_user, monkeypatch
     ):
         """Admin can resend invite to a user with a pending invite."""
         import accounts.views.workspace_management as wm
 
+        # The resend rule reads the caller's organization membership.
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=admin_user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
         OrganizationInvite.objects.create(
             organization=organization,
             target_email=inactive_user.email,
@@ -2478,6 +2657,46 @@ class TestResendInviteAPIView:
         )
         assert response.status_code == status.HTTP_200_OK
         assert len(sent) == 1
+
+    def test_resend_invite_as_admin_refuses_owner_invite(
+        self, admin_client, admin_user, organization, inactive_user, monkeypatch
+    ):
+        """An Admin may not resend an invite offering Owner: no email, no new
+        password and no new expiry."""
+        import accounts.views.workspace_management as wm
+
+        OrganizationMembership.no_workspace_objects.get_or_create(
+            user=admin_user,
+            organization=organization,
+            defaults={
+                "role": OrganizationRoles.ADMIN,
+                "level": Level.ADMIN,
+                "is_active": True,
+            },
+        )
+        invite = OrganizationInvite.objects.create(
+            organization=organization,
+            target_email=inactive_user.email,
+            level=Level.OWNER,
+            status=InviteStatus.PENDING,
+        )
+        created_at = datetime.now(UTC) - timedelta(days=2)
+        OrganizationInvite.objects.filter(pk=invite.pk).update(created_at=created_at)
+        sent: list[tuple[object, ...]] = []
+        monkeypatch.setattr(wm, "email_helper", lambda *a, **k: sent.append(a))
+
+        response = admin_client.post(
+            "/accounts/user/resend-invite/",
+            {"user_id": str(inactive_user.id)},
+            format="json",
+        )
+
+        assert response.status_code == status.HTTP_403_FORBIDDEN
+        assert sent == []
+        inactive_user.refresh_from_db()
+        assert inactive_user.check_password("inactivepassword123")
+        invite.refresh_from_db()
+        assert invite.created_at == created_at
 
     def test_resend_invite_as_member_forbidden(self, member_client, inactive_user):
         """Member cannot resend invites."""
@@ -2998,6 +3217,81 @@ class TestManageTeamViewGet:
             "/accounts/team/users/00000000-0000-0000-0000-000000000000/"
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    @pytest.mark.parametrize("deleted", [False, True])
+    def test_removed_member_is_not_listed(self, auth_client, organization, deleted):
+        """A member whose membership was removed is not shown as Active."""
+        target, _ = _removed_org_admin(
+            organization, f"removed-listed-{deleted}@futureagi.com", deleted=deleted
+        )
+
+        response = auth_client.get("/accounts/team/users/")
+
+        assert response.status_code == status.HTTP_200_OK
+        ids = [row["id"] for row in response.json()["result"]["results"]]
+        assert str(target.id) not in ids
+
+    def test_removed_member_is_not_found_by_id(self, auth_client, organization):
+        target, _ = _removed_org_admin(organization, "removed-byid@futureagi.com")
+
+        response = auth_client.get(f"/accounts/team/users/{target.id}/")
+
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_active_member_is_still_listed(self, auth_client, member_user):
+        response = auth_client.get("/accounts/team/users/")
+
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["id"]: row for row in response.json()["result"]["results"]}
+        assert rows[str(member_user.id)]["status"] == "Active"
+
+    def test_active_account_with_an_inactive_row_is_not_listed(
+        self, auth_client, user, organization
+    ):
+        # Only an inactive account is still waiting to join; an active one
+        # whose row here is inactive was removed, even if it never activated.
+        account, _ = _never_joined_invitee(
+            organization, user, "invitee-unlisted@futureagi.com", is_active=True
+        )
+
+        response = auth_client.get("/accounts/team/users/")
+
+        assert response.status_code == status.HTTP_200_OK
+        ids = [row["id"] for row in response.json()["result"]["results"]]
+        assert str(account.id) not in ids
+
+    def test_pending_invitee_is_listed_with_its_status(
+        self, auth_client, user, organization
+    ):
+        invitee, _ = _never_joined_invitee(
+            organization, user, "invitee-pending@futureagi.com", is_active=False
+        )
+
+        response = auth_client.get("/accounts/team/users/", {"is_active": "false"})
+
+        assert response.status_code == status.HTTP_200_OK
+        rows = {row["id"]: row for row in response.json()["result"]["results"]}
+        assert rows[str(invitee.id)]["status"] == "Request Pending"
+
+    def test_removed_member_cannot_pass_the_owner_check(
+        self, api_client, organization, workspace
+    ):
+        """An account whose only membership row was soft-deleted does not
+        fall back to its legacy Owner role."""
+        target, _ = _removed_org_admin(
+            organization, "removed-owner@futureagi.com", deleted=True
+        )
+        User.objects.filter(pk=target.pk).update(
+            organization_role=OrganizationRoles.OWNER
+        )
+        api_client.force_authenticate(user=target)
+
+        response = api_client.get("/accounts/team/users/")
+
+        assert response.status_code in (
+            status.HTTP_401_UNAUTHORIZED,
+            status.HTTP_403_FORBIDDEN,
+        )
 
 
 @pytest.mark.integration

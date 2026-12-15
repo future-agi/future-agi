@@ -28,6 +28,7 @@ Outcome.propTypes = {
 /** One change's decision: Accept or Reject, then the outcome with a way to switch it (the server has no "undecided"). */
 export default function ChangeDecision({
   decision = null,
+  disabled = false,
   rejectReason = null,
   restoreReason = null,
   onDecide,
@@ -65,6 +66,7 @@ export default function ChangeDecision({
           <HeldButton
             size="small"
             color="inherit"
+            disabled={disabled}
             reason={rejectReason}
             onClick={() => decide("rejected")}
             sx={undoSx}
@@ -82,6 +84,7 @@ export default function ChangeDecision({
           <HeldButton
             size="small"
             color="inherit"
+            disabled={disabled}
             reason={restoreReason}
             onClick={() => decide("accepted")}
             sx={undoSx}
@@ -96,6 +99,7 @@ export default function ChangeDecision({
             size="small"
             variant="outlined"
             color="inherit"
+            disabled={disabled}
             onClick={() => decide("accepted")}
             sx={quietSx}
           >
@@ -105,6 +109,7 @@ export default function ChangeDecision({
             size="small"
             variant="outlined"
             color="inherit"
+            disabled={disabled}
             reason={rejectReason}
             onClick={() => decide("rejected")}
             sx={quietSx}
@@ -119,6 +124,7 @@ export default function ChangeDecision({
 
 ChangeDecision.propTypes = {
   decision: PropTypes.oneOf(["accepted", "rejected"]),
+  disabled: PropTypes.bool,
   // Why it can't be rejected, or restored, right now.
   rejectReason: PropTypes.string,
   restoreReason: PropTypes.string,

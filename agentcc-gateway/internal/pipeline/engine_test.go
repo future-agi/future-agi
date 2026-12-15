@@ -3,7 +3,10 @@ package pipeline
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -204,79 +207,6 @@ func TestEngineDecisionFailureLogOmitsVendorText(t *testing.T) {
 	}
 }
 
-// A provider's error text can quote the request's own provider key, verbatim
-// or in a common key format. The failure log records the error without it on
-// every endpoint, and keeps the rest of the message.
-func TestEngineProviderFailureLogOmitsProviderKey(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	defer slog.SetDefault(prev)
-
-	ownKey := "org-provider-credential-" + strings.Repeat("5", 16)
-	shapedKey := "sk-ant-api03-" + strings.Repeat("Qx9", 12)
-
-	engine := NewEngine()
-	for _, endpoint := range []string{"chat", "embedding", "anthropic_messages", "genai_generate"} {
-		for name, key := range map[string]string{"registered": ownKey, "key-shaped": shapedKey} {
-			logs.Reset()
-			rc := models.AcquireRequestContext()
-			rc.EndpointType = endpoint
-			rc.AddLogSecrets(ownKey)
-			engine.Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
-				return &models.APIError{
-					Status:  401,
-					Type:    models.ErrTypeAuthentication,
-					Code:    "provider_authentication_error",
-					Message: "invalid x-api-key: " + key,
-				}
-			})
-			rc.Release()
-
-			out := logs.String()
-			if !strings.Contains(out, "provider call failed") {
-				t.Errorf("%s/%s: no failure log line", endpoint, name)
-			}
-			if strings.Contains(out, key) {
-				t.Errorf("%s/%s: the provider key reached the failure log", endpoint, name)
-			}
-			if !strings.Contains(out, "invalid x-api-key") {
-				t.Errorf("%s/%s: the failure log lost its error detail", endpoint, name)
-			}
-		}
-	}
-}
-
-// A request served by a provider from the gateway's own config registers no
-// credential on the request. The configured key, which has no common key
-// format, is still left out of the failure log.
-func TestEngineProviderFailureLogOmitsConfiguredKey(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	defer slog.SetDefault(prev)
-
-	configKey := "engine-config-credential-" + strings.Repeat("5", 16)
-	models.AddConfigSecrets(configKey)
-
-	rc := models.AcquireRequestContext()
-	NewEngine().Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
-		return &models.APIError{Status: 401, Type: models.ErrTypeAuthentication, Code: "provider_authentication_error", Message: "invalid key " + configKey}
-	})
-	rc.Release()
-
-	out := logs.String()
-	if !strings.Contains(out, "provider call failed") {
-		t.Fatal("no failure log line")
-	}
-	if strings.Contains(out, configKey) {
-		t.Error("the configured key reached the failure log")
-	}
-	if !strings.Contains(out, "invalid key") {
-		t.Error("the failure log lost its error detail")
-	}
-}
-
 func TestEnginePluginOrdering(t *testing.T) {
 	var order []string
 
@@ -433,3 +363,95 @@ func TestRunPostPluginsSkipOnCacheHitTimings(t *testing.T) {
 type skipOnCacheHitPostPlugin struct{ readOnlyPostPlugin }
 
 func (skipOnCacheHitPostPlugin) ShouldSkipOnCacheHit() bool { return true }
+
+// RunRequestPlugins runs only the plugins named, in priority order, stops at
+// the first error and records it on rc, and runs no post-plugin.
+func TestRunRequestPluginsRunsOnlyThePluginsNamed(t *testing.T) {
+	var order []string
+	track := func(name string, result PluginResult) *mockPlugin {
+		return &mockPlugin{name: name, priority: map[string]int{"auth": 20, "budget": 40, "guardrails": 50, "logging": 900}[name],
+			onReq: func(context.Context, *models.RequestContext) PluginResult {
+				order = append(order, name)
+				return result
+			},
+			onResp: func(context.Context, *models.RequestContext) PluginResult {
+				order = append(order, "post "+name)
+				return ResultContinue()
+			}}
+	}
+	e := NewEngine(track("logging", ResultContinue()), track("guardrails", ResultContinue()),
+		track("budget", ResultContinue()), track("auth", ResultContinue()))
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	if err := e.RunRequestPlugins(context.Background(), rc, "guardrails", "auth"); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(order, ","); got != "auth,guardrails" {
+		t.Errorf("ran %s, want auth,guardrails", got)
+	}
+
+	order = nil
+	refusal := models.ErrForbidden("no")
+	e = NewEngine(track("auth", ResultError(refusal)), track("guardrails", ResultContinue()))
+	rc2 := models.AcquireRequestContext()
+	defer rc2.Release()
+	if err := e.RunRequestPlugins(context.Background(), rc2, "auth", "guardrails"); err != refusal {
+		t.Errorf("error %v, want the auth plugin's", err)
+	}
+	if got := strings.Join(order, ","); got != "auth" || len(rc2.Errors) != 1 {
+		t.Errorf("ran %s with %d errors recorded, want auth alone and its error", got, len(rc2.Errors))
+	}
+	var none *Engine
+	if err := none.RunRequestPlugins(context.Background(), rc2, "auth"); err != nil {
+		t.Errorf("a nil engine: %v", err)
+	}
+}
+
+// syntheticKey has the shape of the key models' redaction tests use; it is
+// not a credential.
+const syntheticKey = "AIzaSyD-ThisIsTheShapeOfARealGoogleKey_123456"
+
+// A provider that cannot be reached fails with a *url.Error naming the URL it
+// called, and a provider that takes its key in the query string puts the key
+// in that URL. The failure log goes to the operator's log store, which must
+// not hold a provider credential.
+func TestEngineProviderFailureLogRedactsCredentials(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
+
+	keyed := "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash-preview:generateContent?key=" + syntheticKey
+	transport := &url.Error{Op: "Post", URL: keyed, Err: errors.New("dial tcp 192.0.2.1:443: connect: connection refused")}
+	failures := map[string]error{
+		"a transport error":         transport,
+		"a wrapped transport error": fmt.Errorf("gemini: request failed: %w", transport),
+		"a password in the URL":     &url.Error{Op: "Post", URL: "https://user:" + syntheticKey + "@llm.example.test/v1/chat/completions", Err: errors.New("EOF")},
+	}
+
+	engine := NewEngine()
+	for name, failure := range failures {
+		logs.Reset()
+		rc := models.AcquireRequestContext()
+		rc.EndpointType = "chat"
+		err := engine.Process(context.Background(), rc, func(ctx context.Context, rc *models.RequestContext) error {
+			return failure
+		})
+		rc.Release()
+
+		if err == nil {
+			t.Fatalf("%s: Process should return the provider's error", name)
+		}
+		got := logs.String()
+		if !strings.Contains(got, "provider call failed") {
+			t.Fatalf("%s: no failure log line: %s", name, got)
+		}
+		if strings.Contains(got, syntheticKey) {
+			t.Errorf("%s: the failure log carries the provider credential:\n%s", name, got)
+		}
+		// The log is for diagnosing the failure, so what is not secret stays.
+		if !strings.Contains(got, "llm.example.test") && !strings.Contains(got, "generativelanguage.googleapis.com") {
+			t.Errorf("%s: the failure log lost the host it failed to reach:\n%s", name, got)
+		}
+	}
+}

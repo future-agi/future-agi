@@ -9,6 +9,7 @@ from django.db import DatabaseError
 
 from sockets.exceptions import WebsocketSendAfterClose, live_update_send
 from sockets.membership import MembershipSocketGuard, user_socket_group
+from sockets.no_workspace import mark_socket, refuse_marked_socket
 from sockets.org_scope import resolve_socket_organization
 from sockets.saml_guard import SamlSocketGuard
 from sockets.targets import relay_group
@@ -33,6 +34,7 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         self.user = None
         self.organization_id = None
         self.user_group_name = None
+        self.room_group_name = None
         self._guard = SamlSocketGuard(self)
         self._membership = MembershipSocketGuard(self)
         self._pending_subscription_frames: list[dict] = []
@@ -64,6 +66,8 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                     user_id=str(self.user.id) if self.user else None,
                 )
                 await self.close(code=4002)
+                return
+            if await refuse_marked_socket(self):
                 return
 
             # The per-user group lets membership changes close this socket.
@@ -345,7 +349,15 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
                 )
                 return
             if access is None:
-                template_id = None
+                await self.send_json(
+                    {
+                        "type": "subscription_denied",
+                        "uuid": str(template_id),
+                        "reason": "unknown_target",
+                        "message": "Subscription unavailable",
+                    }
+                )
+                return
 
         previous = self.current_subscription
         channel_name = self._uuid_group_name(uuid)
@@ -488,14 +500,27 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
             live_update_send.reset(token)
 
     async def membership_changed(self, event):
-        """Revalidate now; one of this user's memberships has changed."""
+        """Revalidate now; one of this user's memberships has changed.
+
+        The access token is rechecked for every notification, whichever
+        organization it names: ending a membership in one organization retires
+        the user's access tokens, which sockets bound to other organizations
+        may hold.
+        """
 
         organization_id = event.get("organization_id")
-        if organization_id is not None and organization_id != self.organization_id:
-            return
+        this_organization = organization_id in (None, self.organization_id)
         # A SAML socket must not reuse its cached credential check either.
         self._guard.expire()
-        if not await self._membership.ensure_member(force=True):
+        # Membership first for this socket's organization: a removal that
+        # retired the user's tokens still closes as a membership change.
+        if this_organization and not await self._membership.ensure_member(force=True):
+            return
+        # The notification may also mean the sign-in ended (logout, password
+        # reset, a removal from another organization, or a SAML IdP change).
+        if not await self._guard.ensure_token_live():
+            return
+        if not this_organization:
             return
         if self._pending_subscription_frames and await self._guard.ensure_live(
             inbound=False
@@ -512,4 +537,5 @@ class DataConsumer(AsyncJsonWebsocketConsumer):
         if org_id is None:
             return None
         self.organization_id = str(org_id)
+        await mark_socket(self.scope, self.user, org_id)
         return relay_group(org_id)

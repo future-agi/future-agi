@@ -24,6 +24,7 @@ from temporalio.exceptions import ActivityError
 
 from simulate.temporal.constants import (
     DEFAULT_PHONE_ORG_LIMIT,
+    LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS,
     PHONE_NUMBER_DISPATCHER_CONTINUE_AS_NEW_THRESHOLD,
     PHONE_NUMBER_SYNC_INTERVAL_SECONDS,
     QUEUE_L,
@@ -44,6 +45,8 @@ from ee.voice.temporal.types.phone_number_dispatcher import (
     PhoneNumberReleaseSignal,
     PhoneNumberRequest,
 )
+
+_LONG_CALL_PHONE_PATCH = "long-call-stale-phone-threshold"
 
 
 @workflow.defn
@@ -429,7 +432,8 @@ class PhoneNumberDispatcherWorkflow:
 
     async def _reap_stale_phone_numbers(self) -> None:
         """
-        Remove active slots held longer than STALE_PHONE_NUMBER_THRESHOLD_SECONDS.
+        Remove active slots held longer than LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS
+        (STALE_PHONE_NUMBER_THRESHOLD_SECONDS when replaying older histories).
 
         Safety net for slots never released due to signal failures or crashes.
         Releases both the dispatcher slot and the DB phone (via activity).
@@ -438,6 +442,12 @@ class PhoneNumberDispatcherWorkflow:
             return
 
         stale_call_ids = []
+        # Patched so histories recorded with the old limit still replay.
+        threshold = (
+            LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS
+            if workflow.patched(_LONG_CALL_PHONE_PATCH)
+            else STALE_PHONE_NUMBER_THRESHOLD_SECONDS
+        )
 
         for call_id, active_phone_number in self._state.active_phone_numbers.items():
             try:
@@ -445,7 +455,7 @@ class PhoneNumberDispatcherWorkflow:
                 if granted_at.tzinfo is None:
                     granted_at = granted_at.replace(tzinfo=timezone.utc)
                 elapsed = (workflow.now() - granted_at).total_seconds()
-                if elapsed > STALE_PHONE_NUMBER_THRESHOLD_SECONDS:
+                if elapsed > threshold:
                     stale_call_ids.append(call_id)
             except (ValueError, TypeError):
                 stale_call_ids.append(call_id)
@@ -472,7 +482,7 @@ class PhoneNumberDispatcherWorkflow:
 
         workflow.logger.warning(
             f"Reaped {len(stale_call_ids)} stale phone number slots "
-            f"(threshold={STALE_PHONE_NUMBER_THRESHOLD_SECONDS}s): "
+            f"(threshold={threshold}s): "
             f"{stale_call_ids}, active_remaining={len(self._state.active_phone_numbers)}"
         )
 

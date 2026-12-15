@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/mcp/egress"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
@@ -38,6 +39,25 @@ func (a *Agent) Healthy() bool {
 type Registry struct {
 	mu     sync.RWMutex
 	agents map[string]*Agent
+	egress *egress.Dialer
+}
+
+// SetEgress configures the dial-time egress guard used by FetchCards and
+// A2A provider outbound requests. The server sets it on the registry of the
+// operator's config-file agents (configA2ARegistry in internal/server), built
+// from mcp.egress.private_allow.
+func (r *Registry) SetEgress(d *egress.Dialer) {
+	r.mu.Lock()
+	r.egress = d
+	r.mu.Unlock()
+}
+
+// Egress returns the configured egress dialer, or nil if unset.
+func (r *Registry) Egress() *egress.Dialer {
+	r.mu.RLock()
+	d := r.egress
+	r.mu.RUnlock()
+	return d
 }
 
 // NewRegistry creates an agent registry from config.
@@ -114,7 +134,12 @@ func (r *Registry) FetchCards(ctx context.Context) {
 	}
 	r.mu.RUnlock()
 
-	client := &http.Client{Timeout: 10 * time.Second}
+	var client *http.Client
+	if guard := r.Egress(); guard != nil {
+		client = guard.HTTPClient(10 * time.Second)
+	} else {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
 
 	for _, agent := range agents {
 		go func(a *Agent) {

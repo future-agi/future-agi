@@ -1,12 +1,13 @@
 import structlog
 
-logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.run_prompt.litellm_models import LiteLLMModelManager
-from model_hub.models.choices import EvalTemplateType, ModelChoices
+from model_hub.models.choices import ModelChoices
 from model_hub.utils.function_eval_params import (
     has_function_params_schema,
     normalize_function_params,
 )
+
+logger = structlog.get_logger(__name__)
 
 model_manager = LiteLLMModelManager("gpt", exclude_providers="custom")
 model_list = model_manager.get_model_by_provider("openai")
@@ -3057,7 +3058,11 @@ def prepare_user_eval_config(
                 "A judge model is required for LLM evaluations. Select a model."
             )
         config["model"] = model
-        model_manager = LiteLLMModelManager(model, exclude_providers="custom")
+        model_manager = LiteLLMModelManager(
+            model,
+            organization_id=getattr(organization, "id", organization),
+            exclude_providers="custom",
+        )
         config["provider"] = model_manager.get_provider(model)
 
     elif template_type == EvalTemplateType.FUNCTION.value:

@@ -25,6 +25,7 @@ from accounts.authentication import (
     generate_encrypted_message,
     login_service_unavailable_result,
 )
+from accounts.middleware.require_2fa import org_2fa_grace_end
 from accounts.models import User
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -74,9 +75,9 @@ from model_hub.models.api_key import ApiKey
 from model_hub.models.develop_dataset import Dataset
 from model_hub.models.evals_metric import UserEvalMetric
 from model_hub.models.experiments import ExperimentsTable
-from tfc.settings import settings
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.api_errors import build_error_envelope
+from tfc.utils.base_viewset import has_no_workspace_access
 from tfc.utils.client_ip import get_auth_peer
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -89,17 +90,6 @@ def _hash_unknown_account_password(password):
     """Hash the submitted password for an address with no account, as a real
     check would, so every case does the same work: one hash."""
     make_password(password)
-
-
-def _local_host_request(request):
-    """A request to a local install (Host contains "localhost").
-
-    Never true on a hosted deployment (CLOUD_DEPLOYMENT set), so the Host
-    header cannot turn reCAPTCHA off there.
-    """
-    if str(getattr(django_settings, "CLOUD_DEPLOYMENT", "") or "").strip():
-        return False
-    return "localhost" in request.get_host()
 
 
 @transaction.atomic
@@ -184,7 +174,6 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             {
                 "error": "Invalid credentials",
                 "error_code": "LOGIN_INVALID_CREDENTIALS",
-                "remaining_attempts": remaining,
             }
         )
 
@@ -222,21 +211,14 @@ class CustomTokenObtainPairView(TokenObtainPairView):
 
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            if not _local_host_request(request):
-                if not verify_recaptcha(recaptcha_token, action="login"):
-                    # A refused token is the client's outcome, not a server
-                    # fault; verify_recaptcha already logs outages at error.
-                    logger.warning("login_recaptcha_failed")
-                    return self._gm.bad_request(
-                        {
-                            "error": "reCAPTCHA verification failed",
-                            "error_code": "LOGIN_RECAPTCHA_FAILED",
-                        }
-                    )
-                else:
-                    logger.debug("recaptcha verification passed")
-            else:
-                logger.info("login_recaptcha_skipped", reason="local_host")
+            if not verify_recaptcha(recaptcha_token, action="login"):
+                logger.warning("login_recaptcha_failed")
+                return self._gm.bad_request(
+                    {
+                        "error": "reCAPTCHA verification failed",
+                        "error_code": "LOGIN_RECAPTCHA_FAILED",
+                    }
+                )
 
             # One attempt from the account count of the email, every peer's
             # together, reserved before the lookup and the password check.
@@ -336,20 +318,19 @@ class CustomTokenObtainPairView(TokenObtainPairView):
                 currentOrganizationId=str(_login_org.id),
             )
 
-            # Signing in to an organization accepts every invite to it still
-            # pending for this address, an expired one too, and records the
-            # account that accepted them. The token pair above accepted only
-            # the unexpired invites.
+            # The account is already an active member of the organization it
+            # signs in to, so every invite to it still pending for this
+            # address, an expired one too, is marked accepted by this
+            # account. Invites to other organizations stay pending until the
+            # account follows the link in their email.
             from accounts.models.organization_invite import (
                 InviteStatus,
                 OrganizationInvite,
             )
 
-            OrganizationInvite.objects.filter(
-                target_email__iexact=user.email,
-                organization=_login_org,
-                status=InviteStatus.PENDING,
-            ).update(status=InviteStatus.ACCEPTED, accepted_by=user)
+            OrganizationInvite.pending_for(user).filter(organization=_login_org).update(
+                status=InviteStatus.ACCEPTED, accepted_by=user
+            )
 
             response = Response(tokens, status=status.HTTP_200_OK)
 
@@ -442,21 +423,9 @@ class CustomTokenRefreshView(APIView):
             validated_data = request.validated_data
             # Recaptcha verification
             recaptcha_token = validated_data.get("recaptcha_response", "")
-            is_localhost = _local_host_request(request)
-            # Only allow localhost_bypass in DEBUG mode
-            localhost_bypass = (
-                validated_data.get("localhost_bypass", False) and settings.DEBUG
-            )
-
-            if not (is_localhost or localhost_bypass):
-                if not verify_recaptcha(recaptcha_token, action="refresh"):
-                    # Client outcome; outages are logged by verify_recaptcha.
-                    logger.warning("refresh_recaptcha_failed")
-                    return self._gm.bad_request("Verification failed.")
-                else:
-                    logger.debug("Refresh recaptcha verification passed")
-            else:
-                logger.info("refresh_recaptcha_skipped", reason="local_host")
+            if not verify_recaptcha(recaptcha_token, action="refresh"):
+                logger.warning("refresh_recaptcha_failed")
+                return self._gm.bad_request("Verification failed.")
 
             encrypted_refresh_token = validated_data["refresh"]
             if not encrypted_refresh_token:
@@ -520,10 +489,12 @@ class CustomTokenRefreshView(APIView):
                         {"error": "Refresh token expired or invalid."}
                     )
 
-                # Create new access token
+                # Create new access token. It keeps the refresh token's
+                # origin, so a support session stays one after a refresh.
                 new_access_token = AuthToken.objects.create(
                     user=user,
                     auth_type=AuthTokenType.ACCESS.value,
+                    auth_origin=refresh_token_obj.auth_origin,
                     last_used_at=timezone.now(),
                     is_active=True,
                 )
@@ -676,7 +647,15 @@ def get_user_info(request):
         or user.config.get("defaultWorkspaceId")
     )
 
-    if current_workspace_id:
+    if has_no_workspace_access(request):
+        # Authentication resolved no workspace for this caller (below
+        # organization Admin, with no seat in a workspace of the organization),
+        # so none is named, not even the organization's default workspace.
+        data["default_workspace_id"] = None
+        data["default_workspace_name"] = None
+        data["default_workspace_display_name"] = None
+        data["default_workspace_role"] = None
+    elif current_workspace_id:
         try:
             current_workspace = Workspace.objects.get(
                 id=current_workspace_id, organization=current_org, is_active=True
@@ -823,12 +802,8 @@ def get_user_info(request):
         and not user.has_2fa_enabled
     ):
         data["org_2fa_required"] = True
-        if current_org.require_2fa_enforced_at:
-            from datetime import timedelta
-
-            grace_end = current_org.require_2fa_enforced_at + timedelta(
-                days=current_org.require_2fa_grace_period_days
-            )
+        grace_end = org_2fa_grace_end(current_org)
+        if grace_end is not None:
             data["org_2fa_grace_ends_at"] = grace_end.isoformat()
 
     return Response(data)
@@ -908,6 +883,15 @@ def get_user_checks(user, *, organization=None, workspace=None):
     keys_qs = _workspace_scope_queryset(
         keys_qs, workspace, organization_id=organization_id
     )
+    has_provider_key = keys_qs.exists()
+    if not has_provider_key and organization_id:
+        from agentcc.models.provider_credential import AgentccProviderCredential
+
+        has_provider_key = AgentccProviderCredential.no_workspace_objects.filter(
+            organization_id=organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists()
     datasets_qs = _workspace_scope_queryset(
         datasets_qs, workspace, organization_id=organization_id
     )
@@ -940,7 +924,7 @@ def get_user_checks(user, *, organization=None, workspace=None):
         invite_exists = invite_qs.exists()
 
     return {
-        "keys": keys_qs.exists(),
+        "keys": has_provider_key,
         "dataset": datasets_qs.exists(),
         "evaluation": evaluations_qs.exists(),
         "experiment": experiments_qs.exists(),

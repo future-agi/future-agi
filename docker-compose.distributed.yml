@@ -62,9 +62,11 @@ x-backend-env: &backend-env
   # Empty -> settings.py auto-generates a throwaway dev key. Set in .env for
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
-  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-unknown}
+  # x-release-please-start-version
+  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
+  # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
-  FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-false}
+  FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-true}
   FUTURE_AGI_TELEMETRY_JITTER_SECONDS: ${FUTURE_AGI_TELEMETRY_JITTER_SECONDS:-1800}
   FUTURE_AGI_TELEMETRY_BUFFER_DIR: ${FUTURE_AGI_TELEMETRY_BUFFER_DIR:-/data/telemetry}
   # The next three are forwarded so staging/test installs can redirect the
@@ -84,16 +86,16 @@ x-backend-env: &backend-env
   # accepted as hosted from silently falling back to the local sandbox path.
   HARNESS_PUBLIC_BASE_URL: ${HARNESS_PUBLIC_BASE_URL:-}
   HARNESS_PROVIDER: ${HARNESS_PROVIDER:-daytona}
-  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-1073741824}
+  HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-5368709120}
   HOSTED_SANDBOX_PROVIDER: ${HOSTED_SANDBOX_PROVIDER:-daytona}
   ALK_HOSTED_BASE_EGRESS_DOMAINS: ${ALK_HOSTED_BASE_EGRESS_DOMAINS:-}
   ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
   ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
   ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
   # Empty lets the settings derive these from ALK_E2B_MAX_TTL_SECONDS when it is set.
-  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
-  ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-  ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
+  ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:
+  ALK_HOSTED_AUTHORING_TIMEOUT:
+  ALK_HOSTED_SANDBOX_TTL_SECONDS:
   # Long-running guests can remain healthy during a transient provider control-plane outage.
   ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
   ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -243,6 +245,7 @@ x-backend-env: &backend-env
   OPENAI_API_KEY: ${OPENAI_API_KEY:-}
   ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
   GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
   AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
   AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
   AWS_REGION: ${AWS_REGION:-us-east-1}
@@ -356,6 +359,9 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
+      VITE_OMEGA_CONSOLE_URL: ${VITE_OMEGA_CONSOLE_URL:-}
+      AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
     depends_on:
       - backend
     restart: unless-stopped
@@ -419,6 +425,7 @@ services:
     environment:
       <<: *backend-env
       SERVICE_TYPE: temporal-worker
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       TEMPORAL_ALL_QUEUES: ${TEMPORAL_ALL_QUEUES:-true}
       TEMPORAL_EXCLUDED_QUEUES: ${TEMPORAL_EXCLUDED_QUEUES:-simulation_runner}
       TEMPORAL_MAX_CONCURRENT_ACTIVITIES: ${TEMPORAL_MAX_CONCURRENT_ACTIVITIES:-50}
@@ -630,10 +637,13 @@ services:
     environment:
       AGENTCC_INTERNAL_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       AGENTCC_WEBHOOK_SECRET: ${AGENTCC_WEBHOOK_SECRET:-}
+      GATEWAY_POOL_MASTER_KEY: ${GATEWAY_POOL_MASTER_KEY:-}
+      GATEWAY_POOL_STORE_PATH: ${GATEWAY_POOL_STORE_PATH:-/tmp/account-pools.json}
       AGENTCC_ADMIN_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       # Load UI-created keys and org settings from the backend, and send
       # request logs to it (AGENTCC_WEBHOOK_SECRET, as the backend has it).
       AGENTCC_CONTROL_PLANE_URL: http://backend
+      FI_BASE_URL: http://backend
       AGENTCC_CONTROL_PLANE_TOKEN: ${AGENTCC_ADMIN_TOKEN:-local-dev-only-admin-token-replace-me}
       AGENTCC_SYNC_ON_STARTUP: "true"
       # Re-read keys and org settings every minute too, so a gateway that
@@ -645,9 +655,14 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GEMINI_API_KEY: ${GOOGLE_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       GOOGLE_APPLICATION_CREDENTIALS: /app/Vertex_AI_Creds.json
+      # Optional Future AGI credentials forwarded for gateway OTLP export.
+      FI_API_KEY: ${FI_API_KEY:-}
+      FI_SECRET_KEY: ${FI_SECRET_KEY:-}
+      FI_PROJECT_NAME: ${FI_PROJECT_NAME:-agentcc-gateway}
     volumes:
       - ./${AGENTCC_CONFIG_PATH:-agentcc-gateway/config.example.yaml}:/app/config.yaml:ro
       - ${GOOGLE_APPLICATION_CREDENTIALS:-/dev/null}:/app/Vertex_AI_Creds.json:ro
@@ -671,8 +686,14 @@ services:
   # code it is sent, without authentication, so only this host reaches it.
   # It is on the executor network alone: the backend and Temporal workers join
   # that network to call it, while Temporal, the data stores and every other
-  # service are only on default. The executor network is not internal: code
-  # evals may fetch URLs, and the loopback host port needs it.
+  # service are only on default. The executor network is not internal: the
+  # loopback host port needs it, and so do code evals with network access on.
+  # Each code eval gets a network namespace of its
+  # own with no network unless CODE_EXECUTOR_ALLOW_NETWORK is true (not set
+  # here); then it may reach public IPv4 addresses on TCP 80 and 443 only,
+  # never private, loopback, link-local or metadata addresses, the executor,
+  # another eval, or IPv6. An eval cannot reach Docker's DNS at 127.0.0.11,
+  # so set CODE_EXECUTOR_DNS_IP too (e.g. 1.1.1.1).
   # A service added in docker-compose.override.yml that calls code-executor
   # must list both networks: [default, executor].
   code-executor:
@@ -795,7 +816,7 @@ services:
         condition: service_healthy
 
   property-catalog-kafka-volume-init:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     user: "0:0"
     restart: "no"
     entrypoint: ["/bin/sh", "-ec"]
@@ -818,7 +839,7 @@ services:
       - fi-collector-data:/runtime
 
   property-catalog-kafka:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     hostname: property-catalog-kafka
     restart: unless-stopped
     cpus: "${PROPERTY_CATALOG_KAFKA_CPUS:-1.0}"
@@ -853,11 +874,11 @@ services:
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9092"]
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx96m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null"]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 30
-      start_period: 10s
+      start_period: 30s
     deploy:
       resources:
         limits:
@@ -963,6 +984,7 @@ services:
       PGSSLCERT: ${PGSSLCERT:-}
       PGSSLKEY: ${PGSSLKEY:-}
       FI_AUTH_REDIS_ADDR: redis:6379
+      FI_AUTH_REDIS_DB: "0"
       # Billing usage events: only Future AGI Cloud drains usage:events.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
       FI_GRPC_ADDR: ":4317"
@@ -1010,6 +1032,7 @@ services:
       FI_OBSERVED_CATALOG_KAFKA_BROKERS: property-catalog-kafka:9092
       FI_OBSERVED_CATALOG_KAFKA_TOPIC: ${OBSERVED_CATALOG_KAFKA_TOPIC:-futureagi.observed-attributes.v1}
       FI_OBSERVED_CATALOG_KAFKA_GROUP: ${OBSERVED_CATALOG_KAFKA_GROUP:-futureagi.observed-attributes.consumer.v1}
+      FI_OBSERVED_CATALOG_KAFKA_RETENTION_MS: ${PROPERTY_CATALOG_KAFKA_RETENTION_MS:-259200000}
       # Also inherited by the packaged backfill command on this service.
       FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_KEYS_PER_SPAN:-128}
       FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN: ${FI_OBSERVED_CATALOG_MAX_ARRAY_MEMBERS_PER_SPAN:-256}
@@ -1041,13 +1064,13 @@ services:
 
   minio:
     # MinIO stopped publishing images (Docker Hub removed minio/minio, quay.io
-    # refuses anonymous pulls). This is a frozen build of the last community
-    # release (Coolify's, pinned by digest): same binary, flags, env vars and
-    # data format, so existing volumes keep working. It gets no more fixes;
-    # moving to a maintained S3 server is tracked separately.
-    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    # refuses anonymous pulls). Default pins the frozen community build by
+    # digest so existing volumes keep working; override MINIO_IMAGE (or switch
+    # STORAGE_BACKEND to external S3/GCS) to run a maintained S3 server.
+    image: ${MINIO_IMAGE:-ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9}
     command: server /data --console-address ":9001"
     environment:
+      MINIO_BROWSER: "off"
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-futureagi}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-futureagi}
     ports:
@@ -1101,13 +1124,14 @@ services:
     environment:
       TEMPORAL_ADDRESS: temporal:7233
       TEMPORAL_CORS_ORIGINS: http://localhost:3000,http://localhost:8000
+      TEMPORAL_DISABLE_WRITE_ACTIONS: "${TEMPORAL_DISABLE_WRITE_ACTIONS:-true}"
     depends_on:
       temporal:
         condition: service_healthy
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools
+    image: temporalio/admin-tools:1.29.7
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233
@@ -1164,9 +1188,10 @@ services:
     restart: unless-stopped
 
   peerdb-minio:
-    # Same frozen MinIO build as the minio service.
-    image: ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9
+    # Same frozen MinIO build as the minio service; override via MINIO_IMAGE.
+    image: ${MINIO_IMAGE:-ghcr.io/coollabsio/minio:RELEASE.2025-10-15T17-29-55Z@sha256:69b55a1c1c5dc285ce04db96689f5b2102317fc77a50680a1874ca6efd1c87f9}
     environment:
+      MINIO_BROWSER: "off"
       MINIO_ROOT_USER: _peerdb_minioadmin
       MINIO_ROOT_PASSWORD: _peerdb_minioadmin
     volumes:
@@ -1202,8 +1227,8 @@ services:
     environment:
       <<: [*peerdb-catalog, *peerdb-flow-env, *peerdb-minio-env]
       PEERDB_ALLOWED_TARGETS:
-    # The pinned image includes BusyBox wget. GET /v1/version traverses the
-    # HTTP gateway and RPC handler; this is API availability, not CDC readiness.
+    # Probe peerdb-init's first catalog read with the image's BusyBox wget.
+    # The version endpoint can succeed before peerdb-server migrates the catalog.
     healthcheck:
       test:
         [
@@ -1216,7 +1241,7 @@ services:
           "off",
           "-O",
           "/dev/null",
-          "http://127.0.0.1:8113/v1/version",
+          "http://127.0.0.1:8113/v1/peers/list",
         ]
       interval: 5s
       timeout: 5s
@@ -1318,6 +1343,8 @@ services:
         condition: service_completed_successfully
       peerdb-temporal-init:
         condition: service_completed_successfully
+      peerdb-server:
+        condition: service_started
       peerdb-flow-api:
         condition: service_healthy
       peerdb-flow-worker:

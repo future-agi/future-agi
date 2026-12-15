@@ -22,6 +22,7 @@ import { readQuery, endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
 import PropTypes from "prop-types";
+import ErrorState from "src/components/error-state";
 import NoRowsOverlay from "src/sections/project-detail/CompareDrawer/NoRowsOverlay";
 import { APP_CONSTANTS } from "src/utils/constants";
 import {
@@ -955,19 +956,44 @@ const UsersGrid = React.forwardRef(
         localStorage.removeItem(sortStorageKey);
       }
     };
+    const showErrorState = Boolean(readError && !continuationNotice);
+    const retryUsersRead = useCallback(() => {
+      setReadError(null);
+      const api = gridApiRef.current?.api;
+      if (isGridApiLive(api)) {
+        api.refreshServerSide?.({ purge: true });
+      }
+    }, []);
+    const activeGridWrapperStyle = useMemo(
+      () =>
+        showErrorState
+          ? { ...gridWrapperStyle, display: "none" }
+          : gridWrapperStyle,
+      [gridWrapperStyle, showErrorState],
+    );
+
     return (
       <Box sx={containerStyle}>
         <ListCursorContinuationNotice
           pending={continuationNotice}
           onContinue={continueCursorSearch}
         />
+        {showErrorState && (
+          <ErrorState
+            role="alert"
+            title="Couldn't load users"
+            detail={readError}
+            onRetry={retryUsersRead}
+            sx={{ flex: 1 }}
+          />
+        )}
         <Box
           className={`ag-theme-quartz ${cellHeight && cellHeight !== "Short" ? "cell-wrap" : ""}`}
-          sx={gridWrapperStyle}
+          sx={activeGridWrapperStyle}
         >
           <Box className="ag-theme-quartz" sx={fullHeightStyle}>
             <AgGridReact
-              className={`clean-data-table${continuationNotice ? " ag-grid-cursor-paused" : ""}`}
+              className={`clean-data-table${continuationNotice ? " ag-grid-cursor-paused" : ""}${showErrorState ? " ag-grid-read-error" : ""}`}
               ref={(params) => {
                 gridApiRef.current = params;
               }}
@@ -1010,12 +1036,10 @@ const UsersGrid = React.forwardRef(
                 }
               }}
               noRowsOverlayComponent={() =>
-                continuationNotice
+                continuationNotice || showErrorState
                   ? null
                   : NoRowsOverlay(
-                      <span role={readError ? "alert" : undefined}>
-                        {readError || "No active users for current filters"}
-                      </span>,
+                      <span>No active users for current filters</span>,
                     )
               }
             />

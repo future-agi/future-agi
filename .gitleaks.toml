@@ -4,21 +4,23 @@
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Test fixtures and documented placeholders"
-
-# Paths that contain only test fixtures / example values.
+# Path allowlists are scoped to generic-api-key only (never switching off
+# vendor-specific secret rules) and exclude .env.example so real secrets
+# pasted into example env files are still caught.
+[[allowlists]]
+description = "Test fixtures and anchored docs placeholders (generic-api-key only)"
+targetRules = ["generic-api-key"]
 paths = [
     '''(?i)/tests?/.*\.(py|go)$''',
     '''_test\.go$''',
     '''/test_[^/]+\.py$''',               # test_foo.py at any depth
     '''/test_mcp_server/''',              # MCP server test scaffolding directory
     '''(?i)/templates/.*\.html$''',       # email templates (figmeta + Mailgun placeholders)
-    '''docs/.*\.md$''',                   # documentation examples
-    '''\.env\.example$''',
+    '''^docs/.*\.md$''',                  # anchored documentation examples only
 ]
 
-# Specific stopwords that are clearly placeholder values anywhere they appear.
+[[allowlists]]
+description = "Explicit placeholder stopwords and known non-secret test fixtures"
 stopwords = [
     "YOUR_API_KEY",
     "YOUR-API-KEY",
@@ -32,12 +34,22 @@ stopwords = [
     "REDACTED",
     "EXAMPLE",
 ]
-
-# Specific regex patterns to allow (false positives surfaced by entropy/default rules).
 regexes = [
     '''ProviderChoices\.VAPI''',          # enum value, not a key
     '''eyJhbGciOiJSUzI1NiJ9\.test''',     # truncated test JWT
     '''glpat-ABCDEFGHIJKLMNOPQRST''',     # literal test input for secret-detection guardrail
     '''sk_live_ABCDEFGHIJKLMNOPQRSTuvwx''',
     '''FwoGZXIvYXdzEBYaDHqa0AP''',        # AWS session token format test fixture
+]
+
+[[rules]]
+id = "bank-wire-routing-account"
+description = "Bank wire transfer details with 9-digit routing number and account number"
+regex = '''(?i)Routing:\s*\d{9}[\s\S]{0,80}Account:\s*\d{6,17}'''
+tags = ["pii", "financial", "bank-wire"]
+
+[[rules.allowlists]]
+description = "Synthetic ABA-invalid test wire fixture (000000001 / 000000000001)"
+regexes = [
+    '''(?i)Routing:\s*000000001[\s\S]{0,80}Account:\s*000000000001''',
 ]

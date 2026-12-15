@@ -4,7 +4,6 @@ import { useLocation } from "react-router-dom";
 import {
   Box,
   Button,
-  Chip,
   FormControlLabel,
   IconButton,
   Link,
@@ -16,6 +15,7 @@ import {
 import { enqueueSnackbar } from "notistack";
 
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
@@ -44,6 +44,20 @@ import {
 } from "./fixRunView";
 
 const STOPPABLE = new Set(["queued", "running"]);
+
+// Crumbs stay quiet so the epoch's own name leads the header.
+const crumb = { typography: "s1", color: "text.tertiary" };
+
+function CrumbSep() {
+  return (
+    <Typography
+      aria-hidden
+      sx={{ typography: "s1", color: "text.disabled", flexShrink: 0 }}
+    >
+      /
+    </Typography>
+  );
+}
 
 function stopSummary(fix) {
   const n = fix.candidates?.length ?? 0;
@@ -81,10 +95,10 @@ function StopControl({ fix }) {
         title={`Stop ${fixName(fix)}?`}
         content={
           <Stack spacing={1}>
-            <Typography sx={{ typography: "s2" }}>
+            <Typography sx={{ typography: "s1" }}>
               {stopSummary(fix)}
             </Typography>
-            <Typography sx={{ typography: "s2", color: "text.secondary" }}>
+            <Typography sx={{ typography: "s1", color: "text.secondary" }}>
               Stopping ends the search without picking a candidate. The current
               version stays. The candidates that ran stay on this page; nothing
               more is spent.
@@ -209,7 +223,7 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
       spacing={2}
       sx={{
         px: 3,
-        py: 2,
+        py: 1.25,
         borderBottom: "1px solid",
         borderColor: "divider",
         flexShrink: 0,
@@ -230,29 +244,25 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
         />
       </IconButton>
       <Box flex={1} minWidth={0}>
-        <Stack direction="row" alignItems="center" spacing={1}>
+        <Stack direction="row" alignItems="center" spacing={0.75}>
           {/* The design's crumbs: the environment, then its Epochs tab. */}
           {fix.environment?.name && (
-            <Typography
-              noWrap
-              sx={{ typography: "m3", color: "text.secondary", minWidth: 0 }}
-            >
-              <Link
-                component={RouterLink}
-                href={paths.dashboard.simulate.environments.detail(envId)}
-                color="inherit"
-                underline="hover"
-                data-testid="epoch-environment-crumb"
-              >
-                {fix.environment.name}
-              </Link>
-              {" /"}
-            </Typography>
+            <>
+              <Typography noWrap sx={{ ...crumb, minWidth: 0 }}>
+                <Link
+                  component={RouterLink}
+                  href={paths.dashboard.simulate.environments.detail(envId)}
+                  color="inherit"
+                  underline="hover"
+                  data-testid="epoch-environment-crumb"
+                >
+                  {fix.environment.name}
+                </Link>
+              </Typography>
+              <CrumbSep />
+            </>
           )}
-          <Typography
-            noWrap
-            sx={{ typography: "m3", color: "text.secondary", flexShrink: 0 }}
-          >
+          <Typography noWrap sx={{ ...crumb, flexShrink: 0 }}>
             <Link
               component={RouterLink}
               href={epochsHref}
@@ -262,20 +272,20 @@ export default function FixHeader({ fix, runTestId, actions, onOpenLogs }) {
             >
               Epochs
             </Link>
-            {" /"}
           </Typography>
+          <CrumbSep />
           <Typography
             noWrap
-            sx={{ typography: "m3", fontWeight: 600, flexShrink: 0 }}
+            sx={{ typography: "m2", fontWeight: 600, flexShrink: 0, pr: 0.5 }}
           >
             {fixName(fix)}
           </Typography>
           <FixStatusChip state={displayState(fix)} />
           {disposition && (
-            <Chip
-              size="small"
-              variant="outlined"
+            <StatusBadge
+              status={fix.closed_as || "neutral"}
               label={disposition}
+              size="sm"
               data-testid="epoch-disposition-chip"
             />
           )}

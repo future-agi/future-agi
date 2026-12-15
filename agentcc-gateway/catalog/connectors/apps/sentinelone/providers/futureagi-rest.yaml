@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sentinelone"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sentinelone/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "ApiToken "
+      secret: true
+      label: "SentinelOne Singularity API key"
+      help: "API credential from your SentinelOne Singularity developer settings."
+      helpUrl: "https://usea1.sentinelone.net/api-doc/overview"
+  verify:
+    tool: "list_s1_agents"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://usea1.sentinelone.net/api-doc/overview"
+    format: "openapi-3"
+    sha256: "5d954d83eff45e3be089285a92348484ef49ca9a55aab3f668948cf6f28250c2"
+    licence: "Vendor API specification at sentinelone.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://usea1.sentinelone.net/api-doc/overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,5 +1,6 @@
 import CustomDevelopDetailColumn from "src/sections/common/CustomDevelopDetailColumn";
 import { parseCellValue } from "src/utils/agUtils";
+import { getColDefCol, getColDefDataType } from "src/utils/ag-grid-coldef";
 import {
   AGGridCellDataType,
   DevelopDataBlockedChangeDataType,
@@ -348,33 +349,35 @@ export const getColumnConfig = ({
       return true;
     },
     editable: isEditable,
-    cellDataType: AGGridCellDataType[colDataType],
-    dataType: colDataType,
+    ...(AGGridCellDataType[colDataType]
+      ? { cellDataType: AGGridCellDataType[colDataType] }
+      : {}),
     pinned: colIsFrozen,
     hide: !colIsVisible,
     minWidth: DEFAULT_MIN_WIDTH,
-    // suppressSizeToFit: true,
-    originType: colOriginType,
     headerComponent: CustomDevelopDetailColumn,
     headerComponentParams: {
       col: eachCol,
     },
-    // equals: (a, b) => a?.cellValue === b?.cellValue,
-    col: {
-      ...eachCol,
-      // Ensure camelCase aliases exist on the plain-object copy, because
-      // downstream cell renderers read `col.dataType` / `col.originType`.
+    context: {
       dataType: colDataType,
       originType: colOriginType,
-      isFrozen: colIsFrozen,
-      isVisible: colIsVisible,
-      feedBackClick: setFeedBack,
-      improvementClick: setImprovement,
-      isHoverButtonVisible: true,
-      getWaveSurferInstance: getWaveSurferInstance,
-      storeWaveSurferInstance: storeWaveSurferInstance,
-      removeWaveSurferInstance: removeWaveSurferInstance,
-      updateWaveSurferInstance: updateWaveSurferInstance,
+      col: {
+        ...eachCol,
+        // Ensure camelCase aliases exist on the plain-object copy, because
+        // downstream cell renderers read `col.dataType` / `col.originType`.
+        dataType: colDataType,
+        originType: colOriginType,
+        isFrozen: colIsFrozen,
+        isVisible: colIsVisible,
+        feedBackClick: setFeedBack,
+        improvementClick: setImprovement,
+        isHoverButtonVisible: true,
+        getWaveSurferInstance: getWaveSurferInstance,
+        storeWaveSurferInstance: storeWaveSurferInstance,
+        removeWaveSurferInstance: removeWaveSurferInstance,
+        updateWaveSurferInstance: updateWaveSurferInstance,
+      },
     },
     cellEditor:
       colDataType === "integer"
@@ -477,7 +480,7 @@ const getMainMenuItems =
     const allMenuItems = setMenuIcons(params, currentDataset?.name); // Pass dataset name
     const menuItems = allMenuItems.slice(0);
     // const menuItems = params.defaultItems.slice(0);
-    const column = params.column.colDef.col;
+    const column = getColDefCol(params?.column?.colDef);
     const extraMenuItems = [];
     if (column?.originType === "evaluation") {
       extraMenuItems.push({
@@ -615,7 +618,7 @@ export const onCellValueChangedWrapper = (queryClient, dataset) => (params) => {
   const rowId = params?.data?.row_id ?? params?.data?.rowId;
   const newValue = params?.newValue;
   const oldValue = params?.oldValue;
-  const dataType = params?.column?.colDef?.dataType;
+  const dataType = getColDefDataType(params?.column?.colDef);
   const _fileName = params?.fileName;
 
   const gridApi = params.api;

@@ -23,6 +23,7 @@ TIME_AGGREGATED = [
     MonitorMetricTypeChoices.TOKEN_USAGE,
     MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
     MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.DAILY_COST,
 ]
 PER_ROW_HISTORICAL = [
     MonitorMetricTypeChoices.ERROR_RATES_FOR_FUNCTION_CALLING,
@@ -80,6 +81,11 @@ def test_time_aggregated_historical_agg_per_metric() -> None:
     )
     # No-token buckets excluded (v2 total_tokens is non-Nullable, PG NULL -> 0).
     assert "nullIf(sum(total_tokens), 0) AS bucket_value" in sql_tok
+    sql_cost, _ = _builder().build_historical_stats_query(
+        MonitorMetricTypeChoices.DAILY_COST, START, END, interval_kind="day"
+    )
+    assert "countIf(cost != 0) = 0 THEN NULL" in sql_cost
+    assert "sum(toFloat64(cost))" in sql_cost
 
 
 def test_time_aggregated_historical_defaults_to_hour() -> None:
@@ -169,6 +175,7 @@ class TestHistoricalStatsRouting:
             (MonitorMetricTypeChoices.TOKEN_USAGE, 5, "toStartOfMinute"),
             (MonitorMetricTypeChoices.DAILY_TOKENS_SPENT, 60, "toStartOfDay"),
             (MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT, 60, "toStartOfMonth"),
+            (MonitorMetricTypeChoices.DAILY_COST, 60, "toStartOfDay"),
         ],
     )
     def test_ch_route_passes_interval_kind_and_skips_pg(

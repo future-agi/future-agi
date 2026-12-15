@@ -13,8 +13,14 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
+from accounts.middleware.require_2fa import org_requires_caller_2fa
 from accounts.models import OrgApiKey, User
-from accounts.permissions import RefusesWorkspaceBoundKey, RequiresIndependentAuth
+from accounts.models.audit_log import AuditAction, AuditScope
+from accounts.permissions import (
+    RefusesSupportSession,
+    RefusesWorkspaceBoundKey,
+    RequiresIndependentAuth,
+)
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     AccountsStringResultResponseSerializer,
@@ -27,6 +33,7 @@ from accounts.serializers.org_api_key import (
     OrgApiKeySerializer,
     UserSecretKeySerializer,
 )
+from accounts.services.api_key_user import TWO_FACTOR_EXEMPT_KEY_TYPES
 from accounts.services.organization_access import (
     can_switch_key,
     is_organization_admin,
@@ -40,6 +47,7 @@ from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.audit import log_audit
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -86,6 +94,40 @@ def _switch_denied(request: Request, apikey: OrgApiKey) -> Response:
     return denied
 
 
+MACHINE_KEY_NEEDS_2FA = "Set up two-factor authentication to view or create this key."
+
+
+def _machine_key_needs_caller_2fa(request: Request) -> bool:
+    """Whether the caller must set up a second factor to read the organization's
+    system key or mint a machine key.
+
+    While the organization requires 2FA, grace period included, the signed-in
+    user or the user of a personal key needs a second factor. A caller that is
+    itself a machine key (system, coding agent, RL trainer) is not checked
+    against one anywhere, so it is not checked here either: it already acts
+    without a second factor.
+    """
+    caller_key = getattr(request, "org_api_key", None)
+    if caller_key is not None and caller_key.type in TWO_FACTOR_EXEMPT_KEY_TYPES:
+        return False
+    organization = getattr(request, "organization", None) or getattr(
+        request.user, "organization", None
+    )
+    return org_requires_caller_2fa(request.user, organization)
+
+
+def _machine_key_2fa_required(request: Request, reason: str) -> Response:
+    logger.info(
+        "access_denied",
+        reason=reason,
+        user_id=str(request.user.id),
+    )
+    denied: Response = GeneralMethods().custom_error_response(
+        403, MACHINE_KEY_NEEDS_2FA, code="2fa_required"
+    )
+    return denied
+
+
 class CanReadOrganizationKey(BasePermission):
     message = (
         "Only organization admins can see the organization key. "
@@ -109,6 +151,7 @@ class GetKeysView(APIView):
         IsNotViewer,
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
     ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
@@ -117,6 +160,11 @@ class GetKeysView(APIView):
         responses={200: SecretKeysResponseSerializer, **ACCOUNTS_ERROR_RESPONSES}
     )
     def get(self, request, *args, **kwargs):
+        # The answer is the system key pair, which is never checked against a
+        # second factor: while the organization requires 2FA, the caller needs
+        # their own before seeing it or having it created.
+        if _machine_key_needs_caller_2fa(request):
+            return _machine_key_2fa_required(request, "system_key_read_needs_2fa")
         user_organization = (
             getattr(request, "organization", None) or self.request.user.organization
         )
@@ -145,6 +193,11 @@ class GetKeysView(APIView):
             )
 
 
+# A session support started for the user may not switch or delete the
+# organization's keys. Every other sign-in, SSO included, keeps its access.
+SUPPORT_REFUSED_ACTIONS = ("enable_key", "disable_key", "delete_secret_key")
+
+
 class SecretKeyAPIViewSet(ViewSet):
     _gm = GeneralMethods()
     permission_classes = [IsAuthenticated, IsNotViewer]
@@ -154,6 +207,8 @@ class SecretKeyAPIViewSet(ViewSet):
         permission_classes = list(self.permission_classes)
         if self.action == "generate_secret_key":
             permission_classes.append(RequiresIndependentAuth)
+        elif self.action in SUPPORT_REFUSED_ACTIONS:
+            permission_classes.append(RefusesSupportSession)
         return [permission() for permission in permission_classes]
 
     # Map frontend field names (camelCase) to database field names
@@ -294,8 +349,35 @@ class SecretKeyAPIViewSet(ViewSet):
                     return self._gm.bad_request(
                         get_error_message("API_KEY_EXPIRED_CANNOT_ENABLE")
                     )
+                if (
+                    apikey.type in TWO_FACTOR_EXEMPT_KEY_TYPES
+                    and _machine_key_needs_caller_2fa(request)
+                ):
+                    return _machine_key_2fa_required(
+                        request, "machine_key_enable_needs_2fa"
+                    )
                 apikey.enabled = True
                 apikey.save(update_fields=["enabled"])
+                log_audit(
+                    organization=apikey.organization,
+                    action=AuditAction.API_KEY_ENABLED,
+                    scope=(
+                        AuditScope.WORKSPACE
+                        if apikey.workspace_id
+                        else AuditScope.ORGANIZATION
+                    ),
+                    target_id=apikey.id,
+                    changes={
+                        "name": apikey.name,
+                        "type": apikey.type,
+                        **(
+                            {"workspace_id": str(apikey.workspace_id)}
+                            if apikey.workspace_id
+                            else {}
+                        ),
+                    },
+                    actor=request.user,
+                )
 
                 return self._gm.success_response(f"{apikey.name} has been enabled")
             except OrgApiKey.DoesNotExist:
@@ -333,6 +415,26 @@ class SecretKeyAPIViewSet(ViewSet):
                 apikey.enabled = False
                 apikey.save(update_fields=["enabled"])
                 _publish_key_revocation(apikey.api_key, apikey.secret_key)
+                log_audit(
+                    organization=apikey.organization,
+                    action=AuditAction.API_KEY_DISABLED,
+                    scope=(
+                        AuditScope.WORKSPACE
+                        if apikey.workspace_id
+                        else AuditScope.ORGANIZATION
+                    ),
+                    target_id=apikey.id,
+                    changes={
+                        "name": apikey.name,
+                        "type": apikey.type,
+                        **(
+                            {"workspace_id": str(apikey.workspace_id)}
+                            if apikey.workspace_id
+                            else {}
+                        ),
+                    },
+                    actor=request.user,
+                )
 
                 return self._gm.success_response(f"{apikey.name} has been disabled")
             except OrgApiKey.DoesNotExist:
@@ -349,6 +451,13 @@ class SecretKeyAPIViewSet(ViewSet):
     )
     @action(detail=False, methods=["POST"])
     def generate_secret_key(self, request, *args, **kwargs):
+        key_type = request.validated_data["type"]
+        # A machine key is never checked against a second factor, so while the
+        # organization requires 2FA its minter needs their own. Personal keys
+        # are checked on each use instead.
+        machine_key = key_type in TWO_FACTOR_EXEMPT_KEY_TYPES
+        if machine_key and _machine_key_needs_caller_2fa(request):
+            return _machine_key_2fa_required(request, "machine_key_mint_needs_2fa")
         try:
             key_name = request.validated_data.get("key_name")
 
@@ -360,7 +469,6 @@ class SecretKeyAPIViewSet(ViewSet):
             ).exists():
                 return self._gm.bad_request(get_error_message("KEY_NAME_EXISTS"))
 
-            key_type = request.validated_data["type"]
             environment_id = request.validated_data.get("simulation_environment_id")
             workspace = None
             if key_type == "coding_agent":
@@ -429,6 +537,26 @@ class SecretKeyAPIViewSet(ViewSet):
             if key_type == "user" and workspace is None and caller_key is not None:
                 org_key.disable_auto_workspace_assignment = True
             org_key.save(force_insert=True)
+            log_audit(
+                organization=org_key.organization,
+                action=AuditAction.API_KEY_CREATED,
+                scope=(
+                    AuditScope.WORKSPACE
+                    if org_key.workspace_id
+                    else AuditScope.ORGANIZATION
+                ),
+                target_id=org_key.id,
+                changes={
+                    "name": org_key.name,
+                    "type": org_key.type,
+                    **(
+                        {"workspace_id": str(org_key.workspace_id)}
+                        if org_key.workspace_id
+                        else {}
+                    ),
+                },
+                actor=request.user,
+            )
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -497,6 +625,26 @@ class SecretKeyAPIViewSet(ViewSet):
             org_key.deleted_at = timezone.now()
             org_key.save(update_fields=["deleted", "deleted_at"])
             _publish_key_revocation(org_key.api_key, org_key.secret_key)
+            log_audit(
+                organization=org_key.organization,
+                action=AuditAction.API_KEY_REVOKED,
+                scope=(
+                    AuditScope.WORKSPACE
+                    if org_key.workspace_id
+                    else AuditScope.ORGANIZATION
+                ),
+                target_id=org_key.id,
+                changes={
+                    "name": org_key.name,
+                    "type": org_key.type,
+                    **(
+                        {"workspace_id": str(org_key.workspace_id)}
+                        if org_key.workspace_id
+                        else {}
+                    ),
+                },
+                actor=request.user,
+            )
 
             return self._gm.success_response(f"Successfully deleted {org_key.name}")
         except OrgApiKey.DoesNotExist:

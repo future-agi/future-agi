@@ -673,6 +673,48 @@ def _complete_output_before_shutdown_crash(result):
     return True
 
 
+RELATIONAL_ABSENCE = DJANGO_PREFIX + '''
+from django.contrib.auth import get_user_model
+from accounts.models import Organization, Workspace
+from tracer.models.project import Project
+rows={
+ 'user':get_user_model().objects.filter(email=a['email']).exists(),
+ 'organization':Organization.objects.filter(id=a['organization']).exists(),
+ 'workspace':Workspace.objects.filter(id=a['workspace']).exists(),
+ 'project':Project.no_workspace_objects.filter(name=a['namespace']).exists(),
+}
+sys.stdout.write(json.dumps(rows) + '\\n')
+'''
+S3_ABSENCE = S3_OPERATION.split("if a['action']=='create':", 1)[0] + '''
+from botocore.exceptions import ClientError
+try:
+    s.head_object(Bucket=a['bucket'],Key=a['key'])
+except ClientError as exc:
+    assert exc.response['ResponseMetadata']['HTTPStatusCode']==404
+    absent=True
+else:
+    absent=False
+sys.stdout.write(json.dumps({'absent': absent}) + '\\n')
+'''
+TEMPORAL_ABSENCE = DJANGO_PREFIX + '''
+import asyncio
+from temporalio.service import RPCError, RPCStatusCode
+from tfc.temporal.common.client import get_client
+async def main():
+    client=await get_client()
+    handle=client.get_workflow_handle(a['id'],run_id=a['run_id'])
+    try:
+        await handle.describe()
+    except RPCError as exc:
+        assert exc.status==RPCStatusCode.NOT_FOUND
+        absent=True
+    else:
+        absent=False
+    sys.stdout.write(json.dumps({'absent': absent}) + '\\n')
+asyncio.run(main())
+'''
+
+
 class ProductWitnesses:
     """Own exact API/S3/collector/workflow identities, not a whole-database dump."""
     def __init__(self, driver):
@@ -703,12 +745,13 @@ class ProductWitnesses:
         p = producer()
         p.need(label not in self.namespaces, 'duplicate witness namespace')
         namespace = PREFIX + label + '-' + uuid.uuid4().hex
+        self.d._secret_values.add(namespace)
         spool = getattr(self.d, 'spool_witness', None)
         initial_spool = ({r['identity']:r['payload_sha256'] for r in
             self.d.app_python(SPOOL_OPERATION,{'paths':None})} if spool is None else {})
         account = dict(email=namespace+'@example.test',full_name=namespace,company_name=namespace,
                        password=secrets.token_urlsafe(32))
-        self.d._secret_values.add(account['password'])
+        self.d._secret_values.update((account['email'], account['password']))
         # The supported local OSS API creates the relational user/org/workspace;
         # collector ingestion creates the project through the product path.
         self._http('/accounts/signup/',payload=account)
@@ -716,12 +759,15 @@ class ProductWitnesses:
         self.d._secret_values.update(str(v) for v in tokens.values() if isinstance(v, str))
         headers = {'Authorization':'Bearer '+tokens['access']}
         info = self._http('/accounts/user-info/',headers=headers)
+        if info.get('id') is not None:
+            self.d._secret_values.add(str(info['id']))
         p.need(info.get('default_workspace_id') and info.get('organization',{}).get('id'), 'relational witness missing')
         headers.update({'X-Organization-Id':str(info['organization']['id']), 'X-Workspace-Id':str(info['default_workspace_id'])})
         keys = self._http('/accounts/keys/',headers=headers)['data']
         self.d._secret_values.update(str(v) for v in keys.values() if isinstance(v, str))
         trace = uuid.uuid4()
         span = secrets.token_hex(8)
+        self.d._secret_values.update((str(trace), trace.hex, span))
         start = int(time.time()*1000000)*1000
         attrs = lambda doc:[dict(key=k,value={'stringValue':v}) for k,v in doc.items()]
         payload = dict(resourceSpans=[dict(resource=dict(attributes=attrs({'project_name':namespace,'service.name':namespace,
@@ -733,6 +779,7 @@ class ProductWitnesses:
         self._http('/v1/traces',payload=payload,headers={'X-Api-Key':keys['api_key'],'X-Secret-Key':keys['secret_key']},port='FI_COLLECTOR_OTLP_HTTP_PORT')
         obj = dict(action='create',bucket='qualification-'+uuid.uuid4().hex,key=namespace,
                    body=base64.b64encode(secrets.token_bytes(4096)).decode())
+        self.d._secret_values.add(obj['bucket'])
         s3 = self.d.app_python(S3_OPERATION,obj)
         p.equal(s3,dict(identity=obj['bucket']+'/'+obj['key'],
                        payload_sha256=p.sha(base64.b64decode(obj['body'],validate=True))),
@@ -811,60 +858,96 @@ class ProductWitnesses:
         return rows[0]
 
     def assert_absent(self, label):
+        from scripts.update_rehearsal_spool import ObservedSpoolWitnessError
+
         p, n = producer(), self.namespaces[label]
-        absent = self.d.app_python(DJANGO_PREFIX + '''
-from django.contrib.auth import get_user_model
-from accounts.models import Organization, Workspace
-from tracer.models.project import Project
-rows={
- 'user':get_user_model().objects.filter(email=a['email']).exists(),
- 'organization':Organization.objects.filter(id=a['organization']).exists(),
- 'workspace':Workspace.objects.filter(id=a['workspace']).exists(),
- 'project':Project.no_workspace_objects.filter(name=a['namespace']).exists(),
-}
-print(json.dumps(rows))
-''', dict(email=n['account']['email'], organization=n['headers']['X-Organization-Id'],
-          workspace=n['headers']['X-Workspace-Id'], namespace=n['namespace']))
-        p.equal(absent, dict(user=False, organization=False, workspace=False, project=False),
-                'target-only relational namespace survived restoration')
-        rows = self.d.clickhouse('SELECT id FROM spans FINAL WHERE trace_id={trace:String} '
-            'AND id={span:String} FORMAT JSONEachRow', params={'trace':n['trace_id'],'span':n['span_id']})
-        p.equal(rows, [], 'target-only collector span survived restoration')
-        s3 = S3_OPERATION.split("if a['action']=='create':", 1)[0] + '''
-from botocore.exceptions import ClientError
-try:
-    s.head_object(Bucket=a['bucket'],Key=a['key'])
-except ClientError as exc:
-    assert exc.response['ResponseMetadata']['HTTPStatusCode']==404
-    absent=True
-else:
-    absent=False
-print(json.dumps({'absent':absent}))
-'''
-        p.equal(self.d.app_python(s3, n['object']), {'absent':True},
-                'target-only object survived restoration')
-        temporal = DJANGO_PREFIX + '''
-import asyncio
-from temporalio.service import RPCError, RPCStatusCode
-from tfc.temporal.common.client import get_client
-async def main():
-    client=await get_client()
-    handle=client.get_workflow_handle(a['id'],run_id=a['run_id'])
-    try:
-        await handle.describe()
-    except RPCError as exc:
-        assert exc.status==RPCStatusCode.NOT_FOUND
-        absent=True
-    else:
-        absent=False
-    print(json.dumps({'absent':absent}))
-asyncio.run(main())
-'''
-        p.equal(self.d.app_python(temporal, dict(id=n['namespace'], run_id=n['workflow']['run_id'])),
-                {'absent':True}, 'target-only Temporal workflow survived restoration')
-        spool = getattr(self.d, 'spool_witness', None)
-        p.need(spool is not None and spool.assert_absent(label) is True,
-               'target-only shared-file absence was not observed')
+        survivors, failed_probes = [], []
+        self.d._diagnostic_data['witness_absence'] = dict(
+            survivors=survivors, failed_probes=failed_probes
+        )
+
+        def relational():
+            present = self.d.app_python(
+                RELATIONAL_ABSENCE,
+                dict(
+                    email=n['account']['email'],
+                    organization=n['headers']['X-Organization-Id'],
+                    workspace=n['headers']['X-Workspace-Id'],
+                    namespace=n['namespace'],
+                ),
+            )
+            relations = ('user', 'organization', 'workspace', 'project')
+            p.need(
+                isinstance(present, dict) and set(present) == set(relations)
+                and all(value in (True, False) for value in present.values()),
+                'invalid relational witness observation',
+            )
+            survivors.extend(kind for kind in relations if present[kind])
+
+        def collector():
+            rows = self.d.clickhouse(
+                'SELECT id FROM spans FINAL WHERE trace_id={trace:String} '
+                'AND id={span:String} FORMAT JSONEachRow',
+                params={'trace': n['trace_id'], 'span': n['span_id']},
+            )
+            p.need(isinstance(rows, list), 'invalid collector witness observation')
+            if rows:
+                survivors.append('collector span')
+
+        def record_absence(kind, result):
+            if result == {'absent': False}:
+                survivors.append(kind)
+            else:
+                p.equal(result, {'absent': True}, 'invalid absence observation')
+
+        def object_store():
+            record_absence('stored object', self.d.app_python(S3_ABSENCE, n['object']))
+
+        def temporal():
+            workflow = dict(id=n['namespace'], run_id=n['workflow']['run_id'])
+            result = self.d.app_python(TEMPORAL_ABSENCE, workflow)
+            record_absence('Temporal workflow', result)
+
+        def shared_files():
+            spool = getattr(self.d, 'spool_witness', None)
+            detail = 'target-only shared-file absence was not observed'
+            p.need(spool is not None, detail)
+            try:
+                absent = spool.assert_absent(label)
+            except ObservedSpoolWitnessError as exc:
+                if exc.safe_detail not in (
+                    'target-only observed-catalog record remains in spool',
+                    'target-only observed-catalog record remains in index',
+                ):
+                    raise
+                absent = False
+            if absent is False:
+                survivors.append('shared-file spool')
+            else:
+                p.need(absent is True, detail)
+
+        first_error = None
+        for store, probe in (
+            ('postgres_app', relational), ('clickhouse', collector),
+            ('object_store', object_store), ('temporal', temporal),
+            ('shared_files', shared_files),
+        ):
+            if time.monotonic() >= self.d.deadline:
+                if first_error is None:
+                    raise p.ManualRelease('suite_timed_out')
+                break
+            try:
+                probe()
+            except Exception as exc:  # noqa: BLE001 - retain the first probe failure
+                failed_probes.append(store)
+                if first_error is None:
+                    first_error = exc
+        if first_error is not None:
+            raise first_error
+        p.need(
+            not survivors,
+            'target-only witnesses present after restore: ' + ', '.join(survivors),
+        )
         return True
 
 
@@ -933,6 +1016,80 @@ def pull_compose_image(docker, platform, service, reference, locks=()):
     return pinned
 
 
+ACCOUNT_EVENTS = (
+    "login_config_save_failed",
+    "login_deactivated_user",
+    "login_infrastructure_unavailable",
+    "login_new_org_flag_failed",
+    "login_unexpected_error",
+    "signup_auto_login",
+    "signup_blocked_update_attempt",
+    "signup_rejected_personal_email",
+    "signup_request",
+    "signup_validation_failed",
+)
+
+
+def artifact_log_summary(*streams):
+    """Count known events and omitted lines without retaining any log payload."""
+    counts = {}
+    dropped = 0
+    for stream in streams:
+        if isinstance(stream, bytes):
+            stream = stream.decode("utf-8", "replace")
+        for line in stream.splitlines():
+            record = re.sub(r"^\d{4}-\d\d-\d\dT\S+ ", "", line).strip()
+            if record.startswith("{"):
+                try:
+                    event = json.loads(record).get("event")
+                except (ValueError, RecursionError):
+                    event = None
+            else:
+                # The console renderer prefixes the event with a timestamp and level.
+                console = re.sub(r"\x1b\[[0-9;]*m", "", record)
+                message = re.sub(
+                    r"^(?:\d{4}-\d\d-\d\dT\S+ )?"
+                    r"\[(?:debug|info|warning|error|critical) *\] +",
+                    "",
+                    console,
+                )
+                event = message.partition(" ")[0]
+            if event in ACCOUNT_EVENTS:
+                counts[event] = counts.get(event, 0) + 1
+            else:
+                dropped += 1
+    return {"events": counts, "dropped_lines": dropped}
+
+
+def redacted_tail(value, secret_values=(), *, limit=8192):
+    """Keep identity-bearing account events as labels, without their payloads."""
+    text = value.decode('utf-8', 'replace') if isinstance(value, bytes) else str(value)
+    identity_field = re.compile(
+        r'\b(?:user_id|email|full_name|company_name|trace_id|span_id)'
+        r'''["']?[ \t]*[:=]''',
+        re.I,
+    )
+
+    def project(line):
+        for event in ACCOUNT_EVENTS:
+            if event in line:
+                return event
+        return 'identity_event' if identity_field.search(line) else line
+
+    text = '\n'.join(project(line) for line in text.split('\n'))
+    secrets = {str(value) for value in secret_values if len(str(value)) >= 6}
+    for secret in sorted(secrets, key=len, reverse=True):
+        text = text.replace(secret, '[REDACTED]')
+    text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9_.~+/=-]+', r'\1[REDACTED]', text)
+    text = re.sub(
+        r'(?i)((?:password|secret|token|api[_-]?key)["\s:=]+)[^\s,;]+',
+        r'\1[REDACTED]',
+        text,
+    )
+    text = re.sub(r'(?i)(https?://)[^/\s:@]+:[^/\s@]+@', r'\1[REDACTED]@', text)
+    return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
+
+
 class ShippingRehearsal:
     """One owned stack. Mutation methods delegate to the actual shipping APIs."""
     def __init__(self,workspace,row,target,*,docker_context,resource_prefix,budgets,deadline,registry):
@@ -958,15 +1115,7 @@ class ShippingRehearsal:
         self.shipping_executor_class,self.shipping_restore_class = None,StandaloneRestore
 
     def _redact(self, value, limit=8192):
-        """Diagnostics only. Never include generated passwords/keys or API tokens."""
-        text = value.decode('utf-8', errors='replace') if isinstance(value, bytes) else str(value)
-        for secret in sorted(getattr(self, '_secret_values', ()), key=len, reverse=True):
-            if len(secret) >= 6:
-                text = text.replace(secret, '[REDACTED]')
-        text = re.sub(r'(?i)(bearer\s+)[A-Za-z0-9_.~+/=-]+', r'\1[REDACTED]', text)
-        text = re.sub(r'(?i)((?:password|secret|token|api[_-]?key)["\s:=]+)[^\s,;]+', r'\1[REDACTED]', text)
-        text = re.sub(r'(?i)(https?://)[^/\s:@]+:[^/\s@]+@', r'\1[REDACTED]@', text)
-        return ''.join(c for c in text if c in '\n\r\t' or ord(c) >= 32)[-limit:]
+        return redacted_tail(value, getattr(self, '_secret_values', ()), limit=limit)
 
     def _phase(self, name, operation, *args, **kwargs):
         started = time.monotonic()
@@ -1014,9 +1163,24 @@ class ShippingRehearsal:
                 sample['containers'][service] = dict(status=state.get('Status'),
                     health=state.get('Health', {}).get('Status'), oom_killed=state.get('OOMKilled'),
                     exit_code=state.get('ExitCode'), restart_count=record['RestartCount'])
-                logs = inst.docker_run('logs', '--timestamps', '--tail', '60', record['Id'], check=False)
-                self._diagnostic_data['product_logs'][service] = dict(
-                    stdout=self._redact(logs.stdout)[-65536:], stderr=self._redact(logs.stderr)[-65536:])
+                logs = inst.docker_run(
+                    "logs",
+                    "--timestamps",
+                    "--tail",
+                    "60",
+                    record["Id"],
+                    check=False,
+                )
+                self._diagnostic_data["product_logs"][service] = {
+                    "stdout": artifact_log_summary(logs.stdout),
+                    "stderr": artifact_log_summary(logs.stderr),
+                }
+                if logs.returncode:
+                    # The status file is a separate read: a failed log read
+                    # leaves bootstrap and migration diagnostics available.
+                    self._diagnostic_data["collection_errors"].append(
+                        {"kind": "log_read_failed"}
+                    )
                 if service == 'app' and state.get('Running'):
                     result = inst.docker_run('exec', record['Id'], 'cat', '/run/futureagi/status.json', check=False)
                     if result.returncode == 0:
@@ -1035,7 +1199,7 @@ class ShippingRehearsal:
                 refusal=producer().failure_diagnostics(exc)['refusal_code'],
                 # ObservationFailure's closed vocabulary (timeout, output_limit, ...).
                 kind=kind if isinstance(kind, str) and re.fullmatch(r'[a-z_]{1,40}', kind) else None))
-            self._diagnostic_data['collection_errors'] = self._diagnostic_data['collection_errors'][-16:]
+        del self._diagnostic_data["collection_errors"][:-16]
         self._diagnostic_data['resources'].append(sample)
         self._diagnostic_data['resources'] = self._diagnostic_data['resources'][-128:]
 
@@ -1194,6 +1358,19 @@ class ShippingRehearsal:
         finally:
             self._collect_diagnostics()
 
+    def _record_product_failure(self, operation, result, *, script_sha256=None):
+        from deploy.update.processes import stderr_class
+
+        entry = dict(
+            operation=operation,
+            exit_code=result.returncode,
+            stderr_class=stderr_class(result.stderr),
+        )
+        if script_sha256 is not None:
+            entry['script_sha256'] = script_sha256
+        operations = self._diagnostic_data['product_operations']
+        self._diagnostic_data['product_operations'] = [*operations[-7:], entry]
+
     def app_python(self,source,argument):
         p=producer()
         app=next(r['id'] for r in self.installation.containers() if r['service']=='app')
@@ -1203,22 +1380,39 @@ class ShippingRehearsal:
             input=p.canonical_json(argument),cwd=str(self.root),env=self.installation.subprocess_env(),
             capture_output=True,timeout=180)
         if result.returncode != 0:
-            self._diagnostic_data['product_operations'].append(dict(
-                script_sha256=p.sha(source.encode()), exit_code=result.returncode,
-                stderr=self._redact(result.stderr, 4096)))
-            self._diagnostic_data['product_operations'] = self._diagnostic_data['product_operations'][-8:]
+            operation = {
+                RELATIONAL_ABSENCE: 'relational_absence',
+                S3_ABSENCE: 'object_store_absence',
+                TEMPORAL_ABSENCE: 'temporal_absence',
+            }.get(source, 'app_python')
+            self._record_product_failure(
+                operation, result, script_sha256=p.sha(source.encode())
+            )
             self._collect_diagnostics()
             if _complete_output_before_shutdown_crash(result):
                 raise ProductShutdownCrash('product witness operation crashed at interpreter exit after complete output')
         p.need(result.returncode==0,'product witness operation failed')
         return decode_product_output(result.stdout)
 
-    def clickhouse(self,sql,*,params=None):
-        cid=next(r['id'] for r in self.installation.containers() if r['service']=='clickhouse')
-        argv=['exec',cid,'clickhouse-client','--user',self.installation.env.get('CH_USERNAME','default'),
-              '--password',self.installation.env.get('CH_PASSWORD',''),'--query',sql]
-        argv.extend('--param_'+k+'='+v for k,v in (params or {}).items())
-        return [json.loads(line) for line in self._docker(*argv).splitlines() if line.strip()]
+    def clickhouse(self, sql, *, params=None):
+        from deploy.update.install import InstallError
+
+        cid = next(
+            row['id'] for row in self.installation.containers()
+            if row['service'] == 'clickhouse'
+        )
+        argv = [
+            'exec', cid, 'clickhouse-client',
+            '--user', self.installation.env.get('CH_USERNAME', 'default'),
+            '--password', self.installation.env.get('CH_PASSWORD', ''),
+            '--query', sql,
+        ]
+        argv.extend('--param_' + k + '=' + v for k, v in (params or {}).items())
+        result = self.installation.docker_run(*argv, check=False)
+        if result.returncode:
+            self._record_product_failure('clickhouse_read', result)
+            raise InstallError('ClickHouse witness read failed')
+        return [json.loads(line) for line in result.stdout.splitlines() if line.strip()]
 
     def pending_migration_tables(self):
         # Must be captured from the target's real MigrationLoader/model state

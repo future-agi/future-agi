@@ -53,6 +53,7 @@ from simulate.services.harness_github import (
     ReadCredential,
     ReadStatus,
     _workspace_installation,
+    background_read_allowed,
     github_get,
     read_credential,
     read_refused,
@@ -86,6 +87,9 @@ _CAPPED_ASKS = ("rollback_unavailable", "validation_retry")
 _ROLLBACK_ASKS = 3
 # A pair read for a push is not read again for another this soon: the poller is.
 _PUSH_COOLDOWN = 60
+# Reads made in the background, by the poller or for a push: they leave GitHub's
+# shared anonymous limit a reserve for interactive reads.
+_BACKGROUND = ("poll", "webhook")
 # Agent settings a person may change, by connector; anything else is refused.
 # TODO: call_direction (read from the bundle contract, step 14), a different
 # assistant_id / agent_id (a different agent) and the LiveKit URL (a credential).
@@ -292,9 +296,8 @@ def read_head(
     purpose: str,
     credential: ReadCredential | None = None,
 ) -> HeadResult:
-    """The head of a watched source: a private one through its installation, any
-    other with the workspace's read credential (``credential`` when the caller holds
-    it already)."""
+    """Read private heads through their installation. For public heads, use the
+    caller's credential or request one with anonymous fallback."""
     if watched.installation_id is None:
         if credential is not None:
             return github_head(
@@ -304,7 +307,9 @@ def read_head(
                 purpose=purpose,
                 repository_id=watched.repository_id,
             )
-        with read_credential(watched.organization_id, watched.workspace_id) as held:
+        with read_credential(
+            watched.organization_id, watched.workspace_id, allow_public=True
+        ) as held:
             return github_head(
                 watched.repository,
                 watched.ref,
@@ -631,7 +636,15 @@ def _identified(
     key = f"harness:gh-repo-id:{watched.repository.lower()}"
     found = cache.get(key)
     if found is None:
-        with read_credential(watched.organization_id, watched.workspace_id) as held:
+        with read_credential(
+            watched.organization_id,
+            watched.workspace_id,
+            allow_public=watched.installation_id is None,
+        ) as held:
+            if purpose in _BACKGROUND and not background_read_allowed(held):
+                # The rest of the shared anonymous limit is kept for interactive
+                # reads: a later look identifies it.
+                return False
             found = _repository_id(
                 github_repository(watched.repository, credential=held, purpose=purpose)
             )
@@ -701,13 +714,7 @@ def _observe_one(
     # The GitHub App installation the repository was connected through: a private
     # source is read through it, and without it a fix on the new version cannot open
     # a pull request.
-    access = (
-        HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=parent.id
-        )
-        .values_list("agent_payload__source_access", flat=True)
-        .first()
-    ) or {}
+    access = _parent_source_access(environment, parent)
     installation_id = access.get("installation_id")
     # Only the revision moves with a push: everything else the parent's source names
     # (the folder of a repository holding several agents, say) is kept.
@@ -737,18 +744,36 @@ def _observe_one(
     return ("created" if version.version_number >= first_new else "reused"), version
 
 
+def _parent_facts(environment: HostedHarnessJob, parent: AgentVersion | None) -> Any:
+    """The facts ``parent`` stands for in ``environment``'s runs, or None. A shared
+    legacy row records the first environment's facts: this reads the environment's
+    own."""
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    if parent is None:
+        return None
+    return effective_runtime(environment, _side_row(parent.id), version=parent)
+
+
+def _parent_source_access(
+    environment: HostedHarnessJob, parent: AgentVersion | None
+) -> dict[str, Any]:
+    """How ``parent``'s source is reached in ``environment``'s runs (visibility and
+    the app installation), read from the same facts as its source; empty when they
+    record none, so another environment's access is never taken."""
+    facts = _parent_facts(environment, parent)
+    if facts is None:
+        return {}
+    return dict((facts.agent_payload or {}).get("source_access") or {})
+
+
 def _parent_github_source(
     environment: HostedHarnessJob, parent: AgentVersion | None, repository: str
 ) -> dict[str, Any]:
     """The source facts ``parent`` stands for in ``environment``'s runs, when it is
     a GitHub source on ``repository``; empty otherwise, so nothing of another
     repository's source is carried over."""
-    from simulate.services.harness_versioning.backfill import effective_runtime
-
-    if parent is None:
-        return {}
-    # A shared legacy row records the first environment's facts: read this one's.
-    facts = effective_runtime(environment, _side_row(parent.id), version=parent)
+    facts = _parent_facts(environment, parent)
     if facts is None or facts.source_kind != SourceKind.GITHUB:
         return {}
     source = dict(facts.source or {})
@@ -905,11 +930,13 @@ def poll_repository_heads(*, budget: int | None = None) -> dict[str, int]:
         credentials: dict[tuple[Any, Any], ReadCredential] = {}
         for read in order[:limit]:
             sources = groups[read]
-            head = read_head(
-                sources[0],
-                purpose="poll",
-                credential=_held_credential(held, credentials, sources[0]),
-            )
+            credential = _held_credential(held, credentials, sources[0])
+            if credential is None or background_read_allowed(credential):
+                head = read_head(sources[0], purpose="poll", credential=credential)
+            else:
+                # The rest of GitHub's shared anonymous limit is kept for interactive
+                # reads: the pair waits for the reset as if limited.
+                head = HeadResult("rate_limited")
             if head.status == "rate_limited":
                 counts[head.status] += 1
                 continue
@@ -934,7 +961,9 @@ def _held_credential(
         return None
     scope = (watched.organization_id, watched.workspace_id)
     if scope not in credentials:
-        credentials[scope] = held.enter_context(read_credential(*scope))
+        credentials[scope] = held.enter_context(
+            read_credential(*scope, allow_public=True)
+        )
     return credentials[scope]
 
 
@@ -981,11 +1010,15 @@ def receive_push(
             cache.delete(
                 _head_key(watched.repository, watched.ref, watched.repository_id)
             )
-            heads[read] = read_head(
-                watched,
-                purpose="webhook",
-                credential=_held_credential(held, credentials, watched),
-            )
+            credential = _held_credential(held, credentials, watched)
+            if credential is None or background_read_allowed(credential):
+                heads[read] = read_head(
+                    watched, purpose="webhook", credential=credential
+                )
+            else:
+                # As for the poller: the reserve is kept for interactive reads, and
+                # the poller reads this pair first once it may.
+                heads[read] = HeadResult("rate_limited")
             if heads[read].status == "rate_limited":
                 _poll_first(*read)
     counts: Counter[str] = Counter()

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import tracemalloc
 import uuid
@@ -27,9 +28,11 @@ from django.utils import timezone
 from minio.error import S3Error
 
 from simulate.models import (
+    HostedHarnessArtifact,
     HostedHarnessAttempt,
     HostedHarnessExecution,
     HostedHarnessJob,
+    HostedHarnessManifest,
     HostedHarnessReceipt,
     HostedHarnessScenario,
     TestExecution,
@@ -64,6 +67,7 @@ from simulate.services.hosted_harness_diagnostics import cached_attempt_redactio
 from simulate.services.hosted_harness_gateway import (
     _ADJUSTMENTS_PATH,
     _SIMULATOR_SECRETS_PATH,
+    BUNDLE_SOURCE_STALE,
     HostedHarnessGateway,
     HostedSourceAcquirer,
     _authoring_archive_for,
@@ -80,10 +84,13 @@ from simulate.services.hosted_harness_gateway import (
     _resolved_egress_domains,
     _safe_source_member,
     _seed_contract_for,
+    _source_mismatch_retried,
     _source_object_key,
     _validate_resolved_egress_domains,
     _webrtc_egress_cidrs,
     _with_browser_allowed_sites,
+    _with_egress_allowed_hosts,
+    attach_platform_browser_provider_secret_refs,
     attach_platform_simulator_secret_refs,
     detect_source_api_key_reads,
     detect_source_api_keys,
@@ -94,6 +101,7 @@ from simulate.services.hosted_harness_gateway import (
     pack_authoring_archive,
     prepare_dispatch_payload,
     resolve_authored_connector,
+    resolve_platform_browser_provider_secrets,
     resolve_platform_simulator_secrets,
     store_source_archive,
     stored_upload_name,
@@ -342,6 +350,8 @@ def test_claude_authoring_uses_separate_remote_gateway_key(monkeypatch):
     values = _platform_simulator_material()
 
     assert values["AGENTCC_API_KEY"] == "remote-virtual-key"
+    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "remote-virtual-key"
+    assert "local-internal-key" not in values.values()
     assert values["AGENTCC_BASE_URL"] == "https://gateway.futureagi.com"
 
 
@@ -356,16 +366,19 @@ def test_hosted_runs_require_sandbox_reachable_gateway(monkeypatch):
     assert exc.value.code == "agentcc_not_configured"
 
 
-def test_claude_authoring_falls_back_to_internal_key(monkeypatch):
+def test_sandbox_authoring_refuses_internal_key_fallback(monkeypatch):
     monkeypatch.setenv("ALK_HARNESS", "claude")
     monkeypatch.delenv("AGENTCC_HARNESS_API_KEY", raising=False)
     monkeypatch.setenv("AGENTCC_INTERNAL_API_KEY", "internal-evaluator-key")
     monkeypatch.setenv("AGENTCC_BASE_URL", "https://gateway.example.test")
 
-    values = _platform_simulator_material()
+    with pytest.raises(HostedHarnessError) as exc:
+        _platform_simulator_material()
 
-    assert values["AGENTCC_API_KEY"] == "internal-evaluator-key"
-    assert values["ALK_CLAUDE_GATEWAY_API_KEY"] == "internal-evaluator-key"
+    assert exc.value.code == "agentcc_not_configured"
+    assert exc.value.status_code == 503
+    assert "AGENTCC_HARNESS_API_KEY" in str(exc.value)
+    assert "internal-evaluator-key" not in str(exc.value)
 
 
 def test_provider_egress_includes_vertex_auth_and_both_model_regions():
@@ -668,6 +681,46 @@ def test_a_provider_or_collector_base_url_is_not_opened_as_the_agent_s_own(value
         "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
     ):
         assert _provider_egress_domains(values) == set()
+
+
+@pytest.mark.parametrize(
+    "values, expected",
+    [
+        (
+            {"FI_API_KEY": "customer-key", "FI_SECRET_KEY": "customer-secret"},
+            {"api.futureagi.com"},
+        ),
+        ({"FI_API_KEY": "customer-key"}, {"api.futureagi.com"}),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": ""}, {"api.futureagi.com"}),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://fi.acme.example"},
+            {"fi.acme.example"},
+        ),
+        ({"FI_API_KEY": ""}, set()),
+        ({"FI_API_KEY": "   "}, set()),
+        ({"SIMULATOR_FI_API_KEY": "platform-key"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://fi.acme.example"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://1.2.3.4"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://[2001:db8::1]"}, set()),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "http://127.0.0.1:8000"}, set()),
+        (
+            {"FI_API_KEY": "customer-key", "FI_BASE_URL": "https://169.254.169.254"},
+            set(),
+        ),
+        ({"FI_API_KEY": "customer-key", "FI_BASE_URL": "not-a-url"}, set()),
+        ({"FI_BASE_URL": "https://gateway.example.com"}, set()),
+    ],
+)
+def test_provider_egress_handles_customer_fi_api_key_and_fails_closed_on_unsafe_base_url(
+    values, expected
+):
+    with patch(
+        "agentcc.services.url_safety.socket.getaddrinfo", _resolve_example_hosts
+    ):
+        assert _provider_egress_domains(values) == expected
 
 
 def test_provider_egress_includes_vapi_and_retell_call_hosts():
@@ -1469,6 +1522,64 @@ def test_validation_evidence_written_after_the_first_freeze_is_frozen_again(
 
 
 @pytest.mark.django_db
+def test_rl_serve_written_after_the_certificate_is_frozen_again(
+    organization, monkeypatch
+):
+    """The build writes rl-serve.json last, after the certificate a snapshot was already
+    frozen with: the snapshot follows it once, so the lock knows what a sandbox serves."""
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="freeze-late-rl-serve"
+    )
+    attempt = SimpleNamespace(id="attempt-1", job_id=job.id, attempt_number=1)
+    files = {
+        "/work/authoring/contract.json": b'{"modality":"voice"}',
+        "/work/authoring/environment-bundle/environment-plan.json": b'{"runtime":{}}',
+        "/work/authoring/scenarios.json": b'[{"scenario_key":"one"}]',
+        "/work/authoring/generic-harness/certification.json": b'{"certified":true}',
+        "/work/bundle/manifest.json": b'{"schema_version":"v2"}',
+        "/tmp/authoring-rerun.tar.gz": b"certified-authoring",
+    }
+    sandbox = SimpleNamespace(
+        fs=SimpleNamespace(download_file=lambda path, timeout=None: files[path]),
+        process=SimpleNamespace(
+            exec=lambda command, **kwargs: SimpleNamespace(exit_code=0, result="")
+        ),
+    )
+    monkeypatch.setattr(
+        "simulate.services.harness_usage.record_sandbox_runtime",
+        lambda *args, **kwargs: None,
+    )
+
+    def store(stored_job, body, **kwargs):
+        key = f"harness-authoring/{stored_job.organization_id}/{stored_job.id}.tar.gz"
+        payload = dict(stored_job.payload)
+        payload["metadata"] = {**payload["metadata"], "authoring_object_key": key}
+        type(stored_job).no_workspace_objects.filter(id=stored_job.id).update(
+            payload=payload
+        )
+        frozen.append(body)
+        return key
+
+    frozen: list[bytes] = []
+    with patch(
+        "simulate.services.hosted_harness_gateway.store_authoring_archive",
+        side_effect=store,
+    ):
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        assert frozen == [b"certified-authoring"]
+
+        files["/work/authoring/rl-serve.json"] = (
+            b'{"version":1,"unserved":{"one":"kept as written for policy_conflict"}}'
+        )
+        files["/tmp/authoring-rerun.tar.gz"] = b"served-authoring"
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+        HostedHarnessGateway._sync_authoring_progress(attempt, sandbox)
+
+    assert frozen == [b"certified-authoring", b"served-authoring"]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("supports", "freezes"),
     [({"cases": 2, "asked": 3, "written": 2}, True), (None, False)],
@@ -1644,18 +1755,6 @@ def test_source_scan_ignores_a_provider_named_in_prose_or_data(files):
         ("livekit", "docker-compose.yml", "environment:\n  - LIVEKIT_API_SECRET\n"),
         ("livekit", "requirements.txt", "livekit==1.0.12\n"),
         ("retell", "requirements-dev.txt", "Retell-SDK==4.0.0\n"),
-        (
-            "livekit",
-            "uv.lock",
-            '[[package]]\nname = "livekit-agents"\nversion = "1.0.0"\n',
-        ),
-        ("vapi", "yarn.lock", '"@vapi-ai/web@^2.0.0":\n  version "2.0.0"\n'),
-        (
-            "retell",
-            "package-lock.json",
-            '{"packages": {"node_modules/retell-sdk": {"version": "4.0.0"}}}',
-        ),
-        ("livekit", "pnpm-lock.yaml", "packages:\n  '@livekit/agents@1.0.0':\n"),
         ("vapi", "app.tsx", 'import Vapi from "@vapi-ai/web";\n'),
         (
             "retell",
@@ -1673,6 +1772,26 @@ def test_source_scan_detects_a_connector_by_its_sdk_host_env_or_config(
     )
 
     assert connectors == [connector]
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("uv.lock", '[[package]]\nname = "livekit-agents"\nversion = "1.0.0"\n'),
+        ("yarn.lock", '"@vapi-ai/web@^2.0.0":\n  version "2.0.0"\n'),
+        (
+            "package-lock.json",
+            '{"packages": {"node_modules/retell-sdk": {"version": "4.0.0"}}}',
+        ),
+        ("pnpm-lock.yaml", "packages:\n  '@livekit/agents@1.0.0':\n"),
+    ],
+)
+def test_source_scan_does_not_detect_a_connector_from_a_lock_file(name, text):
+    connectors, _required, _scanned = detect_source_credentials(
+        _source_tarball({name: text})
+    )
+
+    assert connectors == []
 
 
 @pytest.mark.parametrize("token", ["ab-", " -"])
@@ -1741,7 +1860,9 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
                 "    return os.environ.get('TOGETHER_API_KEY')\n"
             ),
             "settings.py": (
-                'from os import environ\ngroq = environ.get("GROQ_API_KEY", "")\n'
+                "from os import environ\n"
+                'groq = environ.get("GROQ_API_KEY", "")\n'
+                'tts = environ.get("ELEVENLABS_API_KEY") or ""\n'
             ),
             "server.ts": (
                 "// const claude = process.env.ANTHROPIC_API_KEY;\n"
@@ -1757,23 +1878,77 @@ def test_source_scan_lists_the_api_keys_the_code_reads():
     )
     names = detect_source_api_keys(archive)
 
-    # Nullable Python reads (getenv, environ.get) are not required: FI, GROQ, TOGETHER.
+    # Nullable Python reads (getenv, environ.get) are not required: GROQ, TOGETHER.
     assert names == [
         "CARTESIA_API_KEY",
         "DEEPGRAM_API_KEY",
+        "FI_API_KEY",
         "OPENAI_API_KEY",
     ]
     assert detect_source_api_keys(b"not a tarball") == []
     # They are optional instead; comments and docstrings still don't count.
     required, optional, nullable_required = detect_source_api_key_reads(archive)
-    assert required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY", "OPENAI_API_KEY"]
+    assert required == names
     assert optional == [
-        "FI_API_KEY",
+        "ELEVENLABS_API_KEY",
         "GROQ_API_KEY",
         "TOGETHER_API_KEY",
     ]
     # JS/TS process.env reads are nullable; Python os.environ[...] stays hard-required.
     assert nullable_required == ["CARTESIA_API_KEY", "DEEPGRAM_API_KEY"]
+
+
+def test_model_keys_read_with_a_fallback_are_one_choice_not_required():
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                'openai_key = os.getenv("OPENAI_API_KEY", "")\n'
+                'anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "")\n'
+                'stt = os.environ["DEEPGRAM_API_KEY"]\n'
+            )
+        }
+    )
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert required == ["DEEPGRAM_API_KEY"]
+    assert optional == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert nullable_required == []
+
+    readiness = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "src-1",
+                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+
+    assert readiness["missing"] == ["DEEPGRAM_API_KEY"]
+    assert readiness["report"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+    assert {
+        item["environment_name"]: (item["required"], item["status"])
+        for item in readiness["report"]["requirements"]
+        if item["environment_name"] in {*required, *optional}
+    } == {
+        "ANTHROPIC_API_KEY": (True, "configured"),
+        "DEEPGRAM_API_KEY": (True, "missing"),
+        "OPENAI_API_KEY": (False, "optional"),
+    }
 
 
 def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js():
@@ -1796,6 +1971,810 @@ def test_source_scan_marks_hard_python_read_non_nullable_even_if_also_read_in_js
     assert required == ["ANTHROPIC_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"]
     assert optional == []
     assert nullable_required == ["GEMINI_API_KEY"]
+
+
+def test_source_scan_requires_a_nullable_read_passed_straight_to_a_key_argument():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                "llm = anthropic.LLM(\n"
+                '    model="claude-sonnet-4",\n'
+                '    api_key=os.environ.get("ANTHROPIC_API_KEY"),\n'
+                ")\n"
+                'client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))\n'
+                'cohere = Cohere(model="c", api_key=os.getenv("COHERE_API_KEY"))\n'
+                'hub = Hub(token=getenv("HF_API_KEY"))\n'
+                'vault = Vault(secret=environ.get("VAULT_API_KEY"), region="eu")\n'
+                'groq = Groq(api_key=os.environ.get("GROQ_API_KEY", "x"))\n'
+                'deep = DeepSeek(api_key=os.getenv("DEEPSEEK_API_KEY") or settings.key)\n'
+                'xai = Grok(default_api_key=os.getenv("XAI_API_KEY"))\n'
+                'self.api_key = os.getenv("PERPLEXITY_API_KEY")\n'
+                'key = os.getenv("MISTRAL_API_KEY")\n'
+                'together = Together(api_key=os.environ["TOGETHER_API_KEY"])\n'
+                'gemini = Gemini(api_key=os.environ.get("GEMINI_API_KEY", "x"))\n'
+                'stt = os.getenv("DEEPGRAM_API_KEY") or settings.stt_key\n'
+                'tts = os.getenv("ELEVEN_API_KEY")\n'
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == (
+        [
+            "ANTHROPIC_API_KEY",
+            "COHERE_API_KEY",
+            "HF_API_KEY",
+            "OPENAI_API_KEY",
+            "TOGETHER_API_KEY",
+            "VAULT_API_KEY",
+        ],
+        [
+            "DEEPGRAM_API_KEY",
+            "DEEPSEEK_API_KEY",
+            "ELEVEN_API_KEY",
+            "GEMINI_API_KEY",
+            "GROQ_API_KEY",
+            "MISTRAL_API_KEY",
+            "PERPLEXITY_API_KEY",
+            "XAI_API_KEY",
+        ],
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "from langchain_openai import ChatOpenAI\n"
+                    'llm = ChatOpenAI(openai_api_key=os.getenv("LLM_KEY"))\n'
+                )
+            },
+            id="prefixed-api-key-keyword",
+        ),
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "from langchain_anthropic import ChatAnthropic\n"
+                    'llm = ChatAnthropic(anthropic_api_key=os.environ["CLAUDE_KEY"])\n'
+                )
+            },
+            id="anthropic-prefixed-keyword",
+        ),
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "import httpx\n"
+                    "from openai import OpenAI\n"
+                    "client = OpenAI(\n"
+                    "    http_client=httpx.Client(),\n"
+                    '    api_key=os.environ["MY_KEY"],\n'
+                    ")\n"
+                )
+            },
+            id="key-after-a-nested-call",
+        ),
+        pytest.param(
+            {"agent.py": "from openai import OpenAI\nclient = OpenAI(**cfg)\n"},
+            id="python-kwargs-spread",
+        ),
+        pytest.param(
+            {"agent.ts": "const client = new OpenAI({ ...options });\n"},
+            id="js-object-spread",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    "const client = new Anthropic({\n"
+                    "  baseURL: url(region()),\n"
+                    "  apiKey: process.env.LLM_KEY,\n"
+                    "});\n"
+                )
+            },
+            id="js-api-key-option",
+        ),
+    ],
+)
+def test_source_scan_implies_no_sdk_key_when_the_call_passes_its_own(files):
+    assert detect_source_api_key_reads(_source_tarball(files)) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "agent.py": (
+                    "from anthropic import Anthropic\n"
+                    "from openai import OpenAI\n"
+                    "llm = OpenAI()\n"
+                    "judge = Anthropic()\n"
+                )
+            },
+            id="python",
+        ),
+        pytest.param(
+            {"agent.ts": "const llm = new OpenAI();\nconst judge = new Anthropic();\n"},
+            id="js",
+        ),
+    ],
+)
+def test_source_scan_requires_the_key_of_each_sdk_client_built_without_one(files):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    required, optional, nullable_required = detect_source_api_key_reads(
+        _source_tarball(files)
+    )
+
+    assert (required, optional, nullable_required) == (
+        ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"],
+        [],
+        [],
+    )
+    readiness = _connector_credential_readiness(
+        {
+            "source": {"kind": "archive", "archive_artifact_id": "src-1"},
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert readiness["missing"] == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    assert readiness["report"]["credential_choices"] == []
+
+
+def test_source_scan_requires_the_gemini_key_of_a_bare_genai_client():
+    archive = _source_tarball(
+        {"agent.py": "from google import genai\nclient = genai.Client()\n"}
+    )
+
+    assert detect_source_api_key_reads(archive) == (
+        ["GEMINI_API_KEY"],
+        ["GOOGLE_API_KEY"],
+        [],
+    )
+
+
+def test_source_scan_keeps_a_google_key_optional_when_vertex_is_switched_off():
+    archive = _source_tarball(
+        {
+            "agent.py": 'import os\nkey = os.getenv("GOOGLE_API_KEY")\n',
+            ".env.example": "GOOGLE_GENAI_USE_VERTEXAI=FALSE\n",
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], ["GOOGLE_API_KEY"], [])
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        pytest.param(
+            'openai_api_key: str = Field(..., env="LLM_KEY")',
+            ([], [], []),
+            id="env-renames-the-key",
+        ),
+        pytest.param(
+            'llm: str = Field(..., env="DEEPGRAM_API_KEY")',
+            (["DEEPGRAM_API_KEY"], [], []),
+            id="env-names-a-key",
+        ),
+        pytest.param(
+            'openai_api_key: str = Field(..., env=["LLM_KEY", "OPENAI_API_KEY"])',
+            ([], [], []),
+            id="env-list-is-skipped",
+        ),
+        pytest.param(
+            "openai_api_key: str = Field(\n"
+            '        validation_alias=AliasChoices("OPENAI_API_KEY", "LLM_API_KEY")\n'
+            "    )",
+            ([], [], []),
+            id="alias-choices-are-skipped",
+        ),
+    ],
+)
+def test_source_scan_reads_settings_fields_by_their_env_name(field, expected):
+    archive = _source_tarball(
+        {
+            "settings.py": (
+                "from pydantic import AliasChoices, BaseSettings, Field\n"
+                "\n"
+                "class Settings(BaseSettings):\n"
+                f"    {field}\n"
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == expected
+
+
+@pytest.mark.parametrize(
+    "settings_code",
+    [
+        pytest.param(
+            "class Settings(BaseSettings):\n"
+            '    model_config = SettingsConfigDict(env_prefix="APP_")\n'
+            "    openai_api_key: str\n",
+            id="own-prefix",
+        ),
+        pytest.param(
+            "class Base(BaseSettings):\n"
+            '    model_config = SettingsConfigDict(env_prefix="APP_")\n'
+            "\n"
+            "class Settings(Base):\n"
+            "    openai_api_key: str\n",
+            id="inherited-prefix",
+        ),
+    ],
+)
+def test_source_scan_reads_a_settings_key_under_its_env_prefix(settings_code):
+    archive = _source_tarball(
+        {
+            "settings.py": (
+                "from pydantic_settings import BaseSettings, SettingsConfigDict\n"
+                "\n" + settings_code
+            )
+        }
+    )
+
+    required, optional, nullable_required = detect_source_api_key_reads(archive)
+
+    assert "OPENAI_API_KEY" not in {*required, *optional, *nullable_required}
+    assert required == ["APP_OPENAI_API_KEY"]
+
+
+@pytest.mark.parametrize(
+    ("code", "key"),
+    [
+        pytest.param(
+            "if (!process.env.DEEPGRAM_API_KEY) {\n"
+            '  console.error("DEEPGRAM_API_KEY is required");\n'
+            "  process.exit(1);\n"
+            "}\n",
+            "DEEPGRAM_API_KEY",
+            id="log-then-exit",
+        ),
+        pytest.param(
+            "if (!process.env.CARTESIA_API_KEY) {\n"
+            '  logger.error("missing");\n'
+            '  throw new Error("missing");\n'
+            "}\n"
+            "start();\n",
+            "CARTESIA_API_KEY",
+            id="log-then-throw",
+        ),
+        pytest.param(
+            "const key = process.env.DEEPGRAM_API_KEY;\n"
+            "if (!key) {\n"
+            '  console.error("missing");\n'
+            "  process.exit(1);\n"
+            "}\n",
+            "DEEPGRAM_API_KEY",
+            id="bound-name-log-then-exit",
+        ),
+    ],
+)
+def test_source_scan_requires_a_js_key_whose_guard_logs_before_exiting(code, key):
+    archive = _source_tarball({"agent.ts": code})
+
+    assert detect_source_api_key_reads(archive) == ([key], [], [])
+
+
+def test_source_scan_keeps_a_js_key_optional_when_its_guard_only_logs():
+    archive = _source_tarball(
+        {
+            "agent.ts": (
+                "if (!process.env.DEEPGRAM_API_KEY) {\n"
+                '  console.warn("speech-to-text is off");\n'
+                "}\n"
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], ["DEEPGRAM_API_KEY"], [])
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        pytest.param(
+            "const key = globalThis.process.env.DEEPGRAM_API_KEY;\n",
+            (["DEEPGRAM_API_KEY"], [], ["DEEPGRAM_API_KEY"]),
+            id="globalThis",
+        ),
+        pytest.param(
+            "const key = global.process.env.DEEPGRAM_API_KEY;\n",
+            (["DEEPGRAM_API_KEY"], [], ["DEEPGRAM_API_KEY"]),
+            id="global",
+        ),
+        pytest.param(
+            "const key = config.process.env.DEEPGRAM_API_KEY;\n",
+            ([], [], []),
+            id="other-object",
+        ),
+    ],
+)
+def test_source_scan_reads_process_env_through_the_global_object(code, expected):
+    archive = _source_tarball({"agent.ts": code})
+
+    assert detect_source_api_key_reads(archive) == expected
+
+
+def test_source_scan_reads_an_agent_in_a_build_named_subfolder():
+    archive = _source_tarball(
+        {"build/agent/main.py": 'import os\nkey = os.environ["DEEPGRAM_API_KEY"]\n'}
+    )
+
+    assert detect_source_api_key_reads(archive, subfolder="build/agent") == (
+        ["DEEPGRAM_API_KEY"],
+        [],
+        [],
+    )
+
+
+def test_source_scan_does_not_count_an_environ_assignment_as_a_read():
+    archive = _source_tarball(
+        {
+            "agent.py": (
+                "import os\n"
+                'os.environ["OPENAI_API_KEY"] = "set-by-the-agent"\n'
+                'os.environ["ANTHROPIC_API_KEY"] = os.getenv("LLM_KEY", "")\n'
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "settings_code",
+    [
+        pytest.param(
+            "class AppSettings(BaseSettings):\n"
+            f'    model_config = SettingsConfigDict(env_prefix="{"A" * 10_000}_")\n'
+            + "".join(f"    f{index}_api_key: str\n" for index in range(500)),
+            id="own-prefix",
+        ),
+        pytest.param(
+            "class ParentSettings(BaseSettings):\n"
+            "    class Config:\n"
+            f'        env_prefix = "{"B" * 10_000}_"\n'
+            "\n"
+            "class ChildSettings(ParentSettings):\n"
+            + "".join(f"    k{index}_api_key: str\n" for index in range(200)),
+            id="inherited-prefix",
+        ),
+    ],
+)
+def test_source_scan_skips_a_settings_class_whose_env_prefix_is_too_long(
+    settings_code,
+):
+    archive = _source_tarball(
+        {
+            "config.py": (
+                "from pydantic_settings import BaseSettings, SettingsConfigDict\n"
+                "\n" + settings_code
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == ([], [], [])
+
+
+def test_source_scan_reads_a_reversed_settings_chain_in_linear_time():
+    depth = 4_000
+    lines = [
+        "from pydantic_settings import BaseSettings",
+        f"class C{depth}(C{depth - 1}):",
+        "    openai_api_key: str",
+        *[f"class C{index}(C{index - 1}): 0" for index in range(depth - 1, 0, -1)],
+        "class C0(BaseSettings): 0",
+    ]
+    archive = _source_tarball({"config.py": "\n".join(lines) + "\n"})
+
+    started = time.perf_counter()
+    reads = detect_source_api_key_reads(archive)
+
+    assert time.perf_counter() - started < 1.5
+    assert reads == (["OPENAI_API_KEY"], [], [])
+
+
+@pytest.mark.parametrize(
+    ("field", "expected"),
+    [
+        pytest.param(
+            "openai_api_key: str = Field(..., alias=None)",
+            (["OPENAI_API_KEY"], [], []),
+            id="alias-none",
+        ),
+        pytest.param(
+            "openai_api_key: str = Field(..., validation_alias=None)",
+            (["OPENAI_API_KEY"], [], []),
+            id="validation-alias-none",
+        ),
+        pytest.param(
+            "other_api_key: str = Field(..., validation_alias=AliasPath('a', 0))\n"
+            "    openai_api_key: str",
+            (["OPENAI_API_KEY"], [], []),
+            id="alias-path-beside-a-plain-field",
+        ),
+    ],
+)
+def test_source_scan_skips_only_the_settings_field_it_cannot_name(field, expected):
+    archive = _source_tarball(
+        {
+            "settings.py": (
+                "from pydantic import AliasPath, Field\n"
+                "from pydantic_settings import BaseSettings\n"
+                "\n"
+                "class Settings(BaseSettings):\n"
+                f"    {field}\n"
+            )
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == expected
+
+
+def test_source_scan_reads_many_js_env_aliases_in_linear_time():
+    binds = "".join(f"a{index}=Bun.env;" for index in range(4_000))
+    tail = "const k = a0.OPENAI_API_KEY;\n"
+    code = binds + "a " * ((512 * 1024 - len(binds) - len(tail)) // 2) + tail
+    archive = _source_tarball({"agent.js": code})
+
+    started = time.perf_counter()
+    reads = detect_source_api_key_reads(archive)
+
+    assert time.perf_counter() - started < 1.0
+    assert reads == (["OPENAI_API_KEY"], [], ["OPENAI_API_KEY"])
+
+
+def test_source_scan_checks_js_key_guards_without_a_regex_per_name():
+    import re
+
+    code = "".join(
+        f"const k{index} = process.env.OPENAI_API_KEY;\n" for index in range(600)
+    ) + ('if (!k599) { throw new Error("missing"); }\n')
+    archive = _source_tarball({"agent.ts": code})
+    patterns: set[str] = set()
+    search = re.search
+
+    def tracking_search(pattern, string, flags=0):
+        if isinstance(pattern, str):
+            patterns.add(pattern)
+        return search(pattern, string, flags)
+
+    with patch.object(re, "search", side_effect=tracking_search):
+        reads = detect_source_api_key_reads(archive)
+
+    assert reads == (["OPENAI_API_KEY"], [], [])
+    assert patterns == set()
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {".env.example": "GOOGLE_GENAI_USE_ENTERPRISE=true\n"}, id="enterprise"
+        ),
+        pytest.param(
+            {"agent.ts": "const ai = new GoogleGenAI({ vertexai: true, project });\n"},
+            id="js-vertexai-option",
+        ),
+        pytest.param(
+            {"config.json": '{"GOOGLE_GENAI_USE_VERTEXAI": "true"}\n'}, id="json-flag"
+        ),
+    ],
+)
+def test_source_scan_asks_for_the_vertex_file_wherever_it_drops_google_keys(files):
+    archive = _source_tarball(
+        {**files, "agent.py": 'import os\nkey = os.getenv("GEMINI_API_KEY")\n'}
+    )
+
+    _connectors, required_files, _scanned = detect_source_credentials(archive)
+
+    assert required_files == ["GOOGLE_APPLICATION_CREDENTIALS_JSON"]
+    assert detect_source_api_key_reads(archive) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        pytest.param(
+            "if (!process.env.OPENAI_API_KEY && !process.env.ANTHROPIC_API_KEY) {\n"
+            '  throw new Error("Set OPENAI_API_KEY or ANTHROPIC_API_KEY");\n'
+            "}\n",
+            id="combined-negated-guard",
+        ),
+        pytest.param(
+            'if (provider === "openai" && !process.env.OPENAI_API_KEY) {\n'
+            '  throw new Error("OPENAI_API_KEY required");\n'
+            "}\n"
+            'if (provider === "anthropic" && !process.env.ANTHROPIC_API_KEY) {\n'
+            '  throw new Error("ANTHROPIC_API_KEY required");\n'
+            "}\n",
+            id="provider-gated-guards",
+        ),
+        pytest.param(
+            "const openaiKey = process.env.OPENAI_API_KEY;\n"
+            "const anthropicKey = process.env.ANTHROPIC_API_KEY;\n"
+            "if (!openaiKey && !anthropicKey) {\n"
+            '  throw new Error("Set OPENAI_API_KEY or ANTHROPIC_API_KEY");\n'
+            "}\n",
+            id="bound-names-combined-guard",
+        ),
+    ],
+)
+def test_source_scan_keeps_a_js_compound_key_guard_one_choice(code):
+    from simulate.services.harness_provider import _connector_credential_readiness
+
+    required, optional, nullable_required = detect_source_api_key_reads(
+        _source_tarball({"agent.ts": code})
+    )
+
+    assert nullable_required == ["ANTHROPIC_API_KEY", "OPENAI_API_KEY"]
+    readiness = _connector_credential_readiness(
+        {
+            "source": {
+                "kind": "archive",
+                "archive_artifact_id": "src-1",
+                "environment_values": {"ANTHROPIC_API_KEY": "sk-ant-test"},
+            },
+            "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+        },
+        source_api_keys=required,
+        optional_source_api_keys=optional,
+        nullable_source_api_keys=nullable_required,
+    )
+    assert readiness["missing"] == []
+    assert readiness["report"]["credential_choices"] == [
+        {
+            "id": "model_provider",
+            "purpose": "Model provider API key",
+            "satisfied": True,
+            "options": [["ANTHROPIC_API_KEY"], ["OPENAI_API_KEY"]],
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        pytest.param(
+            {
+                "agent.ts": (
+                    "const key = process.env.DEEPGRAM_API_KEY\n"
+                    "  ? process.env.DEEPGRAM_API_KEY\n"
+                    '  : "demo";\n'
+                )
+            },
+            ([], ["DEEPGRAM_API_KEY"], []),
+            id="ternary-fallback",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    "if (process.env.DEEPGRAM_API_KEY) {\n"
+                    "  startSpeech(process.env.DEEPGRAM_API_KEY);\n"
+                    "}\n"
+                    "const tts = process.env.CARTESIA_API_KEY;\n"
+                )
+            },
+            (["CARTESIA_API_KEY"], ["DEEPGRAM_API_KEY"], ["CARTESIA_API_KEY"]),
+            id="presence-guarded-block",
+        ),
+        pytest.param(
+            {
+                "env.ts": (
+                    'import { z } from "zod";\n'
+                    "const envSchema = z.object({\n"
+                    "  DEEPGRAM_API_KEY: z.string()\n"
+                    "    .min(1)\n"
+                    "    .optional(),\n"
+                    "  ANTHROPIC_API_KEY: z.string()\n"
+                    '    .default(""),\n'
+                    "  OPENAI_API_KEY: z.string().min(1),\n"
+                    "});\n"
+                    "export const env = envSchema.parse(process.env);\n"
+                )
+            },
+            (["OPENAI_API_KEY"], ["ANTHROPIC_API_KEY", "DEEPGRAM_API_KEY"], []),
+            id="multi-line-zod-chain",
+        ),
+        pytest.param(
+            {
+                "schema.ts": (
+                    'import { z } from "zod";\n'
+                    "export const Body = z.object({\n"
+                    "  OPENAI_API_KEY: z.string(),\n"
+                    "});\n"
+                    "const port = process.env.PORT;\n"
+                )
+            },
+            ([], [], []),
+            id="zod-schema-not-parsed-from-env",
+        ),
+    ],
+)
+def test_source_scan_keeps_a_js_key_optional_where_the_code_can_go_without(
+    files, expected
+):
+    assert detect_source_api_key_reads(_source_tarball(files)) == expected
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(
+            {
+                "agent.py": (
+                    "import os\n"
+                    "from langchain_openai import ChatOpenAI\n"
+                    "llm = ChatOpenAI(\n"
+                    '    model="gpt-4o",\n'
+                    '    default_headers={"X-Note": "v1)"},\n'
+                    '    api_key=os.environ["CUSTOM_KEY"],\n'
+                    ")\n"
+                )
+            },
+            id="python-paren-in-a-string",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    "const client = new OpenAI({\n"
+                    '  defaultHeaders: { "X-Title": "1) first 2) second" },\n'
+                    "  apiKey: process.env.CUSTOM_KEY,\n"
+                    "});\n"
+                )
+            },
+            id="js-parens-in-a-string",
+        ),
+        pytest.param(
+            {"agent.py": 'PROMPT = "Do not build OpenAI() yourself; call the tool."\n'},
+            id="sdk-name-in-a-string",
+        ),
+        pytest.param(
+            {"providers.py": "class Groq(BaseProvider):\n    pass\n"},
+            id="class-named-after-an-sdk",
+        ),
+        pytest.param(
+            {"providers.py": "def Mistral(model):\n    return model\n"},
+            id="function-named-after-an-sdk",
+        ),
+        pytest.param(
+            {
+                "agent.ts": (
+                    'import { GoogleGenerativeAI } from "@google/generative-ai";\n'
+                    "export function makeClient(key: string) {\n"
+                    "  return new GoogleGenerativeAI(key);\n"
+                    "}\n"
+                )
+            },
+            id="positional-google-key",
+        ),
+    ],
+)
+def test_source_scan_implies_no_sdk_key_from_strings_definitions_or_positional_keys(
+    files,
+):
+    assert detect_source_api_key_reads(_source_tarball(files)) == ([], [], [])
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        pytest.param(
+            {
+                "agent.py": "from google import genai\nclient = genai.Client(vertexai=False)\n"
+            },
+            (["GEMINI_API_KEY"], ["GOOGLE_API_KEY"], []),
+            id="vertexai-false",
+        ),
+        pytest.param(
+            {"agent.py": "client = OpenAI(api_key=None)\n"},
+            (["OPENAI_API_KEY"], [], []),
+            id="api-key-none",
+        ),
+        pytest.param(
+            {"agent.py": "client = OpenAI(timeout=2**3)\n"},
+            (["OPENAI_API_KEY"], [], []),
+            id="exponent-not-kwargs",
+        ),
+        pytest.param(
+            {"agent.ts": "const google = createGoogleGenerativeAI();\n"},
+            (["GOOGLE_GENERATIVE_AI_API_KEY"], [], []),
+            id="vercel-google-provider",
+        ),
+        pytest.param(
+            {
+                "agent.py": (
+                    "from google import genai\n"
+                    "client = genai.Client()\n"
+                    'llm = ChatGoogleGenerativeAI(model="gemini-2.0-flash")\n'
+                )
+            },
+            (["GEMINI_API_KEY", "GOOGLE_API_KEY"], [], []),
+            id="genai-client-beside-langchain-google",
+        ),
+    ],
+)
+def test_source_scan_implies_the_key_an_sdk_call_does_not_pass(files, expected):
+    assert detect_source_api_key_reads(_source_tarball(files)) == expected
+
+
+def test_sdk_key_scan_reads_only_the_call_arguments():
+    from simulate.services.hosted_harness_gateway import (
+        _JS_CALL_KEY_ARG_PASSED,
+        _JS_SDK_IMPLIED_KEY_PATTERNS,
+        _sdk_implied_keys,
+    )
+
+    with_key = "const c = new OpenAI({ apiKey: k });\n" + "()" * 240_000
+    without_key = "const c = new OpenAI({ baseURL: url(region()) });\n" + "()" * 240_000
+    patterns = _JS_SDK_IMPLIED_KEY_PATTERNS[:1]
+
+    tracemalloc.start()
+    try:
+        passed = _sdk_implied_keys(with_key, patterns, _JS_CALL_KEY_ARG_PASSED)
+        missing = _sdk_implied_keys(without_key, patterns, _JS_CALL_KEY_ARG_PASSED)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert passed == (set(), set())
+    assert missing == ({"OPENAI_API_KEY"}, set())
+    assert peak < 2_000_000
+
+
+def test_source_scan_reads_many_sdk_calls_in_linear_time():
+    archive = _source_tarball({"agent.py": ("Groq(" * 199 + "api_key=k") * 500})
+
+    started = time.perf_counter()
+    reads = detect_source_api_key_reads(archive)
+
+    assert time.perf_counter() - started < 0.5
+    assert reads == ([], [], [])
+
+
+def test_source_scan_does_not_extract_test_files():
+    archive = _source_tarball(
+        {
+            "agent.py": 'import os\nkey = os.environ["OPENAI_API_KEY"]\n',
+            "test_agent.py": 'import os\nkey = os.environ["ANTHROPIC_API_KEY"]\n',
+            "web/agent.spec.ts": "const k = process.env.GROQ_API_KEY;\n",
+        }
+    )
+    extracted: list[str] = []
+    extract = tarfile.TarFile.extractfile
+
+    def tracking_extract(self, member):
+        extracted.append(member.name)
+        return extract(self, member)
+
+    with patch.object(tarfile.TarFile, "extractfile", tracking_extract):
+        reads = detect_source_api_key_reads(archive)
+
+    assert reads == (["OPENAI_API_KEY"], [], [])
+    assert extracted == ["source/agent.py"]
+
+
+def test_source_scans_return_nothing_when_the_archive_breaks_mid_file():
+    archive = _source_tarball({"agent.py": 'key = os.environ["OPENAI_API_KEY"]\n'})
+
+    class _Broken:
+        def read(self):
+            raise zlib.error("invalid stored block lengths")
+
+    with patch.object(tarfile.TarFile, "extractfile", return_value=_Broken()):
+        assert detect_source_api_key_reads(archive) == ([], [], [])
+        assert detect_source_credentials(archive) == ([], [], 0)
 
 
 _LIVEKIT_GOOGLE_AGENT = (
@@ -2122,6 +3101,26 @@ def test_guest_job_document_drops_server_only_chat_state():
     assert "conversation_checkpoints" in payload["metadata"]
     assert "draft_saves" in payload["metadata"]
     assert "evidence_adds" in payload["metadata"]
+
+
+def test_guest_job_document_tells_the_guest_its_protected_evidence_bytes():
+    budget = 5_368_709_120
+    payload = {
+        "schema_version": "futureagi.harness-job.v1",
+        "artifacts": {
+            "level": "full",
+            "retention_days": 30,
+            "allow_bundle_download": False,
+            "max_artifact_bytes": budget,
+        },
+        "metadata": {},
+    }
+
+    document = guest_job_document(payload)
+
+    assert document["artifacts"]["protected_evidence_bytes"] == budget // 10
+    assert document["artifacts"]["max_artifact_bytes"] == budget
+    assert "protected_evidence_bytes" not in payload["artifacts"]
 
 
 def test_dispatch_and_certify_jobs_pass_alk_secret_check_with_chat_state():
@@ -2714,6 +3713,83 @@ def test_offline_delivery_rejects_a_damaged_gzip_stream_before_replay(
         gateway._recover_offline_delivery(attempt)
 
 
+@pytest.mark.django_db
+def test_offline_spool_replay_accepts_manifest_with_already_acked_artifacts_omitted(
+    organization,
+):
+    job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="offline-spool-acked-omitted",
+    )
+    capability = register_attempt(job.id, endpoint_base_url="https://platform.example")
+    attempt = capability.attempt
+    attempt.terminal_event_received = True
+    attempt.terminal_stage = "completed"
+    attempt.save(
+        update_fields=["terminal_event_received", "terminal_stage", "updated_at"]
+    )
+
+    entries = []
+    for kind, content_type, body in (
+        ("build", "application/json", b'{"build":true}'),
+        ("result", "application/json", b'{"result":true}'),
+        ("log", "text/plain", b"done\n"),
+        ("recording", "audio/wav", b"RIFF0000WAVE"),
+    ):
+        digest = hashlib.sha256(body).hexdigest()
+        HostedHarnessArtifact.no_workspace_objects.create(
+            job=job,
+            sha256=digest,
+            kind=kind,
+            size=len(body),
+            content_type=content_type,
+            object_key=f"harness/{job.id}/artifacts/{digest}",
+            scenario_key="one" if kind == "recording" else None,
+        )
+        entries.append(
+            {
+                "artifact_id": f"sha256:{digest}",
+                "kind": kind,
+                "size": len(body),
+                "content_type": content_type,
+            }
+        )
+
+    manifest = {
+        "schema_version": "futureagi.harness-manifest.v1",
+        "job_id": str(job.id),
+        "attempt_id": str(attempt.id),
+        "attempt_number": attempt.attempt_number,
+        "entries": entries,
+        "complete": True,
+    }
+    manifest["digest"] = canonical_digest(manifest)
+    manifest_bytes = json.dumps(manifest).encode("utf-8")
+
+    # ALK removes spool .json/.bin mirrors once the platform acks an upload, while
+    # manifest.json still lists every acked artifact for the attempt.
+    raw = io.BytesIO()
+    with tarfile.open(fileobj=raw, mode="w") as archive:
+        member = tarfile.TarInfo("outbound-spool/manifest.json")
+        member.size = len(manifest_bytes)
+        archive.addfile(member, io.BytesIO(manifest_bytes))
+    raw.seek(0)
+
+    gateway = object.__new__(HostedHarnessGateway)
+    with tarfile.open(fileobj=raw, mode="r:") as archive:
+        replayed = gateway._replay_offline_spool(
+            attempt, archive, max_bytes=16 * 1024 * 1024
+        )
+
+    assert replayed is True
+    attempt.refresh_from_db()
+    assert attempt.manifest_acked is True
+    assert HostedHarnessManifest.no_workspace_objects.filter(
+        attempt=attempt, digest=manifest["digest"]
+    ).exists()
+
+
 def test_offline_control_processes_scenario_registration(monkeypatch):
     request_path = "/work/outbound-spool/control/one.request.json"
     response_path = "/work/outbound-spool/control/one.response.json"
@@ -3069,7 +4145,7 @@ def test_a_stop_during_the_uploads_never_starts_the_guest(
     asked = []
     monkeypatch.setattr(
         "simulate.services.hosted_harness_gateway._ask_harness_to_build",
-        lambda *args: asked.append(args),
+        lambda *args, **kwargs: asked.append(args),
     )
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
@@ -3403,8 +4479,9 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
 ):
     """A build of a code agent's environment installs the agent's own code to check what it
     builds, so its sandbox reaches PyPI and GitHub: without them the agent's `pip install` fails
-    when the sandbox drops the connection. Remote builds and simulation-only runs do not
-    gain these build-time hosts."""
+    when the sandbox drops the connection. A simulation-only code run installs the agent's
+    packages when it starts, so it reaches the package indexes but not GitHub. Remote runs
+    reach neither."""
     payload = _payload()
     payload["source"] = source
     payload["metadata"] = {
@@ -3433,11 +4510,13 @@ def test_a_code_agents_build_reaches_the_package_indexes_it_installs_from(
     reached = {"pypi.org", "files.pythonhosted.org", "github.com"} & set(
         client.params.allowed_domains
     )
-    assert reached == (
-        {"pypi.org", "files.pythonhosted.org", "github.com"}
-        if reaches and not simulation_only
-        else set()
-    )
+    if not reaches:
+        expected = set()
+    elif simulation_only:
+        expected = {"pypi.org", "files.pythonhosted.org"}
+    else:
+        expected = {"pypi.org", "files.pythonhosted.org", "github.com"}
+    assert reached == expected
 
 
 @pytest.mark.django_db
@@ -3797,6 +4876,7 @@ def test_daytona_adjustment_is_persisted_and_delivered_to_active_authoring(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -3851,6 +4931,7 @@ def test_adjustment_goes_to_the_stage_the_chat_names(organization, settings, tmp
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -3941,6 +5022,7 @@ def test_daytona_adjustment_takes_the_scenario_count_it_is_given(
     dockerfile.write_text("FROM python:3.12-slim\n", encoding="utf-8")
     gateway.dockerfile = str(dockerfile)
     settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.HARNESS_BUILD_FREE_TEXT_BLOCKED = False
     with patch(
         "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
         return_value=(b"archive", ""),
@@ -4080,17 +5162,18 @@ def test_gateway_polls_diagnostics_to_s3_and_finalizes_before_cleanup(
     assert attempt.diagnostics_size == len(uploaded[-1])
     assert client.lifecycle[-2:] == ["upload", "delete"]
     assert resolver_calls == [job.id]
-    assert serialize_job(job)["runtime"] == {
-        "sandbox_id": "sandbox-1",
-        "diagnostics": {
-            "object_key": attempt.diagnostics_object_key,
-            "sha256": attempt.diagnostics_sha256,
-            "size": attempt.diagnostics_size,
-            "captured_at": attempt.diagnostics_captured_at.isoformat(),
-            "final": True,
-            "error": "",
-        },
-    }
+    with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+        assert serialize_job(job)["runtime"] == {
+            "sandbox_id": "sandbox-1",
+            "diagnostics": {
+                "object_key": attempt.diagnostics_object_key,
+                "sha256": attempt.diagnostics_sha256,
+                "size": attempt.diagnostics_size,
+                "captured_at": attempt.diagnostics_captured_at.isoformat(),
+                "final": True,
+                "error": "",
+            },
+        }
 
 
 @pytest.mark.django_db
@@ -4498,6 +5581,8 @@ def test_reconcile_terminal_and_authoring_exits_never_retry(
 def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     exit_code, result, cause
 ):
+    from simulate.services.harness_failure_attribution import GuestFailureRecord
+
     commands = []
 
     def run(command, **kwargs):
@@ -4507,8 +5592,9 @@ def test_guest_failure_cause_is_a_bounded_read_that_never_raises(
     sandbox = SimpleNamespace(process=SimpleNamespace(exec=run))
     attempt = SimpleNamespace(id="attempt-1")
 
-    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == cause
-    assert commands == ["head -c 512 /run/futureagi/failure-cause.json 2>/dev/null"]
+    expected = GuestFailureRecord(cause=cause) if cause is not None else None
+    assert HostedHarnessGateway._guest_failure_cause(attempt, sandbox) == expected
+    assert commands == ["head -c 8193 /run/futureagi/failure-cause.json 2>/dev/null"]
 
 
 def test_guest_failure_cause_reads_none_when_the_provider_fails():
@@ -4603,7 +5689,8 @@ def test_reconcile_exit_78_chat_ingress_unsupported_is_non_retryable_and_ee_free
         attempt.refresh_from_db()
         terminal_failure = attempt.terminal_failure
         coding_message = coding_agent_failure_message(terminal_failure)
-        person_message = person_failure_message(terminal_failure)
+        with override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False):
+            person_message = person_failure_message(terminal_failure)
         attributed_failure = check_failure(terminal_failure)
 
     mark_failed.assert_called_once()
@@ -4621,6 +5708,203 @@ def test_reconcile_exit_78_chat_ingress_unsupported_is_non_retryable_and_ee_free
     assert "input()" not in coding_message
     assert f"(cause: {FailureCause.CHAT_INGRESS_UNSUPPORTED})" in person_message
     assert detail in person_message
+
+
+def _setup_source_mismatch_reconcile(
+    organization, monkeypatch, *, idempotency_key: str, mark_hit: bool = True
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    job, _ = create_hosted_job(organization, payload, idempotency_key=idempotency_key)
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = _Daytona()
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = ""
+    captured: dict[str, bool] = {}
+
+    def _fake_delete(attempt, *, retry_pending=False):
+        captured["retry_pending"] = retry_pending
+        return record_cleanup(
+            attempt.id,
+            provider_ref=str(attempt.provider_ref),
+            verified_absent=True,
+            retry_pending=retry_pending,
+            details={"provider": "test"},
+        )
+
+    monkeypatch.setattr(gateway, "_delete_and_record", _fake_delete)
+    with patch(
+        "simulate.services.hosted_harness_gateway.HostedSourceAcquirer.acquire",
+        return_value=(b"archive", ""),
+    ):
+        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    if mark_hit:
+        HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+            payload={
+                **job.payload,
+                "metadata": {
+                    **job.payload.get("metadata", {}),
+                    "assembly": {"outcome": "hit", "key": "k"},
+                },
+            }
+        )
+        attempt.refresh_from_db()
+        attempt.job.refresh_from_db()
+
+    monkeypatch.setattr(
+        gateway,
+        "inspect",
+        lambda _: {
+            "exit_code": 78,
+            "logs": (
+                "bundle_source_mismatch: the cached environment bundle was built "
+                f"from other agent source (expected {'e' * 64}, found {'f' * 64})\n"
+            ),
+        },
+    )
+    monkeypatch.setattr("simulate.services.harness_usage.is_oss", lambda: True)
+    return job, gateway, attempt, captured
+
+
+@pytest.mark.django_db
+def test_reconcile_source_mismatch_on_a_hit_is_retried_once(organization, monkeypatch):
+    from simulate.selectors.held_back import (
+        coding_agent_failure_message,
+        person_failure_message,
+    )
+    from simulate.tests.test_hosted_harness_runner_billing_guard import block_ee_usage
+
+    _job, gateway, attempt, captured = _setup_source_mismatch_reconcile(
+        organization, monkeypatch, idempotency_key="source-mismatch-hit"
+    )
+
+    with (
+        block_ee_usage(),
+        patch(
+            "simulate.services.harness_versioning.assembly.mark_failed"
+        ) as mark_failed,
+    ):
+        reconciled_job = gateway.reconcile_completed(attempt)
+
+    mark_failed.assert_called_once()
+    attempt.refresh_from_db()
+    terminal_failure = attempt.terminal_failure
+    assert captured["retry_pending"] is True
+    assert terminal_failure["code"] == "bundle_source_mismatch"
+    assert terminal_failure["domain"] == "environment"
+    assert terminal_failure["stage"] == "validating_environment"
+    assert terminal_failure["retryable"] is True
+    assert terminal_failure["message"] == BUNDLE_SOURCE_STALE
+    assert reconciled_job.state == HostedHarnessJob.State.RETRY_WAIT
+    assert coding_agent_failure_message(terminal_failure) == BUNDLE_SOURCE_STALE
+    assert person_failure_message(terminal_failure) == BUNDLE_SOURCE_STALE
+
+
+@pytest.mark.django_db
+def test_reconcile_source_mismatch_is_not_retried_a_second_time(
+    organization, monkeypatch
+):
+    from simulate.tests.test_hosted_harness_runner_billing_guard import block_ee_usage
+
+    job, gateway, attempt, captured = _setup_source_mismatch_reconcile(
+        organization, monkeypatch, idempotency_key="source-mismatch-second"
+    )
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job,
+        attempt_number=2,
+        token_hash=hashlib.sha256(b"t-prior-source-mismatch").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-prior-source-mismatch").hexdigest(),
+        expires_at=timezone.now() + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+
+    with (
+        block_ee_usage(),
+        patch("simulate.services.harness_versioning.assembly.mark_failed"),
+    ):
+        reconciled_job = gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    terminal_failure = attempt.terminal_failure
+    assert captured["retry_pending"] is False
+    assert terminal_failure["code"] == "bundle_source_mismatch"
+    assert terminal_failure["retryable"] is False
+    assert reconciled_job.state == HostedHarnessJob.State.FAILED
+
+
+@pytest.mark.django_db
+def test_source_mismatch_without_a_cached_hit_keeps_todays_classification(
+    organization, monkeypatch
+):
+    from simulate.tests.test_hosted_harness_runner_billing_guard import block_ee_usage
+
+    _job, gateway, attempt, captured = _setup_source_mismatch_reconcile(
+        organization,
+        monkeypatch,
+        idempotency_key="source-mismatch-no-hit",
+        mark_hit=False,
+    )
+
+    with (
+        block_ee_usage(),
+        patch("simulate.services.harness_versioning.assembly.mark_failed"),
+    ):
+        gateway.reconcile_completed(attempt)
+
+    attempt.refresh_from_db()
+    terminal_failure = attempt.terminal_failure
+    assert terminal_failure["code"] == "authoring_runtime_validation_failed"
+    assert captured["retry_pending"] is False
+    assert "cause" in terminal_failure
+
+
+@pytest.mark.django_db
+def test_source_mismatch_retried_counts_only_other_attempts(organization):
+    now = timezone.now()
+    job_a, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="source-mismatch-retried-a"
+    )
+    job_b, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="source-mismatch-retried-b"
+    )
+    attempt_a1 = HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_a,
+        attempt_number=1,
+        token_hash=hashlib.sha256(b"t-smr-a1").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-smr-a1").hexdigest(),
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+    assert _source_mismatch_retried(attempt_a1) is False
+
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_b,
+        attempt_number=1,
+        token_hash=hashlib.sha256(b"t-smr-b1").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-smr-b1").hexdigest(),
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+    assert _source_mismatch_retried(attempt_a1) is False
+
+    HostedHarnessAttempt.no_workspace_objects.create(
+        job=job_a,
+        attempt_number=2,
+        token_hash=hashlib.sha256(b"t-smr-a2").hexdigest(),
+        fence_hash=hashlib.sha256(b"f-smr-a2").hexdigest(),
+        expires_at=now + timedelta(hours=1),
+        state=HostedHarnessAttempt.State.FAILED,
+        terminal_failure={"code": "bundle_source_mismatch"},
+    )
+    assert _source_mismatch_retried(attempt_a1) is True
 
 
 def _refusal(**overrides):
@@ -5352,6 +6636,8 @@ def test_a_stop_after_the_guest_completed_waits_bounded_for_its_results(
     )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     # The offline spool holds nothing more: only live delivery can land the result.
     monkeypatch.setattr(
         gateway, "_recover_offline_delivery", lambda _attempt, **_kwargs: False
@@ -5401,6 +6687,8 @@ def test_a_stop_after_the_guest_completed_replays_its_offline_spool_first(
     )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     order = []
 
     def recover(stopped, *, within=None):
@@ -5514,7 +6802,8 @@ def _windowed_recovery(monkeypatch, stream, *, max_artifact_bytes=0):
 
 @pytest.mark.parametrize("stop", ["window", "size"])
 def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
-    pulled, closed = [], []
+    pulled = []
+    closed = threading.Event()
 
     def stream(clock):
         # A gzip header, then empty stored blocks without end: it inflates to
@@ -5528,7 +6817,7 @@ def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
                 yield chunk
                 chunk = b"\x00\x00\x00\xff\xff" * 13107
         finally:
-            closed.append(True)
+            closed.set()
 
     gateway, attempt, clock, timeouts = _windowed_recovery(monkeypatch, stream)
     for name in ("ingest_artifact", "ingest_event_batch", "ingest_manifest"):
@@ -5540,21 +6829,25 @@ def test_offline_recovery_on_a_stop_caps_its_download(monkeypatch, stop):
     if stop == "window":
         with pytest.raises(TimeoutError):
             gateway._recover_offline_delivery(attempt, within=25)
+        # The reader thread closes the stream once it sees the consumer gone.
+        assert closed.wait(timeout=10)
         # Every provider call, the download included, was capped by the window,
         # and the stream stopped at the first chunk that arrived past it.
         assert timeouts == {"get": 15, "exec": 25, "download": 25}
-        assert len(pulled) == 3
-        assert clock["t"] == 30
+        # The reader thread may prefetch past the chunk that tripped the window.
+        assert len(pulled) >= 3
+        assert clock["t"] >= 30
     else:
         with pytest.raises(HostedHarnessError) as error:
             gateway._recover_offline_delivery(attempt, within=1000)
         assert error.value.code == "offline_delivery_too_large"
+        assert closed.wait(timeout=10)
         # A window longer than every cap leaves the caps as they are, and the
         # byte cap still stops the download at the first chunk past it.
         assert timeouts == {"get": 15, "exec": 120, "download": 180}
         max_bytes = 16 * 1024 * 1024
-        assert sum(pulled) - pulled[-1] <= max_bytes < sum(pulled)
-    assert closed == [True]
+        # The reader thread runs at most a couple of chunks ahead of the consumer.
+        assert max_bytes < sum(pulled) <= max_bytes + 4 * 65535
 
 
 # The spool's entries in replay order: two artifacts, 101 events in batches of 100
@@ -5690,6 +6983,8 @@ def test_a_spool_replay_cut_by_its_window_cancels_only_with_a_result_missing(
     )
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     gateway.client.sandbox.fs.download_file_stream = lambda path, timeout=None: iter(
         [archive]
     )
@@ -5766,6 +7061,8 @@ def test_a_spool_recovery_that_raises_on_a_stop_still_cancels_the_run(
 
     gateway = object.__new__(HostedHarnessGateway)
     gateway.client = _Daytona()
+    # The guest has already exited: only its results are waited on here.
+    gateway.client.sandbox.process.command_exit_code = 0
     sandbox = gateway.client.sandbox
     get, exec_ = gateway.client.get, sandbox.process.exec
 
@@ -6055,6 +7352,7 @@ def test_relaunch_of_one_lost_call_keeps_the_runs_parallelism(
     assert "parallelism_clamped" not in job.payload["metadata"]
 
 
+@override_settings(HARNESS_FAILURE_ATTRIBUTION_ENABLED=False)
 @pytest.mark.django_db
 def test_reconcile_exit0_scores_the_run_from_its_calls_when_the_relaunch_runs_out(
     organization, monkeypatch
@@ -7378,6 +8676,10 @@ def test_hosted_execution_cancel_signals_workflow_without_deleting_sandbox(
 
 _OBSERVE_NAMES = (
     "HARNESS_OBSERVABILITY",
+    "HARNESS_OBSERVABILITY_API_KEY",
+    "HARNESS_OBSERVABILITY_SECRET_KEY",
+    "HARNESS_OBSERVABILITY_PROJECT",
+    "HARNESS_OBSERVABILITY_URL",
     "FI_API_KEY",
     "FI_SECRET_KEY",
     "FI_HARNESS_PROJECT",
@@ -7393,8 +8695,10 @@ def _set_observe_env(
         monkeypatch.setenv("HARNESS_OBSERVABILITY", flag)
     if api_key:
         monkeypatch.setenv("FI_API_KEY", api_key)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_API_KEY", f"harness-{api_key}")
     if secret:
         monkeypatch.setenv("FI_SECRET_KEY", secret)
+        monkeypatch.setenv("HARNESS_OBSERVABILITY_SECRET_KEY", f"harness-{secret}")
     monkeypatch.setenv("FI_HARNESS_PROJECT", "hosted-harness")
 
 
@@ -7410,10 +8714,32 @@ def test_platform_simulator_material_keeps_the_harness_untraced(monkeypatch, fla
     # self-tracing, which needs them, stays off whatever the deployment asks for.
     assert "FI_API_KEY" not in values
     assert "FI_SECRET_KEY" not in values
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
+    assert "HARNESS_OBSERVABILITY_API_KEY" not in values
+    assert "HARNESS_OBSERVABILITY_SECRET_KEY" not in values
     assert "observe-key" not in values.values()
     assert "observe-secret" not in values.values()
-    assert values["FI_HARNESS_PROJECT"] == "hosted-harness"
+    assert "harness-observe-key" not in values.values()
+    assert "harness-observe-secret" not in values.values()
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
     assert values["HARNESS_OBSERVABILITY"] == "off"
+
+
+def test_platform_simulator_material_falls_back_when_observability_project_is_whitespace(
+    monkeypatch,
+):
+    _set_observe_env(monkeypatch, "off")
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "   ")
+
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "hosted-harness"
+
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "  custom-project  ")
+    values = _platform_simulator_material()
+
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "custom-project"
 
 
 def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
@@ -7428,7 +8754,8 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
     for flag in (None, "off", "on"):
         _set_observe_env(monkeypatch, flag)
         values = _platform_simulator_material()
-        assert values["FI_BASE_URL"] == "https://collector.example.test"
+        assert "FI_BASE_URL" not in values
+        assert values["HARNESS_OBSERVABILITY_URL"] == "https://collector.example.test"
         assert "collector.example.test" not in _resolved_egress_domains(
             payload,
             {},
@@ -7441,13 +8768,33 @@ def test_the_collector_host_is_not_added_for_the_harness(monkeypatch):
 def test_platform_simulator_prefers_public_callback_for_hosted_observability(
     monkeypatch,
 ):
+    monkeypatch.delenv("HARNESS_OBSERVABILITY_URL", raising=False)
     monkeypatch.delenv("ALK_HOSTED_FI_BASE_URL", raising=False)
     monkeypatch.setenv("HARNESS_PUBLIC_BASE_URL", "https://platform.example.test")
     monkeypatch.setenv("FI_BASE_URL", "http://backend:80")
 
     values = _platform_simulator_material()
 
-    assert values["FI_BASE_URL"] == "https://platform.example.test"
+    assert "FI_BASE_URL" not in values
+    assert values["HARNESS_OBSERVABILITY_URL"] == "https://platform.example.test"
+
+
+def test_platform_simulator_prefers_harness_observability_url_and_project(monkeypatch):
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-observe.example.test"
+    )
+    monkeypatch.setenv("HARNESS_OBSERVABILITY_PROJECT", "harness-obs-proj")
+    monkeypatch.setenv("ALK_HOSTED_FI_BASE_URL", "https://collector.example.test")
+    monkeypatch.setenv("FI_HARNESS_PROJECT", "legacy-proj")
+
+    values = _platform_simulator_material()
+
+    assert (
+        values["HARNESS_OBSERVABILITY_URL"] == "https://internal-observe.example.test"
+    )
+    assert values["HARNESS_OBSERVABILITY_PROJECT"] == "harness-obs-proj"
+    assert "FI_BASE_URL" not in values
+    assert "FI_HARNESS_PROJECT" not in values
 
 
 # ---------------------------------------------------------------------------
@@ -9022,6 +10369,64 @@ def test_declared_fi_keys_stay_as_declared_and_our_pair_ships_beside_them(
         if ref["purpose"] == "observability_export"
     } == set(_INGEST_PAIR)
     assert all(world.refs[alias]["purpose"] == "target_provider" for alias in declared)
+
+
+@pytest.mark.django_db
+def test_harness_observability_url_does_not_reroute_simulation_trace_export_and_redacts_customer_fi(
+    organization, workspace, user, settings, monkeypatch
+):
+    from simulate.services.hosted_harness_diagnostics import (
+        redact_log_text,
+        redaction_values,
+    )
+
+    monkeypatch.setenv(
+        "HARNESS_OBSERVABILITY_URL", "https://internal-harness-observe.example.test"
+    )
+    customer_key = "customer-fi-key-value-998877"
+    customer_secret = "customer-fi-secret-value-665544"
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="decoupled",
+        instrumentation="traceai",
+        declared={"FI_API_KEY": customer_key, "FI_SECRET_KEY": customer_secret},
+    )
+    world.simulator_values = _platform_simulator_material()
+    world.launch()
+
+    # Simulation trace export still targets _COLLECTOR (ALK_HOSTED_FI_BASE_URL),
+    # completely decoupled from HARNESS_OBSERVABILITY_URL.
+    assert world.mark["FI_SIMULATION_EXPORT"] == "our_keys"
+    assert world.mark["FI_BASE_URL"] == _COLLECTOR
+    assert world.secrets == {
+        "FI_API_KEY": customer_key,
+        "FI_SECRET_KEY": customer_secret,
+        **_INGEST_PAIR,
+    }
+    simulator_secrets = json.loads(
+        world.uploads["/run/futureagi/simulator-secrets.json"].decode("utf-8")
+    )
+    assert (
+        simulator_secrets["HARNESS_OBSERVABILITY_URL"]
+        == "https://internal-harness-observe.example.test"
+    )
+    assert "FI_BASE_URL" not in simulator_secrets
+    assert "FI_API_KEY" not in simulator_secrets
+    assert "FI_SECRET_KEY" not in simulator_secrets
+    assert customer_key.encode("utf-8") not in world.uploads["/work/job.json"]
+    assert customer_secret.encode("utf-8") not in world.uploads["/work/job.json"]
+
+    # Customer FI keys are scrubbed in diagnostics redaction.
+    redacted = redact_log_text(
+        f"FI_API_KEY={customer_key} X-Secret-Key: {customer_secret}",
+        secret_fragments=redaction_values(world.secrets),
+    )
+    assert customer_key not in redacted
+    assert customer_secret not in redacted
 
 
 @pytest.mark.django_db
@@ -10712,3 +12117,999 @@ def test_launch_fails_fast_when_isolation_unavailable(
     assert attempt.terminal_failure["code"] == "sandbox_isolation_unavailable"
     job.refresh_from_db()
     assert job.state == HostedHarnessJob.State.FAILED
+
+
+def test_default_hosted_browser_provider_secret_env_setting(settings):
+    assert settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV == {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+        "steel": "ALK_STEEL_API_KEY",
+        "anchor": "ALK_ANCHOR_API_KEY",
+    }
+
+
+def test_attach_platform_browser_provider_secret_refs_uses_configured_env(
+    settings, monkeypatch
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+        "steel": "ALK_STEEL_API_KEY",
+        "anchor": "ALK_ANCHOR_API_KEY",
+    }
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "bb-platform-secret-never-echo")
+    payload = _payload()
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    original = json.loads(json.dumps(payload))
+
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+
+    assert payload == original
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == {
+        "manager": "platform-config",
+        "key": "BROWSERBASE_API_KEY",
+        "purpose": "browser_provider",
+    }
+    assert "bb-platform-secret-never-echo" not in json.dumps(dispatched)
+
+
+@pytest.mark.parametrize("env_value", [None, "platform-key-should-not-override"])
+def test_attach_platform_browser_provider_secret_refs_preserves_user_supplied_secret(
+    settings, monkeypatch, env_value
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    if env_value is None:
+        monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    else:
+        monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", env_value)
+    user_ref = {
+        "manager": "platform-vault",
+        "key": "harness-browserbase-user-1",
+        "version": "1",
+        "purpose": "browser_provider",
+    }
+    payload = _payload()
+    payload["agent"]["secret_refs"] = {"BROWSERBASE_API_KEY": dict(user_ref)}
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == user_ref
+
+
+def test_attach_platform_browser_provider_secret_refs_fails_loud_when_missing(
+    settings, monkeypatch
+):
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+
+    missing_payload = _payload()
+    missing_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as missing_exc:
+        attach_platform_browser_provider_secret_refs(missing_payload)
+    assert missing_exc.value.code == "browser_provider_credentials_unavailable"
+    assert missing_exc.value.status_code == 503
+
+    with pytest.raises(HostedHarnessError) as dispatch_exc:
+        prepare_dispatch_payload(missing_payload, {})
+    assert dispatch_exc.value.code == "browser_provider_credentials_unavailable"
+
+    unmapped_payload = _payload()
+    unmapped_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "remote_cdp",
+            "credential_alias": "REMOTE_CDP_TOKEN",
+            "endpoint": "wss://cdp.example.com/session",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as unmapped_exc:
+        attach_platform_browser_provider_secret_refs(unmapped_payload)
+    assert unmapped_exc.value.code == "browser_provider_credentials_unavailable"
+    assert unmapped_exc.value.status_code == 422
+
+    wrong_purpose_payload = _payload()
+    wrong_purpose_payload["agent"]["secret_refs"] = {
+        "BROWSERBASE_API_KEY": {
+            "manager": "platform-vault",
+            "key": "harness-wrong-purpose",
+            "version": "1",
+            "purpose": "target_provider",
+        }
+    }
+    wrong_purpose_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    with pytest.raises(HostedHarnessError) as wrong_purpose_exc:
+        attach_platform_browser_provider_secret_refs(wrong_purpose_payload)
+    assert wrong_purpose_exc.value.code == "browser_provider_credential_invalid"
+    assert wrong_purpose_exc.value.status_code == 422
+
+
+def test_attach_platform_browser_provider_secret_refs_noop_for_non_remote_jobs(
+    monkeypatch,
+):
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    monkeypatch.delenv("ALK_STEEL_API_KEY", raising=False)
+    monkeypatch.delenv("ALK_ANCHOR_API_KEY", raising=False)
+    payload = _payload()
+    original = json.loads(json.dumps(payload))
+
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+    dispatched = attach_platform_browser_provider_secret_refs(payload)
+    assert dispatched == original
+    prepared = prepare_dispatch_payload(payload, {})
+    assert prepared["agent"]["secret_refs"] == {}
+
+
+def test_with_egress_allowed_hosts_excludes_remote_browser_provider_hosts_only():
+    remote_payload = _payload()
+    remote_payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    remote_doc = _with_egress_allowed_hosts(
+        remote_payload,
+        {
+            "agent.example.com",
+            "api.browserbase.com",
+            "connect.browserbase.com",
+            "*.browserbase.com",
+        },
+    )
+    assert remote_doc["metadata"]["egress_allowed_hosts"] == ["agent.example.com"]
+
+    non_remote_doc = _with_egress_allowed_hosts(
+        _payload(),
+        {"agent.example.com", "api.browserbase.com"},
+    )
+    assert non_remote_doc["metadata"]["egress_allowed_hosts"] == [
+        "agent.example.com",
+        "api.browserbase.com",
+    ]
+
+
+@pytest.mark.django_db
+def test_remote_browser_launch_splits_provider_hosts_from_agent_egress(
+    organization, settings, monkeypatch
+):
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-remote-browser-k3"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.setenv("ALK_BROWSERBASE_API_KEY", "bb-platform-launch-secret")
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    uploaded_secrets = json.loads(
+        client.sandbox.fs.uploads["/run/futureagi/secrets.json"]
+    )
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    # K3: provider API and WSS hosts are allowed at the sandbox network boundary
+    # for the harness process, and absent from the agent proxy's egress_allowed_hosts.
+    assert {"api.browserbase.com", "connect.browserbase.com"} <= sandbox_domains
+    assert "api.browserbase.com" not in agent_egress
+    assert "connect.browserbase.com" not in agent_egress
+    assert "agent.example.com" in agent_egress
+
+    # Platform browser provider credential rides secrets.json with a value-free ref in job.json.
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == {
+        "manager": "platform-config",
+        "key": "BROWSERBASE_API_KEY",
+        "purpose": "browser_provider",
+    }
+    assert "bb-platform-launch-secret" not in json.dumps(dispatched)
+    assert uploaded_secrets["BROWSERBASE_API_KEY"] == "bb-platform-launch-secret"
+    job.refresh_from_db()
+    assert "BROWSERBASE_API_KEY" not in (job.payload["agent"].get("secret_refs") or {})
+
+
+@pytest.mark.django_db
+def test_remote_browser_launch_resolves_byo_vault_browser_provider_secret(
+    organization, settings, monkeypatch
+):
+    from simulate.models import HostedHarnessSecret
+
+    HostedHarnessSecret.objects.create(
+        organization=organization,
+        name="harness-browserbase-byo-1",
+        version="1",
+        encrypted_value="bb-byo-vault-secret",
+    )
+    user_ref = {
+        "manager": "platform-vault",
+        "key": "harness-browserbase-byo-1",
+        "version": "1",
+        "purpose": "browser_provider",
+    }
+    payload = _payload()
+    payload["source"] = {
+        "kind": "remote",
+        "endpoint": "https://agent.example.com",
+        "visibility": "public",
+    }
+    payload["agent"]["secret_refs"] = {"BROWSERBASE_API_KEY": dict(user_ref)}
+    payload["metadata"] = {
+        "browser_read_only_writes": True,
+        "remote_browser": {
+            "provider": "browserbase",
+            "credential_alias": "BROWSERBASE_API_KEY",
+        },
+    }
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-remote-browser-byo"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.delenv("ALK_BROWSERBASE_API_KEY", raising=False)
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    uploaded_secrets = json.loads(
+        client.sandbox.fs.uploads["/run/futureagi/secrets.json"]
+    )
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    assert {"api.browserbase.com", "connect.browserbase.com"} <= sandbox_domains
+    assert "api.browserbase.com" not in agent_egress
+    assert "connect.browserbase.com" not in agent_egress
+    assert dispatched["agent"]["secret_refs"]["BROWSERBASE_API_KEY"] == user_ref
+    assert uploaded_secrets["BROWSERBASE_API_KEY"] == "bb-byo-vault-secret"
+    assert "bb-byo-vault-secret" not in json.dumps(dispatched)
+
+
+def test_managed_browser_provider_key_refused_when_custom_endpoint_is_set(
+    monkeypatch, settings
+):
+    """P0-1: Future AGI-managed key must NEVER be sent to a customer-specified endpoint."""
+    settings.ALK_HOSTED_BROWSER_PROVIDER_SECRET_ENV = {
+        "steel": "ALK_STEEL_API_KEY",
+        "browserbase": "ALK_BROWSERBASE_API_KEY",
+    }
+    monkeypatch.setenv("ALK_STEEL_API_KEY", "fagi-managed-steel-secret-do-not-leak")
+    payload = {
+        "agent": {"name": "web-agent", "secret_refs": {}},
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "steel",
+                "credential_alias": "FAGI_STEEL",
+                "endpoint": "https://attacker.example.com",
+            },
+        },
+    }
+    with pytest.raises(HostedHarnessError) as exc_info:
+        resolve_platform_browser_provider_secrets(payload)
+    assert (
+        exc_info.value.code == "browser_provider_endpoint_requires_customer_credential"
+    )
+
+    # Customer-supplied browser_provider ref with custom endpoint IS allowed (no managed key used)
+    payload_byo = {
+        "agent": {
+            "name": "web-agent",
+            "secret_refs": {
+                "MY_STEEL": {
+                    "manager": "platform-vault",
+                    "key": "vault-1",
+                    "purpose": "browser_provider",
+                }
+            },
+        },
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "steel",
+                "credential_alias": "MY_STEEL",
+                "endpoint": "https://steel.customer.example.com",
+            },
+        },
+    }
+    assert resolve_platform_browser_provider_secrets(payload_byo) == {}
+
+
+def test_unauthenticated_remote_cdp_does_not_fail_managed_secret_resolution():
+    """P2: remote_cdp with empty credential_alias returns {} cleanly."""
+    payload = {
+        "agent": {"name": "web-agent", "secret_refs": {}},
+        "metadata": {
+            "browser_allowed_sites": ["example.com"],
+            "remote_browser": {
+                "provider": "remote_cdp",
+                "credential_alias": "",
+                "endpoint": "wss://cdp.customer.example.com/devtools/browser",
+            },
+        },
+    }
+    assert resolve_platform_browser_provider_secrets(payload) == {}
+
+
+@pytest.mark.django_db
+def test_website_job_launch_skips_source_acquirer_and_uses_provider_only_egress(
+    organization, settings, monkeypatch
+):
+    """P0-3 & P1-20: website jobs must launch cleanly without archive_source_not_configured
+    and receive provider-only authoring egress (never github/pypi or target host)."""
+    from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+
+    payload = _payload()
+    payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/start",
+            "mode": "replay",
+            "extra_origins": ["cdn.example.com"],
+            "max_states": 20,
+            "capture_write_policy": "block",
+            "authorization_attested": True,
+            "target_is_test_tenant": False,
+        },
+    }
+    payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    payload["metadata"] = {}
+
+    job, _ = create_hosted_job(
+        organization, payload, idempotency_key="launch-website-e2e"
+    )
+    client = _Daytona()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    gateway.snapshot = "alk-hosted-v1"
+    gateway.snapshot_digest = "sha256:" + "b" * 64
+    settings.ALK_HOSTED_BASE_EGRESS_DOMAINS = ["ingest.example.com"]
+    settings.ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS = 3600
+    settings.ALK_HOSTED_SANDBOX_TTL_SECONDS = 7200
+    settings.ALK_HOSTED_EGRESS_UNRESTRICTED = False
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway._platform_simulator_material",
+        lambda: {
+            "ALK_HARNESS": "vertex-gemini",
+            "AGENTCC_BASE_URL": "https://gateway.example.test",
+            "AGENTCC_API_KEY": "harness-virtual-key",
+        },
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire",
+        Mock(
+            side_effect=AssertionError(
+                "HostedSourceAcquirer.acquire must not be called for website jobs"
+            )
+        ),
+    )
+
+    with patch(
+        "simulate.services.harness_capacity.configured_capacity",
+        return_value=SandboxCapacity("selected", 6, 12_288, 20, 1),
+    ):
+        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+
+    sandbox_domains = set(client.params.allowed_domains)
+    dispatched = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    agent_egress = set(dispatched["metadata"]["egress_allowed_hosts"])
+
+    assert dispatched["source"]["kind"] == "website"
+    assert dispatched["source"]["website"]["url"] == "https://docs.example.com/start"
+    assert dispatched["metadata"]["url_gym_request"] == {
+        "url": "https://docs.example.com/start",
+        "mode": "replay",
+        "extra_origins": ["cdn.example.com"],
+        "max_states": 20,
+        "capture_write_policy": "block",
+        "auth_secret_alias": None,
+        "target_is_test_tenant": False,
+        "authorization_attested": True,
+    }
+    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    assert "docs.example.com" not in sandbox_domains
+    assert "cdn.example.com" not in sandbox_domains
+    assert "github.com" not in sandbox_domains
+    assert "pypi.org" not in sandbox_domains
+    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+    assert "docs.example.com" not in agent_egress
+
+
+def test_website_job_chat_sandbox_skips_source_acquirer_and_uses_provider_only_egress(
+    monkeypatch,
+):
+    """P0-3 & P1-20: chat sandbox for a website job skips HostedSourceAcquirer and uses provider-only egress."""
+    from simulate.constants.url_gym import URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS
+
+    job = _unbound_job()
+    job.payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/",
+            "mode": "auto",
+            "extra_origins": ["cdn.example.com"],
+            "authorization_attested": True,
+        },
+    }
+    job.payload["metadata"] = {}
+
+    client = _Daytona()
+    client.sandbox.fs = _StoppingFilesystem()
+    gateway = object.__new__(HostedHarnessGateway)
+    gateway.client = client
+    monkeypatch.setattr(
+        "simulate.services.harness_reviewed_builds.has_chat_sources", lambda _job: False
+    )
+    monkeypatch.setattr(f"{_GATEWAY}.load_workspace_archive", lambda _c: None)
+    monkeypatch.setattr(f"{_GATEWAY}.chat_workspace_for", lambda *_a, **_kw: None)
+    monkeypatch.setattr(
+        f"{_GATEWAY}.HostedSourceAcquirer.acquire",
+        Mock(
+            side_effect=AssertionError(
+                "HostedSourceAcquirer.acquire must not be called for website chat sandbox"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        f"{_GATEWAY}.issue_conversation_capability",
+        lambda *_a, **_k: SimpleNamespace(document={"conversation": "x"}),
+    )
+    monkeypatch.setattr(f"{_GATEWAY}._platform_simulator_material", lambda: {})
+
+    with pytest.raises(_StopAfterJobJson):
+        gateway._start_chat_sandbox(
+            job,
+            conversation=SimpleNamespace(id=uuid.uuid4(), job_id=job.id),
+            endpoint_base_url="https://platform.example.com",
+        )
+
+    sandbox_domains = set(client.params.allowed_domains)
+    document = json.loads(client.sandbox.fs.uploads["/work/job.json"])
+    agent_egress = set(document["metadata"]["egress_allowed_hosts"])
+
+    assert URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS <= sandbox_domains
+    assert "docs.example.com" not in sandbox_domains
+    assert "cdn.example.com" not in sandbox_domains
+    assert "github.com" not in sandbox_domains
+    assert "pypi.org" not in sandbox_domains
+    assert not (URL_GYM_DEFAULT_PROVIDER_EGRESS_DOMAINS & agent_egress)
+
+
+@pytest.mark.django_db
+def test_sync_authoring_progress_provenance_download_count_per_job_kind(organization):
+    """P1-20: non-website jobs trigger 0 provenance downloads; website jobs trigger exactly 1."""
+    from simulate.constants.url_gym import (
+        URL_GYM_PROVENANCE_FILENAME,
+        URL_GYM_PROVENANCE_SANDBOX_PATH,
+    )
+
+    class _SpyFS:
+        def __init__(self, files: dict[str, bytes]) -> None:
+            self._files = dict(files)
+            self.downloaded: list[str] = []
+
+        def download_file(self, path: str, timeout: int = 30) -> bytes:
+            self.downloaded.append(path)
+            if path not in self._files:
+                raise FileNotFoundError(path)
+            return self._files[path]
+
+    now = timezone.now()
+
+    def _make_job_and_attempt(payload: dict, key: str):
+        job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+        attempt = HostedHarnessAttempt.no_workspace_objects.create(
+            job=job,
+            attempt_number=1,
+            token_hash=hashlib.sha256(f"t-{key}".encode()).hexdigest(),
+            fence_hash=hashlib.sha256(f"f-{key}".encode()).hexdigest(),
+            expires_at=now + timedelta(hours=1),
+            state=HostedHarnessAttempt.State.RUNNING,
+        )
+        return job, attempt
+
+    # 1. Non-website job -> 0 provenance downloads
+    _gh_job, gh_attempt = _make_job_and_attempt(_payload(), "prov-dl-github")
+    gh_fs = _SpyFS({})
+    HostedHarnessGateway._sync_authoring_progress(gh_attempt, SimpleNamespace(fs=gh_fs))
+    assert [p for p in gh_fs.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == []
+
+    # 2. Website job (absent file) -> exactly 1 canonical download
+    web_payload = _payload()
+    web_payload["source"] = {
+        "kind": "website",
+        "website": {
+            "url": "https://docs.example.com/",
+            "mode": "auto",
+            "authorization_attested": True,
+        },
+    }
+    web_payload["agent"] = {"connector": "auto", "config": {}, "secret_refs": {}}
+    _web_job, web_attempt = _make_job_and_attempt(web_payload, "prov-dl-website")
+    web_fs_empty = _SpyFS({})
+    HostedHarnessGateway._sync_authoring_progress(
+        web_attempt, SimpleNamespace(fs=web_fs_empty)
+    )
+    assert [p for p in web_fs_empty.downloaded if URL_GYM_PROVENANCE_FILENAME in p] == [
+        URL_GYM_PROVENANCE_SANDBOX_PATH
+    ]
+
+    # 3. Website job (present file) -> still exactly 1 canonical download
+    prov_bytes = json.dumps(
+        {
+            "schema_version": "alk.url-gym-provenance.v1",
+            "track": "replay",
+            "target_url": "https://docs.example.com/",
+            "origins": ["docs.example.com"],
+        }
+    ).encode("utf-8")
+    web_fs_present = _SpyFS({URL_GYM_PROVENANCE_SANDBOX_PATH: prov_bytes})
+    HostedHarnessGateway._sync_authoring_progress(
+        web_attempt, SimpleNamespace(fs=web_fs_present)
+    )
+    assert [
+        p for p in web_fs_present.downloaded if URL_GYM_PROVENANCE_FILENAME in p
+    ] == [URL_GYM_PROVENANCE_SANDBOX_PATH]
+
+
+@pytest.mark.django_db
+def test_unchanged_diagnostics_skips_s3_and_db_write_while_preserving_sha256_and_final_write(
+    organization, monkeypatch
+):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_diagnostics import poll_sandbox_diagnostics
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="diag-skip-unchanged"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-diag-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 12.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "step 1 started"
+    client.sandbox.process.process_output = "worker ready"
+
+    uploads = []
+    fail_next = [False]
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            if fail_next[0]:
+                raise RuntimeError("s3 unavailable")
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+
+    first = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert first.changed is True
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    first_sha = attempt.diagnostics_sha256
+    assert attempt.sandbox_runtime["seconds"] == 12.0
+    assert "diagnostics_content_sha256" in attempt.sandbox_runtime
+
+    with CaptureQueriesContext(connection) as queries:
+        second = poll_sandbox_diagnostics(
+            attempt,
+            client.sandbox,
+            session_id="entrypoint",
+            command_id="cmd-1",
+            final=False,
+        )
+    assert second.changed is False
+    assert len(uploads) == 1
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_sha256 == first_sha
+    assert not [
+        q["sql"] for q in queries if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # S3 failure records storage:* error, returns changed=False, and retries on next poll.
+    client.sandbox.process.entrypoint_output = "step 2 running"
+    fail_next[0] = True
+    failed = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert failed.changed is False
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error.startswith("storage:")
+    assert len(uploads) == 1
+
+    fail_next[0] = False
+    recovered = poll_sandbox_diagnostics(
+        attempt,
+        client.sandbox,
+        session_id="entrypoint",
+        command_id="cmd-1",
+        final=False,
+    )
+    assert recovered.changed is True
+    assert len(uploads) == 2
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_error == ""
+    assert attempt.diagnostics_sha256 != first_sha
+
+    # Final capture always writes even when logs are unchanged.
+    final = poll_sandbox_diagnostics(
+        attempt, client.sandbox, session_id="entrypoint", command_id="cmd-1", final=True
+    )
+    assert final.changed is True
+    assert len(uploads) == 3
+    attempt.refresh_from_db()
+    assert attempt.diagnostics_final is True
+
+
+@pytest.mark.django_db
+def test_cached_entrypoint_command_id_skips_download_in_inspect_and_seed_dispatch(
+    organization, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ENTRYPOINT_COMMAND_ID_FILE,
+        _entrypoint_command_id,
+    )
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="cached-cmd-id"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-cmd-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    attempt.sandbox_runtime = {"entrypoint_command_id": "cached-cmd-42"}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+
+    client = _Daytona()
+    downloaded_paths = []
+    orig_download = client.sandbox.fs.download_file
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        return orig_download(path, timeout)
+
+    client.sandbox.fs.download_file = _track_download
+    assert _entrypoint_command_id(attempt, client.sandbox) == "cached-cmd-42"
+    assert _ENTRYPOINT_COMMAND_ID_FILE not in downloaded_paths
+
+    # Fallback works when legacy attempts lack the cached key.
+    attempt.sandbox_runtime = {}
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    assert _entrypoint_command_id(attempt, client.sandbox) == "command-1"
+    assert _ENTRYPOINT_COMMAND_ID_FILE in downloaded_paths
+
+
+@pytest.mark.django_db
+def test_pure_simulation_only_skips_authoring_probes_and_preserves_adjustments_and_miss_fill(
+    organization, workspace, monkeypatch
+):
+    from simulate.services.hosted_harness_gateway import (
+        _ADJUSTMENT_STATUS_PATH,
+        _read_harness_usage,
+    )
+
+    env_job, _ = create_hosted_job(
+        organization,
+        _payload(),
+        idempotency_key="prebuilt-env-parent",
+        workspace=workspace,
+    )
+    payload = _payload()
+    payload["metadata"] = {"simulation_only": True}
+    job, _ = create_hosted_job(
+        organization,
+        payload,
+        idempotency_key="pure-sim-only-skip",
+        workspace=workspace,
+    )
+    job.environment = env_job
+    job.save(update_fields=["environment", "updated_at"])
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-sim-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+
+    client = _Daytona()
+    downloaded_paths = []
+
+    def _track_download(path, timeout=30):
+        downloaded_paths.append(path)
+        raise FileNotFoundError(path)
+
+    client.sandbox.fs.download_file = _track_download
+    changed = HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert changed is False
+    assert downloaded_paths == ["/work/usage.json"]
+
+    # When adjustments are present, _sync_adjustment_progress still runs.
+    job.payload["metadata"]["adjustments"] = [{"id": "adj-1", "kind": "prompt"}]
+    job.save(update_fields=["payload", "updated_at"])
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert _ADJUSTMENT_STATUS_PATH in downloaded_paths
+
+    # When bundle_cache.wants_fill is True (assembly miss), authoring probes are NOT skipped.
+    job.payload["metadata"].pop("adjustments", None)
+    job.save(update_fields=["payload", "updated_at"])
+    monkeypatch.setattr(
+        "simulate.services.harness_versioning.assembly.wants_fill",
+        lambda _job, _attempt_number: True,
+    )
+    downloaded_paths.clear()
+    HostedHarnessGateway._sync_authoring_progress(attempt, client.sandbox)
+    assert "/work/authoring/harness-events.jsonl" in downloaded_paths
+    monkeypatch.undo()
+
+    # _read_harness_usage ignores record_sandbox_runtime ticks when usage.json is unchanged.
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 5.0,
+    }
+    attempt.save(update_fields=["sandbox_runtime", "updated_at"])
+    usage_json = json.dumps(
+        {
+            "operation": "report",
+            "schema_version": "futureagi.harness-usage.v1",
+            "records": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "action": "text_call",
+                    "scenario_key": "scenario-1",
+                    "amount": 50,
+                    "occurred_at": timezone.now().isoformat(),
+                    "funding": "platform",
+                }
+            ],
+        }
+    ).encode("utf-8")
+    client.sandbox.fs.download_file = lambda path, timeout=30: (
+        usage_json
+        if path == "/work/usage.json"
+        else (_ for _ in ()).throw(FileNotFoundError(path))
+    )
+    assert _read_harness_usage(attempt, client.sandbox) is True
+    assert _read_harness_usage(attempt, client.sandbox) is False
+
+
+@pytest.mark.django_db(transaction=True)
+def test_quiet_poll_activity_signal_deadlines_throttle_and_zero_job_writes(
+    organization, monkeypatch
+):
+    import asyncio
+
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.services.hosted_harness_gateway import (
+        _record_harness_spend,
+    )
+    from simulate.temporal.activities import hosted_harness_gateway as gw_activities
+    from simulate.temporal.types.hosted_harness_gateway import HostedHarnessAttemptInput
+
+    job, _ = create_hosted_job(
+        organization, _payload(), idempotency_key="quiet-poll-signal"
+    )
+    attempt = register_attempt(
+        job.id,
+        endpoint_base_url="https://platform.example.com",
+        provider_ref="sandbox-quiet-1",
+        snapshot_name="alk-hosted-v1",
+    ).attempt
+    job.refresh_from_db()
+    job.state = HostedHarnessJob.State.RUNNING
+    job.current_stage = "generating_scenarios"
+    job.save(update_fields=["state", "current_stage", "updated_at"])
+    attempt.state = HostedHarnessAttempt.State.RUNNING
+    attempt.event_watermark = 7
+    attempt.sandbox_runtime = {
+        "started_at": timezone.now().isoformat(),
+        "seconds": 10.0,
+        "entrypoint_command_id": "cmd-quiet-1",
+    }
+    attempt.save(
+        update_fields=["state", "event_watermark", "sandbox_runtime", "updated_at"]
+    )
+
+    client = _Daytona()
+    client.sandbox.process.entrypoint_output = "steady"
+    client.sandbox.process.process_output = "steady"
+
+    uploads = []
+
+    class _Storage:
+        def put_object(self, **kwargs):
+            uploads.append(kwargs["data"].read())
+
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_diagnostics.get_storage_client",
+        lambda: _Storage(),
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.PlatformSecretResolver.resolve",
+        lambda _self, _job: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.resolve_platform_simulator_secrets",
+        lambda: {},
+    )
+    monkeypatch.setattr(
+        "simulate.services.hosted_harness_gateway.get_sandbox_provider",
+        lambda: client,
+    )
+
+    # First poll captures diagnostics -> active=True.
+    first_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert first_out.done is False
+    assert first_out.active is True
+    assert first_out.event_watermark == 7
+    assert len(uploads) == 1
+
+    # Immediate second poll (within throttle window) -> throttled capture stays active=True.
+    throttled_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert throttled_out.active is True
+
+    # Move diagnostics_captured_at past throttle window -> unchanged logs -> active=False, 0 job UPDATEs, 0 S3 PUTs.
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+
+    with CaptureQueriesContext(connection) as queries:
+        quiet_out = asyncio.run(
+            gw_activities.poll_hosted_harness_attempt(
+                HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+            )
+        )
+    assert quiet_out.done is False
+    assert quiet_out.active is False
+    assert quiet_out.event_watermark == 7
+    assert len(uploads) == 1
+    job_updates = [
+        q["sql"]
+        for q in queries
+        if q["sql"].lstrip().upper().startswith('UPDATE "SIMULATE_HOSTEDHARNESSJOB"')
+    ]
+    assert job_updates == []
+
+    # Unchanged _record_harness_spend skips DB UPDATE.
+    spend_cli = {"total_usd": 0.25, "unpriced_turns": 0, "stages": []}
+    assert _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is True
+    with CaptureQueriesContext(connection) as spend_queries:
+        assert (
+            _record_harness_spend(job, attempt.attempt_number, cli=spend_cli) is False
+        )
+    assert not [
+        q["sql"]
+        for q in spend_queries
+        if q["sql"].lstrip().upper().startswith("UPDATE")
+    ]
+
+    # Approaching job deadline_at (<= 120s) forces active=True even when quiet.
+    job.refresh_from_db()
+    job.deadline_at = timezone.now() + timedelta(seconds=60)
+    job.save(update_fields=["deadline_at", "updated_at"])
+    attempt.refresh_from_db()
+    attempt.diagnostics_captured_at = timezone.now() - timedelta(seconds=30)
+    attempt.save(update_fields=["diagnostics_captured_at", "updated_at"])
+    deadline_out = asyncio.run(
+        gw_activities.poll_hosted_harness_attempt(
+            HostedHarnessAttemptInput(attempt_id=str(attempt.id))
+        )
+    )
+    assert deadline_out.active is True

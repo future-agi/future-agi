@@ -79,6 +79,8 @@ value_sets=(
   "tls-https-only|examples/bundled.yaml ci/tls.yaml ci/tls-https-only.yaml"
   # No rendered fsGroup: the TLS keys keep the Secret default mode.
   "tls-openshift|examples/bundled.yaml ci/tls.yaml ci/openshift.yaml"
+  # The code sandbox with codeExecutor.allowNetwork and the cluster's CIDRs.
+  "code-executor-network|examples/bundled.yaml ci/code-executor-network.yaml"
 )
 
 echo "== chart defaults: refuse to render, with guidance"
@@ -110,6 +112,11 @@ refused=(
   "collector ReadWriteOnce volume with two replicas|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.replicas=2"
   "collector ReadWriteOnce volume with autoscaling|fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica|--set fiCollector.persistence.enabled=true --set fiCollector.autoscaling.enabled=true"
   "collector volume with an unknown access mode|fiCollector.persistence.accessMode must be ReadWriteOnce or ReadWriteMany|--set fiCollector.persistence.enabled=true --set fiCollector.persistence.accessMode=ReadOnlyMany"
+  "gateway admin token in ConfigMap|agentccGateway.config.admin.token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.token=t"
+  "gateway previous admin token in ConfigMap|agentccGateway.config.admin.previous_token must not be set in the ConfigMap|--set-string agentccGateway.config.admin.previous_token=t"
+  "gateway control-plane token in ConfigMap|agentccGateway.config.control_plane.token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.token=t"
+  "gateway control-plane admin token in ConfigMap|agentccGateway.config.control_plane.admin_token must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.admin_token=t"
+  "gateway webhook secret in ConfigMap|agentccGateway.config.control_plane.webhook_secret must not be set in the ConfigMap|--set-string agentccGateway.config.control_plane.webhook_secret=t"
   "gateway TLS without a Secret|agentccGateway.tls.existingSecret is required|--set agentccGateway.tls.enabled=true"
   "frontend TLS without a Secret|frontend.tls.existingSecret is required|--set frontend.tls.enabled=true"
   "gateway TLS overlaps HTTP|agentccGateway.tls.port must differ|--set agentccGateway.tls.enabled=true --set agentccGateway.tls.existingSecret=gw --set agentccGateway.tls.port=8080"
@@ -151,6 +158,13 @@ refused=(
   "an LLM gateway host shared with the API|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=api.example.com"
   "an LLM gateway host shared with the app|gatewayApi.llmGateway.host must differ from the app and API hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=app.example.com"
   "an OTLP/gRPC host shared with the LLM gateway|gatewayApi.otlpGrpc.host is required and must differ from the HTTP route hosts|--set gatewayApi.enabled=true --set gatewayApi.parentRefs[0].name=gw --set gatewayApi.app.host=app.example.com --set gatewayApi.api.host=api.example.com --set gatewayApi.llmGateway.enabled=true --set gatewayApi.llmGateway.host=llm.example.com --set gatewayApi.otlpGrpc.enabled=true --set gatewayApi.otlpGrpc.host=llm.example.com"
+  "wildcard ALLOWED_HOSTS with public API URL|config.allowedHosts cannot be '*' when the API has a public URL|--set urls.api=https://api.example.com --set config.allowedHosts=*"
+  "wildcard CORS_ALLOWED_ORIGINS with public UI URL|config.corsAllowedOrigins cannot be '*' when the UI has a public URL|--set urls.app=https://app.example.com --set config.corsAllowedOrigins=*"
+  "code sandbox network without the cluster's CIDRs|codeExecutor.allowNetwork=true needs networkPolicy.clusterCIDRs|--set codeExecutor.enabled=true --set codeExecutor.allowNetwork=true"
+  "code sandbox network without the cluster's CIDRs or NetworkPolicies|codeExecutor.allowNetwork=true needs networkPolicy.clusterCIDRs|--set codeExecutor.enabled=true --set codeExecutor.allowNetwork=true --set networkPolicy.enabled=false"
+  "the deprecated sandbox internet switch alone|codeExecutor.allowInternetEgress=true needs codeExecutor.allowNetwork=true|--set codeExecutor.enabled=true --set codeExecutor.allowInternetEgress=true"
+  "the sandbox network flag in extraEnv|codeExecutor.extraEnv.CODE_EXECUTOR_ALLOW_NETWORK: set codeExecutor.allowNetwork|--set codeExecutor.enabled=true --set-string codeExecutor.extraEnv.CODE_EXECUTOR_ALLOW_NETWORK=true"
+  "a sandbox cluster CIDR that is not a CIDR|re:clusterCIDRs.*oes not match pattern|--set codeExecutor.enabled=true --set networkPolicy.clusterCIDRs[0]=cluster"
 )
 for case in "${refused[@]}"; do
   IFS='|' read -r name expected args <<<"$case"

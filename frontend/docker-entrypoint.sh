@@ -11,10 +11,20 @@ escape_js_string() {
 CONFIG_NAMES="
 VITE_HOST_API
 VITE_PUBLIC_API_ORIGIN
+VITE_AG_GRID_LICENSE_KEY
+VITE_OMEGA_CONSOLE_URL
+AGENTCC_GATEWAY_PORT
 VITE_HELP_LINK
 VITE_GOOGLE_SITE_KEY
 VITE_INSIGHTS_HUB
 VITE_SKILL_TRACES
+VITE_SKILL_CONFLICT_COMPARE
+VITE_SKILL_LINK_TOOLS
+VITE_SKILL_INSTALL_DECISIONS
+VITE_SKILL_ROTATION
+VITE_SKILLS_IMPORT_REVIEW
+VITE_PROMPT_SKILL_NAV
+VITE_SKILL_LIBRARY_ORDERING
 VITE_SESSION_REPLAY_BLOCKED_PATH_PREFIXES
 VITE_INTERACTIVE_REQUEST_TIMEOUT_MS
 VITE_ADD_QUEUE_CONTINUATION_MAX_PAGES
@@ -68,6 +78,16 @@ VITE_GROUND_TRUTH_DATASET_PAGE_SIZE
 VITE_DATASET_ROW_ADJACENCY_MAX_ROWS
 "
 
+# Written only when set to a non-empty value, after the names above. With
+# neither set, config.js is byte-for-byte what it is without this list, and the
+# build's own PostHog project stays in force (src/config-global.js reads a
+# non-blank runtime value first, then the build's). The E2E stack's PostHog
+# cohort sets both (e2e/stack/docker-compose.posthog-e2e.yml).
+OPTIONAL_CONFIG_NAMES="
+VITE_POSTHOG_KEY
+VITE_POSTHOG_HOST
+"
+
 write_config_entry() {
   config_name="$1"
   config_value=$(printenv "$config_name" 2>/dev/null || :)
@@ -83,6 +103,11 @@ if (: > "$CONFIG_PATH") 2>/dev/null; then
     printf '%s\n' 'window.__FUTURE_AGI_CONFIG__ = {'
     for config_name in $CONFIG_NAMES; do
       write_config_entry "$config_name"
+    done
+    for config_name in $OPTIONAL_CONFIG_NAMES; do
+      if [ -n "$(printenv "$config_name" 2>/dev/null || :)" ]; then
+        write_config_entry "$config_name"
+      fi
     done
     printf '%s\n' '};'
   } > "$CONFIG_PATH"

@@ -1,13 +1,15 @@
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import status
+from rest_framework import serializers, status
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
-from model_hub.models.develop_dataset import KnowledgeBaseFile
+from model_hub.selectors.error_localizer import (
+    list_error_localizer_tasks_for_call_executions,
+)
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
@@ -28,16 +30,22 @@ from simulate.serializers.response.run_test_evals import (
     EvalSummaryResponseSerializer,
 )
 from simulate.serializers.test_execution import CallExecutionSerializer
-from simulate.services.agent_definition import CredentialsNeedReentry
+from simulate.services.agent_definition import (
+    CredentialsNeedReentry,
+    validate_agent_knowledge_base,
+)
 from simulate.services.agent_overview import version_list_context
 from simulate.services.harness_agent_versions import connected_agent
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import (
+    clear_superseded_keys,
+    keys_typed_in,
     lock_request_agent,
     merge_definition_identity,
     plan_write,
+    provider_change_clears,
     writer_source,
 )
 from simulate.utils.eval_summary import (
@@ -47,6 +55,7 @@ from simulate.utils.eval_summary import (
     _get_eval_config_for_agent_version,
 )
 from simulate.utils.recording_visibility import recordings_kept_context
+from simulate.utils.test_execution_utils import visible_transcripts_prefetch
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -190,7 +199,42 @@ class CreateAgentVersionView(APIView):
                 data = ProviderCredentialsInput.from_request(
                     validated, request.data, source.provider or agent.provider or ""
                 )
+                raw_lk_url = (data.livekit_url or "").strip()
+                if raw_lk_url:
+                    from rest_framework import serializers as drf_serializers
+
+                    from simulate.serializers.requests.agent_definition import (
+                        stored_livekit_url,
+                        validate_livekit_url_value,
+                    )
+
+                    existing_lk_url = stored_livekit_url(source) or stored_livekit_url(
+                        agent
+                    )
+                    try:
+                        validate_livekit_url_value(
+                            raw_lk_url,
+                            allow_legacy_schemes=bool(
+                                existing_lk_url and raw_lk_url == existing_lk_url
+                            ),
+                        )
+                    except drf_serializers.ValidationError as exc:
+                        detail = (
+                            exc.detail[0]
+                            if isinstance(exc.detail, list) and exc.detail
+                            else exc.detail
+                        )
+                        return Response(
+                            build_error_envelope(
+                                "Invalid data for agent update",
+                                status_code=status.HTTP_400_BAD_REQUEST,
+                                details={"livekit_url": [str(detail)]},
+                            ),
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
                 plan = plan_write(source, data, copying=True)
+                typed_keys = keys_typed_in(validated)
+                provider_before = agent.provider
                 merge_definition_identity(agent, validated, plan)
 
                 # Update agent definition fields directly from validated data
@@ -218,27 +262,7 @@ class CreateAgentVersionView(APIView):
 
                 if "knowledge_base" in validated:
                     kb_id = validated["knowledge_base"]
-                    if kb_id is not None:
-                        # Validate knowledge base belongs to organization
-                        organization = (
-                            getattr(request, "organization", None)
-                            or request.user.organization
-                        )
-                        if not KnowledgeBaseFile.objects.filter(
-                            id=kb_id, organization=organization
-                        ).exists():
-                            return Response(
-                                build_error_envelope(
-                                    "Invalid data for agent update",
-                                    status_code=status.HTTP_400_BAD_REQUEST,
-                                    details={
-                                        "knowledge_base": [
-                                            "Knowledge base not found in your organization."
-                                        ]
-                                    },
-                                ),
-                                status=status.HTTP_400_BAD_REQUEST,
-                            )
+                    validate_agent_knowledge_base(kb_id, agent=agent)
                     agent.knowledge_base_id = kb_id
                     changed_fields.append("knowledge_base")
                 if changed_fields:
@@ -257,6 +281,18 @@ class CreateAgentVersionView(APIView):
 
                 copy_version_skills(getattr(source, "version", None), version)
                 plan.apply(version)
+                if plan.leaving_voice or provider_change_clears(
+                    provider_before, agent.provider
+                ):
+                    # No version keeps a key saved for another provider, drafts
+                    # included; only a key typed here stays.
+                    clear_superseded_keys(
+                        agent,
+                        plan,
+                        validated,
+                        typed_keys,
+                        providers=(provider_before, agent.provider),
+                    )
                 version.activate(
                     organization_id=agent.organization_id, workspace=workspace
                 )
@@ -291,6 +327,8 @@ class CreateAgentVersionView(APIView):
             return _error_response(
                 "Agent definition not found", status.HTTP_404_NOT_FOUND
             )
+        except serializers.ValidationError as error:
+            return _error_response(error.detail, status.HTTP_400_BAD_REQUEST)
         except ObservabilityRefused as error:
             return Response(refusal_body(error), status=status.HTTP_400_BAD_REQUEST)
         except CredentialsNeedReentry as error:
@@ -458,6 +496,10 @@ class RestoreAgentVersionView(APIView):
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except HostedHarnessError as e:
             return _error_response(e.message, e.status_code, code=e.code)
+        except CredentialsNeedReentry as error:
+            return _error_response(
+                error.message, status.HTTP_400_BAD_REQUEST, code=error.code
+            )
         except ValueError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:
@@ -544,9 +586,16 @@ class AgentVersionCallExecutionView(APIView):
                 deleted=False,
             )
 
-            call_executions = CallExecution.objects.filter(
-                agent_version=version, status="completed", eval_outputs__isnull=False
-            ).exclude(eval_outputs={})
+            call_executions = (
+                CallExecution.objects.filter(
+                    agent_version=version,
+                    status="completed",
+                    eval_outputs__isnull=False,
+                )
+                .exclude(eval_outputs={})
+                .select_related("scenario", "test_execution")
+                .prefetch_related(visible_transcripts_prefetch())
+            )
 
             paginator = ExtendedPageNumberPagination()
             # The call-log grid sends page_size, as it does to the trace lists;
@@ -556,10 +605,16 @@ class AgentVersionCallExecutionView(APIView):
             result_page = paginator.paginate_queryset(call_executions, request)
             # Whether each row's run keeps recordings, asked for the page at
             # once rather than once per row.
+            context = recordings_kept_context(result_page or [])
+            context["error_localizer_tasks_by_call"] = (
+                list_error_localizer_tasks_for_call_executions(
+                    [call.id for call in (result_page or ())], workspace=None
+                )
+            )
             serializer = CallExecutionSerializer(
                 result_page,
                 many=True,
-                context=recordings_kept_context(result_page or []),
+                context=context,
             )
 
             return paginator.get_paginated_response(serializer.data)

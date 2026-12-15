@@ -36,8 +36,7 @@ from typing import Any
 import structlog
 from django.http import HttpRequest, HttpResponse
 
-from tfc.utils.client_ip import get_client_ip as resolve_client_ip
-from tfc.utils.client_ip import trusted_proxies_configured
+from tfc.utils.client_ip import get_client_ip
 from tfc.utils.path_redaction import redact_token_path
 
 from .context import set_request_context, set_user_context
@@ -55,6 +54,8 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-jobs/secret-values/",
     "/simulate/api/harness-jobs/secret-files/",
+    # Carries plaintext secret values for typed build questions.
+    "/simulate/api/harness-jobs/*/build-questions/",
     "/simulate/api/harness-jobs/sources/",
     "/simulate/api/harness-environment-designs/documents/",
     "/simulate/api/harness-environments/*/sources/",
@@ -85,6 +86,13 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # An agent step's detail carries its raw port payloads and error message,
     # and is polled while the step runs.
     "/agent-playground/executions/*/nodes/",
+    # A graph run's detail carries the run's input and output payloads and each
+    # step's error message, nested sub-graph runs included, and is polled while
+    # the run is in progress.
+    "/agent-playground/graphs/*/executions/*/",
+    # Span and trace tag update routes carry user-defined tag payloads and responses.
+    "/tracer/observation-span/update-tags/",
+    "/tracer/trace/*/tags/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
@@ -530,14 +538,8 @@ class OTelContextMiddleware:
 
         return headers
 
-    def _get_client_ip(self, request: HttpRequest) -> str | None:
-        """Get client IP, handling proxies."""
-        if trusted_proxies_configured():
-            return str(resolve_client_ip(request)[0])
-        x_forwarded = request.META.get("HTTP_X_FORWARDED_FOR")
-        if x_forwarded:
-            return x_forwarded.split(",")[0].strip()
-        return request.META.get("HTTP_X_REAL_IP") or request.META.get("REMOTE_ADDR")
+    def _get_client_ip(self, request: HttpRequest) -> str:
+        return str(get_client_ip(request)[0])
 
 
 __all__ = ["OTelContextMiddleware", "recorded_path"]
