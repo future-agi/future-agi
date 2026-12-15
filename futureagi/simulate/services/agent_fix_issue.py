@@ -670,13 +670,13 @@ def _run(
         added, keys = _launch_cases(
             environment, locked.evidence_import, case_ids, launch
         )
-        if blocked := tree_check.blocker(baseline_tree(environment)):
-            raise blocked
         organization_id = str(environment.organization_id)
         require_agent_fix_usage(organization_id)
         require_harness_call_usage(environment)
         # Writing the variations is a builder turn, billed as authoring.
         require_harness_authoring(organization_id)
+        if blocked := tree_check.blocker(baseline_tree(environment)):
+            raise blocked
         if blocked := org_epoch_admission_blocker(
             environment.organization_id,
             requested_budget_usd=Decimal(launch.budget_credits) / Decimal(100),
@@ -876,6 +876,7 @@ def advance_issue_job(job_id: str) -> bool:
                 notify_user_ids=launch.notify_user_ids,
                 rca_synthesis=rca["synthesis"],
                 tree_check=tree_check,
+                proposer_model=launch.proposer_model,
             )
         except Exception as exc:
             # A plan limit is a refusal like any other, not an outage to retry.

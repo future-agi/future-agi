@@ -71,6 +71,7 @@ class ServiceToken:
     activation_config: tuple[str, str] | None = field(
         default=None, repr=False, compare=False
     )
+    heartbeat_secret: str | None = field(default=None, repr=False, compare=False)
 
     @property
     def refresh_due(self) -> bool:
@@ -194,6 +195,14 @@ def _unexpired_cached_token(config: tuple[str, str]) -> ServiceToken | None:
     return None
 
 
+def get_heartbeat_secret() -> bytes | None:
+    """Return the per-instance heartbeat secret from a live cached token, if any."""
+    token = cached_service_token()
+    if token is not None and token.heartbeat_secret:
+        return token.heartbeat_secret.encode("utf-8")
+    return None
+
+
 def invalidate_token() -> None:
     global _cached_token
     with _lock:
@@ -313,6 +322,12 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
     if not access_token:
         return None
 
+    raw_hb_secret = data.get("heartbeat_secret")
+    hb_secret = (
+        raw_hb_secret.strip()
+        if isinstance(raw_hb_secret, str) and raw_hb_secret.strip()
+        else None
+    )
     return ServiceToken(
         access_token=access_token,
         gateway_url=data.get("gateway_url", "https://gateway.futureagi.com"),
@@ -322,6 +337,7 @@ def _parse_service_token(data: dict, config: tuple[str, str]) -> ServiceToken | 
         scope=data.get("scope", "oss"),
         organization_id=_organization_claim(data),
         activation_config=config,
+        heartbeat_secret=hb_secret,
     )
 
 
@@ -452,7 +468,16 @@ def dispatch_managed_request(
         on_unauthorized,
         retry_after=response.headers.get("Retry-After"),
     )
-    return response.json()
+    data = response.json()
+    if isinstance(data, dict):
+        headers = getattr(response, "headers", None)
+        cost_header = headers.get("x-agentcc-cost") if headers is not None else None
+        if cost_header is not None:
+            try:
+                data["_agentcc_cost"] = float(cost_header)
+            except (TypeError, ValueError):
+                logger.debug("invalid_agentcc_cost_header", value=str(cost_header))
+    return data
 
 
 async def dispatch_managed_stream(

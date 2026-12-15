@@ -212,40 +212,10 @@ func defaultPatterns() map[string]string {
 func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 	var parts []string
 	if input.Request != nil {
-		// Each message's text, structured fields, and tool call arguments.
-		for i := range input.Request.Messages {
-			if t, ok := guardrails.MessageText(ctx, &input.Request.Messages[i]); ok {
-				parts = append(parts, t)
-			}
-			appendMessageText(&parts, input.Request.Messages[i])
-		}
-		for _, t := range input.Request.Tools {
-			if t.Function.Name != "" {
-				parts = append(parts, t.Function.Name)
-			}
-			if t.Function.Description != "" {
-				parts = append(parts, t.Function.Description)
-			}
-			if len(t.Function.Parameters) > 0 {
-				appendTextOrJSONStrings(&parts, string(t.Function.Parameters))
-			}
-		}
-		if len(input.Request.Stop) > 0 {
-			appendTextOrJSONStrings(&parts, string(input.Request.Stop))
-		}
-		if input.Request.ResponseFormat != nil && len(input.Request.ResponseFormat.JSONSchema) > 0 {
-			appendTextOrJSONStrings(&parts, string(input.Request.ResponseFormat.JSONSchema))
-		}
-		if len(input.Request.Extra) > 0 {
-			keys := make([]string, 0, len(input.Request.Extra))
-			for k := range input.Request.Extra {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				appendTextOrJSONStrings(&parts, string(input.Request.Extra[k]))
-			}
-		}
+		appendRequestText(ctx, &parts, input.Request)
+	}
+	if input.InspectionRequest != nil && input.InspectionRequest != input.Request {
+		appendRequestText(ctx, &parts, input.InspectionRequest)
 	}
 	if input.Response != nil {
 		for _, c := range input.Response.Choices {
@@ -253,6 +223,43 @@ func extractAllText(ctx context.Context, input *guardrails.CheckInput) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+func appendRequestText(ctx context.Context, parts *[]string, req *models.ChatCompletionRequest) {
+	// Each message's text, structured fields, and tool call arguments.
+	for i := range req.Messages {
+		if t, ok := guardrails.MessageText(ctx, &req.Messages[i]); ok {
+			*parts = append(*parts, t)
+		}
+		appendMessageText(parts, req.Messages[i])
+	}
+	for _, t := range req.Tools {
+		if t.Function.Name != "" {
+			*parts = append(*parts, t.Function.Name)
+		}
+		if t.Function.Description != "" {
+			*parts = append(*parts, t.Function.Description)
+		}
+		if len(t.Function.Parameters) > 0 {
+			appendTextOrJSONStrings(parts, string(t.Function.Parameters))
+		}
+	}
+	if len(req.Stop) > 0 {
+		appendTextOrJSONStrings(parts, string(req.Stop))
+	}
+	if req.ResponseFormat != nil && len(req.ResponseFormat.JSONSchema) > 0 {
+		appendTextOrJSONStrings(parts, string(req.ResponseFormat.JSONSchema))
+	}
+	if len(req.Extra) > 0 {
+		keys := make([]string, 0, len(req.Extra))
+		for k := range req.Extra {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			appendTextOrJSONStrings(parts, string(req.Extra[k]))
+		}
+	}
 }
 
 func appendMessageText(parts *[]string, m models.Message) {

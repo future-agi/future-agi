@@ -209,6 +209,42 @@ class SharedLinkViewSet(BaseModelViewSetMixin, ModelViewSet):
 # --------------------------------------------------------------------------
 
 
+_ASCII_LOWER_TABLE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    "abcdefghijklmnopqrstuvwxyz",
+)
+
+
+def _ascii_lower(value: str) -> str:
+    """Fold ASCII letters A-Z to lowercase without folding non-ASCII letters."""
+    return value.translate(_ASCII_LOWER_TABLE)
+
+
+def _creator_has_live_access(user, link) -> bool:
+    """Allow the creator exception only while the creator remains an active org member."""
+    if not user or not getattr(user, "is_active", False):
+        return False
+    if link.created_by_id is None or user.id != link.created_by_id:
+        return False
+    if link.organization_id is None:
+        return False
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.routers import force_primary
+
+    with force_primary():
+        if OrganizationMembership.no_workspace_objects.filter(
+            user_id=user.id,
+            organization_id=link.organization_id,
+            is_active=True,
+            deleted=False,
+        ).exists():
+            return True
+        if OrganizationMembership.all_objects.filter(user_id=user.id).exists():
+            return False
+        return bool(getattr(user, "organization_id", None) == link.organization_id)
+
+
 def _check_shared_link_access(request, token):
     """Load a share token's link and apply its access rules.
 
@@ -243,11 +279,15 @@ def _check_shared_link_access(request, token):
                 "Authentication required to access this link",
                 code="not_authenticated",
             )
-        has_access = link.access_list.filter(
-            email__iexact=request.user.email, deleted=False
-        ).exists()
-        # Also allow the creator
-        if not has_access and request.user != link.created_by:
+        user_email = _ascii_lower(request.user.email or "")
+        has_access = bool(user_email) and any(
+            _ascii_lower(addr) == user_email
+            for addr in link.access_list.filter(deleted=False).values_list(
+                "email", flat=True
+            )
+        )
+        # Allow the creator only while they remain an active member of the link's org
+        if not has_access and not _creator_has_live_access(request.user, link):
             return None, _gm.forbidden_response(
                 "You don't have access to this shared resource"
             )
@@ -377,12 +417,18 @@ class SharedIssueSidebarView(APIView):
         trace_id = request.validated_query_data.get("trace_id") or None
 
         def _build():
+            from tracer.services.simulation_recordings import request_recording_memo
+
             scope = _shared_issue_scope(link, trace_id)
             if scope is None:
                 return None
             cluster_id, project_ids, _ = scope
             result = feed_service.get_sidebar(
-                cluster_id, project_ids, trace_id=trace_id
+                cluster_id,
+                project_ids,
+                trace_id=trace_id,
+                organization=link.organization,
+                memo=request_recording_memo(request),
             )
             return FeedSidebarSerializer(result).data if result is not None else None
 
@@ -708,9 +754,15 @@ def _grant_access(link, email, granted_by):
     still counts it, so re-inviting restores that row instead of inserting.
     """
     user = User.objects.filter(email=email).first()
-    entry = SharedLinkAccess.all_objects.filter(
-        shared_link=link, email__iexact=email
-    ).first()
+    folded_email = _ascii_lower(email)
+    entry = next(
+        (
+            candidate
+            for candidate in SharedLinkAccess.all_objects.filter(shared_link=link)
+            if _ascii_lower(candidate.email) == folded_email
+        ),
+        None,
+    )
     if entry is None:
         entry = SharedLinkAccess.objects.create(
             shared_link=link, email=email, user=user, granted_by=granted_by
@@ -814,7 +866,13 @@ def _resolve_shared_error_issue(link):
         "trends": _tab(
             "trends", TrendsTabResponseSerializer, feed_service.get_trends_tab, days=14
         ),
-        "sidebar": _tab("sidebar", FeedSidebarSerializer, feed_service.get_sidebar),
+        "sidebar": _tab(
+            "sidebar",
+            FeedSidebarSerializer,
+            feed_service.get_sidebar,
+            organization=link.organization,
+            memo={},
+        ),
     }
 
 

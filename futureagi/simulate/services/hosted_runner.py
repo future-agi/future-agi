@@ -386,7 +386,10 @@ def build_start_runner_job(
 
     adapter, world_kind = _MODE_TO_ENVIRONMENT[mode]
     dataset = _personas_for_scenarios(
-        scenarios, selected_keys=selected_keys, row_order=row_order
+        scenarios,
+        selected_keys=selected_keys,
+        row_order=row_order,
+        run_persona=_saved_run_persona(test_execution),
     )
 
     spec = {
@@ -442,6 +445,13 @@ def build_start_runner_job(
     return job
 
 
+def _saved_run_persona(test_execution: Any) -> dict[str, Any] | None:
+    """The saved persona a run was started with, as create_selected_harness_run stores it."""
+    metadata = getattr(test_execution, "execution_metadata", None)
+    persona = metadata.get("persona") if isinstance(metadata, dict) else None
+    return persona if isinstance(persona, dict) and persona else None
+
+
 def _load_scenarios(scenario_ids: list[str], run_test) -> list[Scenarios]:
     """The named scenarios of the run test's organization and workspace, in
     the given order; any other id is left out."""
@@ -467,6 +477,7 @@ def _personas_for_scenarios(
     scenarios: list[Scenarios],
     selected_keys: set[tuple[str, str | None]] | None = None,
     row_order: list[str] | None = None,
+    run_persona: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Expand dataset scenarios into one SDK test case per platform row.
 
@@ -526,6 +537,16 @@ def _personas_for_scenarios(
             "selected call executions could not be mapped one-to-one to runner "
             f"cases (matched {len(personas)} of {len(selected_keys)})"
         )
+    if isinstance(run_persona, dict) and run_persona:
+        overlay = {
+            k: v
+            for k, v in run_persona.items()
+            if k not in ("id", "simulation_type") and v not in (None, "", [])
+        }
+        for case in personas:
+            base = dict(case.get("persona") or {})
+            base.update(overlay)
+            case["persona"] = base
     return personas
 
 

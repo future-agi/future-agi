@@ -183,6 +183,7 @@ func (p *GuardrailPlugin) ProcessRequest(ctx context.Context, rc *models.Request
 	if p.engine != nil && p.engine.PreCount() > 0 {
 		input := &CheckInput{
 			Request:            requestForChecks(ctx, rc),
+			InspectionRequest:  rc.SelectedGuardrailRequest,
 			Metadata:           checkMetadata(rc),
 			CallerMetadataKeys: rc.CustomMetadataKeys,
 		}
@@ -872,6 +873,9 @@ func orgCheckInput(ctx context.Context, rc *models.RequestContext, g Guardrail, 
 		Request:            requestForChecks(ctx, rc),
 		Metadata:           metadata,
 		CallerMetadataKeys: rc.CustomMetadataKeys,
+	}
+	if stage == StagePre {
+		input.InspectionRequest = rc.SelectedGuardrailRequest
 	}
 	if stage == StagePost {
 		input.Request = requestForAnswerChecks(ctx, rc)

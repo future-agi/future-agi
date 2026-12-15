@@ -2,11 +2,13 @@
 Management command to backfill existing TraceAnnotation and ItemAnnotation
 records into the unified Score model.
 
-ORDERING DEPENDENCY: this creates trace/span Scores WITHOUT
-``tracer_project_id``, so any rows it writes are invisible to PG annotation-label
-discovery until stamped. If this is ever run after
-``backfill_score_tracer_project``, re-run that command afterwards to stamp the
-new rows.
+Trace/span Scores are stamped with ``tracer_project_id`` (and span Scores with
+an annotator also get ``trace_id``) when the source resolves to a project. Rows
+whose project cannot be resolved are written without ``tracer_project_id`` and
+stay invisible to PG annotation-label discovery until stamped, so re-run
+``backfill_score_tracer_project`` after this command if any were written. Rows
+that already exist are updated in place (``update_or_create``), which
+overwrites their value and any resolved ``trace_id`` / ``tracer_project_id``.
 
 Usage:
     python manage.py backfill_scores                       # both sources

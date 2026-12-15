@@ -109,7 +109,7 @@ configure_dpkg() {
       return 0
     fi
     if [[ $status != 124 && $status != 137 ]] && (( attempt < max_attempts )) && \
-      grep -qiE 'dpkg (frontend lock|status database).*locked|unable to lock' "$stderr"; then
+      grep -qiE 'dpkg (frontend lock|database lock|status database).*locked|unable to lock' "$stderr"; then
       rm -f "$stderr"
       echo "::warning::dpkg lock still held after timeout (attempt $attempt/$max_attempts); waiting 2s before retry"
       sleep 2

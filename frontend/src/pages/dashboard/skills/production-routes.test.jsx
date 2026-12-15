@@ -26,10 +26,12 @@ import ContextCampaignPage from "./contexts/ContextCampaignPage";
 import SkillsReviewsPage from "./SkillsReviewsPage";
 import ContextTraceCaptureAction from "src/sections/skills/contexts/ContextTraceCaptureAction";
 import FalconAIFab from "src/sections/falcon-ai/components/FalconAIFab";
+import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
 
 const identity = vi.hoisted(() => ({
   workspace: "00000000-0000-4000-8000-000000000001",
   campaigns: false,
+  falconAi: false,
 }));
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ authenticated: true, user: { id: "author" } }),
@@ -192,6 +194,8 @@ const mount = (path) =>
 beforeEach(() => {
   vi.clearAllMocks();
   identity.campaigns = false;
+  identity.falconAi = false;
+  useFalconStore.setState({ isSidebarOpen: false });
   context.latest_version = 4;
   localStorage.setItem("context-file-view", "source");
   client = new QueryClient({
@@ -199,7 +203,13 @@ beforeEach(() => {
   });
   axios.get.mockImplementation(async (url) => {
     if (url.endsWith("/capabilities/"))
-      return envelope({ campaigns_enabled: identity.campaigns });
+      return {
+        data: {
+          result: { campaigns_enabled: identity.campaigns },
+          campaigns_enabled: identity.campaigns,
+          features: { falcon_ai: { allowed: identity.falconAi } },
+        },
+      };
     if (url.endsWith("/review-inbox/"))
       return envelope({ ...page([]), unread_count: 0 });
     if (url === "/model-hub/skills/contexts/") return envelope(page([context]));
@@ -554,6 +564,8 @@ it("puts the assistant in the Skills navigation row instead of a floating button
     ).toHaveTextContent("/dashboard/falcon-ai"),
   );
   cleanup();
+  client.clear();
+  identity.falconAi = true;
   mountWithAssistant("/dashboard/skills/contexts");
   await screen.findByRole("button", { name: "policy-context" });
   // When Falcon AI is unlicensed, Ctrl/Cmd+K stays free for the command palette instead of opening an upsell.
@@ -575,6 +587,7 @@ it("shows no floating assistant on Skills routes on phones either, only the navi
     dispatchEvent: () => false,
   });
   try {
+    identity.falconAi = true;
     mountWithAssistant("/dashboard/skills/contexts");
     await screen.findByRole("button", { name: "policy-context" });
     expect(

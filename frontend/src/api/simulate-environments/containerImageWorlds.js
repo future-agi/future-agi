@@ -1,5 +1,5 @@
-import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
+import axios from "src/utils/axios";
 
 export const ACTIVE_IMAGE_WORLD_STORAGE_KEY =
   "futureagi.containerImageWorld.activeId";

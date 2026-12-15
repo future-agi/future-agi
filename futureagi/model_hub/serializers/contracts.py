@@ -3569,7 +3569,18 @@ class UserEvalUpdateRequestSerializer(serializers.Serializer):
 class StartEvalsProcessRequestSerializer(serializers.Serializer):
     user_eval_ids = serializers.ListField(child=serializers.UUIDField())
     experiment_id = serializers.UUIDField(required=False)
-    failed_only = serializers.BooleanField(required=False, default=False)
+    failed_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Retry only failed cells. Requires experiment_id when true.",
+    )
+
+    def validate(self, attrs):
+        if attrs.get("failed_only") and not attrs.get("experiment_id"):
+            raise serializers.ValidationError(
+                {"failed_only": "experiment_id is required when failed_only is true."}
+            )
+        return attrs
 
 
 class StopUserEvalRequestSerializer(serializers.Serializer):
@@ -3609,3 +3620,34 @@ class ExperimentAdditionalEvaluationsRequestSerializer(serializers.Serializer):
         child=serializers.UUIDField(),
         allow_empty=False,
     )
+
+
+class KnowledgeBaseReadinessResultSerializer(serializers.Serializer):
+    ready = serializers.BooleanField()
+    message = serializers.CharField(allow_blank=True)
+
+
+class KnowledgeBaseReadinessResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = KnowledgeBaseReadinessResultSerializer()
+
+
+class KnowledgeBaseRetryRequestSerializer(serializers.Serializer):
+    kb_id = serializers.UUIDField()
+    file_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_empty=True,
+        max_length=100,
+    )
+
+
+class KnowledgeBaseRetryResultSerializer(serializers.Serializer):
+    kb_id = serializers.UUIDField()
+    retried_file_ids = serializers.ListField(child=serializers.UUIDField())
+    detail = serializers.CharField()
+
+
+class KnowledgeBaseRetryResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = KnowledgeBaseRetryResultSerializer()

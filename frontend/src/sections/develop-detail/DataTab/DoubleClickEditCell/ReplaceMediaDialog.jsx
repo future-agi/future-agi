@@ -11,7 +11,7 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 import SvgColor from "src/components/svg-color";
 import PropTypes from "prop-types";
 import { ShowComponent } from "../../../../components/show";

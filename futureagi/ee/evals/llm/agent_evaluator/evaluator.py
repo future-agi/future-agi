@@ -21,6 +21,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
@@ -52,6 +53,7 @@ from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
     EvalConfigError,
     MediaNotAccessibleError,
+    UpstreamUnavailableError,
 )
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
@@ -476,6 +478,8 @@ def _build_openai_media_blocks(
     from urllib.request import Request as _Request
     from urllib.request import urlopen as _urlopen
 
+    from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+
     media_types = url_media_types or {}
     blocks: list = []
     for img_url in image_urls:
@@ -520,9 +524,9 @@ def _build_openai_media_blocks(
             logger.warning(
                 "media_download_failed",
                 key=key,
-                url=url[:200],
+                url=redact_media_url(url),
                 media_type=url_type,
-                error=str(dl_err),
+                error=redact_media_error(dl_err, raw_url=url),
             )
             raise MediaNotAccessibleError(key=key) from dl_err
     return blocks
@@ -602,6 +606,66 @@ _RENDER_PDF_URL_RE = re.compile(
     r"^https?://\S+\.pdf(\?\S*)?$",
     re.IGNORECASE,
 )
+
+
+def _is_numeric_stat(value: object) -> bool:
+    """Return True only for real numeric stat values (excluding booleans)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _format_root_quick_stats(root: str, data: object) -> str:
+    """Format quick trace/session summary lines for system prompt scaffolding.
+
+    Dataset rows and other non-trace/session roots are never treated as
+    trace/session metadata, so user column values (for example a column named
+    ``span_count``) cannot be interpolated into system instructions.
+    """
+    if not isinstance(data, dict) or root not in ("trace", "session"):
+        return ""
+    if root == "trace":
+        span_count = data.get("span_count")
+        if (
+            not isinstance(span_count, (int, float))
+            or isinstance(span_count, bool)
+            or span_count <= 0
+        ):
+            return ""
+        raw_errors = data.get("error_count", 0)
+        error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+        raw_latency = data.get("total_latency_ms", 0)
+        latency = raw_latency if _is_numeric_stat(raw_latency) else 0
+        out = f"  Spans: {span_count}, Errors: {error_count}, Latency: {latency}ms\n"
+        spans_list = data.get("spans")
+        if isinstance(spans_list, list) and spans_list:
+            type_counts: dict[str, int] = {}
+            for sp in spans_list:
+                if isinstance(sp, dict):
+                    obs_type = sp.get("observation_type", "?")
+                    if isinstance(obs_type, str):
+                        type_counts[obs_type] = type_counts.get(obs_type, 0) + 1
+            if type_counts:
+                out += f"  Span types: {json.dumps(type_counts)}\n"
+        return out
+
+    trace_count = data.get("trace_count")
+    if (
+        not isinstance(trace_count, (int, float))
+        or isinstance(trace_count, bool)
+        or trace_count <= 0
+    ):
+        return ""
+    raw_total_spans = data.get("total_spans", 0)
+    total_spans = raw_total_spans if _is_numeric_stat(raw_total_spans) else 0
+    raw_errors = data.get("error_count", 0)
+    error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+    raw_duration = data.get("duration_seconds")
+    duration = raw_duration if _is_numeric_stat(raw_duration) else "?"
+    return (
+        f"  Traces: {trace_count}, "
+        f"Total spans: {total_spans}, "
+        f"Errors: {error_count}, "
+        f"Duration: {duration}s\n"
+    )
 
 
 class AgentEvaluator:
@@ -1273,8 +1337,6 @@ class AgentEvaluator:
             # but _render_prompt's per-root pointer is still there and
             # now points at a tool that's actually wired.
             if _loaded_roots_info:
-                import json as _json_disc
-
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
 
                 # Context definitions — only for loaded roots. Strings live
@@ -1299,31 +1361,8 @@ class AgentEvaluator:
                         if _hosted
                         else f"**{_root}**:\n"
                     )
-                    # Add quick stats if trace/session shaped
-                    if isinstance(_rd, dict):
-                        if _rd.get("span_count"):
-                            tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Latency: {_rd.get('total_latency_ms', 0)}ms\n"
-                            )
-                            # Show span type breakdown if spans loaded
-                            _spans_list = _rd.get("spans", [])
-                            if _spans_list:
-                                _type_counts = {}
-                                for _sp in _spans_list:
-                                    _t = _sp.get("observation_type", "?")
-                                    _type_counts[_t] = _type_counts.get(_t, 0) + 1
-                                tool_scaffolding += (
-                                    f"  Span types: {_json_disc.dumps(_type_counts)}\n"
-                                )
-                        elif _rd.get("trace_count"):
-                            tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
-                                f"Total spans: {_rd.get('total_spans', 0)}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Duration: {_rd.get('duration_seconds', '?')}s\n"
-                            )
+                    # Add quick stats only for trusted trace/session roots with numeric metadata
+                    tool_scaffolding += _format_root_quick_stats(_root, _rd)
 
                 # Action menu + per-root traversal recipes. Strings live in
                 # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
@@ -1407,15 +1446,25 @@ class AgentEvaluator:
                         else f"**{_root}**:\n"
                     )
                     if isinstance(_rd, dict):
-                        if _root == "trace" and _rd.get("span_count"):
+                        if (
+                            _root == "trace"
+                            and _is_numeric_stat(_rd.get("span_count"))
+                            and _rd["span_count"] > 0
+                        ):
+                            _exp_err = _rd.get("error_count", 0)
+                            _exp_err = _exp_err if _is_numeric_stat(_exp_err) else 0
                             tool_scaffolding += (
                                 f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}\n"
+                                f"Errors: {_exp_err}\n"
                                 f"  Path: iterate `trace_context.spans[N]` (each has "
                                 f"`id`, `name`, `observation_type`, `status`) → "
                                 f'`span_detail` query="<id>" for input/output.\n'
                             )
-                        elif _root == "session" and _rd.get("trace_count"):
+                        elif (
+                            _root == "session"
+                            and _is_numeric_stat(_rd.get("trace_count"))
+                            and _rd["trace_count"] > 0
+                        ):
                             tool_scaffolding += (
                                 f"  Traces: {_rd['trace_count']}, "
                                 f"Spans: {_rd.get('total_spans', 0)}\n"
@@ -1506,6 +1555,16 @@ class AgentEvaluator:
             )
             self.agent_mode = "auto"
 
+        # A nested evaluation can replace the instance's current ID and flags.
+        eval_id = self._current_eval_id
+        has_context = _has_trace_data or self._has_context_data
+
+        def clear_eval_context():
+            if has_context:
+                from ai_tools.tools.web.trace_explorer import clear_context_data
+
+                clear_context_data(eval_id)
+
         # 2b. Protect fast path — single gateway call, no agent loop.
         call_type = kwargs.get("call_type", "")
         if self._is_protect or call_type in ("protect", "protect_flash"):
@@ -1526,6 +1585,8 @@ class AgentEvaluator:
                     **e.diagnostics,
                 )
                 raise
+            finally:
+                clear_eval_context()
 
         # 3. Run the agent loop
         logger.info(
@@ -1602,14 +1663,7 @@ class AgentEvaluator:
                 raise
             raise ValueError(USER_FACING_EVAL_FAILED) from e
         finally:
-            # Clean up any context data from the store. The legacy
-            # clear_trace_data wrapper routes to clear_context_data, which
-            # removes every root for this eval_id — covers both the
-            # legacy row-context path and the new auto-context roots.
-            if _has_trace_data or self._has_context_data:
-                from ai_tools.tools.web.trace_explorer import clear_trace_data
-
-                clear_trace_data(self._current_eval_id)
+            clear_eval_context()
 
     def _run_protect(
         self,
@@ -1669,7 +1723,7 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core.llm.llm import LLM, GatewayTransportError
 
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
@@ -1677,17 +1731,28 @@ class AgentEvaluator:
             temperature=0.0,
             max_tokens=protect_max_tokens,
         )
-        response = llm._try_gateway_completion(
-            {
-                "model": alias,
-                "messages": messages,
-                "temperature": 0.0,
-                "max_tokens": protect_max_tokens,
-                "stream": False,
-            }
-        )
+        try:
+            response = llm._try_gateway_completion(
+                {
+                    "model": alias,
+                    "messages": messages,
+                    "temperature": 0.0,
+                    "max_tokens": protect_max_tokens,
+                    "stream": False,
+                },
+                raise_on_transport_failure=True,
+            )
+        except GatewayTransportError as exc:
+            # Only a transport outage (connection, timeout, gateway 5xx after
+            # the retries) is retryable upstream unavailability.
+            raise UpstreamUnavailableError(
+                "Protect evaluation failed: gateway unreachable "
+                "(connection, timeout or 5xx)."
+            ) from exc
 
         if response is None:
+            # No gateway client, a skipped gateway, or a 4xx/auth error: a
+            # configuration fault, kept on the server-error path.
             raise ValueError(
                 "Protect evaluation failed: gateway unavailable or returned no response."
             )
@@ -2697,16 +2762,21 @@ class AgentEvaluator:
                 # Keep the configured response schema on the recovery call.
                 # It is the last attempt even if its transport fails.
                 final_text = ""
-                async for chunk in agent.llm_client.stream_completion(
-                    clean_messages, tools=None
-                ):
-                    usage = chunk.get("usage") or {}
-                    agent.total_input_tokens += usage.get("prompt_tokens", 0)
-                    agent.total_output_tokens += usage.get("completion_tokens", 0)
-                    for choice in chunk.get("choices", []) or []:
-                        final_text += (choice.get("delta") or {}).get("content") or ""
-                        if choice.get("finish_reason"):
-                            agent_result["finish_reason"] = choice["finish_reason"]
+                # Close the stream in this task, not later from the loop's
+                # async-generator finalizer, so a cancelled call's tracing
+                # context is detached in the context that attached it.
+                async with aclosing(
+                    agent.llm_client.stream_completion(clean_messages, tools=None)
+                ) as stream:
+                    async for chunk in stream:
+                        usage = chunk.get("usage") or {}
+                        agent.total_input_tokens += usage.get("prompt_tokens", 0)
+                        agent.total_output_tokens += usage.get("completion_tokens", 0)
+                        for choice in chunk.get("choices", []) or []:
+                            delta = choice.get("delta") or {}
+                            final_text += delta.get("content") or ""
+                            if choice.get("finish_reason"):
+                                agent_result["finish_reason"] = choice["finish_reason"]
                 agent_result["content"] = final_text
                 agent_result["input_tokens"] = agent.total_input_tokens
                 agent_result["output_tokens"] = agent.total_output_tokens
@@ -2884,13 +2954,11 @@ class AgentEvaluator:
                 pass
 
         if self.user_id:
-            try:
-                user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
-                pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
+            candidate = User.objects.filter(id=self.user_id, is_active=True).first()
+            if candidate is not None and (
+                org is None or candidate.can_access_organization(org)
+            ):
+                user = candidate
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 

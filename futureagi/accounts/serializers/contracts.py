@@ -91,7 +91,9 @@ class LoginRequestSerializer(serializers.Serializer):
 
 
 class TokenRefreshRequestSerializer(serializers.Serializer):
-    refresh = serializers.CharField()
+    # The web app sends none: its refresh token is in the fi_refresh cookie
+    # (accounts/middleware/refresh_cookie.py).
+    refresh = serializers.CharField(required=False, allow_blank=True)
     recaptcha_response = serializers.CharField(required=False, allow_blank=True)
     localhost_bypass = serializers.BooleanField(required=False, default=False)
 
@@ -363,6 +365,16 @@ class AWSMarketplaceSignupResponseSerializer(serializers.Serializer):
     result = AWSMarketplaceSignupResultSerializer()
 
 
+class AWSMarketplaceLaunchClaimResultSerializer(serializers.Serializer):
+    message = serializers.CharField()
+    linked = serializers.BooleanField()
+
+
+class AWSMarketplaceLaunchClaimResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = AWSMarketplaceLaunchClaimResultSerializer()
+
+
 class GCPMarketplaceSignupResultSerializer(serializers.Serializer):
     message = serializers.CharField()
     user_email = IDNAEmailField()
@@ -483,6 +495,10 @@ class AWSMarketplaceSignupRequestSerializer(serializers.Serializer):
 
 class AWSMarketplaceLaunchRequestSerializer(serializers.Serializer):
     x_amzn_marketplace_token = serializers.CharField()
+
+
+class AWSMarketplaceLaunchClaimRequestSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=128, trim_whitespace=True)
 
 
 class GCPMarketplaceTokenFormSerializer(serializers.Serializer):

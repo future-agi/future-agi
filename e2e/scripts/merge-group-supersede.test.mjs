@@ -22,8 +22,6 @@ const BY_REF = [
   "backend-ci.yml",
   "django-support-gate.yml",
   "e2e-ci.yml",
-  "images-ci.yml",
-  "model-serving-ci.yml",
   "sdk-eval-quickstart-gate.yml",
 ];
 // Already cancel on their ref-keyed group.
@@ -33,8 +31,7 @@ const CANCEL_ALWAYS = ["python-lint.yml", "python-types.yml"];
 const PER_COMMIT_OR_RUN = {
   "api-contracts.yml":
     "api-contracts-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}",
-  "fi-collector-ci.yml":
-    "fi-collector-ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('pr-{0}', github.event.pull_request.number) || github.event.merge_group.head_sha || format('run-{0}', github.run_id) }}",
+  "merge-group-reaper.yml": "cancel-superseded-merge-group",
   "frontend-develop.yml":
     "frontend-develop-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.event.merge_group.head_sha || github.run_id }}",
   "omega-gateway-ci.yml":

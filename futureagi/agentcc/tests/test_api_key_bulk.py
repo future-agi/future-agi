@@ -24,7 +24,7 @@ from agentcc.services.auth_bridge import (
 from agentcc.views.api_key_bulk import APIKeyBulkView
 from tfc import routers
 
-ADMIN_TOKEN = "agentcc-admin-secret"
+ADMIN_TOKEN = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.fixture(autouse=True)

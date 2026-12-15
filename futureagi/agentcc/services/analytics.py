@@ -67,6 +67,7 @@ MAX_PERCENTILE_SAMPLE = 50_000
 # Client-cancelled requests (HTTP 499) are not server/gateway failures and must
 # not inflate error-rate KPIs or error breakdowns.
 _ANALYTICS_ERROR_Q = Q(is_error=True) & ~Q(status_code=499)
+_ERROR_FILTER = _ANALYTICS_ERROR_Q
 
 UNKNOWN_GROUP = "unknown"
 OTHER_GROUP = "Other"

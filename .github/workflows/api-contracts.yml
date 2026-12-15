@@ -7,7 +7,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened]
   push:
-    branches: [main, develop, dev]
+    branches: [main, develop, dev, "release/*"]
     paths:
       - "api_contracts/**"
       - "frontend/src/api/contracts/**"
