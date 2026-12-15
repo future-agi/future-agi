@@ -12,6 +12,7 @@ from collections.abc import Callable
 
 import structlog
 from django.db import IntegrityError, transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from agentic_eval.core.database.ch_vector import ClickHouseVectorDB
@@ -345,6 +346,15 @@ def create_cluster(
     bind_scan_occurrence(
         cluster=cluster, finding_id=issue.issue_id, trace_id=issue.trace_id
     )
+    member_last = (
+        ErrorClusterTraces.objects.filter(cluster=cluster)
+        .aggregate(last=Max("occurred_at"))
+        .get("last")
+    )
+    if member_last is not None:
+        cluster.first_seen = member_last
+        cluster.last_seen = member_last
+        cluster.save(update_fields=["first_seen", "last_seen", "updated_at"])
     from tracer.services.feed_alerts.events import record_issue_event
 
     record_issue_event(
@@ -584,7 +594,15 @@ def assign_to_cluster(
     cluster.unique_traces = unique
     # total_events is a lifetime counter and is not rendered in the feed row.
     cluster.total_events = (cluster.total_events or 0) + 1
-    cluster.last_seen = timezone.now()
+    member_last = (
+        ErrorClusterTraces.objects.filter(cluster=cluster)
+        .aggregate(last=Max("occurred_at"))
+        .get("last")
+    )
+    seen_at = member_last or timezone.now()
+    cluster.last_seen = (
+        max(cluster.last_seen, seen_at) if cluster.last_seen else seen_at
+    )
     cluster.save(
         update_fields=[
             "error_count",
