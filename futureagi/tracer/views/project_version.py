@@ -234,6 +234,12 @@ class ProjectVersionView(BaseModelViewSetMixin, ModelViewSet):
             self.permission_denied(request, message="Select a workspace first.")
 
     def get_queryset(self):
+        if (
+            getattr(self.request, "workspace", None) is None
+            and getattr(self.request, "organization", None) is None
+        ):
+            return ProjectVersion.objects.none()
+
         project_version_id = self.kwargs.get("pk")
 
         request_organization = _get_request_organization(self.request)

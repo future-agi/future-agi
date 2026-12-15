@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "corelogic-prop-mcp"
+version: "1.0.0"
+name: "CoreLogic Property MCP"
+description: "Pull parcel title history, climate wildfire/flood hazard scores, and AVMs via CoreLogic MCP."
+vendor:
+  name: "CoreLogic"
+  domains:
+    - "corelogic.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "real-estate"
+  - "property-risk"
+  - "valuation"
+tags:
+  - "corelogic"
+  - "flood-risk"
+  - "avm"
+  - "mcp"
+docsUrl: "https://developer.corelogic.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.corelogic.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

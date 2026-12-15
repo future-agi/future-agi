@@ -501,6 +501,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     source_scenario_key = serializers.SerializerMethodField()
     harness_outcome_status = serializers.SerializerMethodField()
     trial_index = serializers.SerializerMethodField()
+    persona_attribution = serializers.SerializerMethodField()
 
     # New fields for simulator and agent definition used in this execution
     simulator_agent_name = serializers.CharField(
@@ -548,6 +549,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
     csat_score = serializers.SerializerMethodField()
     processing_skipped = serializers.SerializerMethodField()
     processing_skip_reason = serializers.SerializerMethodField()
+    ttfw_ms = serializers.SerializerMethodField()
+    media_connected_offset_ms = serializers.SerializerMethodField()
+    provider_end_reason = serializers.SerializerMethodField()
 
     # Rerun snapshots field - only show call_and_eval reruns
     rerun_snapshots = serializers.SerializerMethodField()
@@ -592,6 +596,7 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "source_scenario_key",
             "trial_index",
             "harness_outcome_status",
+            "persona_attribution",
             "scenario_graph",
             "scenario_graph_id",
             # Conversation metrics fields
@@ -615,6 +620,9 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
             "csat_score",
             "processing_skipped",
             "processing_skip_reason",
+            "ttfw_ms",
+            "media_connected_offset_ms",
+            "provider_end_reason",
             # Rerun snapshots
             "rerun_snapshots",
             # Snapshot metadata fields
@@ -645,6 +653,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         # field, its rerun snapshots included.
         if not self._recordings_kept(instance):
             withhold_call_recordings(data, call_recording_source(instance))
+        meta = data.get("call_metadata")
+        if isinstance(meta, dict) and "user_api_key" in meta:
+            data["call_metadata"] = {
+                k: v for k, v in meta.items() if k != "user_api_key"
+            }
         return data
 
     def get_source_scenario_key(self, obj):
@@ -656,6 +669,10 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
 
     def get_trial_index(self, obj):
         return (obj.call_metadata or {}).get("harness_trial_index")
+
+    def get_persona_attribution(self, obj):
+        metadata = obj.call_metadata if isinstance(obj.call_metadata, dict) else {}
+        return metadata.get("persona_attribution")
 
     def get_session_id(self, obj):
         """
@@ -1610,6 +1627,40 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         _, reason = self._get_processing_skip(obj)
         return reason
 
+    def _call_metadata_dict(self, obj) -> dict:
+        if isinstance(obj, dict):
+            meta = obj.get("call_metadata")
+        else:
+            meta = getattr(obj, "call_metadata", None)
+        return meta if isinstance(meta, dict) else {}
+
+    def _metadata_ms(self, obj, key: str) -> int | None:
+        value = self._call_metadata_dict(obj).get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return int(round(value))
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_ttfw_ms(self, obj):
+        return self._metadata_ms(obj, "ttfw_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.IntegerField(allow_null=True)
+    )
+    def get_media_connected_offset_ms(self, obj):
+        return self._metadata_ms(obj, "media_connected_offset_ms")
+
+    @swagger_serializer_method(
+        serializer_or_field=serializers.CharField(allow_null=True)
+    )
+    def get_provider_end_reason(self, obj):
+        value = self._call_metadata_dict(obj).get("provider_end_reason")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+
 
 class TestExecutionDetailResponseSerializer(serializers.Serializer):
     """Paginated response for GET /simulate/test-executions/{id}/."""
@@ -1840,6 +1891,11 @@ class CallExecutionSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        meta = data.get("call_metadata")
+        if isinstance(meta, dict) and "user_api_key" in meta:
+            data["call_metadata"] = {
+                k: v for k, v in meta.items() if k != "user_api_key"
+            }
         # Where the call's run is not known to keep recordings, its recording
         # fields read empty, its provider data and metadata hold no URL, and
         # its error-localizer tasks are served without their sources. Only
@@ -2061,6 +2117,8 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_attempted(self, obj):
         """Count calls that are not pending or queued for this test execution."""
+        if hasattr(obj, "_calls_total"):
+            return obj._calls_total - obj._calls_pending - obj._calls_queued
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)
@@ -2094,6 +2152,11 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_connected_percentage(self, obj):
         """Calculate percentage of calls connected (duration > 0 seconds) for this test execution."""
+        if hasattr(obj, "_calls_total") and hasattr(obj, "_calls_connected"):
+            calls_attempted = obj._calls_total - obj._calls_pending - obj._calls_queued
+            if calls_attempted == 0:
+                return 0.0
+            return round((obj._calls_connected / calls_attempted) * 100, 2)
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)

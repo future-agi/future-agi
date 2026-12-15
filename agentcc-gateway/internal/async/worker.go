@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -62,6 +63,27 @@ func (c WorkerConfig) withDefaults() WorkerConfig {
 		c.MaxJobTimeout = DefaultMaxJobTimeout
 	}
 	return c
+}
+
+type callerMetadataKeysContextKey struct{}
+
+// WithCallerMetadataKeys attaches the caller-supplied metadata key names from a
+// queued job to ctx so a ProviderFunc can restore RequestContext.CustomMetadataKeys.
+func WithCallerMetadataKeys(ctx context.Context, keys []string) context.Context {
+	if len(keys) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, callerMetadataKeysContextKey{}, slices.Clone(keys))
+}
+
+// CallerMetadataKeysFromContext returns a fresh copy of the caller-supplied
+// metadata key names carried on ctx, or nil if none were attached.
+func CallerMetadataKeysFromContext(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	keys, _ := ctx.Value(callerMetadataKeysContextKey{}).([]string)
+	return slices.Clone(keys)
 }
 
 // Worker processes async jobs from a queue. It runs each job with the
@@ -481,7 +503,8 @@ func (w *Worker) processJob(jobID string) {
 	if exec == nil {
 		err = models.ErrInternal("async job has no executor")
 	} else {
-		result, err = exec(ctx)
+		providerCtx := WithCallerMetadataKeys(ctx, snap.CallerMetadataKeys)
+		result, err = exec(providerCtx)
 	}
 	if err == nil && (result == nil || result.Response == nil) {
 		err = models.ErrInternal("no response from provider")

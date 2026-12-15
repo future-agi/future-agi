@@ -110,12 +110,12 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 	meta := copyErrorMetadata(e.Metadata)
 	meta["provider"], meta["provider_status"], meta["provider_message"] = name, e.ProviderStatus, providerMessage
 	if e.ProviderStatus > 0 {
-		if e.Type != "" {
+		if e.Type != "" && !e.SynthesizedType {
 			meta["provider_type"] = e.Type
 		}
 		// An adapter that answered provider_error for a code of the
 		// gateway's (models.ReserveGatewayCode) kept the provider's own.
-		if _, kept := meta["provider_code"]; !kept && wellFormedProviderCode(e.Code) {
+		if _, kept := meta["provider_code"]; !kept && wellFormedProviderCode(e.Code) && !e.SynthesizedCode {
 			meta["provider_code"] = e.Code
 		}
 	}
@@ -155,10 +155,10 @@ func attributeProviderFailure(e *models.APIError, name, owner string) *models.AP
 		return out
 	}
 
-	if out.Status >= http.StatusInternalServerError || out.Type == "" {
+	if out.Status >= http.StatusInternalServerError || out.Type == "" || e.SynthesizedType {
 		out.Type = models.ErrTypeUpstream
 	}
-	if !wellFormedProviderCode(out.Code) {
+	if !wellFormedProviderCode(out.Code) || e.SynthesizedCode {
 		out.Code = fmt.Sprintf("provider_%d", status)
 	}
 	// A 404 from the org's own provider is most often its base_url or

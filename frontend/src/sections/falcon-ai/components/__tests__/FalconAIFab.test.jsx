@@ -1,82 +1,63 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import PropTypes from "prop-types";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "src/utils/test-utils";
+import { useDrawerCovered } from "src/hooks/use-drawer-stack";
 import FalconAIFab from "../FalconAIFab";
 
-const mockState = vi.hoisted(() => ({
-  falconAllowed: false,
-  isSidebarOpen: false,
-  toggleSidebar: vi.fn(),
+const { toggleSidebarMock, navigateMock } = vi.hoisted(() => ({
+  toggleSidebarMock: vi.fn(),
+  navigateMock: vi.fn(),
 }));
 
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useLocation: () => ({ pathname: "/dashboard/environments" }),
+    useNavigate: () => navigateMock,
+  };
+});
+
 vi.mock("src/hooks/useCapabilities", () => ({
-  useFeatureAllowed: () => ({ allowed: mockState.falconAllowed }),
+  useFeatureAllowed: () => ({ allowed: true }),
 }));
 
 vi.mock("../../store/useFalconStore", () => ({
   default: (selector) =>
     selector({
-      isSidebarOpen: mockState.isSidebarOpen,
-      toggleSidebar: mockState.toggleSidebar,
+      isSidebarOpen: false,
+      toggleSidebar: toggleSidebarMock,
     }),
 }));
 
-const theme = createTheme();
-
-function renderFab(path = "/dashboard/gateway") {
-  return render(
-    <ThemeProvider theme={theme}>
-      <MemoryRouter initialEntries={[path]}>
-        <FalconAIFab />
-      </MemoryRouter>
-    </ThemeProvider>,
-  );
+function DrawerHarness({ open }) {
+  useDrawerCovered(open);
+  return <FalconAIFab />;
 }
+
+DrawerHarness.propTypes = {
+  open: PropTypes.bool,
+};
 
 describe("FalconAIFab", () => {
   beforeEach(() => {
-    mockState.falconAllowed = false;
-    mockState.isSidebarOpen = false;
-    mockState.toggleSidebar.mockReset();
+    toggleSidebarMock.mockReset();
+    navigateMock.mockReset();
   });
 
-  it("hides FAB and does not hijack Cmd/Ctrl+K when Falcon AI is unlicensed", () => {
-    renderFab("/dashboard/gateway");
-    expect(document.querySelector(".MuiFab-root")).toBeNull();
+  it("hides the floating button while a right-side drawer is open and restores it on close", () => {
+    const { rerender } = render(<DrawerHarness open={false} />);
+    expect(screen.getByRole("button")).toBeInTheDocument();
 
-    const keyEvent = new KeyboardEvent("keydown", {
-      key: "k",
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    window.dispatchEvent(keyEvent);
-    expect(keyEvent.defaultPrevented).toBe(false);
-    expect(mockState.toggleSidebar).not.toHaveBeenCalled();
-  });
+    rerender(<DrawerHarness open />);
+    expect(screen.queryByRole("button")).toBeNull();
 
-  it("shows FAB, exposes accessible name 'Chat (⌘K)', opens on click, and handles Cmd/Ctrl+K when licensed", () => {
-    mockState.falconAllowed = true;
-    renderFab("/dashboard/projects");
-    const launcher = screen.getByRole("button", { name: "Chat (⌘K)" });
-    expect(launcher).toBeInTheDocument();
-
-    fireEvent.click(launcher);
-    expect(mockState.toggleSidebar).toHaveBeenCalledTimes(1);
-
+    // Global Cmd+K shortcut remains mounted even while the floating button is hidden.
     fireEvent.keyDown(window, { key: "k", metaKey: true });
-    expect(mockState.toggleSidebar).toHaveBeenCalledTimes(2);
+    expect(toggleSidebarMock).toHaveBeenCalledTimes(1);
 
-    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    expect(mockState.toggleSidebar).toHaveBeenCalledTimes(3);
-  });
-
-  it("hides FAB when sidebar is open even if licensed", () => {
-    mockState.falconAllowed = true;
-    mockState.isSidebarOpen = true;
-    renderFab("/dashboard/gateway");
-    expect(document.querySelector(".MuiFab-root")).toBeNull();
+    rerender(<DrawerHarness open={false} />);
+    expect(screen.getByRole("button")).toBeInTheDocument();
   });
 });

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import uuid
 from typing import Any
 
 import structlog
@@ -153,12 +154,26 @@ def _mask_secret_display(secret: str | None) -> str | None:
     return f"{val[:4]}...{val[-4:]}"
 
 
+def _is_valid_uuid(value: Any) -> bool:
+    if isinstance(value, uuid.UUID):
+        return True
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        uuid.UUID(value.strip())
+    except ValueError:
+        return False
+    return True
+
+
 def _workspace_allowed_for_org(organization_id: Any, workspace_id: Any) -> bool:
     """Verify workspace scope matches ambient context and belongs to the org."""
-    if not organization_id:
+    if not organization_id or not _is_valid_uuid(organization_id):
         return False
     if not workspace_id:
         return True
+    if not _is_valid_uuid(workspace_id):
+        return False
     current_ws = get_current_workspace()
     if current_ws is not None and (
         str(current_ws.pk) != str(workspace_id)
@@ -177,7 +192,7 @@ def _workspace_allowed_for_org(organization_id: Any, workspace_id: Any) -> bool:
 
 def _active_gateway_credentials(organization_id: Any, workspace_id: Any = None):
     """Return active ``AgentccProviderCredential`` rows visible to the caller scope."""
-    if not organization_id:
+    if not organization_id or not _is_valid_uuid(organization_id):
         return []
     if workspace_id and not _workspace_allowed_for_org(organization_id, workspace_id):
         return []
@@ -391,6 +406,12 @@ def lookup_model_hub_provider_key(
 ) -> str | None:
     """Look up an active ``model_hub.ApiKey`` plain key for ``provider``."""
     if not organization_id or not isinstance(provider, str) or not provider.strip():
+        return None
+    try:
+        uuid.UUID(str(organization_id))
+        if workspace_id is not None and workspace_id != "":
+            uuid.UUID(str(workspace_id))
+    except (ValueError, TypeError, AttributeError):
         return None
     if workspace_id and not _workspace_allowed_for_org(organization_id, workspace_id):
         return None

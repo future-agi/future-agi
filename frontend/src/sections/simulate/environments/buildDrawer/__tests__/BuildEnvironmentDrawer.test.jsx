@@ -366,7 +366,7 @@ describe("agent reading availability", () => {
   it("opens the persisted connection sidebar inside the ready world", async () => {
     window.history.replaceState({}, "", "/");
     render({}, false);
-    fireEvent.click(screen.getByRole("button", { name: "Use with my agent" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Retail" }));
     const worldTab = screen.getByRole("tab", { name: "Use with my agent" });
     fireEvent.click(
       screen.getByRole("button", { name: "Connect a new agent" }),
@@ -376,6 +376,9 @@ describe("agent reading availability", () => {
     ).toBeVisible();
     expect(screen.queryByRole("tab", { name: /Code/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Connect Vapi" })).toBeNull();
+    expect(
+      screen.getByText("Vapi chat agents can't be connected yet."),
+    ).toBeVisible();
     // Modal accessibility hides the background from interaction, but its
     // pixels must remain visible under the incoming slide.
     expect(worldTab).toBeVisible();
@@ -534,15 +537,13 @@ describe("BuildEnvironmentDrawer catalog", () => {
     expect(screen.getByText(/No way to connect matches/)).toBeInTheDocument();
   });
 
-  it("lists the published ready environments, each with its two ways in", () => {
+  it("lists the published ready environments, each card one way in", () => {
     render();
     const card = screen.getByRole("listitem", { name: "Retail" });
     expect(card).toHaveTextContent("100 tasks · Not locked");
+    expect(within(card).getAllByRole("button")).toHaveLength(1);
     expect(
-      within(card).getByRole("button", { name: "Use with my agent" }),
-    ).toBeEnabled();
-    expect(
-      within(card).getByRole("button", { name: "Customize" }),
+      within(card).getByRole("button", { name: "Open Retail" }),
     ).toBeEnabled();
     expect(screen.queryByText("SaaS sandbox")).toBeNull();
     expect(screen.queryByText("UI only")).toBeNull();
@@ -1043,7 +1044,9 @@ describe("BuildEnvironmentDrawer setup", () => {
     ).toBeEnabled();
     expect(screen.getByRole("button", { name: "Run preflight" })).toBeEnabled();
     expect(screen.getByDisplayValue("kept name")).toBeInTheDocument();
-    expect(screen.getByText("acme/agent at main")).toBeInTheDocument();
+    expect(
+      screen.getByText("acme/agent at main · agent.py"),
+    ).toBeInTheDocument();
     expect(
       screen.getByText("0 of 1 set", { exact: false }),
     ).toBeInTheDocument();
@@ -1088,7 +1091,9 @@ describe("BuildEnvironmentDrawer setup", () => {
     render({ way: "upload" });
     expect(screen.getByText("Upload a ZIP")).toBeInTheDocument();
     expect(screen.queryByText("Upload a folder or ZIP")).toBeNull();
-    expect(screen.getByText("data-analyst-agent.zip")).toBeInTheDocument();
+    expect(
+      screen.getByText("data-analyst-agent.zip · agent.py"),
+    ).toBeInTheDocument();
   });
 
   it("starts a way afresh when it is picked from the list", () => {
@@ -1154,6 +1159,7 @@ describe("BuildEnvironmentDrawer setup", () => {
     const onClose = render();
     fireEvent.click(screen.getByRole("tab", { name: /Hosted platforms/ }));
     connect("Vapi");
+    fireEvent.click(screen.getByRole("radio", { name: "Connect only" }));
     fireEvent.change(screen.getByPlaceholderText("asst_9f2c…"), {
       target: { value: "asst_1" },
     });

@@ -74,11 +74,15 @@ env:
   # exactly once. Raise it only with measurements: each leg pays the fixed cost
   # of building, pulling and booting a stack before its first test (11 to 15
   # minutes; the boot alone took 7 to 11, most of it the database migrate).
-  # Measured at 6 legs on three queue runs (27 Nov 2026): Distributed suite
-  # steps took 700 to 1,170 s and set the queue's wall time; Standalone legs
-  # finished 5 to 10 minutes earlier, so Standalone stays at 6.
-  E2E_SHARDS: "8"
-  E2E_STANDALONE_SHARDS: "6"
+  # Raised from 8 Distributed and 6 Standalone legs to 14 and 10 (#10251).
+  # Three queue runs each way (13 and 14 Dec 2026): the slowest Distributed
+  # leg fell from 1,160-1,184 s to 906-936 s (its suite step from 876-908 s
+  # to 581-610 s), and the slowest Standalone leg from 1,087-1,142 s to
+  # 736-766 s. Every leg of a run started within two minutes, so the extra
+  # legs did not wait for runners; each still pays the fixed cost, about ten
+  # more legs per run. e2e/README.md (Shards) states the same counts.
+  E2E_SHARDS: "14"
+  E2E_STANDALONE_SHARDS: "10"
   SKILL_PAIR_UV_VERSION: "0.11.33"
   CACHE_REPO: ghcr.io/future-agi/future-agi/e2e-cache
   # The release builds' layer cache, read only (the slim backend's).
@@ -150,7 +154,7 @@ jobs:
     # verdict reads its result. !cancelled() first, as for queue-pool.
     name: Queue fork check
     if: ${{ !cancelled() && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     continue-on-error: true
     permissions:
@@ -186,7 +190,7 @@ jobs:
   changes:
     needs: queue-pool
     if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     # The shards step retries its one GitHub API read for up to 300 s plus a
     # last 60 s try (360 s); the db step stops at 2 minutes; checkout, the
     # migration check and planning take about 2: about 10 minutes, 5 short.
@@ -688,7 +692,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-        # Registered journeys run on paid Blacksmith runners. A pull request or queue
+        # Registered journeys each take a whole runner (hosted by default, Blacksmith
+        # only on the SKILLS_JOURNEY_RUNNER override). A pull request or queue
         # group runs the ones its diff can affect; dev pushes, nightly and dispatches
         # run all seven, and so does any change to what all of them share. Fork PRs
         # run none (their dev push covers them).
@@ -703,6 +708,7 @@ jobs:
             'e2e/scripts/skills-journey-*' 'e2e/scripts/skills-coverage.*' 'e2e/scripts/test_skills_coverage.py'
             'e2e/stack/**' 'e2e/package.json' 'e2e/yarn.lock' 'e2e/playwright.config.ts'
             'bin/e2e' '.github/workflows/e2e-ci.yml' '.github/workflows/skills-e2e-journeys.yml'
+            'scripts/reclaim-runner-disk.sh'
           )
           ranges=()
           case "$GITHUB_EVENT_NAME" in
@@ -1080,6 +1086,9 @@ jobs:
       # One failing leg must not cancel the others: a labelled PR runs both
       # stacks, and every shard's result is part of the report job's proof.
       fail-fast: false
+      # Cap per-PR shard fan-out via vars.PR_MATRIX_MAX_PARALLEL without dropping
+      # legs or capping merge-group, push, dispatch, base=main, or release-PR runs.
+      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
       # One leg per stack and shard, each stack with its own shard count
       # (E2E_SHARDS, E2E_STANDALONE_SHARDS). Each shard builds the images from
       # the registry cache, boots its own stack and runs its share of the spec
@@ -2973,18 +2982,20 @@ jobs:
         queue-pool,
       ]
     if: ${{ !cancelled() && needs.changes.outputs.any == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check required-coverage controls
+        run: python3 -I e2e/scripts/test_skills_coverage.py
       - name: Every Skills job finished as this run requires
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq -e '([."skill-packages".result, ."skill-packages".outputs.application_result, .skills.result, ."campaign-executor".result] | all(. == "success")) and
             (if .changes.outputs.journeys == "[]" then ."skills-journeys".result == "skipped" else ."skills-journeys".result == "success" end)' <<< "$NEEDS"
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: skill-passes-*
@@ -3000,8 +3011,6 @@ jobs:
         with:
           pattern: skills-journey-*
           path: ${{ runner.temp }}/skills-journeys
-      - name: Check required-coverage controls
-        run: python3 -I e2e/scripts/test_skills_coverage.py
       - name: Require every Skills case on this tested commit
         env:
           SDK_COMMIT: ${{ needs.skill-packages.outputs.sdk }}
@@ -3454,7 +3463,7 @@ jobs:
       fail-fast: false
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     # The receipts step retries GitHub API reads (shard-report.mjs: up to
     # 300 s a read, no retry pause later than 540 s after it starts), so it
     # has its own 13-minute limit: 540 s + one 60 s try in flight + about 90 s
@@ -3570,7 +3579,7 @@ jobs:
       fail-fast: false
       matrix:
         stack: ${{ fromJSON(needs.changes.outputs.stacks) }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 5
     # The workflow's own permissions (contents: read): nothing more.
     steps:
@@ -3607,7 +3616,7 @@ jobs:
     # as passing for every pull request on this head commit. On a draft the
     # suites skipped, so the last step fails the gate.
     if: ${{ always() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 5
     steps:
       - name: Fail closed unless the suite and its report passed, or nothing needed to run

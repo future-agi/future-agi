@@ -3,17 +3,15 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
-import Iconify from "src/components/iconify";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 const MAX_ITEMS = 5;
 
@@ -70,9 +68,10 @@ export default function ConfirmDialog({
   const shown = items.slice(0, MAX_ITEMS);
   const more = items.length - shown.length;
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={busy ? undefined : onClose}
+      closeLabel="Close dialog"
       maxWidth="xs"
       fullWidth
       TransitionProps={{
@@ -118,14 +117,6 @@ export default function ConfirmDialog({
         >
           {title}
         </DialogTitle>
-        <IconButton
-          aria-label="Close dialog"
-          onClick={onClose}
-          disabled={busy}
-          sx={{ mt: 1.5, flexShrink: 0, color: "text.secondary" }}
-        >
-          <Iconify icon="solar:close-linear" />
-        </IconButton>
       </Box>
       {/* The title's own bottom padding is the gap: the X row sits between
           them, so MUI's title + content rule does not apply. */}
@@ -206,7 +197,7 @@ export default function ConfirmDialog({
           {confirmLabel}
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 }
 

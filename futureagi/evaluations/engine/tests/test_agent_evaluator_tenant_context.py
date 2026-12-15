@@ -231,3 +231,58 @@ def test_build_eval_setup_threads_org_and_workspace_to_system_agent_evaluator(
     assert eval_id == "AgentEvaluator"
     assert recorded["organization_id"] == str(organization.id)
     assert recorded["workspace_id"] == str(workspace.id)
+
+
+@pytest.mark.django_db
+def test_user_id_in_the_request_configuration_never_reaches_the_agent_evaluator(
+    organization, workspace, monkeypatch
+):
+    """A user id sent in an eval run's configuration does not become the
+    member the agent evaluator acts as; the evaluator is built without one."""
+    from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.views.utils import evals as evals_mod
+
+    template = EvalTemplate.objects.create(
+        name=f"agent_eval_user_scope_{uuid.uuid4().hex[:8]}",
+        owner="system",
+        organization=None,
+        workspace=None,
+        eval_type="agent",
+        config={
+            "eval_type_id": "AgentEvaluator",
+            "rule_prompt": "Check identity verification compliance.",
+            "output": "Pass/Fail",
+            "required_keys": ["conversation"],
+        },
+    )
+    # Undo the post_save auto-assignment, as for seeded system templates.
+    EvalTemplate.objects.filter(pk=template.pk).update(
+        organization=None, workspace=None
+    )
+    template.refresh_from_db()
+    recorded = {}
+
+    class _FakeAgentEvaluator:
+        def __init__(self, **kwargs):
+            recorded.update(kwargs)
+
+    named_member = str(uuid.uuid4())
+    monkeypatch.delattr(evals_mod, "AgentEvaluator", raising=False)
+    with patch(
+        "evaluations.engine.registry.get_eval_class",
+        return_value=_FakeAgentEvaluator,
+    ):
+        _, eval_instance, eval_id, _ = evals_mod._build_eval_setup(
+            config={"config": {"user_id": named_member}},
+            template=template,
+            org=organization,
+            model="gpt-4o",
+            workspace=workspace,
+            source="simulate",
+        )
+
+    assert isinstance(eval_instance, _FakeAgentEvaluator)
+    assert eval_id == "AgentEvaluator"
+    assert "user_id" not in recorded
+    assert recorded["organization_id"] == str(organization.id)
+    assert recorded["workspace_id"] == str(workspace.id)

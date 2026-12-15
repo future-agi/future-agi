@@ -207,3 +207,65 @@ async def test_async_generate_prompt_runner_emits_error_when_credentials_missing
     assert call_kwargs["generation_id"] == "gen-1"
     assert "No LLM provider credentials" in call_kwargs["error"]
     fake_generator._generate_prompt_async.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_llm_given_key_arguments_forwards_byok_key_to_litellm_acompletion(
+    monkeypatch,
+):
+    """BYOK-only Prompt Generate/Improve passes explicit api_key to litellm.acompletion."""
+    from agentic_eval.core.llm.llm import LLM
+
+    _clear_provider_env(monkeypatch)
+    llm = LLM(
+        provider="openrouter",
+        model_name="openrouter/openai/gpt-4o-mini",
+        api_key="sk-or-byok-only-key",
+    )
+    assert llm._given_key_arguments() == {"api_key": "sk-or-byok-only-key"}
+
+    captured = {}
+
+    async def fake_acompletion(**kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    message=SimpleNamespace(content="Improved system prompt"),
+                    finish_reason="stop",
+                )
+            ],
+            usage=SimpleNamespace(
+                prompt_tokens=10, completion_tokens=5, total_tokens=15
+            ),
+        )
+
+    with patch(
+        "agentic_eval.core.llm.llm.litellm.acompletion", side_effect=fake_acompletion
+    ):
+        result = await llm._get_completion_content_async(
+            messages=[{"role": "user", "content": "Improve this"}],
+            response_format=None,
+        )
+
+    assert result == "Improved system prompt"
+    assert captured["api_key"] == "sk-or-byok-only-key"
+    assert captured["model"] == "openrouter/openai/gpt-4o-mini"
+
+
+def test_llm_given_key_arguments_handles_dict_and_empty_key():
+    from agentic_eval.core.llm.llm import LLM
+
+    llm_dict = LLM(
+        provider="openai",
+        model_name="gpt-4o-mini",
+        api_key={"api_key": "sk-dict-key", "api_base": "https://proxy.example/v1"},
+    )
+    assert llm_dict._given_key_arguments() == {
+        "api_key": "sk-dict-key",
+        "api_base": "https://proxy.example/v1",
+    }
+
+    llm_none = LLM.__new__(LLM)
+    llm_none.api_key = None
+    assert llm_none._given_key_arguments() == {}

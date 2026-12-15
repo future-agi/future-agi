@@ -3,15 +3,14 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Stack,
   TextField,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Iconify from "src/components/iconify";
@@ -157,7 +156,6 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
                 size="small"
                 color="inherit"
                 onClick={show}
-                sx={{ fontWeight: "fontWeightSemiBold" }}
               >
                 Show
               </Button>
@@ -192,7 +190,7 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
             : null;
 
   return (
-    <Dialog open={open} onClose={close} fullWidth maxWidth="sm">
+    <ClosableDialog open={open} onClose={close} fullWidth maxWidth="sm">
       <DialogTitle
         sx={{ display: "flex", alignItems: "center", gap: 1, pb: 1 }}
       >
@@ -203,9 +201,6 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
         >
           Column from path
         </Typography>
-        <IconButton size="small" aria-label="Close" onClick={close}>
-          <Iconify icon="mdi:close" width={18} />
-        </IconButton>
       </DialogTitle>
       <DialogContent
         sx={{
@@ -353,7 +348,7 @@ const ColumnFromPathDialog = ({ datasetId: fallbackDatasetId }) => {
           </span>
         </CustomTooltip>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

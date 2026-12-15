@@ -158,18 +158,25 @@ def _gateway(content):
 
 @pytest.fixture
 def gateway():
-    """Replace the single Protect gateway call and alias lookup only."""
+    """Replace the single Protect gateway call and alias lookup only.
+
+    Patch methods on LLM rather than replacing the LLM class itself so any
+    lazy import of an LLM subclass (for example JevEvaluator via the eval
+    registry during SDK endpoint tests) still inherits from the real class.
+    """
+    from agentic_eval.core.llm.llm import LLM
+
     state = {"content": None, "calls": 0}
 
-    def complete(payload):
+    def complete(payload, **_kwargs):
         state["calls"] += 1
         return _gateway(state["content"])
 
     with (
-        patch("agentic_eval.core.llm.llm.LLM") as llm,
+        patch.object(LLM, "_init_client", return_value=None),
+        patch.object(LLM, "_try_gateway_completion", side_effect=complete),
         patch.object(ProtectHelper, "resolve_alias", return_value="protect_toxicity"),
     ):
-        llm.return_value._try_gateway_completion.side_effect = complete
         yield state
 
 
@@ -436,6 +443,10 @@ def sdk_protect_post(auth_client, protect_template, gateway):
                 "sdk.utils.evaluations._log_and_deduct_cost_for_standalone_eval",
                 return_value=None,
             ),
+            patch(
+                "tfc.ee_gates.turing_oss_gate_response",
+                return_value=None,
+            ),
             patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
         ):
             response = auth_client.post(
@@ -484,3 +495,13 @@ def test_sdk_v1_protect_flash_uses_the_runtime_entry(sdk_protect_post):
     assert response.status_code == 200, response.data
     evaluation = response.data["result"][0]["evaluations"][0]
     assert evaluation["output"] == "Failed"
+
+
+def test_gateway_fixture_preserves_llm_class_for_lazy_subclasses(gateway):
+    """Lazy LLM subclasses imported while gateway is active must stay real classes."""
+    from agentic_eval.core.llm.llm import LLM
+    from ee.evals.llm.jev_evaluator.evaluator import JevEvaluator
+
+    assert isinstance(LLM, type)
+    assert isinstance(JevEvaluator, type)
+    assert issubclass(JevEvaluator, LLM)

@@ -11,8 +11,19 @@ import pytest
 from ee.usage import apps as usage_apps
 from ee.usage.services import gateway_llm_client as gateway
 
-ledger = pytest.importorskip("model_hub.services.credit_ledger_port")
-mr = pytest.importorskip("model_hub.services.model_route")
+
+def _ledger():
+    return pytest.importorskip("model_hub.services.credit_ledger_port")
+
+
+def _mr():
+    return pytest.importorskip("model_hub.services.model_route")
+
+
+@pytest.fixture(autouse=True)
+def _require_optional_modules():
+    _ledger()
+    _mr()
 
 
 @pytest.fixture
@@ -97,6 +108,7 @@ def test_client_uses_only_service_transport_without_sdk_retries(
 
 
 def test_access_is_rechecked_on_retained_port(routing, monkeypatch):
+    mr = _mr()
     port = routing.CloudGatewayRouting()
     check = Mock(side_effect=RuntimeError("private access detail"))
     monkeypatch.setattr(gateway, "require_gateway_access", check)
@@ -113,6 +125,7 @@ def test_access_is_rechecked_on_retained_port(routing, monkeypatch):
 
 
 def test_kill_switch_rechecks_existing_port(routing, config):
+    mr = _mr()
     port = routing.CloudGatewayRouting()
     config["FI_MANAGED_ROUTING_ENABLED"] = False
     with pytest.raises(mr.ManagedRouteDenied):
@@ -185,6 +198,7 @@ def test_unavailable_route_falls_back_to_exact_catalog_managed_boolean(
 
 @pytest.mark.parametrize("status", [401, 403, 429])
 def test_refusal_is_not_hidden_by_catalog_fallback(routing, monkeypatch, status):
+    mr = _mr()
     monkeypatch.setattr(httpx, "post", Mock(return_value=response(status)))
     get = Mock(side_effect=AssertionError("must not fall back"))
     monkeypatch.setattr(httpx, "get", get)
@@ -214,6 +228,7 @@ def test_refusal_is_not_hidden_by_catalog_fallback(routing, monkeypatch, status)
     ],
 )
 def test_ambiguous_eligibility_refuses_without_fallback(routing, monkeypatch, payload):
+    mr = _mr()
     monkeypatch.setattr(httpx, "post", Mock(return_value=response(**payload)))
     get = Mock(side_effect=AssertionError("must not fall back"))
     monkeypatch.setattr(httpx, "get", get)
@@ -239,6 +254,7 @@ def test_ambiguous_eligibility_refuses_without_fallback(routing, monkeypatch, pa
     ],
 )
 def test_ambiguous_catalog_refuses(routing, monkeypatch, payload):
+    mr = _mr()
     monkeypatch.setattr(httpx, "post", Mock(return_value=response(404)))
     monkeypatch.setattr(httpx, "get", Mock(return_value=response(**payload)))
     with pytest.raises(mr.ManagedRouteDenied) as refused:
@@ -247,6 +263,7 @@ def test_ambiguous_catalog_refuses(routing, monkeypatch, payload):
 
 
 def test_both_routes_unavailable_refuse_and_do_not_cache(routing, monkeypatch):
+    mr = _mr()
     post = Mock(side_effect=httpx.ConnectError("private transport detail"))
     get = Mock(side_effect=httpx.ConnectError("private transport detail"))
     monkeypatch.setattr(httpx, "post", post)
@@ -271,6 +288,7 @@ def test_both_routes_unavailable_refuse_and_do_not_cache(routing, monkeypatch):
 def test_missing_identity_or_invalid_model_count_never_sends(
     routing, monkeypatch, workspace, models
 ):
+    mr = _mr()
     post = Mock(side_effect=AssertionError("invalid request sent"))
     monkeypatch.setattr(httpx, "post", post)
     with pytest.raises(mr.ManagedRouteDenied):
@@ -281,6 +299,7 @@ def test_missing_identity_or_invalid_model_count_never_sends(
 def test_catalog_eligibility_batches_deduplicates_and_caches(routing, monkeypatch):
     from model_hub.models.custom_models import CustomAIModel
 
+    mr = _mr()
     port = routing.CloudGatewayRouting()
     monkeypatch.setattr(mr, "get_managed_routing_port", lambda: port)
     monkeypatch.setattr(
@@ -324,6 +343,7 @@ def test_catalog_eligibility_batches_deduplicates_and_caches(routing, monkeypatc
 def test_failed_batch_never_returns_or_caches_partial_eligibility(
     routing, monkeypatch, failure
 ):
+    mr = _mr()
     port = routing.CloudGatewayRouting()
     names = [f"model-{i:03d}" for i in range(101)]
     first = response(org_id="org-one", eligible=names[:100], refused={})
@@ -349,6 +369,7 @@ def test_failed_batch_never_returns_or_caches_partial_eligibility(
 
 
 def bind_model(port, monkeypatch):
+    mr = _mr()
     monkeypatch.setattr(mr, "get_managed_routing_port", lambda: port)
     monkeypatch.setattr(mr, "_require_workspace_in_organization", Mock())
     return mr.bind_managed_route(
@@ -373,6 +394,7 @@ def test_binding_names_eligibility_refusal_and_keeps_cached_reason(
 ):
     from tfc.utils.error_codes import MANAGED_REFUSAL_CONTRACT, get_error_message
 
+    mr = _mr()
     monkeypatch.setattr(routing.time, "monotonic", Mock(return_value=100.0))
     post = Mock(
         return_value=response(org_id="org-one", eligible=[], refused={"model-a": code})
@@ -408,6 +430,7 @@ def test_binding_names_eligibility_refusal_and_keeps_cached_reason(
 def test_binding_unknown_eligibility_code_keeps_generic_copy(
     routing, monkeypatch, code
 ):
+    mr = _mr()
     monkeypatch.setattr(
         httpx,
         "post",
@@ -428,6 +451,7 @@ def test_binding_unknown_eligibility_code_keeps_generic_copy(
 
 
 def test_binding_catalog_refusal_keeps_generic_copy(routing, monkeypatch):
+    mr = _mr()
     post = Mock(return_value=response(404))
     get = Mock(return_value=response(data=[{"id": "model-a", "managed": False}]))
     monkeypatch.setattr(httpx, "post", post)
@@ -449,6 +473,7 @@ def test_expired_eligibility_reason_does_not_leak_into_catalog_fallback(
 ):
     from tfc.utils.error_codes import get_error_message
 
+    mr = _mr()
     clock = Mock(return_value=100.0)
     monkeypatch.setattr(routing.time, "monotonic", clock)
     post = Mock(
@@ -503,6 +528,8 @@ def test_batched_eligibility_caches_each_models_refusal(routing, monkeypatch):
 
 @pytest.fixture
 def startup(monkeypatch, config):
+    ledger = _ledger()
+    mr = _mr()
     route_set = Mock()
     ledger_set = Mock()
     log = Mock()

@@ -122,6 +122,7 @@ def northwind(organization, workspace, monkeypatch):
         source_kind="archive",
         trigger="connect",
         source={"archive_artifact_id": "6b0c2a4e-5d1f-4c1a-9e7b-1f2a3b4c5d6e"},
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
     )
     setup = AgentVersionSetup.no_workspace_objects.create(
         agent_version=version,
@@ -258,13 +259,222 @@ class TestCodeAgentFit:
 
     def test_a_code_agent_not_read_yet_says_so(self, northwind, monkeypatch):
         from simulate.services import agent_contracts
+        from simulate.tasks import harness_agent_versions as version_tasks
 
+        started = []
         monkeypatch.setattr(
             agent_contracts, "stored_version_contract", lambda version_id: None
+        )
+        monkeypatch.setattr(
+            version_tasks,
+            "schedule_agent_contract_reading",
+            lambda version_id: started.append(version_id),
         )
         with pytest.raises(HostedHarnessError) as refused:
             agent_of(northwind)
         assert refused.value.code == "agent_tools_unavailable"
+        assert "reading" in refused.value.message.lower()
+        assert "definition tab" not in refused.value.message.lower()
+        assert started == [northwind.id]
+
+    def test_fit_check_on_stored_document_without_contract_starts_reading(
+        self,
+        auth_client,
+        suite,
+        northwind,
+        monkeypatch,
+        django_capture_on_commit_callbacks,
+    ):
+        from simulate.services import agent_contracts
+        from simulate.tasks import harness_agent_versions as version_tasks
+
+        started = []
+        monkeypatch.setattr(
+            agent_contracts, "stored_version_contract", lambda version_id: None
+        )
+        monkeypatch.setattr(
+            version_tasks,
+            "schedule_agent_contract_reading",
+            lambda version_id, **_kw: started.append(str(version_id)),
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post(
+                "/simulate/api/harness-releases/fit/",
+                {"suite_id": str(suite.id), "agent_version_id": str(northwind.id)},
+                format="json",
+            )
+        assert response.status_code == 409, response.content
+        body = response.json()
+        assert body["error"] == "agent_reading_pending"
+        assert "reading" in body["message"].lower()
+        assert "definition tab" not in body["message"].lower()
+        assert started == [str(northwind.id)]
+
+    def test_fit_check_with_stored_contract_having_no_tools_does_not_restart_reading(
+        self, northwind, monkeypatch
+    ):
+        from simulate.services import agent_contracts
+        from simulate.tasks import harness_agent_versions as version_tasks
+
+        started = []
+        monkeypatch.setattr(
+            agent_contracts,
+            "stored_version_contract",
+            lambda version_id: {**CONTRACT, "tools": []},
+        )
+        monkeypatch.setattr(
+            version_tasks,
+            "schedule_agent_contract_reading",
+            lambda version_id: started.append(version_id),
+        )
+        assert agent_of(northwind)["tools"] == []
+        assert started == []
+
+    def test_stored_document_without_contract_counts_as_unread_for_code_version(
+        self, northwind, monkeypatch
+    ):
+        from simulate.services import agent_version_steps
+        from simulate.services.agent_reading_sandbox import ReadOutcome
+
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version=northwind
+        ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING)
+        AgentVersionSetup.no_workspace_objects.filter(agent_version=northwind).update(
+            contract_object_key=""
+        )
+
+        read_calls = []
+
+        def fake_read(version_id, *, check_id=None):
+            read_calls.append(version_id)
+            AgentVersionSetup.no_workspace_objects.filter(
+                agent_version_id=version_id
+            ).update(contract_object_key="contracts/northwind-v1.json")
+            return ReadOutcome("stored")
+
+        monkeypatch.setattr(agent_version_steps, "read_version", fake_read)
+
+        outcome = agent_version_steps.read(northwind.id)
+        assert outcome.status == "done"
+        assert read_calls == [northwind.id]
+
+        # Once a contract key is stored, a subsequent read skips as already_read.
+        second = agent_version_steps.read(northwind.id)
+        assert (second.status, second.code) == ("skipped", "already_read")
+        assert read_calls == [northwind.id]
+
+    def test_credentials_version_of_parent_without_contract_gets_contract_after_check(
+        self, northwind, organization, workspace, monkeypatch
+    ):
+        from simulate.services import agent_version_steps
+        from simulate.services.agent_reading_sandbox import ReadOutcome
+
+        parent_runtime = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version=northwind
+        )
+        AgentVersionSetup.no_workspace_objects.filter(agent_version=northwind).update(
+            contract_object_key=""
+        )
+        child = AgentVersion.no_workspace_objects.create(
+            agent_definition=northwind.agent_definition,
+            version_number=2,
+            version_name="v2",
+            organization=organization,
+            workspace=workspace,
+            description="",
+            commit_message="Credentials updated",
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=child,
+            agent_definition=northwind.agent_definition,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + "d" * 64,
+            source_kind="archive",
+            trigger="credentials",
+            parent=parent_runtime,
+            source=dict(parent_runtime.source),
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+        )
+
+        monkeypatch.setattr(
+            agent_version_steps, "stored_read_contract", lambda version_id: None
+        )
+        read_calls = []
+
+        def fake_read(version_id, *, check_id=None):
+            read_calls.append(version_id)
+            AgentVersionSetup.no_workspace_objects.update_or_create(
+                agent_version_id=version_id,
+                defaults={
+                    "status": AgentVersionSetup.Status.STORED,
+                    "agent_type": "text",
+                    "agent_kind": "source",
+                    "name": "northwind-support-agent",
+                    "contract_object_key": "contracts/northwind-v2.json",
+                },
+            )
+            return ReadOutcome("stored")
+
+        monkeypatch.setattr(agent_version_steps, "read_version", fake_read)
+
+        # Parent has stored document but no contract -> child must NOT reuse; it reads and gets a contract.
+        assert agent_version_steps.reuse_parent_reading(child.id) is None
+        outcome = agent_version_steps.read(child.id)
+        assert outcome.status == "done"
+        assert read_calls == [child.id]
+        child_setup = AgentVersionSetup.no_workspace_objects.get(agent_version=child)
+        assert child_setup.contract_object_key == "contracts/northwind-v2.json"
+
+        # Control: a credentials child of a parent WITH a stored read contract reuses both document & contract.
+        child3 = AgentVersion.no_workspace_objects.create(
+            agent_definition=northwind.agent_definition,
+            version_number=3,
+            version_name="v3",
+            organization=organization,
+            workspace=workspace,
+            description="",
+            commit_message="Credentials updated again",
+        )
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            agent_version=child3,
+            agent_definition=northwind.agent_definition,
+            organization=organization,
+            workspace=workspace,
+            hash="sha256:" + "e" * 64,
+            source_kind="archive",
+            trigger="credentials",
+            parent=parent_runtime,
+            source=dict(parent_runtime.source),
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+        )
+        stored_contracts = []
+        stored_docs = []
+        monkeypatch.setattr(
+            agent_version_steps,
+            "store_agent",
+            lambda **kwargs: stored_docs.append(kwargs),
+        )
+        monkeypatch.setattr(
+            agent_version_steps,
+            "stored_read_contract",
+            lambda version_id: (
+                {**CONTRACT, "reading_inputs": {"archive_artifact_id": "a"}}
+                if str(version_id) == str(northwind.id)
+                else None
+            ),
+        )
+        monkeypatch.setattr(
+            agent_version_steps,
+            "store_version_contract",
+            lambda **kwargs: stored_contracts.append(kwargs) or True,
+        )
+        reused_outcome = agent_version_steps.read(child3.id)
+        assert (reused_outcome.status, reused_outcome.code) == ("skipped", "reused")
+        assert len(stored_docs) == 1
+        assert stored_docs[0]["agent_version_id"] == child3.id
+        assert len(stored_contracts) == 1
+        assert stored_contracts[0]["agent_version_id"] == child3.id
 
     def test_how_it_fits_is_served_for_a_code_agent(
         self, auth_client, suite, northwind

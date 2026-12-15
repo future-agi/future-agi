@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "black-forest-labs"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/black-forest-labs/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Black Forest Labs API key"
+      help: "API credential from your Black Forest Labs developer settings."
+      helpUrl: "https://docs.bfl.ml/"
+  verify:
+    tool: "list_flux_renders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.bfl.ml/"
+    format: "openapi-3"
+    sha256: "53d7b43a16ecc0ad2c44d1eb24e8de1f105bd844c20a88ffec45d70dcdc67654"
+    licence: "Vendor API specification at bfl.ml"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.bfl.ml/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

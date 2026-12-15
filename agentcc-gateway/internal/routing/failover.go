@@ -26,7 +26,7 @@ type Failover struct {
 	orgBreakers       *ScopedCircuitBreakerRegistry
 	breakerScope      string
 	independentHealth func(string) bool
-	admit             func(context.Context, string) (*ProbeLease, error)
+	admit             func(context.Context, string, string) (*ProbeLease, error)
 }
 
 type targetExclusion struct{ exhausted error }
@@ -194,6 +194,18 @@ func (f *Failover) WithIndependentHealth(independent func(string) bool) *Failove
 // WithAdmission resolves the selected candidate and acquires its lease once,
 // before the retry group. Only an explicit local refusal skips the attempt.
 func (f *Failover) WithAdmission(admit func(context.Context, string) (*ProbeLease, error)) *Failover {
+	if admit == nil {
+		return f.WithTargetAdmission(nil)
+	}
+	return f.WithTargetAdmission(func(ctx context.Context, id, _ string) (*ProbeLease, error) {
+		return admit(ctx, id)
+	})
+}
+
+// WithTargetAdmission is WithAdmission with the selected target's model
+// override, so admission can distinguish targets that serve a model override
+// from targets that inherit the request's current model.
+func (f *Failover) WithTargetAdmission(admit func(context.Context, string, string) (*ProbeLease, error)) *Failover {
 	scoped := *f
 	scoped.admit = admit
 	return &scoped
@@ -344,7 +356,7 @@ func (f *Failover) executeObserved(ctx context.Context, model string, call Failo
 
 		var cbLease, recLease, extraModelLease *ProbeLease
 		if f.admit != nil {
-			lease, admitErr := f.admit(ctx, target.ProviderID)
+			lease, admitErr := f.admit(ctx, target.ProviderID, target.ModelOverride)
 			if admitErr != nil {
 				if exclusionOf(admitErr) != nil || IsCircuitOpen(admitErr) {
 					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)

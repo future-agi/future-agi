@@ -1,0 +1,677 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.kaspr.io/",
+    "sha256": "f4fc049267a5b6d526c2537aae0d607f6f44885c06e879b95110430537af2df7"
+  },
+  "tools": [
+    {
+      "name": "list_kaspr_leads",
+      "title": "List Kaspr kaspr leads",
+      "description": "Retrieve a paginated list of kaspr leads from Kaspr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kaspr leads per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kaspr_lead",
+      "title": "Get Kaspr kaspr lead",
+      "description": "Fetch full details for one Kaspr kaspr lead by lead_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Kaspr kaspr lead identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kaspr_lead",
+      "title": "Create Kaspr kaspr lead",
+      "description": "Create a new kaspr lead record in Kaspr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/leads"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "linkedin_id": {
+            "type": "string",
+            "description": "LinkedIn profile slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "linkedin_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_kaspr_lead",
+      "title": "Update Kaspr kaspr lead",
+      "description": "Update fields on an existing Kaspr kaspr lead.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Kaspr kaspr lead identifier"
+          },
+          "linkedin_id": {
+            "type": "string",
+            "description": "LinkedIn profile slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kaspr_lead",
+      "title": "Delete Kaspr kaspr lead",
+      "description": "Permanently delete a kaspr lead from Kaspr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/leads/{lead_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string",
+            "description": "Kaspr kaspr lead identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "lead_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enrichment_lists",
+      "title": "List Kaspr enrichment lists",
+      "description": "Retrieve a paginated list of enrichment lists from Kaspr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enrichment lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enrichment_list",
+      "title": "Get Kaspr enrichment list",
+      "description": "Fetch full details for one Kaspr enrichment list by list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Kaspr enrichment list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enrichment_list",
+      "title": "Create Kaspr enrichment list",
+      "description": "Create a new enrichment list record in Kaspr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved lead list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_enrichment_list",
+      "title": "Update Kaspr enrichment list",
+      "description": "Update fields on an existing Kaspr enrichment list.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/lists/{list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "list_id": {
+            "type": "string",
+            "description": "Kaspr enrichment list identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Saved lead list name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_enrichment_workflows",
+      "title": "List Kaspr enrichment workflows",
+      "description": "Retrieve a paginated list of enrichment workflows from Kaspr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum enrichment workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_enrichment_workflow",
+      "title": "Get Kaspr enrichment workflow",
+      "description": "Fetch full details for one Kaspr enrichment workflow by workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Kaspr enrichment workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_enrichment_workflow",
+      "title": "Create Kaspr enrichment workflow",
+      "description": "Create a new enrichment workflow record in Kaspr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Enrichment workflow name"
+          },
+          "data_to_get": {
+            "type": "array",
+            "description": "Fields such as phone and workEmail",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "name",
+          "data_to_get"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_enrichment_workflow",
+      "title": "Update Kaspr enrichment workflow",
+      "description": "Update fields on an existing Kaspr enrichment workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/workflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "workflow_id": {
+            "type": "string",
+            "description": "Kaspr enrichment workflow identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Enrichment workflow name"
+          },
+          "data_to_get": {
+            "type": "array",
+            "description": "Fields such as phone and workEmail",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_export_webhooks",
+      "title": "List Kaspr export webhooks",
+      "description": "Retrieve a paginated list of export webhooks from Kaspr.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum export webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_export_webhook",
+      "title": "Get Kaspr export webhook",
+      "description": "Fetch full details for one Kaspr export webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Kaspr export webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_export_webhook",
+      "title": "Create Kaspr export webhook",
+      "description": "Create a new export webhook record in Kaspr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "description": "Destination HTTPS URL"
+          },
+          "event": {
+            "type": "string",
+            "description": "Trigger event name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "url",
+          "event"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_export_webhook",
+      "title": "Delete Kaspr export webhook",
+      "description": "Permanently delete a export webhook from Kaspr.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "Kaspr export webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "enrich_kaspr_linkedin",
+      "title": "Enrich LinkedIn profile via Kaspr",
+      "description": "Retrieve phone numbers and verified emails from a LinkedIn profile ID.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/keys/linkedin"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "LinkedIn member slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Person full name"
+          },
+          "data_to_get": {
+            "type": "array",
+            "description": "Requested data types",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io",
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kaspr_credit_balance",
+      "title": "Get Kaspr credit balance",
+      "description": "Check remaining email, phone, and direct-export credits on the workspace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/credits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false,
+        "x-origin": "https://api.developers.kaspr.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

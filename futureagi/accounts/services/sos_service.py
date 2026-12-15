@@ -25,6 +25,15 @@ from accounts.services.token_service import CredentialStateChanged, issue_sos_to
 logger = structlog.get_logger(__name__)
 
 
+SOS_PRIVILEGED_TARGET_ERROR = (
+    "Support sessions cannot be started for staff or superuser accounts."
+)
+
+
+class SosTargetForbidden(ValueError):
+    """Raised when a support session targets a staff or superuser account."""
+
+
 class SosTokens(TypedDict):
     access: str
     refresh: str
@@ -41,6 +50,9 @@ def start_sos_session(
 
     Returns: {'access': encrypted_token, 'refresh': encrypted_token}
     """
+    if target.is_staff or target.is_superuser:
+        raise SosTargetForbidden(SOS_PRIVILEGED_TARGET_ERROR)
+
     tokens = issue_sos_tokens(target)
 
     logger.warning(
@@ -72,18 +84,16 @@ def build_sos_handoff_url(
     except (User.DoesNotExist, ValidationError, ValueError):
         return None, "Active user not found."
 
-    if (
-        operator is not None
-        and not operator.is_superuser
-        and (target.is_superuser or target.is_staff)
-    ):
-        return None, "Only superusers may impersonate staff or superuser accounts."
+    if target.is_staff or target.is_superuser:
+        return None, SOS_PRIVILEGED_TARGET_ERROR
 
     if not settings.APP_BASE_URL:
         return None, "APP_URL is not configured — cannot build the SOS handoff URL."
 
     try:
         tokens = start_sos_session(target, source=source, operator=operator)
+    except SosTargetForbidden as exc:
+        return None, str(exc)
     except CredentialStateChanged:
         return None, "This user's sign-in state just changed. Search again and retry."
 

@@ -281,6 +281,12 @@ def test_async_eval_threads_on_evaluation_created_callback():
             "tfc.temporal.evaluations.start_evaluation_workflow",
             side_effect=start_workflow,
         ),
+        # No database here: run the start deferred to commit right away, as
+        # Django does outside a transaction.
+        patch(
+            "sdk.utils.async_evaluations.transaction.on_commit",
+            side_effect=lambda callback: callback(),
+        ),
     ):
         results = _handle_async_eval(
             eval_template=template,

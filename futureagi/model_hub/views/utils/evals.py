@@ -4,14 +4,19 @@ import re
 import time
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.db import OperationalError, close_old_connections
 
 from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
+from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSetupError,
+    MediaNotAccessibleError,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -21,6 +26,7 @@ from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
 from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.eval_input_validation import (
     EvalConfigError,
     validate_eval_configuration,
@@ -58,15 +64,26 @@ PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 # reply, so it is never recorded or logged; the log names the error class.
 EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
 
+try:
+    from ee.evals.llm.agent_evaluator.evaluator import ManagedGatewayRequiredError
+except ImportError:
+    ManagedGatewayRequiredError = None  # type: ignore[assignment,misc]
+
 # Setup errors whose text is always the backend's own and says what to change
 # (the views show it as it is), so a failed run records that text.
-_SETUP_ERRORS = (
+_SETUP_ERRORS: tuple[type[BaseException], ...] = (
     EvalConfigError,
     CodeEvalSetupError,
     UnavailableModelError,
     MissingProviderKeyError,
     ProviderKeyRejectedError,
     ServingUnavailableError,
+    MediaNotAccessibleError,
+    *(
+        (ManagedGatewayRequiredError,)
+        if ManagedGatewayRequiredError is not None
+        else ()
+    ),
 )
 
 # The agent evaluator refuses a mapping that lacks a required input with a
@@ -81,6 +98,9 @@ MISSING_INPUT_MESSAGE = re.compile(
     rf"Required keys: {_INPUT_KEY_LIST}\. Optional keys: {_INPUT_KEY_LIST}\. "
     rf"Mapped inputs: {_INPUT_KEY_LIST}\. Map each missing key to a field "
     r"in this evaluator's variable mapping\."
+)
+MISSING_KWARG_KEY_MESSAGE = re.compile(
+    rf"Missing required key in kwargs:\s*({_INPUT_KEY})"
 )
 
 try:
@@ -103,8 +123,15 @@ def failed_evaluation_reason(error: BaseException) -> str:
         return jev_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
-    if isinstance(error, ValueError) and MISSING_INPUT_MESSAGE.fullmatch(str(error)):
+    if isinstance(error, ProviderRequestRefusalError):
         return str(error)
+    if isinstance(error, ValueError):
+        msg = str(error)
+        if MISSING_INPUT_MESSAGE.fullmatch(msg):
+            return msg
+        kwarg_match = MISSING_KWARG_KEY_MESSAGE.fullmatch(msg.strip())
+        if kwarg_match:
+            return f"Mapping is missing '{kwarg_match.group(1)}'"
     return EVALUATION_FAILED_REASON
 
 
@@ -131,6 +158,64 @@ def _canonical_playground_output(
     return payload
 
 
+def _prepare_eval_template_for_call(
+    template,
+    org,
+    *,
+    use_working_copy: bool = False,
+    resolved_version=None,
+    resolve_when_off: bool = False,
+    tracking_path: str = "views.utils.evals.run_eval_func",
+):
+    """The template an evaluator builds from, the version it tracks, and whether
+    building from saved versions is on. With the switch on, the template is read as
+    of its version: a version passed in (checked to be this template's), else the
+    one resolved here. ``resolve_when_off`` resolves the version for tracking even
+    with the switch off, as grading does."""
+    if use_working_copy and resolved_version is not None:
+        raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
+
+    from evaluations.engine import instance as eval_instance_module
+    from evaluations.engine.version_switch import (
+        build_from_version_enabled,
+        resolve_version_for_tracking,
+    )
+    from model_hub.services.eval_template_as_of import (
+        is_template_version_copy,
+        template_as_of_version,
+        validate_pinned_version_template,
+    )
+
+    build_from_version = build_from_version_enabled()
+    tracked_version = None
+    if not use_working_copy and (build_from_version or resolve_when_off):
+        if resolved_version is not None and (
+            not build_from_version or not getattr(resolved_version, "deleted", False)
+        ):
+            if build_from_version:
+                validate_pinned_version_template(
+                    resolved_version, getattr(template, "pk", None)
+                )
+            tracked_version = resolved_version
+        else:
+            if resolved_version is not None and build_from_version:
+                validate_pinned_version_template(
+                    resolved_version, getattr(template, "pk", None)
+                )
+            if not is_template_version_copy(template):
+                tracked_version = resolve_version_for_tracking(
+                    lambda: eval_instance_module.resolve_version(
+                        template, organization=org
+                    ),
+                    path=tracking_path,
+                    template_id=str(getattr(template, "id", "")),
+                )
+        if build_from_version and not is_template_version_copy(template):
+            template = template_as_of_version(template, tracked_version)
+
+    return template, tracked_version, build_from_version
+
+
 def _build_eval_setup(
     config,
     template,
@@ -146,6 +231,9 @@ def _build_eval_setup(
     resolved_version=None,
 ):
     call_type = config.get("call_type", None)
+    safe_config = (
+        without_call_context_urls(config) if isinstance(config, dict) else config
+    )
     protect = False
     is_only_eval = True
     if call_type:
@@ -154,7 +242,11 @@ def _build_eval_setup(
             is_only_eval = False
 
     # The evaluator set-up writes its settings into the dict it is given.
-    data_config = copy.deepcopy(config.get("config")) if config else {}
+    data_config = (
+        copy.deepcopy(safe_config.get("config"))
+        if isinstance(safe_config, dict)
+        else {}
+    )
     if not isinstance(data_config, dict):
         data_config = {}
     eval_id = eval_id or template.config.get("eval_type_id")
@@ -177,8 +269,8 @@ def _build_eval_setup(
     if not eval_class:
         try:
             eval_class = get_eval_class(eval_id)
-        except Exception:
-            pass
+        except (ImportError, KeyError, LookupError, ValueError):
+            logger.debug("eval_class registry lookup skipped for %s", eval_id)
     futureagi_eval = True if eval_id in FUTUREAGI_EVAL_TYPES else False
     runner = EvaluationRunner(
         eval_id,
@@ -209,7 +301,7 @@ def _build_eval_setup(
         eval_class=eval_class,
         model=model,
         kb_id=kb_id,
-        runtime_config=config,
+        runtime_config=safe_config,
     )
     return runner, eval_instance, eval_id, futureagi_eval
 
@@ -225,8 +317,18 @@ def build_eval_instance(
     kb_id=None,
     source="eval_playground",
     with_examples=True,
+    use_working_copy=False,
+    resolved_version=None,
 ):
     """Build an evaluator instance the same way ``run_eval_func`` does, without grading."""
+    template, tracked_version, build_from_version = _prepare_eval_template_for_call(
+        template,
+        org,
+        use_working_copy=use_working_copy,
+        resolved_version=resolved_version,
+        resolve_when_off=False,
+        tracking_path="views.utils.evals.build_eval_instance",
+    )
     _, eval_instance, _, _ = _build_eval_setup(
         config,
         template,
@@ -237,6 +339,8 @@ def build_eval_instance(
         kb_id=kb_id,
         source=source,
         with_examples=with_examples,
+        use_working_copy=use_working_copy,
+        resolved_version=tracked_version if build_from_version else None,
     )
     return eval_instance
 
@@ -251,42 +355,14 @@ def run_eval_func(
     **kwargs,
 ):
     use_working_copy = bool(kwargs.get("use_working_copy", False))
-    if use_working_copy and kwargs.get("resolved_version") is not None:
-        raise ValueError("Cannot specify resolved_version when use_working_copy=True.")
-
-    from evaluations.engine import instance as eval_instance_module
-    from evaluations.engine.version_switch import (
-        build_from_version_enabled,
-        resolve_version_for_tracking,
+    template, tracked_version, build_from_version = _prepare_eval_template_for_call(
+        template,
+        org,
+        use_working_copy=use_working_copy,
+        resolved_version=kwargs.get("resolved_version"),
+        resolve_when_off=True,
+        tracking_path="views.utils.evals.run_eval_func",
     )
-    from model_hub.services.eval_template_as_of import (
-        is_template_version_copy,
-        template_as_of_version,
-        validate_pinned_version_template,
-    )
-
-    build_from_version = build_from_version_enabled()
-    tracked_version = None
-    if not use_working_copy:
-        passed_version = kwargs.get("resolved_version")
-        if passed_version is not None and (
-            not build_from_version or not getattr(passed_version, "deleted", False)
-        ):
-            if build_from_version:
-                validate_pinned_version_template(
-                    passed_version, getattr(template, "pk", None)
-                )
-            tracked_version = passed_version
-        elif not is_template_version_copy(template):
-            tracked_version = resolve_version_for_tracking(
-                lambda: eval_instance_module.resolve_version(
-                    template, organization=org
-                ),
-                path="views.utils.evals.run_eval_func",
-                template_id=str(getattr(template, "id", "")),
-            )
-        if build_from_version and not is_template_version_copy(template):
-            template = template_as_of_version(template, tracked_version)
 
     api_call_log_row = None
     try:
@@ -338,6 +414,13 @@ def run_eval_func(
         source = kwargs.get("source", "eval_playground")
         with_examples = kwargs.get("with_examples", True)
 
+        # Clean any call_context carried inside config/params before evaluator
+        # setup, usage logging, or code-eval kwargs injection without mutating
+        # the caller's dict.
+        safe_config = (
+            without_call_context_urls(config) if isinstance(config, dict) else config
+        )
+
         runner, eval_instance, eval_id, futureagi_eval = _build_eval_setup(
             config,
             template,
@@ -357,8 +440,8 @@ def run_eval_func(
             # evaluator as template variables.
             eval_instance.read_inputs_as_text = True
 
-        if not mappings:
-            for key, value in config.items():
+        if not mappings and isinstance(safe_config, dict):
+            for key, value in safe_config.items():
                 # Exclude "mapping" to avoid a self-reference cycle: the view
                 # passes `mappings` as a reference to `config["mapping"]`
                 # when no top-level mapping is provided; copying that key
@@ -409,7 +492,11 @@ def run_eval_func(
                 required_field=param_keys,
                 mapping=param_values,
                 eval_template=template,
-                config=config.get("config") if kwargs.get("test", False) else {},
+                config=(
+                    safe_config.get("config")
+                    if kwargs.get("test", False) and isinstance(safe_config, dict)
+                    else {}
+                ),
                 bypass=kwargs.get("test", False),
             )
 
@@ -440,7 +527,7 @@ def run_eval_func(
         # written after the caller's keys. The caller's dict is not modified.
         source_config = merge_under_server_fields(
             source_config,
-            config,
+            safe_config,
             server_only_keys=("dataset_id", "input_tokens", "inputs_as_text"),
         )
         if kwargs.get("read_inputs_as_text"):
@@ -472,7 +559,9 @@ def run_eval_func(
         api_call_type = (
             BillingEventType.CODE_EVALUATOR.value
             if _is_code_eval and BillingEventType is not None
-            else _get_api_call_type(model, template=template, runtime_config=config)
+            else _get_api_call_type(
+                model, template=template, runtime_config=safe_config
+            )
         )
 
         # Pre-check: enforce free tier limits before running eval
@@ -521,6 +610,16 @@ def run_eval_func(
         # evaluator will substitute "(... data not provided)" placeholders
         # for references it can't resolve.
         _run_kwargs = dict(updated_mapping)
+        # For code evals, inject static user-defined params as kwargs so
+        # the user's evaluate() function can receive them via **kwargs.
+        # Params use cleaned call_context values and are merged before
+        # server-resolved auto-context kwargs so params cannot replace them.
+        if _is_code_eval:
+            code_eval_params = (
+                safe_config.get("params", {}) if isinstance(safe_config, dict) else {}
+            )
+            if isinstance(code_eval_params, dict):
+                _run_kwargs.update(code_eval_params)
         if row_context is not None:
             _run_kwargs["row_context"] = row_context
         if span_context is not None:
@@ -531,13 +630,6 @@ def run_eval_func(
             _run_kwargs["session_context"] = session_context
         if call_context is not None:
             _run_kwargs["call_context"] = call_context
-
-        # For code evals, inject static user-defined params as kwargs so
-        # the user's evaluate() function can receive them via **kwargs.
-        if _is_code_eval:
-            code_eval_params = config.get("params", {})
-            if isinstance(code_eval_params, dict):
-                _run_kwargs.update(code_eval_params)
 
         if with_examples:
             GroundTruthService.inject_context(
@@ -839,6 +931,61 @@ def run_eval_func(
         raise e
 
 
+def _is_scope_id(value: object) -> bool:
+    return isinstance(value, (uuid.UUID, str, int)) and not isinstance(value, bool)
+
+
+def _resolve_preview_scope(
+    row, user, *, runner=None, organization=None, workspace=None
+):
+    """Resolve the request organization and workspace for a preview row.
+
+    Prefer an explicit ``organization`` argument when the caller passes one,
+    then the request-scoped ``row.dataset`` relation loaded inside the
+    metadata retry boundary, then an explicit ``runner.organization_id``,
+    falling back to ``get_current_organization()`` or ``user.organization``
+    only for synthetic callers without a dataset or organization scope.
+    """
+    row_dataset = getattr(row, "dataset", None)
+    raw_row_org_id = getattr(row_dataset, "organization_id", None)
+    row_org_id = raw_row_org_id if _is_scope_id(raw_row_org_id) else None
+    raw_workspace_id = (
+        getattr(workspace, "id", None)
+        if workspace is not None
+        else getattr(row_dataset, "workspace_id", None)
+    )
+    row_workspace_id = raw_workspace_id if _is_scope_id(raw_workspace_id) else None
+
+    if organization is not None:
+        raw_org_id = getattr(organization, "id", None)
+        cred_org_id = raw_org_id if _is_scope_id(raw_org_id) else None
+        cred_workspace_id = None
+        if (
+            row_org_id is not None
+            and cred_org_id is not None
+            and str(row_org_id) == str(cred_org_id)
+        ):
+            cred_workspace_id = row_workspace_id
+        return organization, cred_org_id, cred_workspace_id
+
+    if row_dataset is not None and row_org_id is not None:
+        preview_org = getattr(row_dataset, "organization", None)
+        return preview_org, row_org_id, row_workspace_id
+
+    if isinstance(runner, EvaluationRunner):
+        raw_runner_org_id: Any = getattr(runner, "organization_id", None)
+        if _is_scope_id(raw_runner_org_id):
+            raw_runner_ws_id = getattr(runner, "workspace_id", None)
+            runner_ws_id = raw_runner_ws_id if _is_scope_id(raw_runner_ws_id) else None
+            preview_org = Organization.objects.filter(id=raw_runner_org_id).first()
+            return preview_org, raw_runner_org_id, runner_ws_id
+
+    preview_org = get_current_organization() or getattr(user, "organization", None)
+    raw_fallback_org_id = getattr(preview_org, "id", None)
+    cred_org_id = raw_fallback_org_id if _is_scope_id(raw_fallback_org_id) else None
+    return preview_org, cred_org_id, None
+
+
 def process_eval_for_single_row(
     runner,
     user,
@@ -853,17 +1000,10 @@ def process_eval_for_single_row(
     dataset_id,
     model=ModelChoices.TURING_LARGE.value,
     runtime_config=None,
+    organization=None,
 ):
     try:
         close_old_connections()
-        eval_template = runner._prepare_template(eval_template)
-        runner.eval_template = eval_template
-        eval_instance = runner._create_eval_instance(
-            config=data_config,
-            eval_class=eval_class,
-            model=model,
-            runtime_config=runtime_config,
-        )
 
         # Extract base column IDs from mappings (handle JSON paths like uuid.field)
         mapping_uids = []
@@ -876,9 +1016,31 @@ def process_eval_for_single_row(
                     mapping_uids.append(base_col_id)
 
         col_map = read_evaluation_column_types(mapping_uids)
-        # process_mapping reads the row's dataset and workspace. Load them
-        # inside the retry boundary first so those checks use the cache.
-        read_evaluation_workspace(row)
+        # process_mapping and credential scope read the row's dataset and
+        # workspace. Load them inside the retry boundary first so those checks
+        # use the cache.
+        preview_workspace = read_evaluation_workspace(row)
+        preview_org, cred_org_id, cred_workspace_id = _resolve_preview_scope(
+            row,
+            user,
+            runner=runner,
+            organization=organization,
+            workspace=preview_workspace,
+        )
+
+        eval_template = runner._prepare_template(eval_template)
+        runner.eval_template = eval_template
+        create_eval_kwargs = {
+            "config": data_config,
+            "eval_class": eval_class,
+            "model": model,
+            "runtime_config": runtime_config,
+        }
+        if cred_org_id is not None:
+            create_eval_kwargs["organization_id"] = cred_org_id
+            create_eval_kwargs["workspace_id"] = cred_workspace_id
+        eval_instance = runner._create_eval_instance(**create_eval_kwargs)
+
         required_field, mapping = process_mapping(
             mappings, row, run_prompt_column=run_prompt_column, runner=runner
         )
@@ -897,7 +1059,7 @@ def process_eval_for_single_row(
             mappings,
             config=api_call_config,
             eval_template=eval_template,
-            org=get_current_organization() or user.organization,
+            org=preview_org,
             preview=True,
             req_map={"required_field": required_field, "mapping": mapping},
         )
@@ -977,11 +1139,17 @@ def process_eval_for_single_row(
         output["output_type"] = eval_template.config.get("output")
         output["runtime"] = response.get("runtime")
 
+        if cred_org_id is not None:
+            gt_org_id = cred_org_id
+            gt_workspace_id = cred_workspace_id
+        else:
+            gt_org_id = runner.organization_id
+            gt_workspace_id = runner.workspace_id
         output["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
             eval_template=eval_template,
             eval_inputs=eval_inputs,
-            organization_id=runner.organization_id,
-            workspace_id=runner.workspace_id,
+            organization_id=gt_org_id,
+            workspace_id=gt_workspace_id,
         )
 
         # if source == DatasetSourceChoices.SDK.value:

@@ -39,7 +39,7 @@ def _restore(client, environment, key):
     )
 
 
-def _save(environment, user, key="save"):
+def _save(environment, user, key="save", *, reviewed=None):
     """Save, as `_amend_drop` does: a Scenarios-tab edit is left for its first run to certify."""
     versions = "simulate.services.harness_versioning.versions"
     with (
@@ -47,7 +47,15 @@ def _save(environment, user, key="save"):
         patch(f"{versions}._default_runtime", return_value=object()),
         patch(f"{versions}._cached_sealed", return_value=(None, "")),
     ):
-        return _save_drafts(environment, user=user, key=key)
+        if reviewed is None:
+            return _save_drafts(environment, user=user, key=key)
+        suite = reviewed["drafts"]["suite"]
+        request = drafts.SaveRequest(
+            suite["parent_id"], suite["revision"], reviewed["review_digest"]
+        )
+        return drafts.save_drafts(
+            environment, {"suite": request}, idempotency_key=key, user=user
+        )
 
 
 def _draft_keys(environment):
@@ -130,6 +138,41 @@ def test_save_drops_an_archived_member(user, workspace, storage, auth_client):
 
     saved = _saved_keys(environment)
     assert key not in saved and "brand-new" in saved
+
+
+def test_reviewed_save_without_validate_drops_archived_member(
+    user, workspace, storage, auth_client
+):
+    from simulate.services.harness_versioning import review
+
+    environment = _built(user, workspace, "ar-reviewed-save")
+    key = _key(NAMES[1])
+    archived = _archive(auth_client, environment, key)
+    assert archived.status_code == 200, archived.content
+    _draft_with_a_new_case(environment, user)
+    assert key in _draft_keys(environment)
+
+    before = review.draft_review(environment)
+    reviewed = review.record_decisions(
+        environment,
+        [{"remaining": True, "decision": "accepted"}],
+        expected_revisions={"suite": before["drafts"]["suite"]["revision"]},
+        user=user,
+    )
+    with patch.object(drafts, "validation_available", return_value=False):
+        with pytest.raises(HostedHarnessError) as stale:
+            _save(environment, user, key="stale", reviewed=before)
+        assert (stale.value.status_code, stale.value.code) == (409, "review_stale")
+        _save(environment, user, reviewed=reviewed)
+
+    saved = _saved_keys(environment)
+    assert key not in saved and "brand-new" in saved
+    changes = environment.suite_version.documents["review_changes"]
+    assert changes == review.review_changes(reviewed, "suite")
+    assert any(
+        one["id"] == "scenario:brand_new" and one["decision"] == "accepted"
+        for one in changes
+    )
 
 
 def test_validate_builds_the_suite_without_an_archived_case(

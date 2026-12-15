@@ -6,8 +6,19 @@ from django.db import DatabaseError
 
 
 def _encrypt_monitor_webhooks_after_migrate(sender, using="default", **kwargs):
-    """Automatically backfill plaintext UserAlertMonitor webhook URLs during migrate."""
+    """Backfill plaintext UserAlertMonitor webhook URLs after migrate when rollout-safe.
+
+    During hosted/Helm rolling pre-upgrade (``expand`` phase), old pods may still be
+    serving traffic and cannot decrypt ``enc:v1:`` ciphertext; monitor webhook
+    encryption is deferred to ``post-rollout`` or standalone ``all`` upgrades.
+    """
+    from tfc.management.commands.reconcile_oss_upgrade_data import (
+        default_reconcile_phase,
+    )
     from tracer.models.monitor import backfill_encrypted_monitor_webhooks
+
+    if default_reconcile_phase() not in ("all", "post-rollout"):
+        return
 
     try:
         updated = backfill_encrypted_monitor_webhooks(using=using)

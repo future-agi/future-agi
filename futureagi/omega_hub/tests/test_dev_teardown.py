@@ -12,11 +12,11 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "omega-hub" / "teardown_bucket.py"
 DEV_DOWN = ROOT / "scripts" / "omega-hub" / "dev-down.sh"
 
-if not SCRIPT.exists():
-    pytest.skip(
-        "scripts/omega-hub/teardown_bucket.py not present in this slice",
-        allow_module_level=True,
-    )
+
+@pytest.fixture(autouse=True)
+def _require_teardown_bucket_script():
+    if not SCRIPT.exists():
+        pytest.skip("scripts/omega-hub/teardown_bucket.py not present in this slice")
 
 
 def _module():

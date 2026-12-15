@@ -35,8 +35,11 @@ LANGFUSE = {
 def jev_gateway(monkeypatch):
     """A gateway address and internal key for the default Jev transport. Every
     test patches httpx.post, so neither is ever dialled."""
-    for name in ("AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_URL"):
+    from django.conf import settings
+
+    for name in ("AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_URL", "EE_LICENSE_KEY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(settings, "EE_LICENSE_KEY", "", raising=False)
     monkeypatch.setenv(
         "AGENTCC_GATEWAY_INTERNAL_URL", "http://agentcc-gateway.test:8080"
     )

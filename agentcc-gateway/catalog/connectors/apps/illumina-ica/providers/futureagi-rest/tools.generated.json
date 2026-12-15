@@ -1,0 +1,699 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://help.ica.illumina.com/reference/r-api",
+    "sha256": "73f78bc101682462f60997071aeba7eb9241e3f8fc1fd138705208660ff0ab1e"
+  },
+  "tools": [
+    {
+      "name": "list_ica_projects",
+      "title": "List Illumina Connected Analytics ica projects",
+      "description": "Retrieve a paginated list of ica projects from Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ica projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ica_project",
+      "title": "Get Illumina Connected Analytics ica project",
+      "description": "Fetch full details for one Illumina Connected Analytics ica project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Illumina Connected Analytics ica project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ica_project",
+      "title": "Create Illumina Connected Analytics ica project",
+      "description": "Create a new ica project record in Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ica/rest/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sequencing project title"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "ICA geographic region UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "name",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ica_project",
+      "title": "Update Illumina Connected Analytics ica project",
+      "description": "Update fields on an existing Illumina Connected Analytics ica project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ica/rest/api/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Illumina Connected Analytics ica project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sequencing project title"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "ICA geographic region UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dragen_analyses",
+      "title": "List Illumina Connected Analytics dragen analyses",
+      "description": "Retrieve a paginated list of dragen analyses from Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/projects/{project_id}/analyses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dragen analyses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dragen_analysis",
+      "title": "Get Illumina Connected Analytics dragen analysis",
+      "description": "Fetch full details for one Illumina Connected Analytics dragen analysis by analysis_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/projects/{project_id}/analyses/{analysis_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "analysis_id": {
+            "type": "string",
+            "description": "Illumina Connected Analytics dragen analysis identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "analysis_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dragen_analysis",
+      "title": "Create Illumina Connected Analytics dragen analysis",
+      "description": "Create a new dragen analysis record in Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ica/rest/api/projects/{project_id}/analyses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "pipeline_id": {
+            "type": "string",
+            "description": "DRAGEN germline or somatic pipeline ID"
+          },
+          "user_reference": {
+            "type": "string",
+            "description": "Run label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "pipeline_id",
+          "user_reference"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dragen_analysis",
+      "title": "Delete Illumina Connected Analytics dragen analysis",
+      "description": "Permanently delete a dragen analysis from Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/ica/rest/api/projects/{project_id}/analyses/{analysis_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "analysis_id": {
+            "type": "string",
+            "description": "Illumina Connected Analytics dragen analysis identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "analysis_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_seq_samples",
+      "title": "List Illumina Connected Analytics seq samples",
+      "description": "Retrieve a paginated list of seq samples from Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/projects/{project_id}/samples"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum seq samples per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_seq_sample",
+      "title": "Get Illumina Connected Analytics seq sample",
+      "description": "Fetch full details for one Illumina Connected Analytics seq sample by sample_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/projects/{project_id}/samples/{sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "sample_id": {
+            "type": "string",
+            "description": "Illumina Connected Analytics seq sample identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_seq_samples",
+      "title": "Search Illumina Connected Analytics seq samples",
+      "description": "Search and filter Illumina Connected Analytics seq samples by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/projects/{project_id}/samples/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for seq samples"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_seq_sample",
+      "title": "Create Illumina Connected Analytics seq sample",
+      "description": "Create a new seq sample record in Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ica/rest/api/projects/{project_id}/samples"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sequencing biosample ID"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Cohort and phenotype tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_seq_sample",
+      "title": "Update Illumina Connected Analytics seq sample",
+      "description": "Update fields on an existing Illumina Connected Analytics seq sample.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/ica/rest/api/projects/{project_id}/samples/{sample_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "sample_id": {
+            "type": "string",
+            "description": "Illumina Connected Analytics seq sample identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sequencing biosample ID"
+          },
+          "tags": {
+            "type": "array",
+            "description": "Cohort and phenotype tags",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "sample_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ica_bundles",
+      "title": "List Illumina Connected Analytics ica bundles",
+      "description": "Retrieve a paginated list of ica bundles from Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/bundles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ica bundles per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ica_bundle",
+      "title": "Get Illumina Connected Analytics ica bundle",
+      "description": "Fetch full details for one Illumina Connected Analytics ica bundle by bundle_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/ica/rest/api/bundles/{bundle_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bundle_id": {
+            "type": "string",
+            "description": "Illumina Connected Analytics ica bundle identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "bundle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ica_bundle",
+      "title": "Create Illumina Connected Analytics ica bundle",
+      "description": "Create a new ica bundle record in Illumina Connected Analytics.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ica/rest/api/bundles"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Reference genome data bundle name"
+          },
+          "region_id": {
+            "type": "string",
+            "description": "Region UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "name",
+          "region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "download_ica_vcf",
+      "title": "Generate ICA VCF download URL",
+      "description": "Create a pre-signed download link for DRAGEN output VCF or BAM files.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/ica/rest/api/projects/{project_id}/data/{data_id}:createDownloadUrl"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "data_id": {
+            "type": "string",
+            "description": "Output file data ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "data_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "abort_dragen_run",
+      "title": "Abort DRAGEN sequencing analysis",
+      "description": "Cancel an in-progress FPGA DRAGEN pipeline execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/ica/rest/api/projects/{project_id}/analyses/{analysis_id}:abort"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "ICA project UUID"
+          },
+          "analysis_id": {
+            "type": "string",
+            "description": "Analysis UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ica.illumina.com",
+        "required": [
+          "project_id",
+          "analysis_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

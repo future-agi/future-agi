@@ -13,6 +13,7 @@ class Migration(migrations.Migration):
                     ("log_only", "Log only"),
                     ("reject", "Reject"),
                 ],
+                db_default="off",
                 default="off",
                 max_length=10,
             ),

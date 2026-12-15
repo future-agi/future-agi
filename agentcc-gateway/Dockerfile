@@ -147,6 +147,7 @@ FROM scratch
 COPY --from=healthcheck /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=builder /build/agentcc-gateway /app/agentcc-gateway
 COPY --from=builder /build/agentcc-connectors /app/agentcc-connectors
+COPY --from=builder /build/catalog/connectors/dist/catalog.json.gz /app/catalog.json.gz
 COPY --from=healthcheck /out/healthcheck /usr/local/bin/healthcheck
 
 EXPOSE 8080

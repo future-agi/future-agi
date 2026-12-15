@@ -9,20 +9,35 @@ import base64
 import json
 import re
 import uuid
+from datetime import timedelta
+from io import StringIO
 from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+from django.core.management import CommandError, call_command
+from django.db import OperationalError, models
 from django.test import override_settings
+from django.utils import timezone
 from structlog.testing import capture_logs
 
 from accounts.models.user import OrgApiKey
 from model_hub.models.ai_model import AIModel
+from model_hub.models.annotation_queues import AnnotationQueue, QueueItem
+from model_hub.models.choices import AnnotationTypeChoices
+from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.models.score import Score
 from tracer.models.observation_span import EvalLogger, ObservationSpan
 from tracer.models.project import Project
 from tracer.models.trace import Trace
-from tracer.services.clickhouse.v2.curated_writer import CuratedEndUser
-from tracer.services.clickhouse.v2.deterministic_id import deterministic_end_user_id
+from tracer.services.clickhouse.v2.curated_writer import (
+    CuratedEndUser,
+    CuratedSession,
+)
+from tracer.services.clickhouse.v2.deterministic_id import (
+    deterministic_end_user_id,
+    deterministic_trace_session_id,
+)
 from tracer.tests.id_tokens import (
     TEST_ID_TOKEN_SECRET,
     assert_collision_logged,
@@ -459,7 +474,8 @@ def test_redaction_off_stores_the_payload_unchanged(
     response = _post(client, _trace_events("trace-1", "obs-1"))
 
     assert response.status_code == 207, response.content
-    # The batch ingest path's identity: name, trace type, organization, workspace.
+    # The batch ingest path's lookup, sent as that path sends it; the trace type
+    # does not narrow it.
     lookup.assert_called_once_with(
         {(PROJECT_NAME, "observe")}, str(organization.id), workspace.id
     )
@@ -554,6 +570,25 @@ def test_unreadable_project_metadata_redacts():
     with mock.patch.object(langfuse_upsert, "get_pii_settings_for_projects") as lookup:
         assert langfuse_upsert.langfuse_pii_redaction_enabled(project) is True
     lookup.assert_not_called()
+
+
+def test_a_project_without_a_workspace_is_read_among_projects_without_one():
+    project = SimpleNamespace(
+        name=PROJECT_NAME,
+        trace_type="observe",
+        organization_id="org1",
+        workspace_id=None,
+        metadata={},
+    )
+    with mock.patch.object(
+        langfuse_upsert,
+        "get_pii_settings_for_projects",
+        return_value={PROJECT_NAME: True},
+    ) as lookup:
+        assert langfuse_upsert.langfuse_pii_redaction_enabled(project) is True
+    lookup.assert_called_once_with(
+        {(PROJECT_NAME, "observe")}, "org1", pii_settings.NULL_WORKSPACE
+    )
 
 
 def test_redact_langfuse_traces_drops_the_cause():
@@ -950,6 +985,74 @@ def test_a_sent_end_user_drop_mark_is_not_kept(monkeypatch, redact):
 
 
 # ---------------------------------------------------------------------------
+# The session: its row and id are derived from the trace's sessionId
+# ---------------------------------------------------------------------------
+
+
+def _session_drops(logs) -> list[dict]:
+    return [entry for entry in logs if entry["event"] == "span_session_dropped"]
+
+
+@pytest.mark.parametrize("secret", [TEST_ID_TOKEN_SECRET, ""], ids=["keyed", "plain"])
+def test_the_session_id_matches_the_otlp_paths(
+    monkeypatch, api_client, organization, workspace, secret
+):
+    """A sessionId redaction changes gets the OTLP paths' session token. Without
+    a key it would be a plain token distinct sessions share, so that trace keeps
+    no session; a sessionId redaction leaves as sent keeps its session."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    first = _trace_events("trace-1", "obs-1")
+    second = _trace_events("trace-2", "obs-2")
+    first[0]["body"]["sessionId"] = f"sess-{EMAIL}"
+    second[0]["body"]["sessionId"] = "sess-42"
+
+    with (
+        override_settings(ID_TOKEN_SECRET=secret),
+        mock.patch.object(
+            langfuse_upsert, "CuratedSession", wraps=CuratedSession
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        response = _post(client, first + second)
+
+    assert response.status_code == 207, response.content
+    traces, spans = _stored(organization)
+    by_trace = {t.external_id: t for t in traces}
+    obs = {s.id: s for s in spans}
+    kept = deterministic_trace_session_id(project.id, "sess-42")
+    assert by_trace["trace-2"].session_id == kept
+    assert obs["obs-2"].span_attributes["session.id"] == "sess-42"
+    curated_ids = [
+        call.kwargs["external_session_id"] for call in curated.call_args_list
+    ]
+    assert EMAIL not in _stored_text(traces, spans)
+    assert EMAIL not in json.dumps(curated_ids + logs, default=str)
+    if not secret:
+        assert by_trace["trace-1"].session_id is None
+        assert "session.id" not in obs["obs-1"].span_attributes
+        assert curated_ids == ["sess-42"]
+        assert _session_drops(logs) == [
+            {
+                "event": "span_session_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "session_id_redacted",
+            }
+        ]
+        return
+    session_id = f"sess-{expected_id_token(project, EMAIL)}"
+    assert by_trace["trace-1"].session_id == deterministic_trace_session_id(
+        project.id, session_id
+    )
+    assert obs["obs-1"].span_attributes["session.id"] == session_id
+    assert sorted(curated_ids) == sorted([session_id, "sess-42"])
+    assert _session_drops(logs) == []
+
+
+# ---------------------------------------------------------------------------
 # Settings lookup failure: unknown means redact
 # ---------------------------------------------------------------------------
 
@@ -974,3 +1077,379 @@ def test_settings_lookup_failure_redacts(
     response = _post(client, _trace_events("trace-1", "obs-1"))
 
     _assert_redacted(organization, project, response)
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_off_to_on_replay_migrates_legacy_observation_and_attaches_early_score(
+    monkeypatch, api_client, organization, workspace
+):
+    """Turning redaction on after storing raw-ID observations attaches an early
+    score-only delivery to the legacy row and migrates the row + links on replay."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-legacy", EMAIL)
+    events[1]["body"]["name"] = "parent-v1"
+    child_body = {
+        "id": "obs-child",
+        "traceId": "trace-legacy",
+        "parentObservationId": EMAIL,
+        "name": "child-v1",
+    }
+    events.append({"id": "child-event", "type": "span-create", "body": child_body})
+
+    first_resp = _post(client, events)
+    assert first_resp.status_code == 207, first_resp.content
+    assert ObservationSpan.no_workspace_objects.filter(id=EMAIL).exists()
+
+    project.metadata = {"pii_redaction_enabled": True}
+    project.save(update_fields=["metadata"])
+
+    early_score = [
+        {
+            "id": "early-score-event",
+            "type": "score-create",
+            "body": {
+                "id": "score-early",
+                "traceId": "trace-legacy",
+                "observationId": EMAIL,
+                "name": "early",
+                "value": 0.9,
+            },
+        }
+    ]
+    score_resp = _post(client, early_score)
+    assert score_resp.status_code == 207, score_resp.content
+    assert EvalLogger.no_workspace_objects.filter(
+        eval_id="score-early", observation_span_id=EMAIL
+    ).exists()
+
+    events[1]["body"]["name"] = "parent-v2"
+    child_body["name"] = "child-v2"
+    replay_resp = _post(client, events)
+    assert replay_resp.status_code == 207, replay_resp.content
+
+    keyed_parent = expected_id_token(project, EMAIL)
+    traces, spans = _stored(organization)
+    (trace,) = traces
+    by_id = {s.pk: s for s in spans}
+    assert by_id.keys() == {keyed_parent, "obs-child", "root-trace-legacy"}
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    assert by_id[keyed_parent].name == "parent-v2"
+    assert by_id["obs-child"].parent_span_id == keyed_parent
+    assert by_id["obs-child"].name == "child-v2"
+    scores = {s.eval_id: s.observation_span_id for s in _stored_scores([trace])}
+    assert scores == {
+        "trace-legacy-score": keyed_parent,
+        "score-early": keyed_parent,
+    }
+
+
+def _legacy_rows(monkeypatch, api_client, organization, workspace):
+    """A trace stored with redaction off, whose generation id is ``EMAIL`` and
+    whose child span points at it; then redaction is turned on. Returns the
+    project, the client and the events, to send again."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    project = _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-legacy", EMAIL)
+    events.append(
+        {
+            "id": "child-event",
+            "type": "span-create",
+            "body": {
+                "id": "obs-child",
+                "traceId": "trace-legacy",
+                "parentObservationId": EMAIL,
+                "name": "child",
+            },
+        }
+    )
+    response = _post(client, events)
+    assert response.status_code == 207, response.content
+    assert ObservationSpan.no_workspace_objects.filter(id=EMAIL).exists()
+    project.metadata = {"pii_redaction_enabled": True}
+    project.save(update_fields=["metadata"])
+    return project, client, events
+
+
+# Columns no Langfuse payload carries: set on the stored row by users, evals
+# or other writers, and kept when the row moves to its redacted id.
+_LEGACY_ONLY_COLUMNS = {
+    "tags": ["vip", "reviewed"],
+    "span_events": [{"name": "retry"}],
+    "resource_attributes": {"service.name": "support-bot"},
+    "input_images": ["https://example.test/a.png"],
+    "eval_input": ["checked"],
+    "eval_status": "Completed",
+    "status_message": "kept",
+    "operation_name": "chat",
+}
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_off_to_on_replay_keeps_columns_the_payload_does_not_carry(
+    monkeypatch, api_client, organization, workspace
+):
+    """The migrated row keeps the legacy row's columns and its created_at."""
+    project, client, events = _legacy_rows(
+        monkeypatch, api_client, organization, workspace
+    )
+    org_user_id = uuid.uuid4()
+    created_at = timezone.now() - timedelta(days=30)
+    ObservationSpan.no_workspace_objects.filter(id=EMAIL).update(
+        org_user_id=org_user_id, created_at=created_at, **_LEGACY_ONLY_COLUMNS
+    )
+
+    response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    keyed = expected_id_token(project, EMAIL)
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    span = ObservationSpan.no_workspace_objects.get(id=keyed)
+    for column, value in _LEGACY_ONLY_COLUMNS.items():
+        assert getattr(span, column) == value, column
+    assert span.org_user_id == org_user_id
+    assert span.created_at == created_at
+    assert span.input == [{"role": "user", "content": f"My email is {TOKEN}"}]
+    child = ObservationSpan.no_workspace_objects.get(id="obs-child")
+    assert child.parent_span_id == keyed
+
+
+def _queue_scores(project, organization, workspace, user, spans):
+    """For each of *spans*, a queue item of one queue and a score with the same
+    label, annotator and queue item (the first span's item)."""
+    queue = AnnotationQueue.objects.create(
+        name="Queue", organization=organization, workspace=workspace
+    )
+    label = AnnotationsLabels.objects.create(
+        name="Quality",
+        type=AnnotationTypeChoices.STAR.value,
+        settings={"no_of_stars": 5},
+        organization=organization,
+        workspace=workspace,
+        project=project,
+    )
+    items = [
+        QueueItem.objects.create(
+            queue=queue,
+            source_type="observation_span",
+            observation_span=span,
+            organization=organization,
+            workspace=workspace,
+        )
+        for span in spans
+    ]
+    scores = [
+        Score.objects.create(
+            source_type="observation_span",
+            observation_span=span,
+            label=label,
+            value={"rating": rating},
+            score_source="HUMAN",
+            annotator=user,
+            queue_item=items[0],
+            organization=organization,
+            workspace=workspace,
+        )
+        for rating, span in enumerate(spans, start=1)
+    ]
+    return items, scores
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_off_to_on_replay_moves_conflicting_links_without_failing(
+    monkeypatch, api_client, organization, workspace, user
+):
+    """A raw-id row and its token row both holding the same score and queue
+    entry: the replay succeeds, and the legacy links move soft-deleted."""
+    project, client, events = _legacy_rows(
+        monkeypatch, api_client, organization, workspace
+    )
+    keyed = expected_id_token(project, EMAIL)
+    legacy = ObservationSpan.no_workspace_objects.get(id=EMAIL)
+    legacy.tags = ["legacy-tag"]
+    legacy.save(update_fields=["tags"])
+    token_row = ObservationSpan.no_workspace_objects.create(
+        id=keyed,
+        project=project,
+        trace=legacy.trace,
+        name="token-row",
+        observation_type=legacy.observation_type,
+        tags=["token-tag"],
+    )
+    items, scores = _queue_scores(
+        project, organization, workspace, user, [token_row, legacy]
+    )
+
+    response = _post(client, events)
+
+    assert response.status_code == 207, response.content
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    span = ObservationSpan.no_workspace_objects.get(id=keyed)
+    assert span.tags == ["token-tag", "legacy-tag"]
+    for model, rows in ((QueueItem, items), (Score, scores)):
+        stored = models.QuerySet(model=model).filter(pk__in=[r.pk for r in rows])
+        assert {r.observation_span_id for r in stored} == {keyed}, model
+        assert sorted(r.deleted for r in stored) == [False, True], model
+    live = Score.objects.get(pk=scores[0].pk)
+    assert live.value == {"rating": 1}
+
+
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_backfill_command_migrates_rows_never_replayed(
+    monkeypatch, api_client, organization, workspace
+):
+    """The command moves raw-id rows no replay reaches, keeping their data, and
+    a second run changes nothing."""
+    project, _client_, _events = _legacy_rows(
+        monkeypatch, api_client, organization, workspace
+    )
+    # A connector-synced row also names its raw id in its upstream link.
+    lineage = {"observation_id": EMAIL, "url": f"https://lf.example.test/{EMAIL}"}
+    ObservationSpan.no_workspace_objects.filter(id=EMAIL).update(
+        tags=["vip"], metadata={"note": "kept", "fi.external.langfuse": lineage}
+    )
+    keyed = expected_id_token(project, EMAIL)
+    command = "backfill_redacted_langfuse_span_ids"
+
+    dry = StringIO()
+    call_command(command, "--project-id", str(project.pk), "--dry-run", stdout=dry)
+    assert "spans_to_migrate=1" in dry.getvalue()
+    assert ObservationSpan.no_workspace_objects.filter(id=EMAIL).exists()
+
+    out = StringIO()
+    call_command(command, "--project-id", str(project.pk), stdout=out)
+
+    assert "spans_migrated=1" in out.getvalue()
+    assert EMAIL not in out.getvalue()
+    assert not ObservationSpan.all_objects.filter(id=EMAIL).exists()
+    span = ObservationSpan.no_workspace_objects.get(id=keyed)
+    assert span.tags == ["vip"]
+    assert span.name == "llm-call"
+    assert span.metadata == {
+        "note": "kept",
+        "fi.external.langfuse.status": "redacted_source_identity",
+    }
+    child = ObservationSpan.no_workspace_objects.get(id="obs-child")
+    assert child.parent_span_id == keyed
+    (trace,) = Trace.no_workspace_objects.filter(project=project)
+    scores = {s.eval_id: s.observation_span_id for s in _stored_scores([trace])}
+    assert scores == {"trace-legacy-score": keyed}
+
+    again = StringIO()
+    call_command(command, "--project-id", str(project.pk), stdout=again)
+    assert "spans_to_migrate=0" in again.getvalue()
+    assert "spans_migrated=0" in again.getvalue()
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_backfill_command_needs_the_id_token_secret():
+    with pytest.raises(CommandError):
+        call_command("backfill_redacted_langfuse_span_ids", "--dry-run")
+
+
+@pytest.mark.parametrize("redact", [True, False])
+@override_settings(ID_TOKEN_SECRET=TEST_ID_TOKEN_SECRET)
+def test_a_sent_legacy_obs_id_mark_is_not_kept(monkeypatch, redact):
+    """Caller-supplied legacy observation ID marks are stripped before upsert."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_hits
+    mark = langfuse_upsert._LEGACY_OBS_IDS
+    trace = {"id": "trace-1", mark: {"forged-new": "forged-old"}}
+
+    (stored,) = langfuse_upsert.redact_langfuse_traces([trace], "p", redact=redact)
+
+    assert mark not in stored
+
+
+@pytest.mark.parametrize("failure_point", ["resolve_project", "upsert_trace"])
+def test_database_outage_returns_503_instead_of_207(
+    monkeypatch, api_client, organization, workspace, failure_point
+):
+    """A database outage returns the canonical 503 error envelope, not 207."""
+    _engines(monkeypatch)
+    _project(organization, workspace, redact=False)
+    client = _client(api_client, organization, workspace)
+    db_err = OperationalError(f"db unavailable for {EMAIL}")
+
+    target = (
+        "_resolve_project"
+        if failure_point == "resolve_project"
+        else "upsert_langfuse_trace"
+    )
+
+    with (
+        mock.patch.object(langfuse_ingestion, target, side_effect=db_err),
+        capture_logs() as logs,
+    ):
+        response = _post(client, _trace_events("trace-db-down", "obs-1"))
+
+    assert response.status_code == 503, response.content
+    envelope = response.json()
+    assert envelope["status"] is False
+    assert envelope["code"] == "service_unavailable"
+    assert envelope["type"] == "service_unavailable"
+    assert envelope["detail"] == "Database temporarily unavailable."
+    assert EMAIL.encode() not in response.content
+    (entry,) = [
+        record for record in logs if record["event"] == "api_database_unavailable"
+    ]
+    assert entry["error_class"] == "OperationalError"
+    assert not entry.get("exc_info")
+    assert EMAIL not in json.dumps(logs, default=str)
+
+
+@override_settings(ID_TOKEN_SECRET="")
+def test_plain_repeat_ingestion_clears_previous_end_user_id(
+    monkeypatch, api_client, organization, workspace
+):
+    """Re-ingesting a trace in plain mode with a redacted userId unlinks the
+    existing end_user_id on both the observation and the synthetic root span."""
+    analyzer = _engines(monkeypatch)
+    analyzer.analyze.side_effect = _find_users
+    project = _project(organization, workspace, redact=True)
+    client = _client(api_client, organization, workspace)
+    events = _trace_events("trace-1", "obs-1")
+    events[0]["body"]["userId"] = "customer-42"
+
+    first = _post(client, events)
+    assert first.status_code == 207, first.content
+    expected_user = deterministic_end_user_id(
+        str(project.id), organization.id, "customer-42", "custom"
+    )
+    _traces, seeded_spans = _stored(organization)
+    assert {s.id for s in seeded_spans} == {"obs-1", "root-trace-1"}
+    assert {str(s.end_user_id) for s in seeded_spans} == {str(expected_user)}
+
+    events[0]["body"]["userId"] = EMAIL
+    with (
+        mock.patch.object(
+            langfuse_upsert, "CuratedEndUser", wraps=CuratedEndUser
+        ) as curated,
+        capture_logs() as logs,
+    ):
+        second = _post(client, events)
+
+    assert second.status_code == 207, second.content
+    curated.assert_not_called()
+    _traces, updated_spans = _stored(organization)
+    assert {s.id for s in updated_spans} == {"obs-1", "root-trace-1"}
+    assert [s.end_user_id for s in updated_spans] == [None, None]
+    obs = next(s for s in updated_spans if s.id == "obs-1")
+    assert obs.span_attributes["user.id"] == TOKEN
+    assert (
+        _end_user_drops(logs)
+        == [
+            {
+                "event": "span_end_user_dropped",
+                "log_level": "warning",
+                "project_id": str(project.pk),
+                "reason": "end_user_id_redacted",
+            }
+        ]
+        * 2
+    )
+    assert EMAIL not in json.dumps(logs, default=str)

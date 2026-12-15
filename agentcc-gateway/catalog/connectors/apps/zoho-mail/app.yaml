@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zoho-mail"
+version: "1.0.0"
+name: "Zoho Mail"
+description: "Business email hosting API managing folders, threads, aliases, and domain email delivery."
+vendor:
+  name: "Zoho"
+  domains:
+    - "zoho.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "business-email"
+  - "email-api"
+  - "communications"
+tags:
+  - "zoho"
+  - "mailboxes"
+  - "threads"
+  - "folders"
+docsUrl: "https://www.zoho.com/mail/help/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.zoho.com/mail/help/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

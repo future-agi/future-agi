@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "klaxoon"
+version: "1.0.0"
+name: "Klaxoon"
+description: "Interactive workshop boards, live team polls, and visual brainstorming workspace."
+vendor:
+  name: "Klaxoon"
+  domains:
+    - "klaxoon.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "visual-collaboration"
+  - "workshops"
+  - "whiteboards"
+tags:
+  - "klaxoon"
+  - "board"
+  - "workshops"
+  - "ideation"
+docsUrl: "https://developer.klaxoon.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.klaxoon.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
