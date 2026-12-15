@@ -37,7 +37,7 @@ MAX_HISTORY = 100
 LAUNCH_GRACE = timedelta(hours=6)
 _SKIP_REASON_LIMIT = 500
 
-_TERMINAL_STATUS = {
+_TERMINAL_STATUS: dict[str, str] = {
     TestExecution.ExecutionStatus.COMPLETED: SuiteScheduleRun.Status.COMPLETED,
     TestExecution.ExecutionStatus.FAILED: SuiteScheduleRun.Status.FAILED,
     TestExecution.ExecutionStatus.CANCELLED: SuiteScheduleRun.Status.CANCELLED,

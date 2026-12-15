@@ -144,7 +144,7 @@ export default function ReleasePublishingPanel({
                 <Button
                   key={one.id || `${one.version}`}
                   size="small"
-                  variant={isActive ? "contained" : "outlined"}
+                  variant="outlined"
                   color={isActive ? "primary" : "inherit"}
                   disabled={isActive}
                   onClick={() => onUseInstall(one)}

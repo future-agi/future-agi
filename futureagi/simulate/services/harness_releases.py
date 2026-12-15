@@ -454,7 +454,7 @@ def serialize_releases(
                         "digest": environment.parent.digest,
                         "name": environment.parent.name,
                     }
-                    if environment.parent_id
+                    if environment.parent is not None
                     else None
                 ),
                 "provenance": list(

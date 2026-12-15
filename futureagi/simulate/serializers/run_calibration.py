@@ -43,7 +43,7 @@ class RunVerdictOverrideSerializer(serializers.Serializer):
 
     def get_reviewer_name(self, obj) -> str:
         reviewer = obj.reviewer
-        return getattr(reviewer, "name", None) or getattr(reviewer, "email", "")
+        return getattr(reviewer, "name", None) or getattr(reviewer, "email", None) or ""
 
     def get_is_mine(self, obj) -> bool:
         user = self.context.get("user")
