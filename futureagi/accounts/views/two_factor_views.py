@@ -60,6 +60,7 @@ from accounts.services.totp_service import (
 from accounts.services.two_factor_challenge import (
     consume_challenge,
     hashed_user_id,
+    log_challenge_outcome,
     validate_challenge,
 )
 from accounts.services.webauthn_service import (
@@ -303,6 +304,7 @@ class TwoFactorVerifyTOTPView(APIView):
 
         # Verify TOTP code
         if not verify_totp_code(user, code):
+            log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Invalid code. Please try again.")
 
         # Consume challenge and issue tokens
@@ -310,7 +312,9 @@ class TwoFactorVerifyTOTPView(APIView):
         try:
             tokens = issue_tokens(user)
         except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="totp")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="totp")
         return Response(tokens)
 
 
@@ -346,6 +350,7 @@ class TwoFactorVerifyRecoveryView(APIView):
             with transaction.atomic():
                 user = lock_current_user(user)
                 if not verify_recovery_code(user, code):
+                    log_challenge_outcome("failed", user.id, method="recovery")
                     return self._gm.bad_request(
                         "Invalid or already used recovery code."
                     )
@@ -353,7 +358,9 @@ class TwoFactorVerifyRecoveryView(APIView):
                 tokens = issue_tokens(user)
         except CredentialStateChanged:
             consume_challenge(challenge_id)
+            log_challenge_outcome("failed", user.id, method="recovery")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="recovery")
 
         # Add warning if low on recovery codes
         remaining = get_remaining_count(user)
@@ -460,13 +467,16 @@ class TwoFactorVerifyPasskeyView(APIView):
                 user_id_hash=hashed_user_id(user.id),
                 error_type=type(e).__name__,
             )
+            log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Passkey verification failed.")
 
         consume_challenge(challenge_id)
         try:
             tokens = issue_tokens(user)
         except CredentialStateChanged:
+            log_challenge_outcome("failed", user.id, method="passkey")
             return self._gm.bad_request("Credentials changed; sign in again.")
+        log_challenge_outcome("passed", user.id, method="passkey")
         return Response(tokens)
 
 
