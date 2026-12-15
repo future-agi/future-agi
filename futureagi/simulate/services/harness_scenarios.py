@@ -1031,11 +1031,10 @@ def pair_scenarios(
             row.save(update_fields=[*fields, "updated_at"])
         written[planned.key] = row
         pairs.append((row, planned.doc))
-    if not docs:
-        return pairs
-    # Only an amend prunes: a short suite on a poll may still be mid-write. The row is
-    # soft-deleted even when history points at it, so old Runs retain their foreign key
-    # while active-suite reads and new Run selection no longer expose it.
+    # Only an amend prunes: a short suite on a poll may still be mid-write. An amend to
+    # an empty suite removes every scenario. The row is soft-deleted even when history
+    # points at it, so old Runs retain their foreign key while active-suite reads and
+    # new Run selection no longer expose it.
     if prune:
         # An archived row keeps its identity, runs and evidence: it is never pruned.
         prunable = (
