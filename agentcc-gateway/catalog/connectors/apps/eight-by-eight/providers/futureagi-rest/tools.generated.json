@@ -1,0 +1,794 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.8x8.com/",
+    "sha256": "d0bc2da5b95b8c827a3700ecaf07d57bfc969325fcf5c663bb9acd348b8ec745"
+  },
+  "tools": [
+    {
+      "name": "list_e8_messages",
+      "title": "List 8x8 e8 messages",
+      "description": "Retrieve a paginated list of e8 messages from 8x8.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum e8 messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_e8_message",
+      "title": "Get 8x8 e8 message",
+      "description": "Fetch full details for one 8x8 e8 message by umid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/messages/{umid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "umid": {
+            "type": "string",
+            "description": "8x8 e8 message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "umid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_e8_message",
+      "title": "Create 8x8 e8 message",
+      "description": "Create a new e8 message record in 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/subaccounts/{subaccount_id}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "source": {
+            "type": "string",
+            "description": "Sender ID or phone"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Recipient E.164 phone"
+          },
+          "text": {
+            "type": "string",
+            "description": "SMS message body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "source",
+          "destination",
+          "text"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_e8_message",
+      "title": "Delete 8x8 e8 message",
+      "description": "Permanently delete a e8 message from 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/subaccounts/{subaccount_id}/messages/{umid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "umid": {
+            "type": "string",
+            "description": "8x8 e8 message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "umid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_e8_voice_calls",
+      "title": "List 8x8 e8 voice calls",
+      "description": "Retrieve a paginated list of e8 voice calls from 8x8.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum e8 voice calls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_e8_voice_call",
+      "title": "Get 8x8 e8 voice call",
+      "description": "Fetch full details for one 8x8 e8 voice call by session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/calls/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "8x8 e8 voice call identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_e8_voice_call",
+      "title": "Create 8x8 e8 voice call",
+      "description": "Create a new e8 voice call record in 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/subaccounts/{subaccount_id}/calls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "source": {
+            "type": "string",
+            "description": "Caller ID"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Destination phone"
+          },
+          "callflow": {
+            "type": "array",
+            "description": "TTS and IVR action steps",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "source",
+          "destination",
+          "callflow"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_e8_voice_call",
+      "title": "Delete 8x8 e8 voice call",
+      "description": "Permanently delete a e8 voice call from 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/subaccounts/{subaccount_id}/calls/{session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "session_id": {
+            "type": "string",
+            "description": "8x8 e8 voice call identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_e8_chat_msgs",
+      "title": "List 8x8 e8 chat msgs",
+      "description": "Retrieve a paginated list of e8 chat msgs from 8x8.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/chatapps/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum e8 chat msgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_e8_chat_msg",
+      "title": "Get 8x8 e8 chat msg",
+      "description": "Fetch full details for one 8x8 e8 chat msg by chat_umid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/chatapps/messages/{chat_umid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "chat_umid": {
+            "type": "string",
+            "description": "8x8 e8 chat msg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "chat_umid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_e8_chat_msg",
+      "title": "Create 8x8 e8 chat msg",
+      "description": "Create a new e8 chat msg record in 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/subaccounts/{subaccount_id}/chatapps/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "user": {
+            "type": "object",
+            "description": "Recipient phone or channel ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "text or template"
+          },
+          "content": {
+            "type": "object",
+            "description": "Message content"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "user",
+          "type",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_e8_chat_msg",
+      "title": "Delete 8x8 e8 chat msg",
+      "description": "Permanently delete a e8 chat msg from 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/subaccounts/{subaccount_id}/chatapps/messages/{chat_umid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "chat_umid": {
+            "type": "string",
+            "description": "8x8 e8 chat msg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "chat_umid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_e8_webhooks",
+      "title": "List 8x8 e8 webhooks",
+      "description": "Retrieve a paginated list of e8 webhooks from 8x8.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum e8 webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_e8_webhook",
+      "title": "Get 8x8 e8 webhook",
+      "description": "Fetch full details for one 8x8 e8 webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/subaccounts/{subaccount_id}/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "8x8 e8 webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_e8_webhook",
+      "title": "Create 8x8 e8 webhook",
+      "description": "Create a new e8 webhook record in 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/subaccounts/{subaccount_id}/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "url": {
+            "type": "string",
+            "description": "Delivery receipt webhook URL"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "outbound_message_status or inbound"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "url",
+          "event_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_e8_webhook",
+      "title": "Update 8x8 e8 webhook",
+      "description": "Update fields on an existing 8x8 e8 webhook.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/subaccounts/{subaccount_id}/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "8x8 e8 webhook identifier"
+          },
+          "url": {
+            "type": "string",
+            "description": "Delivery receipt webhook URL"
+          },
+          "event_type": {
+            "type": "string",
+            "description": "outbound_message_status or inbound"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_e8_webhook",
+      "title": "Delete 8x8 e8 webhook",
+      "description": "Permanently delete a e8 webhook from 8x8.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/subaccounts/{subaccount_id}/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "8x8 e8 webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_8x8_verify_otp",
+      "title": "Send 8x8 SMS/Voice OTP code",
+      "description": "Dispatch a multi-channel one-time verification code to a phone number.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/subaccounts/{subaccount_id}/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "destination": {
+            "type": "string",
+            "description": "Recipient E.164 phone"
+          },
+          "channel": {
+            "type": "string",
+            "description": "sms or voice"
+          },
+          "brand": {
+            "type": "string",
+            "description": "App brand name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "destination",
+          "channel",
+          "brand"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_8x8_sms_batch",
+      "title": "Send 8x8 bulk SMS campaign batch",
+      "description": "Submit a high-throughput batch of SMS messages in a single API request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/subaccounts/{subaccount_id}/messages/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subaccount_id": {
+            "type": "string",
+            "description": "8x8 subaccount id parameter"
+          },
+          "messages": {
+            "type": "array",
+            "description": "Message payload objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://sms.8x8.com",
+        "required": [
+          "subaccount_id",
+          "messages"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -28,6 +28,7 @@ import (
 	"github.com/future-agi/future-agi/fi-collector/pkg/curatedwriter"
 	"github.com/future-agi/future-agi/fi-collector/pkg/detid"
 	"github.com/future-agi/future-agi/fi-collector/pkg/normalization"
+	"github.com/future-agi/future-agi/fi-collector/pkg/pricingname"
 	"github.com/future-agi/future-agi/fi-collector/pkg/trajectory"
 	"github.com/google/uuid"
 	"go.opentelemetry.io/collector/pdata/pcommon"
@@ -576,12 +577,22 @@ func spanToRow(
 	// or could not price stays unknown whatever label the sender sent.
 	priced := false
 	if !nonAdditive && !hot.CostUserSet && !unknownDetailedCost && pricer != nil {
+		// A project with PII redaction on had its model and provider values
+		// scrubbed before conversion. Price its spans from the names saved
+		// before the scrub; the model and provider columns keep the scrubbed
+		// values.
+		model := hot.Model
+		viaOpenRouter := fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName)
+		if saved, ok := pricingname.SavedNamesFrom(ctx).Lookup(projectID, span.TraceID(), span.SpanID()); ok {
+			model = saved.Model()
+			viaOpenRouter = fromOpenRouter || saved.ProviderIs(openRouterName)
+		}
 		var c float64
 		var ok bool
-		if fromOpenRouter || adapter.ProviderIs(attrsStr, openRouterName) {
-			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+		if viaOpenRouter {
+			c, ok = pricer.OpenRouterTokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		} else {
-			c, ok = pricer.TokenCost(ctx, orgID, hot.Model, hot.PromptTokens, hot.CompletionTokens, projectID)
+			c, ok = pricer.TokenCost(ctx, orgID, model, hot.PromptTokens, hot.CompletionTokens, projectID)
 		}
 		// Only a finite, nonnegative amount is a price: a finite rate times
 		// many tokens can overflow, and such a row could not be encoded.
@@ -761,6 +772,8 @@ func spanToRow(
 		"semconv_source":    semconv,
 		"_version":          versionNanos,
 		"is_deleted":        uint8(0),
+		"environment":       extractEnvironment(attrsStr, resourceAttrs),
+		"release":           extractRelease(attrsStr, resourceAttrs),
 	}
 	// Only the auth stamp populates this; raw SDK input stays in resource_attrs.
 	versionID, _ := resourceAttrs["fi.project_version_id"].(string)
@@ -1620,4 +1633,46 @@ func detectForwardedSimulationHeader(
 		return false, "", ""
 	}
 	return false, "", "invalid_value"
+}
+
+func firstNonEmptyAttr(spanAttrs map[string]string, resAttrs map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(spanAttrs[k]); v != "" {
+			return v
+		}
+	}
+	for _, k := range keys {
+		if raw, ok := resAttrs[k]; ok && raw != nil {
+			if s, ok := raw.(string); ok {
+				if v := strings.TrimSpace(s); v != "" {
+					return v
+				}
+			}
+		}
+	}
+	return ""
+}
+
+func extractEnvironment(spanAttrs map[string]string, resAttrs map[string]any) string {
+	if v := firstNonEmptyAttr(
+		spanAttrs,
+		resAttrs,
+		"langfuse.environment",
+		"deployment.environment.name",
+		"deployment.environment",
+		"environment",
+	); v != "" {
+		return v
+	}
+	return "default"
+}
+
+func extractRelease(spanAttrs map[string]string, resAttrs map[string]any) string {
+	return firstNonEmptyAttr(
+		spanAttrs,
+		resAttrs,
+		"langfuse.release",
+		"release",
+		"service.version",
+	)
 }

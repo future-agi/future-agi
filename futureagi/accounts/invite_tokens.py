@@ -89,3 +89,54 @@ class InviteTokenGenerator(PasswordResetTokenGenerator):
 
 
 invite_token_generator = InviteTokenGenerator()
+
+
+class _OfferJoinTokens(InviteTokenGenerator):
+    """Join tokens for one offer, built only by InviteJoinTokenGenerator."""
+
+    def __init__(self, key_salt):
+        super().__init__()
+        self.key_salt = key_salt
+
+    def _make_hash_value(self, user, timestamp):
+        email = getattr(user, user.get_email_field_name(), "") or ""
+        return f"{user.pk}{timestamp}{email}"
+
+
+class InviteJoinTokenGenerator(InviteTokenGenerator):
+    """The link an existing account follows to join an organization.
+
+    The invite email to an account that already exists carries this token, so
+    following it shows the person controls the address the invite went to. It
+    is bound to one offer and to the account's id and email. It is not bound
+    to the password or the last sign-in, so signing in to follow the link
+    keeps it valid; changing the account's email makes it invalid. It lasts
+    INVITE_VALIDITY_DAYS, and the offer stops being pending once accepted.
+
+    Only make_join_token and check_join_token make and check these tokens;
+    each binds the token to the offer it names. make_token and check_token,
+    which name no offer, raise NotImplementedError.
+    """
+
+    key_salt = InviteTokenGenerator.key_salt + "/invite-join"
+
+    def make_token(self, user):
+        raise NotImplementedError("Join tokens name an offer: use make_join_token.")
+
+    def check_token(self, user, token, *, offer=None):
+        raise NotImplementedError("Join tokens name an offer: use check_join_token.")
+
+    def _for(self, offer):
+        grant = [str(offer.pk), str(offer.organization_id)]
+        return _OfferJoinTokens(self.key_salt + json.dumps(grant))
+
+    def make_join_token(self, offer, user):
+        return self._for(offer).make_token(user)
+
+    def check_join_token(self, offer, user, token):
+        if not (offer and user and token):
+            return False
+        return self._for(offer)._check_token(user, token)
+
+
+invite_join_token_generator = InviteJoinTokenGenerator()

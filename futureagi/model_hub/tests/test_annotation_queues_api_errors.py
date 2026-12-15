@@ -1088,8 +1088,9 @@ class TestAddItemsEnumeratedErrors:
             {"items": [{"source_type": "dataset_row", "source_id": str(uuid.uuid4())}]},
             format="json",
         )
-        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST, resp.data
         assert "Not found: dataset_row=" in str(resp.data)
+        assert resp.data["result"]["added"] == 0
 
 
 @pytest.mark.django_db

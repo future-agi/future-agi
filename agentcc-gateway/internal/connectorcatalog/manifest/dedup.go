@@ -23,6 +23,56 @@ type DuplicateFinding struct {
 	SharedValue  string `json:"sharedValue"`
 }
 
+// SharedMCPURLAllowlist lists distinct products that legitimately share a
+// vendor MCP endpoint (for example, Microsoft Outlook and Microsoft Teams on
+// WorkIQ) so CheckDuplicates treats them as separate products rather than
+// duplicate twins. Pair keys are sorted alphabetically.
+var SharedMCPURLAllowlist = map[[2]string]string{
+	{"microsoft-outlook", "microsoft-teams"}: "distinct Microsoft 365 products sharing WorkIQ MCP endpoint",
+	{"confluence", "jira"}:                   "distinct Atlassian products sharing Atlassian Remote MCP endpoint",
+}
+
+// IsAllowedSharedMCPPair reports whether two distinct app IDs are explicitly
+// allowlisted to share a vendor MCP endpoint.
+func IsAllowedSharedMCPPair(a, b string) bool {
+	if a > b {
+		a, b = b, a
+	}
+	_, ok := SharedMCPURLAllowlist[[2]string{a, b}]
+	return ok
+}
+
+// ResolveAppAlias resolves an app ID in cat, following lifecycle.replacedBy
+// pointers when an app has been sunset into a canonical replacement. Returns
+// the resolved app (or nil if not found) and the chain of visited alias IDs.
+func ResolveAppAlias(cat *Catalog, id string) (*App, []string) {
+	if cat == nil || strings.TrimSpace(id) == "" {
+		return nil, nil
+	}
+	cur := strings.TrimSpace(id)
+	var chain []string
+	seen := map[string]bool{}
+	for {
+		if seen[cur] {
+			return cat.App(cur), chain
+		}
+		seen[cur] = true
+		app := cat.App(cur)
+		if app == nil {
+			return nil, chain
+		}
+		if app.Lifecycle.Status == "sunset" && strings.TrimSpace(app.Lifecycle.ReplacedBy) != "" {
+			next := strings.TrimSpace(app.Lifecycle.ReplacedBy)
+			if cat.App(next) != nil {
+				chain = append(chain, cur)
+				cur = next
+				continue
+			}
+		}
+		return app, chain
+	}
+}
+
 func (d DuplicateFinding) String() string {
 	switch d.Reason {
 	case DuplicateReasonSharedMCPURL:
@@ -164,6 +214,9 @@ func FindDuplicates(cat *Catalog) []DuplicateFinding {
 		slices.SortFunc(apps, compareCanonicalApp)
 		canon := apps[0]
 		for _, dup := range apps[1:] {
+			if IsAllowedSharedMCPPair(canon.ID, dup.ID) {
+				continue
+			}
 			record(DuplicateReasonSharedMCPURL, canon, dup, u)
 		}
 	}

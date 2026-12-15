@@ -5,6 +5,7 @@ from rest_framework import serializers
 from simulate.serializers.harness_job import (
     BLANK_OR_SUBFOLDER_PATTERN,
     SUBFOLDER_PATTERN,
+    source_entry,
 )
 
 AGENT_SCAN_SCHEMA = "futureagi.agent-scan.v1"
@@ -24,6 +25,38 @@ FRAMEWORK_NAMES = (
     "none",
     "unknown",
 )
+
+
+ENTRY_OPTION_REASONS = ("start_command", "serves", "picked", "runnable")
+MAX_ENTRY_OPTIONS = 10
+
+
+def clean_entry_options(raw: Any) -> list[dict[str, str]]:
+    """The entry files a scan offers for one agent, each a relative path and a known
+    reason, without repeats and at most ``MAX_ENTRY_OPTIONS``; anything else is dropped."""
+    if not isinstance(raw, (list, tuple)):
+        return []
+    options: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        path, reason = source_entry(item.get("path")), item.get("reason")
+        if not path or path in seen or reason not in ENTRY_OPTION_REASONS:
+            continue
+        seen.add(path)
+        options.append({"path": path, "reason": reason})
+        if len(options) == MAX_ENTRY_OPTIONS:
+            break
+    return options
+
+
+class EntryOptionsField(serializers.Field):
+    def to_internal_value(self, data):
+        return clean_entry_options(data)
+
+    def to_representation(self, value):
+        return clean_entry_options(value)
 
 
 class FrameworkSerializer(serializers.Serializer):
@@ -50,6 +83,7 @@ class FoundAgentSerializer(serializers.Serializer):
         BLANK_OR_SUBFOLDER_PATTERN, max_length=512, allow_blank=True
     )
     entry = serializers.RegexField(SUBFOLDER_PATTERN, max_length=512)
+    entry_options = EntryOptionsField(required=False)
     framework = FrameworkSerializer()
     confidence = serializers.ChoiceField(choices=("high", "medium", "low"))
     evidence = serializers.ListField(

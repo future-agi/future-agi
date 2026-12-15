@@ -1619,7 +1619,9 @@ def test_prompt_template_run_evaluation_respects_switch_state(monkeypatch, enabl
         "evaluations.engine.registry.get_eval_class", lambda _id: _SpyEvaluator
     )
     monkeypatch.setattr(
-        instance_module, "_get_credentials", lambda *_a, **_kw: ("sk-test", "openai")
+        instance_module,
+        "_get_credentials_and_model",
+        lambda model, *_a, **_kw: ("sk-test", "openai", model),
     )
     monkeypatch.setattr(
         prompt_template_module, "log_and_deduct_cost_for_api_request", None
@@ -2640,7 +2642,9 @@ def test_external_eval_single_template_respects_switch_state(monkeypatch, enable
         "evaluations.engine.registry.get_eval_class", lambda _id: _SpyEvaluator
     )
     monkeypatch.setattr(
-        instance_module, "_get_credentials", lambda *_a, **_kw: ("sk-test", "openai")
+        instance_module,
+        "_get_credentials_and_model",
+        lambda model, *_a, **_kw: ("sk-test", "openai", model),
     )
     monkeypatch.setattr(
         "model_hub.views.eval_runner.EvaluationRunner._feedback_examples",

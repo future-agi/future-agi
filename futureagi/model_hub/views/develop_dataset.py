@@ -283,6 +283,7 @@ from model_hub.utils.api_column_request import (
     send_api_request,
     vector_db_config_error,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.compare_cleanup import (
     start_compare_cleanup,
     start_local_sweeper,
@@ -320,7 +321,11 @@ from model_hub.views.utils.utils import (
     validate_file_url,
 )
 from sdk.utils.helpers import _get_api_call_type, _without_unconfigured_jev_label
-from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
+from tfc.constants.api_calls import (
+    DATASET_EVALUATION_SOURCE,
+    APICallStatusChoices,
+    APICallTypeChoices,
+)
 
 # Define a Temporal activity for running the evaluation
 from tfc.ee_gates import strip_turing_from_config_options
@@ -3518,11 +3523,10 @@ class GetDatasetTableView(APIView):
                     if task_error and task_error not in error_messages:
                         error_messages.append(task_error)
                 else:
-                    response_data["synthetic_dataset_percentage"] = (
-                        task_manager.get_progress(
-                            dataset_id=str(dataset.id), request_uuid=None
-                        )
+                    synthetic_progress = task_manager.get_progress(
+                        dataset_id=str(dataset.id), request_uuid=None
                     )
+                    response_data["synthetic_dataset_percentage"] = synthetic_progress
                 response_data["synthetic_regenerate"] = (
                     task_manager.operation_regenerate_key(
                         op="get", dataset_id=str(dataset.id)
@@ -3550,7 +3554,7 @@ class GetDatasetTableView(APIView):
                             or dataset_config.get("synthetic_generation_error")
                             or "Synthetic data generation failed. Check your configured LLM provider credentials and retry."
                         )
-                    elif synthetic_progress == 100 or synthetic_progress == 100.0:
+                    elif response_data["synthetic_dataset_percentage"] in (100, 100.0):
                         response_data["synthetic_dataset_status"] = "completed"
                         response_data["synthetic_dataset_error"] = None
                     else:
@@ -4390,15 +4394,14 @@ class GetColumnDetailView(APIView):
     )
     def get(self, request, dataset_id, *args, **kwargs):
         try:
-            dataset = Dataset.objects.filter(
-                id=dataset_id,
-                deleted=False,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-            ).first()
-            exp_dataset = ExperimentDatasetTable.objects.filter(
-                id=dataset_id, deleted=False
-            ).first()
+            dataset = _request_dataset_queryset(request).filter(id=dataset_id).first()
+            exp_dataset = (
+                _request_experiment_dataset_queryset(request)
+                .filter(id=dataset_id)
+                .first()
+                if dataset is None
+                else None
+            )
 
             include_prompt = request.GET.get("include_prompt", False)
             source = request.GET.get("source", None)
@@ -4442,9 +4445,17 @@ class GetColumnDetailView(APIView):
                         }
                     )
             elif exp_dataset:
-                columns_in_experiment = list(exp_dataset.columns.all())
-                experiment = exp_dataset.experiments_datasets_created.first()
-                user_eval_metric = list(experiment.user_eval_template_ids.all())
+                try:
+                    experiment = _scoped_experiment_for_dataset(request, exp_dataset)
+                except ExperimentDatasetIntegrityError:
+                    return self._gm.bad_request("Dataset Not Found")
+                columns_in_experiment = list(exp_dataset.columns.filter(deleted=False))
+                user_eval_metric = list(
+                    experiment.user_eval_template_ids.filter(
+                        deleted=False,
+                        organization=_request_organization(request),
+                    )
+                )
                 total_columns = []
                 for metric in user_eval_metric:
                     runner = EvaluationRunner(
@@ -4452,47 +4463,59 @@ class GetColumnDetailView(APIView):
                         is_only_eval=True,
                         format_output=True,
                     )
-                    user_eval = UserEvalMetric.objects.get(id=metric.id)
                     cols_used = runner._get_all_column_ids_being_used(
-                        user_eval_metric=user_eval
+                        user_eval_metric=metric
                     )
                     total_columns.extend(cols_used)
 
-                total_columns.append(experiment.column.id)
-                if experiment.column.source == SourceChoices.RUN_PROMPT.value:
-                    run_prompt = RunPrompter.objects.get(id=experiment.column.source_id)
-                    # Extract all column UUIDs from messages
-                    message_column_ids = []
-                    for message in run_prompt.messages:
-                        content = message.get("content", "")
-                        if isinstance(content, list):
-                            # Process all text items in the list
-                            for item in content:
-                                if isinstance(item, dict):
-                                    text_content = item.get("text", "")
+                if experiment.column is not None:
+                    total_columns.append(experiment.column.id)
+                    if experiment.column.source == SourceChoices.RUN_PROMPT.value:
+                        run_prompt = RunPrompter.objects.filter(
+                            id=experiment.column.source_id,
+                            dataset=experiment.dataset,
+                            deleted=False,
+                        ).first()
+                        if run_prompt is not None:
+                            # Extract all column UUIDs from messages
+                            message_column_ids = []
+                            for message in run_prompt.messages:
+                                content = message.get("content", "")
+                                if isinstance(content, list):
+                                    # Process all text items in the list
+                                    for item in content:
+                                        if isinstance(item, dict):
+                                            text_content = item.get("text", "")
+                                            # Find all UUIDs between {{ and }}
+                                            column_ids = re.findall(
+                                                r"\{\{([^}]*)\}\}", text_content
+                                            )
+                                            # Clean up any whitespace and add to list
+                                            message_column_ids.extend(
+                                                [
+                                                    col_id.strip()
+                                                    for col_id in column_ids
+                                                ]
+                                            )
+                                else:
+                                    # Handle case where content is not a list
+                                    if isinstance(content, dict):
+                                        content = content.get("text", "")
                                     # Find all UUIDs between {{ and }}
-                                    column_ids = re.findall(
-                                        r"\{\{([^}]*)\}\}", text_content
-                                    )
+                                    column_ids = re.findall(r"\{\{([^}]*)\}\}", content)
                                     # Clean up any whitespace and add to list
                                     message_column_ids.extend(
                                         [col_id.strip() for col_id in column_ids]
                                     )
-                        else:
-                            # Handle case where content is not a list
-                            if isinstance(content, dict):
-                                content = content.get("text", "")
-                            # Find all UUIDs between {{ and }}
-                            column_ids = re.findall(r"\{\{([^}]*)\}\}", content)
-                            # Clean up any whitespace and add to list
-                            message_column_ids.extend(
-                                [col_id.strip() for col_id in column_ids]
-                            )
 
-                    # Add unique column IDs to total_columns
-                    total_columns.extend(
-                        [uuid.UUID(col_id) for col_id in message_column_ids if col_id]
-                    )
+                            # Add unique column IDs to total_columns
+                            total_columns.extend(
+                                [
+                                    uuid.UUID(col_id)
+                                    for col_id in message_column_ids
+                                    if col_id
+                                ]
+                            )
 
                 columns_in_datasets = list(
                     Column.objects.filter(
@@ -8962,17 +8985,16 @@ class EditAndRunUserEvalView(APIView):
                 # The knowledge base is checked before the template copy and
                 # swap below, so a refusal writes nothing.
                 new_kb_id = request_data.get("kb_id")
-                kb_organization = (
-                    getattr(request, "organization", None) or request.user.organization
-                )
-                if (
-                    new_kb_id
-                    and str(new_kb_id) != str(eval_metric.kb_id or "")
-                    and not KnowledgeBaseFile.no_workspace_objects.filter(
-                        id=new_kb_id, organization=kb_organization
-                    ).exists()
-                ):
-                    raise ValueError("Knowledge base not found")
+                if new_kb_id and str(new_kb_id) != str(eval_metric.kb_id or ""):
+                    from model_hub.utils.eval_knowledge_base import (
+                        resolve_eval_knowledge_base,
+                    )
+
+                    resolve_eval_knowledge_base(
+                        new_kb_id,
+                        organization=getattr(request, "organization", None),
+                        workspace=getattr(request, "workspace", None),
+                    )
 
                 if save_as_template:
                     template = eval_metric.template
@@ -9744,7 +9766,9 @@ class PreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
                 protect_flash=protect_flash,
@@ -10271,6 +10295,7 @@ class ExtractJsonColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def extract_json_async(column_id, json_key, concurrency, dataset_id, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = ExtractJsonColumnView()
     # Process cells concurrently
     Column.objects.filter(id=new_column_id).update(status=StatusType.RUNNING.value)
@@ -10464,6 +10489,7 @@ class ClassifyColumnView(APIView):
 def classify_column_async(
     column_id, labels, model, concurrency, dataset_id, new_column_id
 ):
+    concurrency = bounded_concurrency(concurrency)
     view = ClassifyColumnView()
     # Process cells concurrently
     source_cells = Cell.objects.filter(column_id=column_id, deleted=False)
@@ -10683,6 +10709,7 @@ Remember, accuracy and adherence to the specified format are crucial. Your task 
 def extract_async(
     source_column_id, instruction, model, concurrency, dataset_id, new_column_id
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Process cells concurrently
     source_cells = Cell.objects.filter(column_id=source_column_id, deleted=False)
     new_cells = []
@@ -10943,6 +10970,7 @@ class AddApiColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def add_api_column_async(config, dataset_id, concurrency, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = AddApiColumnView()
     # Loaded once so secrets are not looked up through each cell's dataset.
     datasets = Dataset.no_workspace_objects.select_related("workspace")
@@ -11141,6 +11169,7 @@ class ExecutePythonCodeView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_s")
 def execute_python_code_async(code, dataset_id, concurrency, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = ExecutePythonCodeView()
     # Process rows concurrently
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -11523,6 +11552,7 @@ class ConditionalColumnView(APIView):
 
 @temporal_activity(time_limit=3600, queue="tasks_l")
 def conditional_column_async(config, dataset_id, concurrency, new_column_id):
+    concurrency = bounded_concurrency(concurrency)
     view = ConditionalColumnView()
     # Process rows
     rows = Row.objects.filter(dataset_id=dataset_id, deleted=False)
@@ -12080,6 +12110,7 @@ def add_vector_db_column_async(
     new_column_id,
     workspace_id=None,
 ):
+    concurrency = bounded_concurrency(concurrency)
     # Ensure config is properly deserialized if needed
     if isinstance(config, str):
         config = json.loads(config)
@@ -12915,7 +12946,10 @@ class SingleRowEvaluationView(APIView):
 
 
 def _run_dataset_evaluation_row(metric_id, row_id, runner_args):
-    """Keep initialization and all mutable runner state inside one row's future."""
+    """Keep initialization and all mutable runner state inside one row's future.
+
+    Returns True when the usage limiter declined the row.
+    """
     close_old_connections()
     try:
         row_args = dict(runner_args)
@@ -12925,7 +12959,7 @@ def _run_dataset_evaluation_row(metric_id, row_id, runner_args):
         runner = EvaluationRunner(
             user_eval_metric_id=metric_id, update_metric_status=False, **row_args
         )
-        runner.run_evaluation_for_row(row_id)
+        return runner.run_evaluation_for_row(row_id)
     finally:
         close_old_connections()
 
@@ -13052,6 +13086,8 @@ def run_evaluation_task(evaluation_data):
         futures = {}
         failed_metric_ids = set()
         success_counts: defaultdict[str, int] = defaultdict(int)
+        # Rows of each metric the usage limiter declined.
+        declined_counts: defaultdict[str, int] = defaultdict(int)
         reporting_inputs: dict[str, tuple[Any, Any]] = {}
         with ThreadPoolExecutor(max_workers=5) as executor:
             for metric_id in metric_ids:
@@ -13187,7 +13223,9 @@ def run_evaluation_task(evaluation_data):
             for future in as_completed(futures):
                 metric_id, row_id = futures[future]
                 try:
-                    future.result()
+                    # True means the usage limiter declined the row.
+                    if future.result() is True:
+                        declined_counts[str(metric_id)] += 1
                     success_counts[str(metric_id)] += 1
                 except Exception:
                     logger.exception(
@@ -13197,6 +13235,17 @@ def run_evaluation_task(evaluation_data):
                     )
                     failed_metric_ids.add(str(metric_id))
                     _finish_failed_rerun_rows(metric_id, [row_id], target_column_id)
+
+        # A metric whose every row the usage limiter declined did not succeed;
+        # each cell holds the reason.
+        for metric_id, declined_rows in declined_counts.items():
+            if row_ids and declined_rows == len(row_ids):
+                logger.warning(
+                    "dataset_eval_rerun_usage_declined",
+                    eval_id=metric_id,
+                    declined_rows=declined_rows,
+                )
+                failed_metric_ids.add(metric_id)
 
         # Record final statuses before reporting: every row has finished, so an
         # analytics failure must not relabel completed metrics as FAILED.
@@ -16139,7 +16188,9 @@ class ComparePreviewRunEvalView(APIView):
                 is_only_eval=is_only_eval,
                 format_output=True,
                 futureagi_eval=self.futureagi_eval,
-                source=request_data.get("source", "dataset_evaluation"),
+                # The server sets the recorded usage source; the request's
+                # "source" field is accepted but not used.
+                source=DATASET_EVALUATION_SOURCE,
                 source_id=template_id,
                 protect=protect,
             )

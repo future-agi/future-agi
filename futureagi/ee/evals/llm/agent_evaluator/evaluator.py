@@ -26,9 +26,20 @@ from io import BytesIO
 from typing import Any
 
 import httpx
+import jinja2
 import structlog
+from jinja2.sandbox import SandboxedEnvironment
 
-from agentic_eval.core.utils.jinja_utils import nest_dotted_value
+from agentic_eval.core.utils.jinja_utils import (
+    PLACEHOLDER_PATTERN,
+    SpacedPlaceholderPositionError,
+    SpacedPlaceholderUnclassifiableError,
+    bind_spaced_placeholders,
+    bind_spaced_placeholders_as_text,
+    nest_dotted_value,
+    render_variables,
+    replace_placeholders_literally,
+)
 from agentic_eval.core.utils.llm_payloads import (
     choices_judge_instructions,
     compute_choices_failure,
@@ -115,6 +126,12 @@ def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
 
 
 logger = structlog.get_logger(__name__)
+
+# Added to the result when the run has no resolved user scope.
+EMPTY_SCOPE_NOTE = (
+    "Note: this run had no user scope, so its knowledge base, connector and "
+    "trace tools were not available."
+)
 
 # ── User-facing error message ────────────────────────────────────────────
 #
@@ -219,6 +236,31 @@ _NON_INPUT_KWARGS = frozenset(
 # values let huge transcripts/raw_logs flow in fully, at the cost of higher
 # TPM/cost per eval. Tuned for the 200K-window judge models. See TH-4905.
 _MAX_CONTEXT_CHARS = 200000
+
+_AUTO_ROOT_BIND_PREFIX = "fi_auto_root_"
+
+
+def _bind_bare_auto_root(
+    prompt: str,
+    pattern: re.Pattern[str],
+    replacement: str,
+    taken: set[str],
+    bindings: dict[str, str],
+) -> str:
+    """Replace bare ``{{root}}`` with a generated variable carrying ``replacement``.
+
+    Keeping ``replacement`` in ``bindings`` ensures dataset and trace values
+    reach Jinja only as render data and are never compiled as template text.
+    """
+    counter = len(bindings)
+    while True:
+        name = f"{_AUTO_ROOT_BIND_PREFIX}{counter}"
+        counter += 1
+        if name not in taken and name not in bindings and name not in prompt:
+            break
+    bindings[name] = replacement
+    token = "{{ " + name + " }}"
+    return pattern.sub(token, prompt)
 
 
 def _detect_auto_context_roots(rule_prompt: str) -> set[str]:
@@ -1763,14 +1805,11 @@ class AgentEvaluator:
         return None
 
     @staticmethod
-    def _jinja_render(template_str: str, context: dict, finalize=None) -> str:
-        """Render a Jinja2 template; preserve unknown ``{{key}}`` and fall back to str.replace on syntax errors."""
-        import jinja2
-        from jinja2.sandbox import SandboxedEnvironment
-
+    def _jinja_env(finalize: Any = None) -> SandboxedEnvironment:
+        """Build the sandboxed Jinja2 environment used for eval prompt rendering."""
         from agentic_eval.core_evals.fi_utils.utils import PreserveUndefined
 
-        env_kwargs: dict = {
+        env_kwargs: dict[str, Any] = {
             "variable_start_string": "{{",
             "variable_end_string": "}}",
             "undefined": PreserveUndefined,
@@ -1780,17 +1819,31 @@ class AgentEvaluator:
         # Sandboxed: templates are user-authored; a plain Environment lets
         # `{{ ''.__class__.__mro__[1].__subclasses__() }}` reach subprocess/os
         # (SSTI -> RCE).
-        env = SandboxedEnvironment(**env_kwargs)
+        return SandboxedEnvironment(**env_kwargs)
+
+    @staticmethod
+    def _jinja_render(
+        template_str: str,
+        context: dict,
+        finalize: Any = None,
+        bindings: dict[str, str] | None = None,
+        env: SandboxedEnvironment | None = None,
+    ) -> str:
+        """Render a Jinja2 template, preserving unknown ``{{key}}`` placeholders.
+
+        Falls back to literal placeholder substitution on syntax or sandbox
+        errors so mapped payloads still reach the model as plain text.
+        """
+        jinja_env = env if env is not None else AgentEvaluator._jinja_env(finalize)
+        render_ctx = (
+            render_variables(context, bindings, jinja_env) if bindings else context
+        )
         try:
-            return env.from_string(template_str).render(**context)
+            return jinja_env.from_string(template_str).render(**render_ctx)
         except (jinja2.TemplateSyntaxError, jinja2.exceptions.SecurityError):
-            # Sandbox rejection or parse failure: str.replace fallback so the
-            # payload reaches the LLM as literal text instead of crashing.
-            rendered = template_str
-            for key, value in context.items():
-                rendered = rendered.replace("{{" + key + "}}", str(value))
-                rendered = rendered.replace("{{ " + key + " }}", str(value))
-            return rendered
+            # Sandbox rejection or parse failure: literal substitution fallback
+            # so the payload reaches the LLM as literal text instead of crashing.
+            return replace_placeholders_literally(template_str, context, bindings)
 
     @staticmethod
     def render_eval_prompt(
@@ -2052,24 +2105,32 @@ class AgentEvaluator:
         else:
             data_section = ""
 
-        # Pre-process: handle variable names with spaces (Jinja2 doesn't allow them)
-        prompt_to_render = self.rule_prompt
+        # Pre-process: variable names with spaces are not valid Jinja
+        # identifiers. Bind their values as render variables so mapped data
+        # is never compiled as template text.
+        jinja_env = AgentEvaluator._jinja_env(finalize=_finalize)
+        source_prompt = self.rule_prompt or ""
         safe_context = dict(template_context)
-        raw_vars = re.findall(r"\{\{\s*([^{}]+?)\s*\}\}", prompt_to_render)
-        for var_name in raw_vars:
+        unreadable = False
+        try:
+            prompt_to_render, bound_values = bind_spaced_placeholders(
+                source_prompt, safe_context, kwargs, env=jinja_env
+            )
+        except SpacedPlaceholderUnclassifiableError as exc:
+            unreadable = True
+            logger.warning("agent_eval_template_fallback", reason=exc.reason)
+            prompt_to_render, bound_values = bind_spaced_placeholders_as_text(
+                source_prompt, safe_context, kwargs
+            )
+        except SpacedPlaceholderPositionError as exc:
+            raise ValueError(
+                "A variable whose name contains spaces can only be used on its "
+                "own, as {{Variable Name}}."
+            ) from exc
+
+        for var_name in PLACEHOLDER_PATTERN.findall(prompt_to_render):
             stripped = var_name.strip()
-            if " " in stripped:
-                if stripped in safe_context:
-                    replacement = str(safe_context.pop(stripped))
-                else:
-                    replacement = str(kwargs.get(stripped, "{{" + stripped + "}}"))
-                prompt_to_render = prompt_to_render.replace(
-                    "{{" + var_name + "}}", replacement
-                )
-                prompt_to_render = prompt_to_render.replace(
-                    "{{ " + stripped + " }}", replacement
-                )
-            elif "." in stripped and stripped in safe_context:
+            if " " not in stripped and "." in stripped and stripped in safe_context:
                 # Jinja parses dots as nested access; numeric segments become
                 # list indices. Skip auto-context roots (bound separately).
                 root = stripped.split(".")[0]
@@ -2130,8 +2191,9 @@ class AgentEvaluator:
             safe_context[root] = data
             self._rendered_auto_roots.add(root)
 
-            # For bare `{{root}}`, substitute a size-aware string BEFORE
-            # Jinja runs, so rendering doesn't produce a Python repr.
+            # For bare `{{root}}`, bind a size-aware string as render data so
+            # rendering doesn't produce a Python repr and dataset/trace text
+            # is never compiled as Jinja template syntax.
             if bare_pattern_by_root[root].search(prompt_to_render):
                 try:
                     as_json = _json.dumps(data, default=str, ensure_ascii=False)
@@ -2150,8 +2212,12 @@ class AgentEvaluator:
                         f"'Eval Context Available For Exploration' section "
                         f"below.]"
                     )
-                prompt_to_render = bare_pattern_by_root[root].sub(
-                    lambda _m, r=replacement: r, prompt_to_render
+                prompt_to_render = _bind_bare_auto_root(
+                    prompt_to_render,
+                    bare_pattern_by_root[root],
+                    replacement,
+                    {str(k) for k in safe_context} | {str(k) for k in kwargs},
+                    bound_values,
                 )
 
         # In Jinja mode, parse JSON strings in safe_context to native objects
@@ -2171,9 +2237,18 @@ class AgentEvaluator:
                         except (ValueError, _json.JSONDecodeError):
                             pass
 
-        rendered = AgentEvaluator._jinja_render(
-            prompt_to_render, safe_context, finalize=_finalize
-        )
+        if unreadable:
+            rendered = replace_placeholders_literally(
+                prompt_to_render, safe_context, bound_values
+            )
+        else:
+            rendered = AgentEvaluator._jinja_render(
+                prompt_to_render,
+                safe_context,
+                finalize=_finalize,
+                bindings=bound_values,
+                env=jinja_env,
+            )
 
         # Append the data section with XML-tagged values
         rendered += data_section
@@ -2213,6 +2288,7 @@ class AgentEvaluator:
 
         # Build tool context from stored org/workspace
         tool_context = self._build_tool_context()
+        self._scope_note = None
 
         # Create a temporary conversation-like object
         conversation = _EvalConversation()
@@ -2329,29 +2405,39 @@ class AgentEvaluator:
                 eval_tools.append(trace_tool)
 
         # MCP connectors — `_coerce_connector_ids` reads canonical
-        # `{internet, connectors[]}` or legacy `{uuid: true}` shape.
+        # `{internet, connectors[]}` or legacy `{uuid: true}` shape. Tools load
+        # only as the member running the eval (see `_load_connector_tools`).
         if tools_allowed and self.tools_config:
             connector_ids = _coerce_connector_ids(self.tools_config)
-            if connector_ids and self.organization_id:
+            # Connectors load only for a fully resolved scope: the same org,
+            # user and workspace the tool context carries.
+            scope_resolved = (
+                tool_context.organization is not None
+                and tool_context.user is not None
+                and tool_context.workspace is not None
+            )
+            if connector_ids and scope_resolved:
                 try:
-                    from accounts.models.organization import Organization
-                    from accounts.models.workspace import Workspace
-                    from ee.falcon_ai.mcp_tools import load_mcp_tools
-
-                    org = Organization.objects.get(id=self.organization_id)
-                    ws = None
-                    if self.workspace_id:
-                        ws = Workspace.objects.filter(
-                            id=self.workspace_id, organization=org
-                        ).first()
-                    mcp_tools = load_mcp_tools(organization=org, workspace=ws)
-                    requested_ids = {str(cid) for cid in connector_ids}
-                    for mcp_tool in mcp_tools:
-                        connector_id = str(mcp_tool._connector.id)
-                        if connector_id in requested_ids and mcp_tool not in eval_tools:
+                    for mcp_tool in self._load_connector_tools(connector_ids):
+                        if mcp_tool not in eval_tools:
                             eval_tools.append(mcp_tool)
                 except Exception as e:
                     logger.warning("Failed to load MCP connector tools for eval: %s", e)
+
+        # Knowledge base, connector and trace tools need a resolved user scope.
+        # When none resolved, say so in the result and the log.
+        wants_scoped_tools = tools_allowed and bool(
+            getattr(self, "_effective_kb_ids", [])
+            or include_trace_explorer
+            or _coerce_connector_ids(self.tools_config or {})
+        )
+        if wants_scoped_tools and tool_context.user is None:
+            self._scope_note = EMPTY_SCOPE_NOTE
+            logger.info(
+                "agent_eval_empty_tool_scope",
+                eval_id=self._current_eval_id,
+                has_user_id=bool(self.user_id),
+            )
 
         logger.info(
             "agent_eval_tools_configured",
@@ -2788,10 +2874,67 @@ class AgentEvaluator:
 
         return result
 
-    def _build_tool_context(self):
-        """Build a ToolContext from stored org/workspace IDs."""
+    def _load_connector_tools(self, connector_ids: list[str]) -> list[Any]:
+        """The requested connector tools the member running the eval may use.
+
+        Tools load only for a live, active member (``self.user_id``) in the
+        eval's workspace, through Falcon's workspace checks plus a role check
+        (``caller_may_run_tool``): a member who cannot write to the workspace
+        gets only tools annotated read-only. Without such a member or workspace none load, so
+        connector tools never run as anyone but that member.
+        """
         from accounts.models import User
         from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from ai_tools.base import ToolContext
+        from ee.falcon_ai.mcp_tools import load_mcp_tools
+        from ee.falcon_ai.tool_scope import caller_may_run_tool
+
+        if not self.organization_id:
+            return []
+        org = Organization.objects.get(id=self.organization_id)
+        ws = None
+        if self.workspace_id:
+            ws = Workspace.objects.filter(
+                id=self.workspace_id, organization=org
+            ).first()
+        member = (
+            User.objects.filter(pk=self.user_id, is_active=True).first()
+            if self.user_id
+            else None
+        )
+        if member is None or ws is None:
+            logger.warning(
+                "agent_eval_connector_tools_not_loaded",
+                eval_id=getattr(self, "_current_eval_id", None),
+                has_user_id=bool(self.user_id),
+                member_found=member is not None,
+                workspace_found=ws is not None,
+            )
+            return []
+        context = ToolContext(member, org, ws)
+        requested_ids = {str(cid) for cid in connector_ids}
+        return [
+            tool
+            for tool in load_mcp_tools(organization=org, workspace=ws, user=member)
+            if str(tool._connector.id) in requested_ids
+            and caller_may_run_tool(tool._connector, tool._remote_tool_name, context)
+        ]
+
+    def _build_tool_context(self):
+        """Build a ToolContext from the eval's recorded org, user and workspace.
+
+        The tools run as the recorded user in the recorded workspace only. The
+        user must be active, an active member of the organization, and have
+        access to the workspace. When any of the three is missing or does not
+        resolve, the context carries no organization, so the tools reach no
+        project data.
+        """
+        from django.core.exceptions import ValidationError
+
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
         from ai_tools.base import ToolContext
 
         org = None
@@ -2801,27 +2944,30 @@ class AgentEvaluator:
         if self.organization_id:
             try:
                 org = Organization.objects.get(id=self.organization_id)
-            except Organization.DoesNotExist:
+            except (Organization.DoesNotExist, ValueError, ValidationError):
                 pass
 
         if self.workspace_id and org:
             try:
-                from accounts.models.workspace import Workspace
-
                 workspace = Workspace.objects.get(
                     id=self.workspace_id, organization=org
                 )
-            except Exception:
+            except (Workspace.DoesNotExist, ValueError, ValidationError):
                 pass
 
         if self.user_id:
             try:
                 user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
+            except (User.DoesNotExist, ValueError, ValidationError):
                 pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
+
+        if org is None or user is None or workspace is None:
+            return ToolContext(user=None, organization=None, workspace=None)
+
+        # can_access_workspace requires an active membership in the
+        # workspace's organization plus workspace access.
+        if not user.is_active or not user.can_access_workspace(workspace):
+            return ToolContext(user=None, organization=None, workspace=None)
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 
@@ -2843,6 +2989,9 @@ class AgentEvaluator:
 
         result_value = parsed["result"]
         explanation = parsed.get("explanation", "")
+        scope_note = getattr(self, "_scope_note", None)
+        if scope_note:
+            explanation = "\n\n".join(p for p in (explanation, scope_note) if p)
 
         if self._output_type in ("score", "numeric"):
             try:
@@ -2851,14 +3000,21 @@ class AgentEvaluator:
             except (ValueError, TypeError):
                 raise GradingError("invalid_output") from None
             result_value = clamp_unit_score(result_value)
-        elif self._output_type == "Pass/Fail":
-            if str(result_value).lower() not in ("pass", "fail"):
-                raise GradingError("invalid_output")
         elif self._output_type == "choices" and self._choices:
             if not is_valid_choices_result(
                 result_value, self._choices, multi_choice=self._multi_choice
             ):
                 raise GradingError("invalid_output")
+        elif self._output_type in ("Pass/Fail", "choices"):
+            # "choices" without any choices is prompted as Pass/Fail.
+            if str(result_value).lower() not in ("pass", "fail"):
+                raise GradingError("invalid_output")
+        elif self._output_type == "reason":
+            # A reason-only eval records the explanation and has no verdict.
+            pass
+        else:
+            # An unrecognised type must not pass unvalidated.
+            raise GradingError("invalid_output")
 
         # Build metadata
         tool_calls = agent_result.get("tool_calls", [])
@@ -2892,15 +3048,7 @@ class AgentEvaluator:
         )
 
         # Determine failure based on output type
-        if self._output_type == "Pass/Fail":
-            failure = str(result_value).lower() in ("fail", "failed", "false", "0")
-        elif self._output_type in ("score", "numeric"):
-            try:
-                score = float(result_value)
-                failure = score < self._pass_threshold
-            except (ValueError, TypeError):
-                failure = True
-        elif self._output_type == "choices" and self._choices:
+        if self._output_type == "choices" and self._choices:
             failure = compute_choices_failure(
                 result_value,
                 self._choices,
@@ -2908,8 +3056,18 @@ class AgentEvaluator:
                 self._pass_threshold,
                 multi_choice=self._multi_choice,
             )
-        else:
+        elif self._output_type in ("Pass/Fail", "choices"):
+            failure = str(result_value).lower() in ("fail", "failed", "false", "0")
+        elif self._output_type in ("score", "numeric"):
+            try:
+                score = float(result_value)
+                failure = score < self._pass_threshold
+            except (ValueError, TypeError):
+                failure = True
+        elif self._output_type == "reason":
             failure = False
+        else:
+            raise GradingError("invalid_output")
 
         # reverse_output flips the final failure bit. Used by evals where the
         # LLM is instructed to return "Pass" when the undesirable condition

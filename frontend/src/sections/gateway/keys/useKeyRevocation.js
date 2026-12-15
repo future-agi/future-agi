@@ -16,7 +16,7 @@ export function useKeyRevocation() {
       isReady &&
       currentOrganizationId &&
       Number.isFinite(orgLevel) &&
-      orgLevel >= 1,
+      orgLevel > 1,
   );
   const canRevoke = useCallback(
     (key) =>

@@ -1,5 +1,7 @@
 import json
 import os
+import re
+from datetime import datetime
 
 import httpx
 import structlog
@@ -66,6 +68,23 @@ class GatewayClientError(Exception):
         self.error_code = error_code or "gateway_error"
 
 
+_GATEWAY_ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
+
+
+def _gateway_error_code(resp):
+    """The gateway's structured error code (``{"error": {"code": ...}}``), or None
+    when the body has none. Only a short lowercase code is kept, never other text."""
+    try:
+        body = resp.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    if isinstance(code, str) and _GATEWAY_ERROR_CODE.fullmatch(code):
+        return code
+    return None
+
+
 class GatewayClient:
     """HTTP client for communicating with the Agentcc Go gateway admin API."""
 
@@ -94,6 +113,7 @@ class GatewayClient:
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    error_code=_gateway_error_code(resp),
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -131,16 +151,23 @@ class GatewayClient:
         owner="",
         models=None,
         providers=None,
+        allowed_ips=None,
         metadata=None,
         metadata_enforcement="off",
+        expires_at=None,
     ):
+        """Create a gateway key. ``expires_at`` (a timezone-aware datetime or
+        an RFC 3339 string) makes the gateway refuse the key from that time
+        on, even if it is never revoked; None creates a key with no expiry."""
         body = CreateKeyRequest(
             name=name,
             owner=owner or None,
             models=models or None,
             providers=providers or None,
+            allowed_ips=allowed_ips or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
             metadata_enforcement=metadata_enforcement,
+            expires_at=_expires_at_for_gateway(expires_at),
         ).model_dump(exclude_none=True)
         return self._request("POST", "/-/keys", json_body=body)
 
@@ -162,6 +189,7 @@ class GatewayClient:
             "owner",
             "models",
             "providers",
+            "allowed_ips",
             "metadata",
             "metadata_enforcement",
         ):
@@ -306,6 +334,26 @@ class GatewayClient:
         """Get all registered MCP prompts."""
         return self._request("GET", "/-/mcp/prompts")
 
+    def mcp_read_resource(self, org_id, uri):
+        """Read an MCP resource via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/resources/read",
+            json_body={"org_id": str(org_id), "uri": uri},
+        )
+
+    def mcp_get_prompt(self, org_id, name, arguments=None):
+        """Render an MCP prompt via the org-scoped admin endpoint."""
+        return self._request(
+            "POST",
+            "/-/mcp/prompts/get",
+            json_body={
+                "org_id": str(org_id),
+                "name": name,
+                "arguments": arguments or {},
+            },
+        )
+
     # --- Account Pools (Connected Accounts) ---
 
     def account_pools_request(
@@ -392,3 +440,22 @@ def _stringify_metadata(metadata):
         else:
             normalized[str(key)] = str(value)
     return normalized
+
+
+def _expires_at_for_gateway(expires_at):
+    """``expires_at`` as the gateway's key create takes it: an RFC 3339
+    string, or None for a key with no expiry.
+
+    A datetime must carry a timezone: without one its ISO form names no
+    instant, and the gateway refuses it. A string is sent as given; the
+    gateway refuses one that is not RFC 3339 or is already past.
+    """
+    if expires_at is None:
+        return None
+    if isinstance(expires_at, datetime):
+        if expires_at.utcoffset() is None:
+            raise ValueError("expires_at must be a timezone-aware datetime")
+        return expires_at.isoformat()
+    if isinstance(expires_at, str):
+        return expires_at
+    raise TypeError("expires_at must be a datetime or an ISO 8601 string")

@@ -5,7 +5,8 @@ person chooses; a bearer or signed-in connector sends Authorization. Creating
 a connector, or changing its credential header name, refuses a name the
 platform's address check drops from the calls it makes, with one sentence,
 and saves nothing. Authorization and X-Api-Key are accepted. A connector
-stored with such a name keeps it when other fields change.
+stored with such a name keeps it when other fields change, and a call it makes
+carries no credential, without decrypting the stored one.
 
 Every request here is made by an organization owner, straight to the view. No
 outside network: the fixtures of test_connector_calls_through_the_address_check
@@ -17,7 +18,7 @@ import secrets
 import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from ee.falcon_ai import views_connectors
+from ee.falcon_ai import mcp_proxy, views_connectors
 from ee.falcon_ai.credentials import encrypt_falcon_token
 from ee.falcon_ai.models import MCPConnector
 from ee.falcon_ai.tests import test_connector_calls_through_the_address_check as calls
@@ -172,3 +173,36 @@ def test_a_connector_stored_with_such_a_name_keeps_it_when_other_fields_change(
     stored = row(record)
     assert stored.name == "Renamed"
     assert stored.auth_header_name == "X-Forwarded-For"
+
+
+BASE_HEADERS = {
+    "Content-Type": "application/json",
+    "Accept": "application/json, text/event-stream",
+}
+
+
+@pytest.mark.parametrize("header_name", DROPPED)
+def test_a_call_under_such_a_name_carries_no_credential_and_decrypts_none(
+    header_name, monkeypatch, user, workspace
+):
+    record = stored_connector(user, workspace, header_name)
+
+    def no_decrypt(value):
+        raise AssertionError("the stored credential was decrypted")
+
+    monkeypatch.setattr(mcp_proxy, "decrypt_falcon_token", no_decrypt)
+    monkeypatch.setattr(mcp_proxy, "decrypt_token", no_decrypt)
+
+    with pytest.raises(mcp_proxy.AttemptRefused):
+        mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
+
+
+@pytest.mark.parametrize("header_name", CARRIED)
+def test_a_call_under_an_authorization_or_key_header_carries_the_credential(
+    header_name, user, workspace
+):
+    record = stored_connector(user, workspace, header_name)
+
+    headers = mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
+
+    assert headers == {**BASE_HEADERS, header_name: "key-value"}

@@ -14,7 +14,7 @@ from sdk.serializers.evaluations import (
     ConfigureEvaluationsSerializer,
     _composite_accepted_keys,
 )
-from sdk.utils.evaluations import StandaloneEvaluationError, _run_eval
+from sdk.utils.evaluations import StandaloneEvalRequestError, _run_eval
 from tfc.utils.evaluation_denials import EvaluationDenied
 
 
@@ -273,10 +273,13 @@ def test_run_eval_composite_raises_on_no_children_and_propagates_denial():
         "model_hub.models.evals_metric.CompositeEvalChild.objects.filter",
         return_value=_mock_child_qs([]),
     ):
-        with pytest.raises(StandaloneEvaluationError, match="no children"):
+        with pytest.raises(StandaloneEvalRequestError, match="no children") as exc_info:
             _run_eval(
                 parent, {"text": "hello"}, None, user, workspace, organization=org
             )
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.code == "composite_eval_empty"
+    assert exc_info.value.message == "Composite eval has no children."
 
     links = [_make_child_link("child_a", ["text"], order=0)]
     denial = EvaluationDenied(code="RATE_LIMITED", message="Too many requests")

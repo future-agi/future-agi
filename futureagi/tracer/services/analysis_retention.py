@@ -348,29 +348,42 @@ def _retire_instant_task(task_id, *, organization_id) -> int:
             .filter(eval_task_id=task_id, organization_id=organization_id)
             .first()
         )
-        task = EvalTask._base_manager.filter(
-            pk=task_id, project__organization_id=organization_id
+        already_deleted = (
+            EvalTask._base_manager.filter(
+                pk=task_id, project__organization_id=organization_id
+            )
+            .values_list("deleted", flat=True)
+            .first()
         )
-        if not task.exists():
+        if already_deleted is None:
             return 0
         now = timezone.now()
+        # Read before the update below: a run its task's deletion ended has its
+        # cancel time, and its workflow was told to pause then.
+        run_live = run is not None and run.cancelled_at is None
         if run is not None:
             InstantEvalRun.objects.filter(pk=run.pk).update(
                 cancelled_at=now, answers_version=F("answers_version") + 1
             )
         # Reads resolve the task before consulting a cache. Keeping a tombstone
         # also prevents a retry/resume from materializing the removed data again.
-        EvalTask._base_manager.filter(pk=task_id).update(
-            deleted=True,
-            deleted_at=now,
-            updated_at=now,
-            status=EvalTaskStatus.DELETED,
-        )
+        # A task a user already deleted keeps its original tombstone; only the
+        # copied content it left behind is removed.
+        if not already_deleted:
+            EvalTask._base_manager.filter(pk=task_id).update(
+                deleted=True,
+                deleted_at=now,
+                updated_at=now,
+                status=EvalTaskStatus.DELETED,
+            )
         InstantEvalAnswer.objects.filter(task_id=task_id).delete()
         InstantEvalRow.objects.filter(task_id=task_id).delete()
-        from tracer.services.project_deletion import _pause_eval_task_workflows
+        # A task deleted while its run stayed live may still have a workflow
+        # writing rows, so it is paused here as a live task is.
+        if not already_deleted or run_live:
+            from tracer.services.project_deletion import _pause_eval_task_workflows
 
-        transaction.on_commit(partial(_pause_eval_task_workflows, [str(task_id)]))
+            transaction.on_commit(partial(_pause_eval_task_workflows, [str(task_id)]))
     return 1
 
 
@@ -391,6 +404,7 @@ def retire_instant_tasks_for_spans(
         copied |= Q(row_id__in=span_ids, trace_id__in=(str(trace_id), trace_id.hex))
 
     task_ids = (
+        # Deleted tasks are included: user deletion leaves their copied rows.
         InstantEvalRow.objects.filter(copied, task__project_id=project.pk, unit="spans")
         .order_by("task_id")
         .values_list("task_id", flat=True)

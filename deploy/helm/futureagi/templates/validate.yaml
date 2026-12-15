@@ -304,6 +304,48 @@ empty is no storageClassName (the cluster default), "-" is storageClassName
 {{- $errors = append $errors "fiCollector.persistence with accessMode ReadWriteOnce allows one collector replica: set fiCollector.replicas=1 and fiCollector.autoscaling.enabled=false, or use a ReadWriteMany volume (accessMode=ReadWriteMany)" -}}
 {{- end -}}
 {{- end -}}
+{{- $gwCloudVal := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) ($gw.extraEnv | default dict))) -}}
+{{- if and $gwCloudVal $v.secrets.existingSecret (not $v.secrets.gatewayPoolMasterKey) (not (hasKey ($gw.extraEnv | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $liveAppSecret := lookup "v1" "Secret" $.Release.Namespace $v.secrets.existingSecret -}}
+{{- if and $liveAppSecret (not (hasKey ($liveAppSecret.data | default dict) "GATEWAY_POOL_MASTER_KEY")) -}}
+{{- $errors = append $errors (printf "secrets.existingSecret %q is missing GATEWAY_POOL_MASTER_KEY (required when CLOUD_DEPLOYMENT=%s); add a 32-byte key to the Secret or set secrets.gatewayPoolMasterKey" $v.secrets.existingSecret $gwCloudVal) -}}
+{{- end -}}
+{{- end -}}
+{{- /* The code sandbox's network: codeExecutor.allowNetwork, which also needs
+the cluster's CIDRs (the executor's own filter reads them, with or without
+networkPolicy.enabled). allowInternetEgress is deprecated: empty (null) or
+false is ignored, and true alone fails. The chart sets the executor's network
+variables from these values, never from extraEnv. */ -}}
+{{- $ce := $v.codeExecutor -}}
+{{- if $ce.enabled -}}
+{{- $legacyEgress := dig "allowInternetEgress" nil $ce -}}
+{{- if and (kindIs "bool" $legacyEgress) $legacyEgress (not $ce.allowNetwork) -}}
+{{- $errors = append $errors "codeExecutor.allowInternetEgress=true needs codeExecutor.allowNetwork=true: allowInternetEgress is deprecated. To let eval code reach the internet, set codeExecutor.allowNetwork=true and networkPolicy.clusterCIDRs (the cluster's pod and service CIDRs); otherwise remove codeExecutor.allowInternetEgress" -}}
+{{- end -}}
+{{- if and $ce.allowNetwork (not $v.networkPolicy.clusterCIDRs) -}}
+{{- $errors = append $errors "codeExecutor.allowNetwork=true needs networkPolicy.clusterCIDRs: the cluster's pod and service CIDRs, which eval code must never reach" -}}
+{{- end -}}
+{{- range $name := list "CODE_EXECUTOR_ALLOW_NETWORK" "CODE_EXECUTOR_BLOCKED_CIDRS" -}}
+{{- if hasKey ($ce.extraEnv | default dict) $name -}}
+{{- $errors = append $errors (printf "codeExecutor.extraEnv.%s: set codeExecutor.allowNetwork and networkPolicy.clusterCIDRs instead, so the NetworkPolicy and the executor agree" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- if hasKey ($ce.extraEnv | default dict) "CODE_EXECUTOR_DNS_IP" -}}
+{{- $errors = append $errors "codeExecutor.extraEnv.CODE_EXECUTOR_DNS_IP: leave it unset on Kubernetes, so eval code sends DNS only to the cluster's DNS service (the pod's resolv.conf), the one resolver the sandbox's NetworkPolicy allows (codeExecutor.dnsSelector)" -}}
+{{- end -}}
+{{- end -}}
+{{- $gwCfg := $v.agentccGateway.config | default dict -}}
+{{- range $spec := list (dict "section" "admin" "key" "token") (dict "section" "admin" "key" "previous_token") (dict "section" "control_plane" "key" "token") (dict "section" "control_plane" "key" "admin_token") (dict "section" "control_plane" "key" "webhook_secret") -}}
+{{- $sec := get $gwCfg $spec.section -}}
+{{- if kindIs "map" $sec -}}
+{{- if hasKey $sec $spec.key -}}
+{{- $val := get $sec $spec.key -}}
+{{- if and (not (kindIs "invalid" $val)) (ne (trim (toString $val)) "") -}}
+{{- $errors = append $errors (printf "agentccGateway.config.%s.%s must not be set in the ConfigMap; supply gateway tokens from a Secret instead" $spec.section $spec.key) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if $errors -}}
 {{- fail (printf "\n\nFuture AGI chart: fix these values\n  - %s\n\n%s\n" (join "\n  - " $errors) $hint) -}}
 {{- end -}}

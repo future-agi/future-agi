@@ -116,9 +116,9 @@ describe("ConnectedAccountsPage", () => {
       expect(screen.getByText("Prod Key")).toBeTruthy();
     });
 
-    fireEvent.click(screen.getByText("View logs"));
+    fireEvent.click(screen.getAllByText("View logs")[0]);
     expect(mockNavigate).toHaveBeenCalledWith(
-      "/dashboard/gateway/logs?account_pool_id=acc_codex_1",
+      "/dashboard/gateway/logs?account_pool_id=acc_codex_1&range=7d",
     );
   });
 
@@ -238,7 +238,7 @@ describe("ConnectedAccountsPage", () => {
       renderPage();
       fireEvent.click(await screen.findByText("Connect OAuth Account"));
       fireEvent.mouseDown(screen.getByLabelText("OAuth Provider"));
-      fireEvent.click(await screen.findByText("Anthropic (OAuth)"));
+      fireEvent.click(await screen.findByText("Google Gemini (OAuth)"));
       expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
       expect(
         screen.getByText("Continue with OAuth").closest("button").disabled,

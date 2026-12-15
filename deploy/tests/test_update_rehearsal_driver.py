@@ -705,9 +705,12 @@ class Wave4cDriverRegressionTests(unittest.TestCase):
         driver = object.__new__(shipping.ShippingRehearsal)
         driver.installation = SimpleNamespace(containers=lambda: [dict(id='ch-id', service='clickhouse')],
             env={'CH_PASSWORD': 'not-a-real-secret', 'CH_USERNAME': 'fixture-user'})
-        driver._docker = mock.Mock(return_value='{"id":"span"}\n')
-        self.assertEqual(driver.clickhouse('SELECT 1', params={'trace': 'controlled-id'}), [{'id': 'span'}])
-        self.assertEqual(driver._docker.call_args.args,
+        driver.installation.docker_run = mock.Mock(
+            return_value=SimpleNamespace(stdout='{"id":"span"}\n', returncode=0)
+        )
+        rows = driver.clickhouse('SELECT 1', params={'trace': 'controlled-id'})
+        self.assertEqual(rows, [{'id': 'span'}])
+        self.assertEqual(driver.installation.docker_run.call_args.args,
             ('exec', 'ch-id', 'clickhouse-client', '--user', 'fixture-user', '--password',
              'not-a-real-secret', '--query', 'SELECT 1', '--param_trace=controlled-id'))
 
@@ -858,6 +861,66 @@ class SourceSnapshotMilestoneTests(unittest.TestCase):
                 self.assertTrue(result['cleanup_verified'])
                 self.assertEqual(result['executed_stages'],list(milestone.STAGES[:milestone.STAGES.index(failed_stage)]))
                 self.assertFalse((out/'proof-row.json').exists())
+
+    def test_bounded_witness_read_reports_only_command_status(self):
+        from deploy.update.install import Installation
+        from scripts import update_rehearsal_milestone as milestone
+
+        trace, span = '1' * 32, '2' * 16
+        sentinel = 'private-final-stderr-line'
+        stderr = f'permission denied\n{trace} {span} {sentinel}\n'
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 23, '', stderr))
+        with tempfile.TemporaryDirectory(dir=Path.home()) as temporary:
+            root = Path(temporary)
+            out = root / 'reports'
+            driver = milestone.SnapshotMilestone(
+                root, context='colima-fagi-update', boot_timeout=4200
+            )
+            driver.output = out
+            driver.root.mkdir()
+            (driver.root / '.env').write_text('COMPOSE_PROJECT_NAME=unit\n')
+            driver.installation = Installation(
+                driver.root, environ={}, runner=runner, compose=['docker', 'compose']
+            )
+            driver.installation.containers = mock.Mock(
+                return_value=[dict(service='clickhouse', id='unit-clickhouse')]
+            )
+            driver.assemble = mock.Mock()
+            driver.install_and_boot = mock.Mock()
+            driver.cleanup = mock.Mock()
+            driver.seed = lambda: shipping.ProductWitnesses(driver)._span_row(
+                dict(trace_id=trace, span_id=span)
+            )
+            env = {'GITHUB_ACTIONS': 'true', 'RUNNER_ARCH': 'X64'}
+            factory = mock.patch.object(
+                milestone, 'SnapshotMilestone', return_value=driver
+            )
+            observer = 'deploy.update.docker_host.bounded_installation'
+            with factory, mock.patch.object(milestone.sys, 'platform', 'linux'), \
+                    mock.patch.dict(os.environ, env), mock.patch(observer) as reads:
+                reads.return_value.containers.return_value = []
+                code = rehearsal.qualify([
+                    '--through', 'source_snapshot', '--out', str(out),
+                ])
+            self.assertEqual(code, 2)
+            argv = runner.call_args.args[0]
+            self.assertIn('--param_trace=' + trace, argv)
+            self.assertIn('--param_span=' + span, argv)
+            for filename in ('failure.json', 'milestone.json', 'diagnostics.json'):
+                raw = (out / filename).read_text()
+                for value in (sentinel, trace, span, 'permission denied'):
+                    self.assertNotIn(value, raw)
+                report = json.loads(raw)
+                if filename == 'diagnostics.json':
+                    self.assertEqual(report['product_operations'], [dict(
+                        operation='clickhouse_read', exit_code=23,
+                        stderr_class='permission_denied',
+                    )])
+                else:
+                    failure = report['failure']
+                    self.assertEqual(failure['stage'], 'seed_and_enumerate')
+                    self.assertEqual(failure['exception_type'], 'InstallError')
+                    self.assertNotIn('detail', failure)
 
     def test_sigterm_finalizes_failed_stage_and_reaps_real_supervised_child(self):
         import signal
@@ -1131,6 +1194,11 @@ class SourceSnapshotOperationTests(unittest.TestCase):
         def operation(source,arg):
             if source==shipping.SPOOL_OPERATION: return []
             if source==shipping.S3_OPERATION:
+                path = arg['bucket'] + '/' + arg['key']
+                self.assertEqual(
+                    shipping.ShippingRehearsal._redact(driver, path),
+                    '[REDACTED]/[REDACTED]',
+                )
                 return {'identity':arg['bucket']+'/'+arg['key'],
                         'payload_sha256':rehearsal.sha(base64.b64decode(arg['body']))}
             self.assertEqual(source,shipping.TEMPORAL_OPERATION)
@@ -1516,7 +1584,7 @@ else: raise SystemExit(91)
             self.assertEqual(result.returncode,0,result.stderr)
         upload=next(s for s in job['steps'] if s.get('uses','').startswith('actions/upload-artifact@'))
         self.assertEqual(upload['if'],'always()')
-        self.assertIn('/*.json',upload['with']['path'])
+        self.assertIn('/target-success-decision.json', upload['with']['path'])
         self.assertNotIn('workspace',upload['with']['path'])
 
 
@@ -1856,10 +1924,10 @@ class RestoreMilestoneTests(unittest.TestCase):
             doc=json.loads((Path(temporary)/'interruption-summary.json').read_bytes())
             self.assertEqual(doc['boundaries'],[]); self.assertEqual(doc['unrun'],list(m.INTERRUPTION_BOUNDARIES))
 
-    def test_every_workflow_upload_file_excludes_generated_fixture_credentials(self):
-        import glob
-        from scripts import update_rehearsal_milestone as m
+    def test_milestone_uploads_retain_reports_and_keep_witnesses_private(self):
         from deploy.tests.test_update_release_static import load
+        from scripts import update_rehearsal_milestone as m
+
         workflow=load(rehearsal.ROOT/'.github/workflows/update-rehearsal-milestones.yml')
         secrets={key:'generated-'+key.lower()+'-fixture-value' for key in
                  ('SECRET_KEY','PG_PASSWORD','CH_PASSWORD','MINIO_ROOT_PASSWORD')}
@@ -1943,37 +2011,48 @@ class RestoreMilestoneTests(unittest.TestCase):
             self.assertNotIn('source_model',json.dumps(integrity_doc))
             self.assertNotIn('target_model',json.dumps(integrity_doc))
 
-            for job_name in output_names:
-                upload=next(step for step in workflow['jobs'][job_name]['steps']
-                            if step.get('uses','').startswith('actions/upload-artifact@'))
-                path_lines=[line.strip() for line in upload['with']['path'].splitlines() if line.strip()]
-                includes=[line for line in path_lines if not line.startswith('!')]
-                excludes=[line[1:] for line in path_lines if line.startswith('!')]
-                self.assertIn('**/recovery.json',excludes)
-                self.assertIn('**/snapshot-recovery.json',excludes)
-                self.assertNotIn('members.jsonl',upload['with']['path'])
-                resolve=lambda pattern: pattern.replace('${{ github.run_id }}','42').replace(
-                    '${{ github.run_attempt }}','1').replace('~',str(root),1).replace(
-                    'interruption-*','interruption-backup_sealed')
-                for pattern in includes:
-                    resolved=resolve(pattern)
-                    parent,filename=resolved.rsplit('/',1)
-                    directory=Path(parent); directory.mkdir(mode=0o700,parents=True,exist_ok=True)
-                    if filename=='*.json':
-                        sample='evidence.json' if directory.name!='authority' else 'proof.json'
-                    elif filename=='snapshot-*.members.jsonl':
-                        sample='snapshot-clickhouse-data.members.jsonl'
-                    else:
-                        continue
-                    path=directory/sample
-                    if not path.exists(): path.write_bytes(canonical_json({'safe':True}))
-                uploaded=set()
-                for pattern in includes:
-                    uploaded.update(Path(path) for path in glob.glob(resolve(pattern),recursive=True) if Path(path).is_file())
-                excluded=set()
-                for pattern in excludes:
-                    excluded.update(Path(path) for path in glob.glob(resolve(pattern),recursive=True) if Path(path).is_file())
-                for path in uploaded-excluded:
+            for job_name, output_name in output_names.items():
+                output = root / output_name
+                plan = root / (output_name.removesuffix('-42-1') + '-plan-42-1')
+                plan.mkdir()
+                required = {
+                    plan / 'job-plan.json', plan / 'milestone.json',
+                    output / 'milestone.json', output / 'failure.json',
+                    output / 'diagnostics.json',
+                }
+                directories = [output, plan]
+                if job_name == 'interruption-restore':
+                    nested = output / 'interruption-backup_sealed'
+                    directories.append(nested)
+                    required.add(nested / 'diagnostics.json')
+                for path in required:
+                    path.write_bytes(canonical_json({'safe': True}))
+                private = {
+                    directory / name
+                    for directory in directories
+                    for name in (
+                        'witness-inventory.private.json', 'restored-oracle.private.json',
+                        'target-witnesses.private.json', 'target-only.private.json',
+                    )
+                }
+                witness = canonical_json({'identity': 'store-name/key-name'})
+                for path in private:
+                    path.write_bytes(witness)
+
+                upload = next(
+                    step for step in workflow['jobs'][job_name]['steps']
+                    if step.get('uses', '').startswith('actions/upload-artifact@')
+                )
+                uploaded = set()
+                for pattern in upload['with']['path'].strip().splitlines():
+                    self.assertTrue(pattern.startswith('~/'), pattern)
+                    self.assertRegex(Path(pattern).name, r'^[\w.-]+\.json$')
+                    relative = pattern[2:].replace('${{ github.run_id }}', '42')
+                    relative = relative.replace('${{ github.run_attempt }}', '1')
+                    uploaded.update(root.glob(relative))
+                self.assertFalse(required - uploaded, (job_name, required - uploaded))
+                self.assertFalse(private & uploaded, (job_name, private & uploaded))
+                for path in uploaded:
                     with self.subTest(job=job_name,path=path.relative_to(root)):
                         raw=path.read_bytes()
                         for value in secrets.values(): self.assertNotIn(value.encode(),raw)
@@ -2059,8 +2138,6 @@ class RestoreMilestoneTests(unittest.TestCase):
                     self.assertNotIn('secrets.',command)
                 upload=next(s for s in job['steps'] if s.get('uses','').startswith('actions/upload-artifact@'))
                 self.assertEqual(upload['if'],'always()'); self.assertNotIn('workspace',upload['with']['path'])
-                self.assertIn('!**/recovery.json',upload['with']['path'])
-                self.assertIn('!**/snapshot-recovery.json',upload['with']['path'])
                 if name=='interruption_restore':
-                    self.assertIn('/interruption-*/*.json',upload['with']['path'])
+                    self.assertIn('/interruption-summary.json', upload['with']['path'])
                     self.assertIn('timeout --signal=TERM --kill-after=180s 354m',''.join(commands))

@@ -153,6 +153,8 @@ def test_tracing_span_active_interactive_member_succeeds(active_context, monkeyp
     trace = Trace._base_manager.create(project=project, name="Native positive trace")
     span = SimpleNamespace(
         id="native-positive-span",
+        project_id=str(project.pk),
+        trace_id=str(trace.pk),
         name="Accessible span",
         observation_type="llm",
         status="success",
@@ -164,6 +166,11 @@ def test_tracing_span_active_interactive_member_succeeds(active_context, monkeyp
         input="Authorized trace input",
         output="Authorized trace output",
         metadata={},
+        attrs_string={},
+        attrs_number={},
+        attrs_bool={},
+        attributes_extra={},
+        resource_attrs={},
         span_events=[],
     )
     # Only ClickHouse transport is replaced; the PostgreSQL trace scope is real.

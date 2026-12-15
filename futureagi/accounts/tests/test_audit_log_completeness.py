@@ -495,9 +495,13 @@ def test_two_factor_views_emit_audit_logs():
 def test_gateway_api_key_lifecycle_emits_audit_logs_without_secrets():
     """Gateway API key create, update, and revoke emit AuditLog entries without raw secret values."""
     from agentcc.views.api_key import AgentccAPIKeyViewSet
+    from tfc.constants.levels import Level
 
     factory = APIRequestFactory()
     owner = _fake_user()
+    # The key-change check reads the caller's membership level; an Owner may
+    # change and revoke any key in the organization.
+    owner.get_membership_level = MagicMock(return_value=Level.OWNER)
     key_id = uuid.uuid4()
     fake_key = SimpleNamespace(
         id=key_id,

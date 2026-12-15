@@ -42,6 +42,9 @@ never through postgres.pooler or a read replica.
 {{- $secretEnv = append $secretEnv (dict "name" "PROPERTY_CATALOG_CONSUMER_PASSWORD" "secret" $appSecret "key" "PROPERTY_CATALOG_CONSUMER_PASSWORD") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
+{{- if and (include "futureagi.omega.enabled" $root) (dig "omega" "internalToken" "existingSecret" "" $v) -}}
+{{- $secretEnv = append $secretEnv (dict "name" "OMEGA_EE_INTERNAL_TOKEN" "secret" (dig "omega" "internalToken" "existingSecret" "" $v) "key" (dig "omega" "internalToken" "secretKey" "token" $v)) -}}
+{{- end -}}
 {{- /* license, email and SSO clients: _enterprise.tpl */ -}}
 {{- $secretEnv = concat $secretEnv (include "futureagi.env.enterpriseSecrets" (dict "root" $root) | fromJsonArray) -}}
 {{- range $name := keys $v.secrets.extra | sortAlpha -}}
@@ -419,7 +422,9 @@ redis.external.tls. */}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_CONTROL_PLANE_TOKEN" "secret" $appSecret "key" "AGENTCC_ADMIN_TOKEN") -}}
 {{- end -}}
 {{- $secretEnv = append $secretEnv (dict "name" "AGENTCC_WEBHOOK_SECRET" "secret" (include "futureagi.webhookSecretName" $root) "key" "AGENTCC_WEBHOOK_SECRET") -}}
-{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY") -}}
+{{- $gwCloud := trim (toString (dig "CLOUD_DEPLOYMENT" (dig "CLOUD_DEPLOYMENT" "" ($v.config.extraEnv | default dict)) $overrides)) -}}
+{{- $poolKeyOptional := and (not $gwCloud) (ne (toString $v.secrets.existingSecret) "") (eq (toString $v.secrets.gatewayPoolMasterKey) "") -}}
+{{- $secretEnv = append $secretEnv (dict "name" "GATEWAY_POOL_MASTER_KEY" "secret" (include "futureagi.gatewayPoolSecretName" $root) "key" "GATEWAY_POOL_MASTER_KEY" "optional" $poolKeyOptional) -}}
 {{- range $secretEnv }}
 {{- if not (hasKey $overrides .name) }}
 {{ include "futureagi.secretEnv" . }}

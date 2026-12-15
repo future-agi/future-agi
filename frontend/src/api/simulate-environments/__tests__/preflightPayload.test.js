@@ -28,6 +28,7 @@ describe("PREFLIGHT_CONNECTOR / PROVIDER_TO_CONNECTOR", () => {
       VAPI: "vapi",
       RETELL: "retell",
       RETELL_CHAT: "retell_chat",
+      CHAT_ENDPOINT: "http",
       LIVEKIT: "livekit",
       PHONE: "phone",
       CUA_ENDPOINT: "cua_endpoint",
@@ -39,6 +40,8 @@ describe("PREFLIGHT_CONNECTOR / PROVIDER_TO_CONNECTOR", () => {
       vapi: "vapi",
       retell: "retell",
       retell_chat: "retell_chat",
+      chat_endpoint: "http",
+      others: "http",
       livekit: "livekit",
       other: "phone",
     });

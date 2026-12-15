@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError as DRFValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 
+from agentcc.guardrail_settings import without_client_policy_refs
 from agentcc.mcp_settings import (
     MCPCredentialNotKept,
     MCPTextRefused,
@@ -20,6 +21,7 @@ from agentcc.mcp_settings import (
 from agentcc.models import AgentccOrgConfig
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.org_config_defaults import default_cost_tracking_config
+from agentcc.permissions import IsOrgGatewayAdmin
 from agentcc.serializers.guardrail_policy import (
     _ORG_CONFIG_EDITOR_CONTEXT,
     AgentccGuardrailPolicySerializer,
@@ -168,6 +170,14 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     allow_org_wide_without_workspace = True
     _gm = GeneralMethods()
 
+    _READ_ONLY_ACTIONS = frozenset({"list", "retrieve", "active", "diff"})
+
+    def get_permissions(self):
+        permission_classes = list(self.permission_classes)
+        if self.action not in self._READ_ONLY_ACTIONS:
+            permission_classes.append(IsOrgGatewayAdmin)
+        return [permission() for permission in permission_classes]
+
     def get_queryset(self):
         return super().get_queryset().order_by("-version")
 
@@ -234,7 +244,18 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             for section in MASKED_SECTIONS:
                 refuse_control_characters(section, data.get(section))
 
-            guardrails = data.get("guardrails", {})
+            # Route guardrail credentials through AgentccGuardrailPolicy for encryption.
+            # Keep only the policy links the active config already holds.
+            active = (
+                AgentccOrgConfig.no_workspace_objects.filter(
+                    organization=org, is_active=True, deleted=False
+                )
+                .values_list("guardrails", flat=True)
+                .first()
+            )
+            guardrails = without_client_policy_refs(data.get("guardrails", {}), active)
+            if guardrails:
+                data["guardrails"] = guardrails
             raw_checks = guardrails.get("checks")
             raw_rules = guardrails.get("rules")
             checks_map = raw_checks if isinstance(raw_checks, dict) else {}
@@ -340,11 +361,14 @@ class AgentccOrgConfigViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 # Deactivate any currently active config for this org
                 versions.filter(is_active=True).update(is_active=False)
 
+                # Defense-in-depth: mask any remaining misplaced secret outside checks/rules
+                final_guardrails = mask_guardrail_secrets(data.get("guardrails", {}))
+
                 # Create the new version
                 config = AgentccOrgConfig.no_workspace_objects.create(
                     organization=org,
                     version=next_version,
-                    guardrails=data.get("guardrails", {}),
+                    guardrails=final_guardrails,
                     routing=data.get("routing", {}),
                     cache=data.get("cache", {}),
                     rate_limiting=data.get("rate_limiting", {}),

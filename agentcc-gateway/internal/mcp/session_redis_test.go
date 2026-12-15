@@ -33,6 +33,7 @@ func TestRedisSessions_StoreUnavailableReturns503(t *testing.T) {
 		Params:  initParams,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(initBody))
+	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	srv.HandlePost(w, req)
 	if w.Code != http.StatusServiceUnavailable {
@@ -46,6 +47,7 @@ func TestRedisSessions_StoreUnavailableReturns503(t *testing.T) {
 		Method:  MethodToolsList,
 	})
 	req2 := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(listBody))
+	req2.Header.Set("Content-Type", "application/json")
 	req2.Header.Set("MCP-Session-Id", "sess-1")
 	w2 := httptest.NewRecorder()
 	srv.HandlePost(w2, req2)
@@ -99,7 +101,9 @@ func TestRedisSessions_CrossReplicaContinueRestartAndTTL(t *testing.T) {
 		Params:  initParams,
 	})
 	wInit := httptest.NewRecorder()
-	replicaA.HandlePost(wInit, httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(initBody)))
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(initBody))
+	initReq.Header.Set("Content-Type", "application/json")
+	replicaA.HandlePost(wInit, initReq)
 	if wInit.Code != http.StatusOK {
 		t.Fatalf("initialize on A: status = %d, body = %s", wInit.Code, wInit.Body.String())
 	}
@@ -115,6 +119,7 @@ func TestRedisSessions_CrossReplicaContinueRestartAndTTL(t *testing.T) {
 		Method:  MethodToolsList,
 	})
 	reqB := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(listBody))
+	reqB.Header.Set("Content-Type", "application/json")
 	reqB.Header.Set("MCP-Session-Id", sessionID)
 	wB := httptest.NewRecorder()
 	replicaB.HandlePost(wB, reqB)
@@ -135,6 +140,7 @@ func TestRedisSessions_CrossReplicaContinueRestartAndTTL(t *testing.T) {
 	defer replicaC.Close()
 
 	reqC := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(listBody))
+	reqC.Header.Set("Content-Type", "application/json")
 	reqC.Header.Set("MCP-Session-Id", sessionID)
 	wC := httptest.NewRecorder()
 	replicaC.HandlePost(wC, reqC)
@@ -164,6 +170,7 @@ func TestRedisSessions_CrossReplicaContinueRestartAndTTL(t *testing.T) {
 	// Delete removes session on all replicas.
 	replicaB.sessions.Delete(sessionID)
 	reqAfter := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(listBody))
+	reqAfter.Header.Set("Content-Type", "application/json")
 	reqAfter.Header.Set("MCP-Session-Id", sessionID)
 	wAfter := httptest.NewRecorder()
 	replicaC.HandlePost(wAfter, reqAfter)
@@ -181,5 +188,37 @@ func TestRedisSessions_CrossReplicaContinueRestartAndTTL(t *testing.T) {
 	time.Sleep(80 * time.Millisecond)
 	if got, err := shortSM.GetErr(expSess.ID); err != nil || got != nil {
 		t.Fatalf("expired GetErr = (%v, %v), want (nil, nil)", got, err)
+	}
+}
+
+func TestRedisSessions_IndexBoundedAcrossTTLCyclesWithoutCount(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	sm := NewRedisSessionManager(client, prefix+"mcp-prune:v1:", 35*time.Millisecond)
+	defer sm.Close()
+
+	const cycles = 4
+	const perCycle = 10
+	for cycle := 0; cycle < cycles; cycle++ {
+		for i := 0; i < perCycle; i++ {
+			if _, err := sm.CreateErr(Implementation{Name: "client", Version: "1"}, ClientCapabilities{}); err != nil {
+				t.Fatalf("CreateErr cycle %d/%d: %v", cycle, i, err)
+			}
+		}
+		if cycle < cycles-1 {
+			time.Sleep(60 * time.Millisecond)
+		}
+	}
+
+	card, err := client.Redis().ZCard(context.Background(), sm.redis.indexKey()).Result()
+	if err != nil {
+		t.Fatalf("ZCard indexKey: %v", err)
+	}
+	if card > perCycle {
+		t.Fatalf("mcp sessions index grew unbounded: ZCard=%d, want <= %d", card, perCycle)
 	}
 }

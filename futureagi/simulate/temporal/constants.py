@@ -143,6 +143,12 @@ MAX_CALL_DURATION_SECONDS = 30 * 60
 # Using 40 minutes to match the phone number dispatcher.
 STALE_SLOT_THRESHOLD_SECONDS = 40 * 60  # 40 minutes
 
+# Threshold once calls may run to their configured max (up to 180 min), used
+# for both dispatch slots and phone numbers. The call workflow stops waiting at
+# 4 h at most, so a live call never outlasts that; the extra 15 min covers time
+# spent before the call starts.
+LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS = 4 * 60 * 60 + 15 * 60
+
 # How often the dispatcher runs the stale slot reaper (every N main loop iterations).
 # At 0.5s per iteration, 120 iterations ≈ every 60 seconds.
 # Used by the old polling path only.
@@ -202,7 +208,8 @@ PHONE_NUMBER_DISPATCHER_CONTINUE_AS_NEW_THRESHOLD = 2000
 DEFAULT_PHONE_ORG_LIMIT = int(os.getenv("DEFAULT_PHONE_ORG_LIMIT", "25"))
 
 # Stale phone number threshold: phone held longer than this is auto-released.
-# Max call duration is 30 minutes, plus 10 minute buffer = 40 minutes.
+# Max call duration is 30 minutes, plus 10 minute buffer = 40 minutes. Kept for
+# replaying older histories; newer ones use LONG_CALL_STALE_SLOT_THRESHOLD_SECONDS.
 STALE_PHONE_NUMBER_THRESHOLD_SECONDS = 40 * 60  # 40 minutes
 
 # How often the phone dispatcher runs the stale reaper (in seconds).

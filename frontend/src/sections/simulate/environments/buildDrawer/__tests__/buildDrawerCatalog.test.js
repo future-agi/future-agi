@@ -43,6 +43,13 @@ describe("build drawer catalog", () => {
     ]);
   });
 
+  it("describes only platform-initiated calls for the voice phone option", () => {
+    const phone = connectItemsFor("voice").find((it) => it.id === "phone");
+    expect(phone.setup.panel).toBe("phone");
+    expect(phone.next).toMatch(/we can call it/i);
+    expect(phone.next).not.toMatch(/test number/i);
+  });
+
   it("opens a setup for every way in", () => {
     for (const it of CATALOG_ITEMS) expect(it.setup?.panel).toBeTruthy();
   });

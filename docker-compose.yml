@@ -32,7 +32,7 @@ services:
     # before this tag is published, run `./bin/install --from-source` (which
     # writes FUTURE_AGI_VERSION=local).
     # x-release-please-start-version
-    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.65.0}
+    image: futureagi/standalone:${FUTURE_AGI_VERSION:-v1.66.0}
     # x-release-please-end
     env_file:
       - path: .env
@@ -59,7 +59,7 @@ services:
       FI_CDC_MODE: ${FI_CDC_MODE:-outbox}
       OTEL_ENABLED: ${OTEL_ENABLED:-false}
       # x-release-please-start-version
-      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+      FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
       # x-release-please-end
       FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
       FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-true}
@@ -206,6 +206,7 @@ services:
       # Billing usage events (collector and Django): only Future AGI Cloud
       # drains the usage:events stream; here it would only fill Redis.
       USAGE_EVENTS_ENABLED: ${USAGE_EVENTS_ENABLED:-false}
+      AUTO_START_BILLING_CONSUMER: ${AUTO_START_BILLING_CONSUMER:-true}
       # Blank restricts no organization, so "-" and not ":-". The date is the
       # settings.py default.
       RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF: ${RESTRICT_SIMULATE_TO_ENVIRONMENTS_CUTOFF-2026-10-28T00:00:00Z}
@@ -288,16 +289,16 @@ services:
       ALK_HARNESS_SANDBOX_TOKEN: ${ALK_HARNESS_SANDBOX_TOKEN:-}
       HARNESS_PUBLIC_BASE_URL: ${HARNESS_PUBLIC_BASE_URL:-}
       HARNESS_PROVIDER: ${HARNESS_PROVIDER:-daytona}
-      HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-1073741824}
+      HARNESS_MAX_ARTIFACT_BYTES: ${HARNESS_MAX_ARTIFACT_BYTES:-5368709120}
       HOSTED_SANDBOX_PROVIDER: ${HOSTED_SANDBOX_PROVIDER:-daytona}
       ALK_HOSTED_BASE_EGRESS_DOMAINS: ${ALK_HOSTED_BASE_EGRESS_DOMAINS:-}
       ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_EXPORT_SNAPSHOTS:-}
       ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS: ${ALK_HOSTED_OBSERVABILITY_MEASURE_SNAPSHOTS:-}
       ALK_HOSTED_EGRESS_UNRESTRICTED: ${ALK_HOSTED_EGRESS_UNRESTRICTED:-false}
-      # Empty lets the settings derive these from ALK_E2B_MAX_TTL_SECONDS when it is set.
-      ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS: ${ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:-}
-      ALK_HOSTED_AUTHORING_TIMEOUT: ${ALK_HOSTED_AUTHORING_TIMEOUT:-}
-      ALK_HOSTED_SANDBOX_TTL_SECONDS: ${ALK_HOSTED_SANDBOX_TTL_SECONDS:-}
+      # Omitted when unset so settings derive these from ALK_E2B_MAX_TTL_SECONDS and older standalone images stay bootable.
+      ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS:
+      ALK_HOSTED_AUTHORING_TIMEOUT:
+      ALK_HOSTED_SANDBOX_TTL_SECONDS:
       # Long-running guests can remain healthy during a transient provider control-plane outage.
       ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS: ${ALK_HOSTED_PROVIDER_UNREACHABLE_GRACE_SECONDS:-180}
       ALK_HOSTED_CHAT_TTL_SECONDS: ${ALK_HOSTED_CHAT_TTL_SECONDS:-1800}
@@ -468,7 +469,7 @@ services:
   # knowledge bases (a few GB of RAM once models load).
   serving:
     # x-release-please-start-version
-    image: futureagi/serving:${SERVING_VERSION:-v1.65.0}
+    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
     # x-release-please-end
     profiles: ["ml"]
     env_file:
@@ -483,8 +484,12 @@ services:
   # must not trust one another. Needs privileged: true (Linux namespaces), so
   # not every platform allows it. Enable it with COMPOSE_PROFILES=sandbox in
   # .env: bin/start then routes code evals to code-executor-nsjail (the app's
-  # own `code-executor` name points at its built-in sandbox). nsjail allows
-  # network access, as in the distributed stack.
+  # own `code-executor` name points at its built-in sandbox). Each run gets a
+  # network namespace of its own with no network: CODE_EXECUTOR_ALLOW_NETWORK
+  # is not set here. With it set to true, runs may reach public IPv4 addresses
+  # on TCP 80 and 443 only, never private, loopback, link-local or metadata
+  # addresses, the executor, another run, or IPv6. A run cannot reach Docker's
+  # DNS at 127.0.0.11, so set CODE_EXECUTOR_DNS_IP too (e.g. 1.1.1.1).
   code-executor:
     image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
     profiles: ["sandbox"]

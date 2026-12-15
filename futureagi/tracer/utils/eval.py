@@ -1,10 +1,11 @@
 import json
+import math
 import uuid
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.db import transaction
@@ -505,6 +506,21 @@ _ATTRIBUTE_ALIASES: dict[str, list[str]] = {
         "gen_ai.voice.summary",
     ],
 }
+
+
+def _effective_data_injection(custom_eval_config, eval_template) -> dict:
+    """Return the normalized data_injection flags for an attachment.
+
+    Same precedence the engine uses to configure the evaluator: an explicit
+    ``run_config.data_injection`` on the attachment wins (even when it turns
+    flags off); otherwise the template's own ``data_injection`` applies.
+    """
+    run_config = (custom_eval_config.config or {}).get("run_config") or {}
+    override = run_config.get("data_injection")
+    if override is not None:
+        return _di_normalize(override)
+    template_config = getattr(eval_template, "config", None) or {}
+    return _di_normalize(template_config.get("data_injection"))
 
 
 def build_span_context(span, *, anchor_span_id: str | None = None) -> dict:
@@ -1338,12 +1354,51 @@ def _emit_eval_billing(
         ):
             return
         billing_config = BillingConfig.get()
-        _llm_cost = (result.cost or {}).get("total_cost", 0)
+        _cost_dict = result.cost or {}
+        _raw_llm_cost = _cost_dict.get("total_cost")
+        try:
+            _llm_float = float(_raw_llm_cost) if _raw_llm_cost is not None else 0.0
+            _llm_cost = (
+                _raw_llm_cost
+                if _raw_llm_cost is not None and math.isfinite(_llm_float)
+                else 0
+            )
+        except (TypeError, ValueError):
+            _llm_cost = 0
+        _cost_unknown = (_raw_llm_cost is None or _llm_cost == 0) and _cost_dict.get(
+            "pricing_source"
+        ) == "unknown"
+        if _cost_unknown:
+            logger.warning(
+                "eval_unknown_model_pricing",
+                source="tracer" if not feedback_id else "feedback",
+                model=custom_eval_config.model or "",
+                pricing_source="unknown",
+            )
         _per_run_fee = billing_config.get_eval_per_run_fee()
         _actual_cost = _llm_cost + _per_run_fee
         _token_usage = result.token_usage or {}
         credits = billing_config.calculate_ai_credits(_actual_cost)
 
+        _props = {
+            "source": "tracer" if not feedback_id else "feedback",
+            "source_id": source_id,
+            "model": custom_eval_config.model or "",
+            "workspace_id": ws_id or "",
+            "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
+            "target_type": target_type,
+            **token_usage_properties(_token_usage),
+        }
+        if _cost_unknown:
+            _props["pricing_source"] = "unknown"
+        else:
+            _props["raw_cost_usd"] = str(_actual_cost)
+
+        _tracer_ev_kwargs: dict[str, Any] = {}
+        if api_call_log_row is not None and getattr(api_call_log_row, "log_id", None):
+            _tracer_ev_kwargs["event_id"] = str(
+                uuid.uuid5(uuid.NAMESPACE_URL, f"eval:tracer:{api_call_log_row.log_id}")
+            )
         emit(
             UsageEvent(
                 org_id=org_id,
@@ -1353,16 +1408,8 @@ def _emit_eval_billing(
                     getattr(custom_eval_config, "model", None),
                 ),
                 amount=credits,
-                properties={
-                    "source": "tracer" if not feedback_id else "feedback",
-                    "source_id": source_id,
-                    "model": custom_eval_config.model or "",
-                    "workspace_id": ws_id or "",
-                    "log_id": str(api_call_log_row.log_id) if api_call_log_row else "",
-                    "raw_cost_usd": str(_actual_cost),
-                    "target_type": target_type,
-                    **token_usage_properties(_token_usage),
-                },
+                properties=_props,
+                **_tracer_ev_kwargs,
             )
         )
     except Exception:
@@ -1974,11 +2021,7 @@ def _execute_evaluation(
 
     # --- Build context for data_injection support ---
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = _effective_data_injection(custom_eval_config, eval_model)
     if _di["span_context"]:
         _eval_inputs["span_context"] = build_span_context(observation_span)
     if _di["trace_context"]:
@@ -4300,11 +4343,7 @@ def _execute_evaluation_for_trace(
     #                     handler. Useful when the eval is conceptually
     #                     trace-scoped but the anchor span has rich detail.
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = _effective_data_injection(custom_eval_config, eval_template)
     if _di["trace_context"]:
         _eval_inputs["trace_context"] = build_trace_context(trace)
     if _di["session_context"]:
@@ -4569,11 +4608,7 @@ def _execute_evaluation_for_session(
     #                     session_context.traces[] summaries + explore_trace.
     #   span_context    → not applicable at session-level.
     _eval_inputs = dict(gt_params)
-    _di = _di_normalize(
-        (custom_eval_config.config or {})
-        .get("run_config", {})
-        .get("data_injection", {})
-    )
+    _di = _effective_data_injection(custom_eval_config, eval_template)
     if _di["session_context"]:
         _session_ctx = build_session_context(trace_session)
         if _session_ctx is not None:

@@ -1,0 +1,737 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.dotcom-monitor.com/wiki/knowledge-base/rest-api-overview/",
+    "sha256": "13539b6ff3ed6ce2b41f9ce487ac2cc06fffe3758b02ed635483a1090664df42"
+  },
+  "tools": [
+    {
+      "name": "list_dcm_devices",
+      "title": "List Dotcom-Monitor dcm devices",
+      "description": "Retrieve a paginated list of dcm devices from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcm devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcm_device",
+      "title": "Get Dotcom-Monitor dcm device",
+      "description": "Fetch full details for one Dotcom-Monitor dcm device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcm_device",
+      "title": "Create Dotcom-Monitor dcm device",
+      "description": "Create a new dcm device record in Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/config_api_v1/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Monitoring device name"
+          },
+          "Platform_Id": {
+            "type": "integer",
+            "description": "ServerView/BrowserView platform ID"
+          },
+          "Frequency": {
+            "type": "integer",
+            "description": "Check frequency seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "Name",
+          "Platform_Id",
+          "Frequency"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dcm_device",
+      "title": "Update Dotcom-Monitor dcm device",
+      "description": "Update fields on an existing Dotcom-Monitor dcm device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/config_api_v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm device identifier"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Monitoring device name"
+          },
+          "Platform_Id": {
+            "type": "integer",
+            "description": "ServerView/BrowserView platform ID"
+          },
+          "Frequency": {
+            "type": "integer",
+            "description": "Check frequency seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcm_device",
+      "title": "Delete Dotcom-Monitor dcm device",
+      "description": "Permanently delete a dcm device from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/config_api_v1/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dcm_tasks",
+      "title": "List Dotcom-Monitor dcm tasks",
+      "description": "Retrieve a paginated list of dcm tasks from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcm tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcm_task",
+      "title": "Get Dotcom-Monitor dcm task",
+      "description": "Fetch full details for one Dotcom-Monitor dcm task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcm_task",
+      "title": "Create Dotcom-Monitor dcm task",
+      "description": "Create a new dcm task record in Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/config_api_v1/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Device_Id": {
+            "type": "integer",
+            "description": "Parent device ID"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Probe task name"
+          },
+          "Url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "Device_Id",
+          "Name",
+          "Url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_dcm_task",
+      "title": "Update Dotcom-Monitor dcm task",
+      "description": "Update fields on an existing Dotcom-Monitor dcm task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/config_api_v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm task identifier"
+          },
+          "Device_Id": {
+            "type": "integer",
+            "description": "Parent device ID"
+          },
+          "Name": {
+            "type": "string",
+            "description": "Probe task name"
+          },
+          "Url": {
+            "type": "string",
+            "description": "Target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcm_task",
+      "title": "Delete Dotcom-Monitor dcm task",
+      "description": "Permanently delete a dcm task from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/config_api_v1/tasks/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm task identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dcm_groups",
+      "title": "List Dotcom-Monitor dcm groups",
+      "description": "Retrieve a paginated list of dcm groups from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcm groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcm_group",
+      "title": "Get Dotcom-Monitor dcm group",
+      "description": "Fetch full details for one Dotcom-Monitor dcm group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcm_group",
+      "title": "Create Dotcom-Monitor dcm group",
+      "description": "Create a new dcm group record in Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/config_api_v1/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Notification group name"
+          },
+          "Addresses": {
+            "type": "array",
+            "description": "Email/webhook recipients",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "Name",
+          "Addresses"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcm_group",
+      "title": "Delete Dotcom-Monitor dcm group",
+      "description": "Permanently delete a dcm group from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/config_api_v1/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_dcm_filters",
+      "title": "List Dotcom-Monitor dcm filters",
+      "description": "Retrieve a paginated list of dcm filters from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/filters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum dcm filters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_dcm_filter",
+      "title": "Get Dotcom-Monitor dcm filter",
+      "description": "Fetch full details for one Dotcom-Monitor dcm filter by filter_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/filters/{filter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm filter identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "filter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_dcm_filter",
+      "title": "Create Dotcom-Monitor dcm filter",
+      "description": "Create a new dcm filter record in Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/config_api_v1/filters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "description": "Alert filter name"
+          },
+          "Min_Locations": {
+            "type": "integer",
+            "description": "Min failing probe locations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "Name",
+          "Min_Locations"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_dcm_filter",
+      "title": "Delete Dotcom-Monitor dcm filter",
+      "description": "Permanently delete a dcm filter from Dotcom-Monitor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/config_api_v1/filters/{filter_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "filter_id": {
+            "type": "string",
+            "description": "Dotcom-Monitor dcm filter identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "filter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_dcm_uptime_xml",
+      "title": "Fetch Dotcom-Monitor uptime stats",
+      "description": "Retrieve uptime percentage and error logs for a monitoring device.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/config_api_v1/device/{device_id}/uptime"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "integer",
+            "description": "Device ID"
+          },
+          "from": {
+            "type": "string",
+            "description": "Start date"
+          },
+          "to": {
+            "type": "string",
+            "description": "End date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "device_id",
+          "from",
+          "to"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "toggle_dcm_postpone",
+      "title": "Postpone Dotcom-Monitor device",
+      "description": "Enable or cancel a temporary maintenance silence on a monitoring device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/config_api_v1/device/{device_id}/postpone"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "integer",
+            "description": "Device ID"
+          },
+          "minutes": {
+            "type": "integer",
+            "description": "Postpone duration minutes"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.dotcom-monitor.com",
+        "required": [
+          "device_id",
+          "minutes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

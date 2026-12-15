@@ -149,6 +149,14 @@ services:
       # Public-shaped for preflight's egress check (AGENT-E2E-003), and HTTPS because a
       # hosted callback URL must be (an evidence batch's builder turn, SIM-E2E-054).
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      HOSTED_SANDBOX_PROVIDER: daytona
+      DAYTONA_API_URL: http://mock-daytona:8080/api
+      DAYTONA_API_KEY: e2e-mock
+      DAYTONA_TARGET: e2e
+      DAYTONA_USE_DEPRECATED_POLLING: "true"
+      ALK_DAYTONA_SNAPSHOT: e2e-mock
+      AGENTCC_BASE_URL: http://agentcc-gateway:8080
+      AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
       SQL_WORKBENCH_CH_USER: e2e_sql_service
       SQL_WORKBENCH_CH_PASSWORD: e2e-sql-workbench-password-for-tests
       # Metrics (/dashboard/metrics, /tracer/derived-metrics/) is a deployment
@@ -314,6 +322,7 @@ services:
       DAYTONA_USE_DEPRECATED_POLLING: "true"
       ALK_DAYTONA_SNAPSHOT: e2e-mock
       AGENTCC_BASE_URL: http://agentcc-gateway:8080
+      AGENTCC_HARNESS_API_KEY: ${AGENTCC_INTERNAL_API_KEY:-local-dev-only-shared-secret-replace-me}
     depends_on:
       backend:
         condition: service_healthy
@@ -405,6 +414,24 @@ services:
     ports:
       - "127.0.0.1:${E2E_SKILLS_FIXTURE_PORT:-28085}:8080"
     restart: "no"
+  # PostHog feature flags for posthog-js (e2e/lib/posthog-flags.ts). Defined
+  # here so every bin/e2e command knows it, but started only for the one Skills
+  # cohort that runs with PostHog on: docker-compose.posthog-e2e.yml gives that
+  # cohort's frontend a test key and a same-origin /ingest/ route to it. The
+  # frontend gets no PostHog key from this file.
+  posthog-flags:
+    image: node:22-alpine
+    command: ["node", "/srv/server.mjs"]
+    volumes:
+      - ./e2e/stack/posthog-flags/server.mjs:/srv/server.mjs:ro
+    ports:
+      - "127.0.0.1:${E2E_POSTHOG_FLAGS_PORT:-28086}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    restart: "no"
   mock-llm:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
@@ -412,6 +439,7 @@ services:
       # Compose resolves paths in an override file against the project
       # directory (the first -f file's dir = repo root), not this file's dir.
       - ./e2e/stack/mock-llm/server.mjs:/srv/server.mjs:ro
+      - ./e2e/stack/mock-llm/wire.mjs:/srv/wire.mjs:ro
     restart: "no"
   mock-slack:
     image: node:22-alpine
@@ -533,6 +561,13 @@ services:
     environment:
       VITE_INSIGHTS_HUB: ${VITE_INSIGHTS_HUB:-}
       VITE_SKILL_TRACES: ${VITE_SKILL_TRACES:-}
+      VITE_SKILL_CONFLICT_COMPARE: ${VITE_SKILL_CONFLICT_COMPARE:-}
+      VITE_SKILL_LINK_TOOLS: ${VITE_SKILL_LINK_TOOLS:-}
+      VITE_SKILL_INSTALL_DECISIONS: ${VITE_SKILL_INSTALL_DECISIONS:-}
+      VITE_SKILL_ROTATION: ${VITE_SKILL_ROTATION:-}
+      VITE_SKILLS_IMPORT_REVIEW: ${VITE_SKILLS_IMPORT_REVIEW:-}
+      VITE_PROMPT_SKILL_NAV: ${VITE_PROMPT_SKILL_NAV:-}
+      VITE_SKILL_LIBRARY_ORDERING: ${VITE_SKILL_LIBRARY_ORDERING:-}
 
 networks:
   link-public:

@@ -170,7 +170,8 @@ def test_other_organization_task_retrieve_returns_no_task_or_member_data(scope):
     value = task(scope, "other", workspace="other", organization=scope.other)
     response = invoke(scope, View, "retrieve", pk=value.pk)
     assert response.status_code == 404
-    message = "No AnnotationTask matches the given query."
+    # The answer does not name the model a guessed id belongs to.
+    message = "Not found."
     assert response.data == {
         "status": False,
         "type": "not_found",

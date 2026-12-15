@@ -21,10 +21,15 @@ import { useMutation } from "@tanstack/react-query";
 import { LoadingButton } from "@mui/lab";
 import { fDate } from "src/utils/format-time";
 import { isKeyExpired, parseExpiry } from "src/sections/keys/view/keyExpiry";
+import CustomTooltip from "src/components/tooltip";
+import {
+  KEY_SWITCH_DENIED,
+  switchLocked,
+} from "src/sections/keys/keys.constants";
 
 const allMenuItems = [
   {
-    title: "Disable key",
+    title: "Disable Key",
     icon: "solar:forbidden-circle-linear",
     iconColor: "status.danger.fg",
     titleColor: "status.danger.fg",
@@ -45,7 +50,7 @@ const allMenuItems = [
     pastTense: "re-enabled",
   },
   {
-    title: "Delete key",
+    title: "Delete Key",
     icon: "/assets/icons/ic_delete.svg",
     iconColor: "status.danger.fg",
     titleColor: "status.danger.fg",
@@ -192,41 +197,52 @@ const ActionMenu = (props) => {
         }}
       >
         {menuItems.map((item) => (
-          <MenuItem
+          <CustomTooltip
             key={item.actionType}
-            onClick={() => handleMenuItemClick(item)}
-            sx={{
-              py: 0.5,
-              "&:hover": {
-                bgcolor: "action.hover",
-                "& .MuiTypography-root": {},
-              },
-            }}
+            show={switchLocked(data, item.actionType)}
+            title={KEY_SWITCH_DENIED}
+            placement="left"
+            size="small"
+            arrow
           >
-            <ListItemIcon sx={{ minWidth: 30, mr: 0 }}>
-              {item.iconType === "svg" && (
-                <SvgColor
-                  src={item.icon}
-                  sx={{ width: 16, height: 16, color: item.iconColor }}
+            <Box>
+              <MenuItem
+                onClick={() => handleMenuItemClick(item)}
+                disabled={switchLocked(data, item.actionType)}
+                sx={{
+                  py: 0.5,
+                  "&:hover": {
+                    bgcolor: "action.hover",
+                    "& .MuiTypography-root": {},
+                  },
+                }}
+              >
+                <ListItemIcon sx={{ minWidth: 30, mr: 0 }}>
+                  {item.iconType === "svg" && (
+                    <SvgColor
+                      src={item.icon}
+                      sx={{ width: 16, height: 16, color: item.iconColor }}
+                    />
+                  )}
+                  {item.iconType === "iconify" && (
+                    <Iconify
+                      icon={item.icon}
+                      width="16px"
+                      height="16px"
+                      color={item.iconColor}
+                    />
+                  )}
+                </ListItemIcon>
+                <ListItemText
+                  primary={item.title}
+                  primaryTypographyProps={{
+                    variant: "body2",
+                    color: item.titleColor,
+                  }}
                 />
-              )}
-              {item.iconType === "iconify" && (
-                <Iconify
-                  icon={item.icon}
-                  width="16px"
-                  height="16px"
-                  color={item.iconColor}
-                />
-              )}
-            </ListItemIcon>
-            <ListItemText
-              primary={item.title}
-              primaryTypographyProps={{
-                variant: "body2",
-                color: item.titleColor,
-              }}
-            />
-          </MenuItem>
+              </MenuItem>
+            </Box>
+          </CustomTooltip>
         ))}
       </Menu>
       {openConfirmation && (

@@ -155,7 +155,7 @@ def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
 CAPACITY_RETRY_SECONDS = 30
 # The reward a lock pins. Every session records it at open, so a cancelled one still says
 # which reward it would have been scored by.
-REWARD_VERSION = "futureagi.reward.v1"
+REWARD_VERSION = "futureagi.reward.v2"
 # A move's output kept on the session record is cut to this, and a session keeps at most this
 # many moves: enough to read the conversation back, bounded however long a trainer plays.
 _MOVE_TEXT_CHARS = 2000
@@ -1955,11 +1955,14 @@ def tools_response(
 def close_session(session: RlSession) -> None:
     """`/delete_session`: the session records that it was closed; the sweep deletes its
     sandbox, so the trainer never waits on the provider."""
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
     if session.provider_ref:
         _PREVIEWS.pop(session.provider_ref, None)
     RlSession.no_workspace_objects.filter(id=session.id, state__in=_LIVE).update(
         state=RlSession.State.CLOSED, ended_at=timezone.now()
     )
+    revoke_ephemeral_sandbox_key(f"rl-session-{session.id}")
 
 
 def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
@@ -1995,6 +1998,9 @@ def _delete_sandbox(session_id, *, fetch_log: bool = True) -> bool:
     except Exception:
         logger.exception("rl_session_sandbox_delete_failed", session_id=str(session_id))
         return False
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
+
+    revoke_ephemeral_sandbox_key(f"rl-session-{session.id}")
     RlSession.no_workspace_objects.filter(id=session_id).update(
         sandbox_deleted_at=timezone.now()
     )
@@ -2296,7 +2302,9 @@ def _boot(
         _resolved_egress_domains,
         _surface_launch_labels,
         _validate_resolved_egress_domains,
+        _with_ephemeral_sandbox_key,
     )
+    from simulate.services.sandbox_ephemeral_key import revoke_ephemeral_sandbox_key
 
     if session.state != RlSession.State.STARTING or session.provider_ref:
         return  # Ended meanwhile, or a replayed boot: one sandbox per session.
@@ -2312,7 +2320,12 @@ def _boot(
     )
     secrets = rl_built.serve_secrets(built_lock) if built_lock is not None else {}
     token = session.bearer()
-    simulator_env = _platform_simulator_material()
+    key_run_id = f"rl-session-{session.id}"
+    simulator_env = _with_ephemeral_sandbox_key(
+        _platform_simulator_material(),
+        run_id=key_run_id,
+        ttl_seconds=MAX_SESSION_SECONDS,
+    )
     # A ready environment has no job of the organization's: no customer egress of its own.
     from simulate.services.hosted_harness import authored_contract_data
 
@@ -2340,25 +2353,31 @@ def _boot(
         if surface_kind is not None
         else None
     )
-    sandbox = provider.create(
-        SandboxLaunchSpec(
-            # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
-            cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
-            memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
-            disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
-            ttl_seconds=MAX_SESSION_SECONDS,
-            os_user=str(getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")),
-            labels={
-                "futureagi.rl_session": str(session.id),
-                **_surface_launch_labels(env_payload, contract=env_contract),
-            },
-            allowed_domains=tuple(sorted(allowed_domains)),
-            unrestricted_egress=bool(
-                getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+    try:
+        sandbox = provider.create(
+            SandboxLaunchSpec(
+                # The same size hosted runs get, so a Daytona sandbox matches production's E2B one.
+                cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
+                memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
+                disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
+                ttl_seconds=MAX_SESSION_SECONDS,
+                os_user=str(
+                    getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
+                ),
+                labels={
+                    "futureagi.rl_session": str(session.id),
+                    **_surface_launch_labels(env_payload, contract=env_contract),
+                },
+                allowed_domains=tuple(sorted(allowed_domains)),
+                unrestricted_egress=bool(
+                    getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)
+                ),
             ),
-        ),
-        timeout=provider.create_timeout_seconds,
-    )
+            timeout=provider.create_timeout_seconds,
+        )
+    except Exception:
+        revoke_ephemeral_sandbox_key(key_run_id)
+        raise
     # Recorded at once, so a crash from here on still leaves the sweep a sandbox to delete.
     RlSession.no_workspace_objects.filter(id=session.id).update(
         provider_ref=str(sandbox.id)
@@ -3184,6 +3203,16 @@ def _answer_of(stream: bytes) -> dict[str, Any] | None:
     return answer if isinstance(answer, dict) else None
 
 
+def _task_of(vetted: Mapping[str, Any], playable: Playable) -> str:
+    """The task a vetted `/create` names: its handle, or the train task at its index."""
+    task = str(vetted.get("task_spec") or "")
+    if task:
+        return task
+    tasks = playable.train_tasks()
+    index = vetted.get("index") or 0
+    return tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
+
+
 def record_start(
     session: RlSession,
     vetted: Mapping[str, Any],
@@ -3193,14 +3222,54 @@ def record_start(
 ) -> None:
     """The task an episode plays, kept when the sandbox accepted the episode: a train task, or
     for a blind test evaluation's own session (``split="test"``) its test task."""
-    task = str(vetted.get("task_spec") or "")
-    if not task:
-        tasks = playable.train_tasks()
-        index = vetted.get("index") or 0
-        task = (
-            tasks[index] if isinstance(index, int) and 0 <= index < len(tasks) else ""
-        )
-    RlSession.no_workspace_objects.filter(id=session.id).update(task=task, split=split)
+    RlSession.no_workspace_objects.filter(id=session.id).update(
+        task=_task_of(vetted, playable), split=split
+    )
+
+
+# What the ORS spec answers, with a 400, to a `/create` on a session that holds its episode.
+_EPISODE_EXISTS_DETAIL = "Session already exists"
+
+
+def episode_already_created(
+    session: RlSession,
+    status: int,
+    content: bytes,
+    vetted: Mapping[str, Any],
+    playable: Playable,
+) -> bool:
+    """Whether the sandbox refused a `/create` only because this session's episode is already
+    there and untouched: the same `/create` sent again (a proxy's replay, a client's retry
+    after a lost answer). An episode that took a move or finished, or that recorded another
+    task, is a second episode and stays the sandbox's refusal.
+
+    One case cannot be told apart: a first `/create` the sandbox took but whose answer never
+    reached here recorded no task, so a repeat naming a different task is answered as that
+    repeat. A client resending its own `/create` sends the identical body."""
+    if status != 400:
+        return False
+    try:
+        answer = json.loads(content)
+    except ValueError:
+        return False
+    if (
+        not isinstance(answer, Mapping)
+        or answer.get("detail") != _EPISODE_EXISTS_DETAIL
+    ):
+        return False
+    record = (
+        RlSession.no_workspace_objects.filter(id=session.id)
+        .values_list("task", "moves", "finished_at")
+        .first()
+    )
+    if record is None:
+        return False
+    task, moves, finished_at = record
+    return (
+        not moves
+        and finished_at is None
+        and (not task or task == _task_of(vetted, playable))
+    )
 
 
 def record_call(session_id, request_body: bytes, stream: bytes) -> None:

@@ -845,8 +845,11 @@ class TestInviteLifecycle:
 class TestReinviteAfterRemoval:
     """Verify invite flow works for previously-removed members."""
 
-    def test_reinvite_reactivates_membership(self, owner_client, org, default_ws):
-        """Inviting a removed member reactivates their membership."""
+    def test_reinvite_reactivates_membership_from_the_link(
+        self, owner_client, org, default_ws
+    ):
+        """Inviting a removed member sends a pending invite; following its
+        link reactivates their membership."""
         # Create and remove member
         member = _make_user(
             org, "comeback@acme.com", OrganizationRoles.MEMBER, Level.MEMBER, default_ws
@@ -867,6 +870,19 @@ class TestReinviteAfterRemoval:
         resp = _invite_user(owner_client, ["comeback@acme.com"], Level.ADMIN)
         assert resp.status_code == status.HTTP_200_OK
 
+        # The membership stays off until the invite's link is followed.
+        mem.refresh_from_db()
+        assert mem.is_active is False
+        invite = OrganizationInvite.objects.get(
+            organization=org,
+            target_email="comeback@acme.com",
+            status=InviteStatus.PENDING,
+        )
+        assert invite.level == Level.ADMIN
+
+        # Following the link accepts the invite, as the link's POST does.
+        invite.accept(member)
+
         # Membership should be reactivated with new level
         mem.refresh_from_db()
         assert mem.is_active is True
@@ -875,7 +891,8 @@ class TestReinviteAfterRemoval:
     def test_reinvite_with_workspace_access(
         self, owner_client, org, default_ws, second_ws
     ):
-        """Reinviting with workspace_access restores workspace memberships."""
+        """Reinviting with workspace_access restores workspace memberships once
+        the invite's link is followed."""
         member = _make_user(
             org, "wsback@acme.com", OrganizationRoles.MEMBER, Level.MEMBER, default_ws
         )
@@ -897,11 +914,19 @@ class TestReinviteAfterRemoval:
             ],
         )
         assert resp.status_code == status.HTTP_200_OK
-
-        # Workspace membership should exist
         ws_mem = WorkspaceMembership.no_workspace_objects.filter(
             user=member, workspace=second_ws, is_active=True
         )
+        assert not ws_mem.exists()
+
+        # Following the link accepts the invite, as the link's POST does.
+        OrganizationInvite.objects.get(
+            organization=org,
+            target_email="wsback@acme.com",
+            status=InviteStatus.PENDING,
+        ).accept(member)
+
+        # Workspace membership should exist
         assert ws_mem.exists()
 
 
@@ -1748,8 +1773,8 @@ def test_reactivate_refuses_a_membership_still_waiting_on_its_invite(owner_clien
 def test_removing_a_member_closes_their_pending_invite_and_reinvite_restores_them(
     owner_client, org
 ):
-    """A member whose original invite was never marked accepted is still
-    brought back by a re-invite after removal."""
+    """A member whose original invite was never marked accepted is brought
+    back by a re-invite after removal, once its link is followed."""
     member = _make_user(
         org, "joined@example.com", OrganizationRoles.MEMBER, Level.MEMBER
     )
@@ -1774,6 +1799,15 @@ def test_removing_a_member_closes_their_pending_invite_and_reinvite_restores_the
     membership = OrganizationMembership.all_objects.get(
         user=member, organization=org, deleted=False
     )
+    assert membership.is_active is False
+
+    # Following the link accepts the new invite, as the link's POST does.
+    OrganizationInvite.objects.get(
+        organization=org,
+        target_email="joined@example.com",
+        status=InviteStatus.PENDING,
+    ).accept(member)
+    membership.refresh_from_db()
     assert membership.is_active is True
 
 

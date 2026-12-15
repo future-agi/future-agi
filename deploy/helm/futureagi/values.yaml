@@ -417,8 +417,8 @@ redis:
       digest: ""
     # -- Redis `maxmemory`; keep it below the memory limit.
     maxmemory: 384mb
-    # -- Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state.
-    maxmemoryPolicy: volatile-lru
+    # -- Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure.
+    maxmemoryPolicy: noeviction
     persistence:
       # -- Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only.
       enabled: true
@@ -939,14 +939,15 @@ agentccGateway:
       shutdown_timeout: 30s
       max_request_body_size: 10485760
       default_request_timeout: 60s
+      max_in_flight: 1024
     providers:
       openai:
         base_url: https://api.openai.com
         api_key: ${OPENAI_API_KEY}
         api_format: openai
         default_timeout: 60s
-        max_concurrent: 100
-        conn_pool_size: 100
+        max_concurrent: 1024
+        # Leave conn_pool_size unset: remote entries default to 1024.
         models:
           - gpt-4o
           - gpt-4o-mini
@@ -957,6 +958,11 @@ agentccGateway:
     control_plane:
       # Replicas re-read keys and org settings from the backend this often.
       sync_interval: 60s
+    guardrails:
+      enabled: true
+    # Per-org ip_acl covers model calls, models list, files, job reads, MCP, and
+    # A2A requests. A /-/batches item is judged by the address that submitted
+    # the batch (for a console batch, the backend's).
     logging:
       level: info
   # -- Pull keys and org settings from the backend on start [AGENTCC_CONTROL_PLANE_URL, AGENTCC_SYNC_ON_STARTUP], so every replica and a restarted pod serve the same keys.
@@ -1099,8 +1105,16 @@ codeExecutor:
   resources:
     requests: { cpu: 250m, memory: 256Mi }
     limits: { cpu: "2", memory: 1Gi }
-  # -- With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS.
-  allowInternetEgress: true
+  # -- [CODE_EXECUTOR_ALLOW_NETWORK] let eval code connect to public IPv4 addresses on TCP ports 80 and 443. Off (default): eval code has no network, and the sandbox's NetworkPolicy allows only DNS to the cluster's DNS pods (`dnsSelector`). On needs `networkPolicy.clusterCIDRs`: private, loopback, link-local, reserved and cloud metadata addresses, the cluster's pod and service CIDRs and all of IPv6 stay out of reach, in the sandbox and in its NetworkPolicy. The sandbox's own filter applies on every cluster; the NetworkPolicy takes effect only where the cluster enforces NetworkPolicy (for example GKE Dataplane V2 or the network policy add-on).
+  allowNetwork: false
+  dnsSelector:
+    # -- Namespace of the cluster's DNS pods, the only DNS server the sandbox's NetworkPolicy lets it reach.
+    namespace: kube-system
+    # -- Labels of the cluster's DNS pods in `dnsSelector.namespace`. The default matches kube-dns, and CoreDNS installs that keep the `k8s-app: kube-dns` label.
+    podLabels:
+      k8s-app: kube-dns
+  # -- Deprecated: use `allowNetwork`. Leave it empty (null). `true` without `allowNetwork: true` fails the render; otherwise it has no effect.
+  allowInternetEgress: null
   # -- Extra environment variables, as `NAME: value`.
   extraEnv: {}
   # -- Pod annotations.
@@ -1243,9 +1257,11 @@ gatewayApi:
 
 networkPolicy:
   # -- NetworkPolicies: the datastores, the gateway, serving and the code sandbox accept traffic only from this release's pods; the UI, API and collector also from `ingressFrom`. A component whose Service is a LoadBalancer or NodePort accepts any source on its Service ports. Egress is open, except for the code sandbox.
-  enabled: false
+  enabled: true
   # -- Peers (NetworkPolicy `from` entries) that may reach the UI, API and collector, e.g. your ingress controller's namespace: `[{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}}]`. Empty: any source.
   ingressFrom: []
+  # -- [CODE_EXECUTOR_BLOCKED_CIDRS] the cluster's pod and service CIDRs, which eval code must never reach. Required with `codeExecutor.allowNetwork`: the code sandbox blocks every entry, and its NetworkPolicy adds each IPv4 entry to the ranges its internet rule leaves out.
+  clusterCIDRs: []
 
 serviceAccount:
   # -- Create a ServiceAccount for the application pods.

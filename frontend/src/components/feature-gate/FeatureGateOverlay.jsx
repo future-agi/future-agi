@@ -202,7 +202,7 @@ const FeatureGateOverlay = ({
               <Stack spacing={1.5}>
                 <Typography
                   variant="overline"
-                  color="text.disabled"
+                  color="text.secondary"
                   sx={{ fontWeight: 600 }}
                 >
                   What to do next
@@ -289,9 +289,9 @@ const FeatureGateOverlay = ({
                 <Iconify
                   icon="solar:info-circle-linear"
                   width={16}
-                  sx={{ color: "text.disabled", flexShrink: 0, mt: "2px" }}
+                  sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
                 />
-                <Typography variant="caption" color="text.disabled">
+                <Typography variant="caption" color="text.secondary">
                   {footnote}
                 </Typography>
               </Stack>

@@ -11,27 +11,39 @@ vi.mock("ag-grid-react", async () => {
   return { AgGridReact: MockAgGrid };
 });
 const state = vi.hoisted(() => ({ loading: false }));
-vi.mock("../hooks/useMCPConfig", () => ({
-  useMCPResources: () =>
-    state.loading
-      ? { isLoading: true, data: undefined }
-      : {
-          isLoading: false,
-          data: [
-            {
-              uri: "docs://handbook/refunds",
-              name: "Refund policy",
-              mimeType: "text/markdown",
-              server_id: "support-tools",
-              description: "How refunds work",
-            },
-          ],
-        },
-  useMCPPrompts: () =>
-    state.loading
-      ? { isLoading: true, data: undefined }
-      : { isLoading: false, data: [] },
-}));
+vi.mock("../hooks/useMCPConfig", () => {
+  const idleMutation = {
+    mutate: vi.fn(),
+    reset: vi.fn(),
+    isPending: false,
+    isError: false,
+    data: undefined,
+    error: null,
+  };
+  return {
+    useMCPResources: () =>
+      state.loading
+        ? { isLoading: true, data: undefined }
+        : {
+            isLoading: false,
+            data: [
+              {
+                uri: "docs://handbook/refunds",
+                name: "Refund policy",
+                mimeType: "text/markdown",
+                server_id: "support-tools",
+                description: "How refunds work",
+              },
+            ],
+          },
+    useMCPPrompts: () =>
+      state.loading
+        ? { isLoading: true, data: undefined }
+        : { isLoading: false, data: [] },
+    useReadMCPResource: () => idleMutation,
+    useGetMCPPrompt: () => idleMutation,
+  };
+});
 
 const original = window.matchMedia;
 beforeEach(() => {

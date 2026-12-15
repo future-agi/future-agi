@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
-from uuid import UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from django.conf import settings
+from django.contrib.postgres.aggregates import JSONBAgg
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import transaction
-from django.db.models import DecimalField, FloatField, Sum, Value
+from django.db.models import Count, DecimalField, FloatField, Q, Sum, Value
 from django.db.models.expressions import RawSQL
 from django.db.models.functions import Coalesce
 from django.utils import timezone
@@ -140,8 +142,8 @@ def _v2_dimension_unit_usd(dimension: str, org_id: str | None = None) -> Decimal
                 state = billing_v2_views.state_for(org, sub, cat)
                 if isinstance(state, dict) and state.get("plan"):
                     v2_plan = str(state["plan"])
-        except (ImportError, LookupError, TypeError, ValueError):
-            logger.debug("v2_plan_lookup_skipped org_id=%s", org_id)
+        except Exception:  # noqa: BLE001 - transient plan lookup failure must not block admission/estimates
+            logger.warning("v2_plan_lookup_skipped org_id=%s", org_id, exc_info=True)
 
     base_usd: Decimal | None = None
     plan_usd = getattr(rate_cfg, "plan_usd", None)
@@ -360,6 +362,7 @@ def _sum_legacy_reports(legacy_reports: Any) -> dict[str, Decimal]:
     usage = {
         "text_sim_tokens": Decimal(0),
         "voice_sim_minutes": Decimal(0),
+        "rl_environment_model_usd": Decimal(0),
     }
     if not isinstance(legacy_reports, dict):
         return usage
@@ -376,7 +379,7 @@ def _sum_legacy_reports(legacy_reports: Any) -> dict[str, Decimal]:
                 amount = Decimal(str(item.get("amount") or 0))
             except (InvalidOperation, ValueError, TypeError):
                 continue
-            if amount <= 0:
+            if not amount.is_finite() or amount <= 0:
                 continue
             if item.get("failure_domain") in PLATFORM_FAILURE_DOMAINS:
                 continue
@@ -385,6 +388,10 @@ def _sum_legacy_reports(legacy_reports: Any) -> dict[str, Decimal]:
                 usage["text_sim_tokens"] += amount
             elif action == "voice_call":
                 usage["voice_sim_minutes"] += amount
+            elif action == "rl_environment_model_usd":
+                usage["rl_environment_model_usd"] += amount
+            elif action == "rl_environment_model_micros":
+                usage["rl_environment_model_usd"] += amount / Decimal("1000000")
     return usage
 
 
@@ -408,13 +415,29 @@ def provisional_sim_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
             Value(Decimal(0)),
             output_field=DecimalField(max_digits=20, decimal_places=6),
         ),
+        rl_model_usd=Coalesce(
+            Sum(_action_sum_sql("rl_environment_model_usd")),
+            Value(Decimal(0)),
+            output_field=DecimalField(max_digits=20, decimal_places=6),
+        ),
+        rl_model_micros=Coalesce(
+            Sum(_action_sum_sql("rl_environment_model_micros")),
+            Value(Decimal(0)),
+            output_field=DecimalField(max_digits=20, decimal_places=6),
+        ),
     )
     usage = {
         "text_sim_tokens": Decimal(totals["text_sim_tokens"] or 0),
         "voice_sim_minutes": Decimal(totals["voice_sim_minutes"] or 0),
+        "rl_environment_model_usd": Decimal(totals["rl_model_usd"] or 0)
+        + (Decimal(totals["rl_model_micros"] or 0) / Decimal("1000000")),
     }
     # Legacy jobs before attempt.usage_report kept reports inside job.payload.metadata.
-    if usage["text_sim_tokens"] == 0 and usage["voice_sim_minutes"] == 0:
+    if (
+        usage["text_sim_tokens"] == 0
+        and usage["voice_sim_minutes"] == 0
+        and usage["rl_environment_model_usd"] == 0
+    ):
         legacy_reports = ((job.payload or {}).get("metadata") or {}).get(
             _REPORT_KEY
         ) or {}
@@ -427,61 +450,173 @@ def provisional_sim_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
     return usage
 
 
+def _sandbox_compute_usage_from_observations(
+    job: HostedHarnessJob,
+    observations: Sequence[Any],
+) -> dict[str, Decimal]:
+    """Sum billable sandbox compute usage from already-fetched attempt runtime dicts."""
+    total_seconds = Decimal("0")
+    total_vcpu_hours = Decimal("0")
+    total_ram_gib_hours = Decimal("0")
+    default_cap = None
+    for obs in observations:
+        if not isinstance(obs, dict) or not obs:
+            continue
+        secs_raw = obs.get("billable_seconds")
+        if secs_raw is None:
+            secs_raw = obs.get("billed_seconds")
+        if secs_raw is None:
+            secs_raw = obs.get("seconds")
+        try:
+            secs = Decimal(str(secs_raw or 0))
+        except (ArithmeticError, TypeError, ValueError):
+            continue
+        if not secs.is_finite() or secs <= 0:
+            continue
+        vcpu_raw = obs.get("billed_vcpus")
+        ram_raw = obs.get("billed_ram_gib")
+        if vcpu_raw is not None and ram_raw is not None:
+            try:
+                vcpus = Decimal(str(vcpu_raw))
+                ram_gib = Decimal(str(ram_raw))
+            except (ArithmeticError, TypeError, ValueError):
+                vcpus = Decimal("0")
+                ram_gib = Decimal("0")
+        else:
+            vcpus = Decimal("0")
+            ram_gib = Decimal("0")
+        if not vcpus.is_finite():
+            vcpus = Decimal("0")
+        if not ram_gib.is_finite():
+            ram_gib = Decimal("0")
+        if vcpus <= 0 or ram_gib <= 0:
+            if default_cap is None:
+                from simulate.services.harness_capacity import configured_capacity
+
+                default_cap = configured_capacity(job.payload)
+            if vcpus <= 0:
+                vcpus = Decimal(str(default_cap.cpu_units))
+            if ram_gib <= 0:
+                ram_gib = Decimal(str(default_cap.memory_mb)) / Decimal("1024")
+        hours = secs / Decimal("3600")
+        total_seconds += secs
+        total_vcpu_hours += hours * vcpus
+        total_ram_gib_hours += hours * ram_gib
+    return {
+        "sandbox_seconds": total_seconds.quantize(Decimal("0.000001")),
+        "sandbox_vcpu_hours": total_vcpu_hours.quantize(Decimal("0.000001")),
+        "sandbox_ram_gib_hours": total_ram_gib_hours.quantize(Decimal("0.000001")),
+    }
+
+
 def provisional_sim_usage_batch(
     jobs: Sequence[HostedHarnessJob],
 ) -> dict[UUID, dict[str, Decimal]]:
-    """Derive provisional simulation usage for many jobs in one Postgres query."""
+    """Derive provisional simulation + sandbox compute usage for many jobs in one Postgres query."""
     if not jobs:
         return {}
     job_ids = [job.id for job in jobs]
     rows = (
         HostedHarnessAttempt.no_workspace_objects.filter(
-            job_id__in=job_ids, usage_report__isnull=False
+            Q(usage_report__isnull=False) | Q(sandbox_runtime__isnull=False),
+            job_id__in=job_ids,
         )
         .values("job_id")
         .annotate(
+            usage_report_count=Count("id", filter=Q(usage_report__isnull=False)),
             text_sim_tokens=Coalesce(
-                Sum(_action_sum_sql("text_call")),
+                Sum(_action_sum_sql("text_call"), filter=Q(usage_report__isnull=False)),
                 Value(Decimal(0)),
                 output_field=DecimalField(max_digits=20, decimal_places=6),
             ),
             voice_sim_minutes=Coalesce(
-                Sum(_action_sum_sql("voice_call")),
+                Sum(
+                    _action_sum_sql("voice_call"), filter=Q(usage_report__isnull=False)
+                ),
                 Value(Decimal(0)),
                 output_field=DecimalField(max_digits=20, decimal_places=6),
             ),
+            rl_model_usd=Coalesce(
+                Sum(
+                    _action_sum_sql("rl_environment_model_usd"),
+                    filter=Q(usage_report__isnull=False),
+                ),
+                Value(Decimal(0)),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            ),
+            rl_model_micros=Coalesce(
+                Sum(
+                    _action_sum_sql("rl_environment_model_micros"),
+                    filter=Q(usage_report__isnull=False),
+                ),
+                Value(Decimal(0)),
+                output_field=DecimalField(max_digits=20, decimal_places=6),
+            ),
+            sandbox_runtimes=JSONBAgg(
+                "sandbox_runtime", filter=Q(sandbox_runtime__isnull=False)
+            ),
         )
     )
-    by_job: dict[UUID, dict[str, Decimal]] = {}
+    by_job: dict[UUID, dict[str, Any]] = {}
     for row in rows:
-        by_job[row["job_id"]] = {
-            "text_sim_tokens": Decimal(row["text_sim_tokens"] or 0),
-            "voice_sim_minutes": Decimal(row["voice_sim_minutes"] or 0),
-        }
+        by_job[row["job_id"]] = row
     out: dict[UUID, dict[str, Decimal]] = {}
     for job in jobs:
-        if job.id in by_job:
-            out[job.id] = by_job[job.id]
+        job_row = by_job.get(job.id)
+        if job_row is not None:
+            sbx = _sandbox_compute_usage_from_observations(
+                job, job_row.get("sandbox_runtimes") or ()
+            )
+            if job_row.get("usage_report_count", 0) > 0:
+                sim_usage = {
+                    "text_sim_tokens": Decimal(job_row["text_sim_tokens"] or 0),
+                    "voice_sim_minutes": Decimal(job_row["voice_sim_minutes"] or 0),
+                    "rl_environment_model_usd": Decimal(job_row["rl_model_usd"] or 0)
+                    + (Decimal(job_row["rl_model_micros"] or 0) / Decimal("1000000")),
+                }
+            else:
+                legacy_reports = ((job.payload or {}).get("metadata") or {}).get(
+                    _REPORT_KEY
+                ) or {}
+                sim_usage = _sum_legacy_reports(legacy_reports)
+            out[job.id] = {**sim_usage, **sbx}
             continue
         legacy_reports = ((job.payload or {}).get("metadata") or {}).get(
             _REPORT_KEY
         ) or {}
-        out[job.id] = _sum_legacy_reports(legacy_reports)
+        out[job.id] = {
+            **_sum_legacy_reports(legacy_reports),
+            "sandbox_seconds": Decimal("0.000000"),
+            "sandbox_vcpu_hours": Decimal("0.000000"),
+            "sandbox_ram_gib_hours": Decimal("0.000000"),
+        }
     return out
 
 
 def provisional_sim_usd(
     job: HostedHarnessJob, *, config: Any | None = None
 ) -> tuple[Decimal, dict[str, Decimal]]:
-    """Price derived provisional simulation usage at the org's active plan rates in US dollars."""
+    """Price derived provisional simulation + sandbox compute usage at active plan rates in USD."""
     usage = provisional_sim_usage(job)
+    sbx_usd, sbx_usage = sandbox_compute_usd(job, config=config)
+    usage = {**usage, **sbx_usage}
     if is_oss():
         return Decimal("0.0000"), usage
     org_id = _job_org_id(job)
     text_rate = dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config)
     voice_rate = dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config)
+    rl_model_usd = (
+        Decimal("0")
+        if _is_server_byok_rl_job(job)
+        else billed_rl_environment_model_usd(
+            usage.get("rl_environment_model_usd", Decimal("0"))
+        )
+    )
     usd = (
-        usage["text_sim_tokens"] * text_rate + usage["voice_sim_minutes"] * voice_rate
+        usage["text_sim_tokens"] * text_rate
+        + usage["voice_sim_minutes"] * voice_rate
+        + rl_model_usd
+        + sbx_usd
     ).quantize(Decimal("0.0001"))
     return usd, usage
 
@@ -489,13 +624,13 @@ def provisional_sim_usd(
 def provisional_sim_usd_batch(
     jobs: Sequence[HostedHarnessJob], *, config: Any | None = None
 ) -> dict[UUID, tuple[Decimal, dict[str, Decimal]]]:
-    """Price provisional simulation usage for many jobs in one DB query using org plan rates."""
+    """Price provisional simulation + sandbox compute usage for many jobs in one DB query."""
     if not jobs:
         return {}
     usages = provisional_sim_usage_batch(jobs)
     if is_oss():
         return {job_id: (Decimal("0.0000"), usage) for job_id, usage in usages.items()}
-    rate_cache: dict[str | None, tuple[Decimal, Decimal]] = {}
+    rate_cache: dict[str | None, tuple[Decimal, Decimal, Decimal, Decimal]] = {}
     out: dict[UUID, tuple[Decimal, dict[str, Decimal]]] = {}
     for job in jobs:
         usage = usages[job.id]
@@ -504,12 +639,29 @@ def provisional_sim_usd_batch(
             rate_cache[org_id] = (
                 dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config),
                 dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config),
+                dimension_unit_usd("sandbox_vcpu_hours", org_id=org_id, config=config),
+                dimension_unit_usd(
+                    "sandbox_ram_gib_hours", org_id=org_id, config=config
+                ),
             )
-        text_rate, voice_rate = rate_cache[org_id]
+        text_rate, voice_rate, vcpu_rate, ram_rate = rate_cache[org_id]
+        sbx_usd = (
+            usage.get("sandbox_vcpu_hours", Decimal("0")) * vcpu_rate
+            + usage.get("sandbox_ram_gib_hours", Decimal("0")) * ram_rate
+        ).quantize(Decimal("0.0001"))
+        rl_model_usd = (
+            Decimal("0")
+            if _is_server_byok_rl_job(job)
+            else billed_rl_environment_model_usd(
+                usage.get("rl_environment_model_usd", Decimal("0"))
+            )
+        )
         out[job.id] = (
             (
                 usage["text_sim_tokens"] * text_rate
                 + usage["voice_sim_minutes"] * voice_rate
+                + rl_model_usd
+                + sbx_usd
             ).quantize(Decimal("0.0001")),
             usage,
         )
@@ -626,13 +778,44 @@ def check_harness_usage(attempt: HostedHarnessAttempt, action: str) -> dict:
     return decision
 
 
+VOICE_MIN_BILLABLE_SECONDS = 10
+
+
+def voice_call_usage_event_id(call_id: Any, *, run_id: str | None = None) -> str:
+    """Return a deterministic billing ``event_id`` for one voice simulation call."""
+    suffix = f"{call_id}:{run_id}" if run_id else str(call_id)
+    return str(uuid5(NAMESPACE_URL, f"simulate:call-usage:{suffix}"))
+
+
+def voice_billable_seconds(duration_seconds: float | int | Decimal | None) -> int:
+    """Return billable voice seconds with the published 10-second minimum floor."""
+    if duration_seconds is None:
+        return 0
+    try:
+        raw = Decimal(str(duration_seconds))
+    except (ArithmeticError, TypeError, ValueError):
+        return 0
+    if not raw.is_finite() or raw <= 0:
+        return 0
+    return max(VOICE_MIN_BILLABLE_SECONDS, int(math.ceil(raw)))
+
+
+def voice_billable_minutes(duration_seconds: float | int | Decimal | None) -> Decimal:
+    """Convert billable voice seconds (10s min) into fractional minutes once at the rate boundary."""
+    secs = voice_billable_seconds(duration_seconds)
+    if secs <= 0:
+        return Decimal("0")
+    return (Decimal(secs) / Decimal("60")).quantize(Decimal("0.000001"))
+
+
 def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     """Derive billed simulation usage for a native (non-hosted) TestExecution.
 
-    Matches `deduct_call_cost`: each voice call with `duration_seconds > 0` bills
-    `max(1, ceil(duration_seconds / 60))` minutes of `voice_sim_minutes`.
+    Matches the published voice rate card ("Billed per second (10s min)"): each
+    voice call with `duration_seconds > 0` bills `max(10, ceil(duration_seconds)) / 60`
+    fractional minutes of `voice_sim_minutes`.
     """
-    voice_minutes = 0
+    voice_minutes = Decimal("0")
     rows = CallExecution.no_workspace_objects.filter(
         test_execution_id=test_execution_id,
         deleted=False,
@@ -640,10 +823,10 @@ def native_sim_usage(test_execution_id: Any) -> dict[str, Decimal]:
     ).values_list("simulation_call_type", "duration_seconds")
     for call_type, duration_seconds in rows:
         if call_type == CallExecution.SimulationCallType.VOICE and duration_seconds:
-            voice_minutes += max(1, math.ceil(duration_seconds / 60))
+            voice_minutes += voice_billable_minutes(duration_seconds)
     return {
         "text_sim_tokens": Decimal(0),
-        "voice_sim_minutes": Decimal(voice_minutes),
+        "voice_sim_minutes": voice_minutes,
     }
 
 
@@ -873,6 +1056,18 @@ def require_harness_call_usage(job: HostedHarnessJob) -> None:
     _require_harness_action(str(job.organization_id), action)
 
 
+def refuse_call_run_over_usage(job: HostedHarnessJob) -> None:
+    """``require_harness_call_usage``, refusing as a 402 ``usage_limit`` harness error
+    for a rerun or resume path that answers harness errors as they are stated."""
+    try:
+        require_harness_call_usage(job)
+    except Exception as exc:
+        refusal = usage_limit_error(exc)
+        if refusal is None:
+            raise
+        raise refusal from exc
+
+
 def require_harness_run_usage(organization_id: str, payload: dict) -> None:
     """Check authoring and any call rail that the submitted connector identifies."""
 
@@ -1048,6 +1243,20 @@ def usage_event_id(attempt_id: UUID | str, item_id: str) -> UUID:
 billable_records = _billable_records
 
 
+def _is_server_byok_rl_job(job: Any) -> bool:
+    """Return True only when server-owned job configuration specifies customer-funded RL models."""
+    payload = getattr(job, "payload", None)
+    if not isinstance(payload, dict):
+        return False
+    metadata = payload.get("metadata")
+    if (
+        isinstance(metadata, dict)
+        and str(metadata.get("model_funding") or "").strip().lower() == "byok"
+    ):
+        return True
+    return str(payload.get("model_funding") or "").strip().lower() == "byok"
+
+
 def emit_harness_usage(
     attempt: HostedHarnessAttempt,
     report: dict,
@@ -1060,8 +1269,47 @@ def emit_harness_usage(
     from ee.usage.services.emitter import emit
 
     job = attempt.job
+    server_byok = _is_server_byok_rl_job(job)
     for item in _billable_records(attempt, report, record_ids=record_ids):
         event_id = usage_event_id(attempt.id, str(item["id"]))
+        common_props = {
+            "source": "rl_environment",
+            "source_id": str(job.id),
+            "harness_job_id": str(job.id),
+            "attempt_id": str(attempt.id),
+            "scenario_key": item["scenario_key"],
+            "workspace_id": str(job.workspace_id or ""),
+            "test_execution_id": str(job.test_execution_id or ""),
+            "funding": item["funding"],
+            "outcome": item.get("outcome", "completed"),
+            "failure_domain": item.get("failure_domain"),
+        }
+        action = str(item.get("action") or "")
+        if action in ("rl_environment_model_usd", "rl_environment_model_micros"):
+            if server_byok:
+                continue
+            try:
+                raw_amount = Decimal(str(item["amount"]))
+            except (ArithmeticError, TypeError, ValueError):
+                continue
+            if not raw_amount.is_finite() or raw_amount <= 0:
+                continue
+            provider_cost_usd = (
+                raw_amount / Decimal("1000000")
+                if action == "rl_environment_model_micros"
+                else raw_amount
+            )
+            emit_rl_environment_model_usage(
+                org_id=job.organization_id,
+                provider_cost_usd=provider_cost_usd,
+                event_id=str(event_id),
+                workspace_id=job.workspace_id,
+                harness_job_id=job.id,
+                attempt_id=attempt.id,
+                properties=common_props,
+            )
+            continue
+
         emit(
             UsageEvent(
                 event_id=str(event_id),
@@ -1069,20 +1317,20 @@ def emit_harness_usage(
                 event_type=item["action"],
                 amount=item["amount"],
                 timestamp=_bounded_usage_timestamp(attempt, item["occurred_at"]),
-                properties={
-                    "source": "rl_environment",
-                    "source_id": str(job.id),
-                    "harness_job_id": str(job.id),
-                    "attempt_id": str(attempt.id),
-                    "scenario_key": item["scenario_key"],
-                    "workspace_id": str(job.workspace_id or ""),
-                    "test_execution_id": str(job.test_execution_id or ""),
-                    "funding": item["funding"],
-                    "outcome": item.get("outcome", "completed"),
-                    "failure_domain": item.get("failure_domain"),
-                },
+                properties=common_props,
             )
         )
+        raw_provider_cost = item.get("provider_cost_usd")
+        if raw_provider_cost is not None and not server_byok:
+            emit_rl_environment_model_usage(
+                org_id=job.organization_id,
+                provider_cost_usd=raw_provider_cost,
+                event_id=str(usage_event_id(attempt.id, f"rl-model:{item['id']}")),
+                workspace_id=job.workspace_id,
+                harness_job_id=job.id,
+                attempt_id=attempt.id,
+                properties=common_props,
+            )
 
 
 def _authoring_stage_record(item: dict) -> dict | None:
@@ -1447,6 +1695,7 @@ def replay_harness_usage(attempt: HostedHarnessAttempt) -> None:
         report = (metadata.get(_REPORT_KEY) or {}).get(str(current.id))
     if report is not None:
         emit_harness_usage(current, report)
+    flush_pending_sandbox_runtime_events(current.id)
     # Defer authoring usage only while a failed attempt is still in-flight (before
     # cleanup_verified_at) and awaiting attribution; once settled, never drop billing.
     authoring_deferred = (
@@ -1610,14 +1859,12 @@ def is_cloud_billing_active() -> bool:
 
 
 RL_ENVIRONMENT_MODEL_MULTIPLIER = Decimal("1.2")
-DEFAULT_SANDBOX_VCPUS = Decimal("2")
-DEFAULT_SANDBOX_RAM_GIB = Decimal("4")
+SANDBOX_FINAL_TICK_GRACE_SECONDS = 120
 
 _V2_FALLBACK_UNIT_USD: dict[str, Decimal] = {
     "sandbox_vcpu_hours": Decimal("0.048"),
     "sandbox_ram_gib_hours": Decimal("0.015"),
-    "sandbox_seconds": Decimal("0.048") / Decimal("3600"),
-    "sandbox_cpu_seconds": Decimal("0.048") / Decimal("3600"),
+    "sandbox_vcpu_seconds": Decimal("0.048") / Decimal("3600"),
     "sandbox_ram_gib_seconds": Decimal("0.015") / Decimal("3600"),
     "rl_environment_model_usd": RL_ENVIRONMENT_MODEL_MULTIPLIER,
 }
@@ -1704,31 +1951,145 @@ def _is_run_job(job: HostedHarnessJob) -> bool:
     return bool(metadata.get("simulation_only"))
 
 
-def _compute_run_sim_usd(job: HostedHarnessJob) -> Decimal | None:
-    """Compute list-rate simulation spend for ``job`` without mutating the database.
+def sandbox_compute_usage(job: HostedHarnessJob) -> dict[str, Decimal]:
+    """Sum billable sandbox compute usage (seconds, vCPU-hours, GiB-hours) across all attempts."""
+    total_seconds = Decimal("0")
+    total_vcpu_hours = Decimal("0")
+    total_ram_gib_hours = Decimal("0")
+    attempts = list(
+        HostedHarnessAttempt.no_workspace_objects.filter(job_id=job.id).select_related(
+            "job"
+        )
+    )
+    for attempt in attempts:
+        obs = (
+            attempt.sandbox_runtime if isinstance(attempt.sandbox_runtime, dict) else {}
+        )
+        if not obs:
+            continue
+        secs_raw = obs.get("billable_seconds")
+        if secs_raw is None:
+            secs_raw = obs.get("billed_seconds")
+        if secs_raw is None:
+            secs_raw = obs.get("seconds")
+        secs = max(Decimal("0"), Decimal(str(secs_raw or 0)))
+        if secs <= 0:
+            continue
+        vcpus, ram_gib = _resolve_attempt_sandbox_resources(attempt)
+        hours = secs / Decimal("3600")
+        total_seconds += secs
+        total_vcpu_hours += hours * vcpus
+        total_ram_gib_hours += hours * ram_gib
+    return {
+        "sandbox_seconds": total_seconds.quantize(Decimal("0.000001")),
+        "sandbox_vcpu_hours": total_vcpu_hours.quantize(Decimal("0.000001")),
+        "sandbox_ram_gib_hours": total_ram_gib_hours.quantize(Decimal("0.000001")),
+    }
 
-    - Fix check runs keep their existing basis (simulation dimensions + ``ai_credits``).
-    - Ordinary runs price simulation dimensions only (``text_sim_tokens`` and
-      ``voice_sim_minutes``), excluding authoring/builder AI credits.
-    - Non-run build jobs return ``None``.
-    """
+
+def sandbox_compute_usd(
+    job: HostedHarnessJob,
+    *,
+    org_id: str | None = None,
+    config: Any | None = None,
+) -> tuple[Decimal, dict[str, Decimal]]:
+    """Price hosted sandbox compute at active V2 catalog rates ($0.048/vCPU-hr + $0.015/GiB-hr)."""
+    usage = sandbox_compute_usage(job)
+    if is_oss():
+        return Decimal("0.0000"), usage
+    resolved_org = org_id if org_id is not None else _job_org_id(job)
+    vcpu_rate = dimension_unit_usd(
+        "sandbox_vcpu_hours", org_id=resolved_org, config=config
+    )
+    ram_rate = dimension_unit_usd(
+        "sandbox_ram_gib_hours", org_id=resolved_org, config=config
+    )
+    usd = (
+        usage["sandbox_vcpu_hours"] * vcpu_rate
+        + usage["sandbox_ram_gib_hours"] * ram_rate
+    ).quantize(Decimal("0.0001"))
+    return usd, usage
+
+
+def rated_run_cost(
+    job: HostedHarnessJob,
+    *,
+    config: Any | None = None,
+    provisional: bool = False,
+) -> dict[str, Any]:
+    """Single shared rated run-cost helper including text/voice simulation,
+    hosted sandbox compute, and evaluations."""
+    eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(Decimal("0.0001"))
+    if is_oss():
+        return {
+            "sim_only_usd": Decimal("0.0000"),
+            "sandbox_usd": Decimal("0.0000"),
+            "sim_usd": Decimal("0.0000"),
+            "eval_usd": eval_usd,
+            "total_usd": eval_usd,
+            "sandbox_usage": sandbox_compute_usage(job),
+        }
+    org_id = _job_org_id(job)
+    sandbox_usd, sbx_usage = sandbox_compute_usd(job, org_id=org_id, config=config)
+    if provisional:
+        raw_usage = provisional_sim_usage(job)
+        rl_model_usd = (
+            Decimal("0")
+            if _is_server_byok_rl_job(job)
+            else billed_rl_environment_model_usd(
+                raw_usage.get("rl_environment_model_usd", Decimal("0"))
+            )
+        )
+        sim_only_usd = (
+            raw_usage["text_sim_tokens"]
+            * dimension_unit_usd("text_sim_tokens", org_id=org_id, config=config)
+            + raw_usage["voice_sim_minutes"]
+            * dimension_unit_usd("voice_sim_minutes", org_id=org_id, config=config)
+            + rl_model_usd
+        ).quantize(Decimal("0.0001"))
+    else:
+        used = harness_consumption(job) or {}
+        base = (
+            Decimal(str(used.get("ai_credits") or 0)) * Decimal("0.01")
+            if job.fix_run_id is not None
+            else Decimal(0)
+        )
+        rl_model_usd = (
+            Decimal("0")
+            if _is_server_byok_rl_job(job)
+            else billed_rl_environment_model_usd(
+                Decimal(str(used.get("rl_environment_model_usd") or 0))
+            )
+        )
+        sim_only_usd = (
+            sum(
+                (
+                    Decimal(str(used.get(dimension) or 0))
+                    * dimension_unit_usd(dimension, org_id=org_id, config=config)
+                    for dimension in ("text_sim_tokens", "voice_sim_minutes")
+                ),
+                base,
+            )
+            + rl_model_usd
+        ).quantize(Decimal("0.0001"))
+    sim_usd = (sim_only_usd + sandbox_usd).quantize(Decimal("0.0001"))
+    total_usd = (sim_usd + eval_usd).quantize(Decimal("0.0001"))
+    return {
+        "sim_only_usd": sim_only_usd,
+        "sandbox_usd": sandbox_usd,
+        "sim_usd": sim_usd,
+        "eval_usd": eval_usd,
+        "total_usd": total_usd,
+        "sandbox_usage": sbx_usage,
+    }
+
+
+def _compute_run_sim_usd(job: HostedHarnessJob) -> Decimal | None:
+    """Compute list-rate simulation + sandbox compute spend for ``job`` without mutating the DB."""
     if is_oss() or not _is_run_job(job):
         return None
-    org_id = _job_org_id(job)
-    used = harness_consumption(job) or {}
-    base = (
-        Decimal(str(used.get("ai_credits") or 0)) * Decimal("0.01")
-        if job.fix_run_id is not None
-        else Decimal(0)
-    )
-    return sum(
-        (
-            Decimal(str(used.get(dimension) or 0))
-            * dimension_unit_usd(dimension, org_id=org_id)
-            for dimension in ("text_sim_tokens", "voice_sim_minutes")
-        ),
-        base,
-    ).quantize(Decimal("0.0001"))
+    sim_usd = rated_run_cost(job, provisional=False)["sim_usd"]
+    return Decimal(sim_usd) if sim_usd is not None else None
 
 
 def price_run(job_id: Any) -> Decimal | None:
@@ -2010,17 +2371,33 @@ def harness_consumption(
     consumption: dict[str, Any] = {
         "text_sim_tokens": 0,
         "voice_sim_minutes": 0,
+        "rl_environment_model_usd": 0.0,
         "ai_credits": 0,
     }
     for attempt_id, report in reports.items():
         attempt = attempts[attempt_id]
         for item in _billable_records(attempt, report):
-            dimension = (
-                "text_sim_tokens"
-                if item["action"] == "text_call"
-                else "voice_sim_minutes"
-            )
-            consumption[dimension] += item["amount"]
+            action = str(item.get("action") or "")
+            try:
+                raw_amount = Decimal(str(item["amount"]))
+            except (ArithmeticError, KeyError, TypeError, ValueError):
+                continue
+            if not raw_amount.is_finite() or raw_amount <= 0:
+                continue
+            if action == "text_call":
+                consumption["text_sim_tokens"] += (
+                    int(raw_amount)
+                    if raw_amount == raw_amount.to_integral_value()
+                    else float(raw_amount)
+                )
+            elif action == "voice_call":
+                consumption["voice_sim_minutes"] += float(raw_amount)
+            elif action == "rl_environment_model_usd":
+                consumption["rl_environment_model_usd"] += float(raw_amount)
+            elif action == "rl_environment_model_micros":
+                consumption["rl_environment_model_usd"] += float(
+                    raw_amount / Decimal("1000000")
+                )
     authored_credits: float = sum(
         record["credits"]
         for report in authoring_reports.values()
@@ -2059,35 +2436,122 @@ def _has_runtime_observation(runtime: Any) -> bool:
     return isinstance(runtime, dict) and "seconds" in runtime
 
 
+def _as_utc(dt: datetime) -> datetime:
+    if timezone.is_naive(dt):
+        return timezone.make_aware(dt, UTC)
+    return dt.astimezone(UTC)
+
+
+def _is_platform_infra_failure(attempt: HostedHarnessAttempt) -> bool:
+    """Return True only when server-verified provenance attributes the failure to platform infrastructure."""
+    from simulate.services.harness_failure_attribution import Attribution
+
+    attr = str(getattr(attempt, "failure_attribution", None) or "").strip().lower()
+    if attr == Attribution.PLATFORM_INTERNAL:
+        return True
+    tf = getattr(attempt, "terminal_failure", None)
+    if (
+        isinstance(tf, dict)
+        and str(tf.get("evidence_source") or "").strip().lower() == "platform"
+        and str(tf.get("domain") or "").strip().lower()
+        in (PLATFORM_FAILURE_DOMAINS | {"platform", "infra"})
+    ):
+        return True
+    return False
+
+
+def _parse_positive_decimal(raw: Any) -> Decimal | None:
+    if raw is None:
+        return None
+    try:
+        val = Decimal(str(raw))
+    except (ArithmeticError, TypeError, ValueError):
+        return None
+    if not val.is_finite() or val <= 0:
+        return None
+    return val
+
+
 def _resolve_attempt_sandbox_resources(
     attempt: HostedHarnessAttempt,
     *,
     vcpus: Decimal | float | int | None = None,
     ram_gib: Decimal | float | int | None = None,
 ) -> tuple[Decimal, Decimal]:
-    """Resolve active sandbox vCPU and RAM GiB allotment for metering."""
-    eff_vcpus = Decimal(str(vcpus)) if vcpus is not None else DEFAULT_SANDBOX_VCPUS
-    eff_ram = Decimal(str(ram_gib)) if ram_gib is not None else DEFAULT_SANDBOX_RAM_GIB
-    payload = getattr(getattr(attempt, "job", None), "payload", None) or {}
-    sbx_cfg = payload.get("sandbox") if isinstance(payload, dict) else None
-    if isinstance(sbx_cfg, dict):
-        if vcpus is None and sbx_cfg.get("vcpus"):
-            eff_vcpus = Decimal(str(sbx_cfg["vcpus"]))
-        if ram_gib is None and sbx_cfg.get("ram_gib"):
-            eff_ram = Decimal(str(sbx_cfg["ram_gib"]))
-    return max(Decimal("0"), eff_vcpus), max(Decimal("0"), eff_ram)
+    """Resolve active sandbox vCPU and RAM GiB allotment for metering.
+
+    Resolution order (never guesses a hardcoded 2 vCPU / 4 GiB default):
+    1. Explicit ``vcpus`` / ``ram_gib`` passed at launch (from ``capacity``).
+    2. Persisted ``billed_vcpus`` / ``billed_ram_gib`` stored on ``attempt.sandbox_runtime``.
+    3. ``configured_capacity(job.payload)`` (default 4 vCPU / 8 GiB, profile, or clamped shape).
+    """
+    observation = (
+        attempt.sandbox_runtime if isinstance(attempt.sandbox_runtime, dict) else {}
+    )
+    eff_vcpus = _parse_positive_decimal(vcpus)
+    eff_ram = _parse_positive_decimal(ram_gib)
+
+    if eff_vcpus is None:
+        eff_vcpus = _parse_positive_decimal(observation.get("billed_vcpus"))
+    if eff_ram is None:
+        eff_ram = _parse_positive_decimal(observation.get("billed_ram_gib"))
+
+    if eff_vcpus is None or eff_ram is None:
+        payload = getattr(getattr(attempt, "job", None), "payload", None) or {}
+        if isinstance(payload, dict):
+            from simulate.services.harness_capacity import configured_capacity
+
+            try:
+                cap = configured_capacity(payload)
+                if eff_vcpus is None:
+                    eff_vcpus = _parse_positive_decimal(cap.cpu_units)
+                if eff_ram is None:
+                    eff_ram = _parse_positive_decimal(
+                        Decimal(str(cap.memory_mb)) / Decimal("1024")
+                    )
+            except Exception:
+                sbx_cfg = payload.get("sandbox")
+                if isinstance(sbx_cfg, dict):
+                    if eff_vcpus is None:
+                        eff_vcpus = _parse_positive_decimal(sbx_cfg.get("vcpus"))
+                    if eff_ram is None:
+                        eff_ram = _parse_positive_decimal(sbx_cfg.get("ram_gib"))
+                if eff_vcpus is None or eff_ram is None:
+                    raise
+
+    if eff_vcpus is None or eff_ram is None:
+        raise ValueError(f"Unable to resolve sandbox capacity for attempt {attempt.id}")
+    return eff_vcpus, eff_ram
+
+
+def _emit_usage_checked(event: Any) -> bool:
+    """Emit a usage event and return whether delivery succeeded."""
+    from ee.usage.services import emitter as usage_emitter
+
+    default_emit = getattr(usage_emitter, "_DEFAULT_EMIT", None)
+    if default_emit is not None and usage_emitter.emit is default_emit:
+        return bool(usage_emitter.emit_checked(event))
+    emit_fn: Any = usage_emitter.emit
+    res = emit_fn(event)
+    return res is not False
 
 
 def _emit_sandbox_runtime_delta(
     attempt: HostedHarnessAttempt,
     *,
     delta_seconds: float,
+    billed_start_seconds: float | None = None,
     billed_end_seconds: float,
     vcpus: Decimal,
     ram_gib: Decimal,
     now: datetime,
 ) -> bool:
-    """Emit idempotent Pricing V2 sandbox_vcpu_seconds and sandbox_ram_gib_seconds events."""
+    """Emit idempotent Pricing V2 sandbox_vcpu_seconds and sandbox_ram_gib_seconds events
+    keyed on fixed ``[start_ms, end_ms]`` interval boundaries.
+
+    Returns True only when every required event was delivered (never returns True when
+    delivery is disabled or Redis fails).
+    """
     if delta_seconds <= 0 or not is_cloud_billing_active():
         return False
     job = getattr(attempt, "job", None)
@@ -2095,13 +2559,19 @@ def _emit_sandbox_runtime_delta(
     if job is None or not org_id:
         return False
     try:
+        from ee.usage.schemas.event_types import V2BillingEventType
         from ee.usage.schemas.events import UsageEvent
-        from ee.usage.services.emitter import emit
     except ImportError:
         return False
 
     delta_dec = Decimal(str(delta_seconds))
-    watermark_key = f"{int(round(billed_end_seconds * 1000))}"
+    start_ms = (
+        int(round(billed_start_seconds * 1000))
+        if billed_start_seconds is not None
+        else max(0, int(round((billed_end_seconds - delta_seconds) * 1000)))
+    )
+    end_ms = int(round(billed_end_seconds * 1000))
+    interval_key = f"{start_ms}:{end_ms}"
     attempt_uuid = UUID(str(attempt.id))
     base_props = {
         "source": "rl_environment_sandbox",
@@ -2109,42 +2579,273 @@ def _emit_sandbox_runtime_delta(
         "harness_job_id": str(job.id),
         "attempt_id": str(attempt.id),
         "workspace_id": str(getattr(job, "workspace_id", "") or ""),
+        "interval_start_ms": start_ms,
+        "interval_end_ms": end_ms,
         "active_seconds": round(delta_seconds, 6),
         "vcpus": float(vcpus),
         "ram_gib": float(ram_gib),
     }
     vcpu_seconds = float((delta_dec * vcpus).quantize(Decimal("0.000001")))
     ram_gib_seconds = float((delta_dec * ram_gib).quantize(Decimal("0.000001")))
-    emitted = False
+    delivered_any = False
     if vcpu_seconds > 0:
-        emit(
+        if not _emit_usage_checked(
             UsageEvent(
                 event_id=str(
-                    uuid5(attempt_uuid, f"sandbox_vcpu_seconds:{watermark_key}")
+                    uuid5(attempt_uuid, f"sandbox_vcpu_seconds:{interval_key}")
                 ),
                 org_id=str(org_id),
-                event_type="sandbox_vcpu_seconds",
+                event_type=V2BillingEventType.SANDBOX_VCPU_SECONDS.value,
                 amount=vcpu_seconds,
-                timestamp=now,
+                timestamp=_as_utc(now),
                 properties=base_props,
             )
-        )
-        emitted = True
+        ):
+            return False
+        delivered_any = True
     if ram_gib_seconds > 0:
-        emit(
+        if not _emit_usage_checked(
             UsageEvent(
                 event_id=str(
-                    uuid5(attempt_uuid, f"sandbox_ram_gib_seconds:{watermark_key}")
+                    uuid5(attempt_uuid, f"sandbox_ram_gib_seconds:{interval_key}")
                 ),
                 org_id=str(org_id),
-                event_type="sandbox_ram_gib_seconds",
+                event_type=V2BillingEventType.SANDBOX_RAM_GIB_SECONDS.value,
                 amount=ram_gib_seconds,
-                timestamp=now,
+                timestamp=_as_utc(now),
                 properties=base_props,
             )
+        ):
+            return False
+        delivered_any = True
+    return delivered_any
+
+
+def flush_pending_sandbox_runtime_events(attempt_id: Any) -> int:
+    """Post-commit outbox flusher for pending sandbox compute intervals.
+
+    Runs outside any outer DB transaction so a rolled-back transaction never emits
+    Redis usage events, and advances ``billed_seconds`` only after delivery succeeds.
+    """
+    if not is_cloud_billing_active():
+        return 0
+    attempt = (
+        HostedHarnessAttempt.no_workspace_objects.select_related("job")
+        .filter(id=attempt_id)
+        .first()
+    )
+    if attempt is None:
+        return 0
+    obs = dict(attempt.sandbox_runtime or {})
+    pending = list(obs.get("pending_billing_intervals") or [])
+    if not pending and not obs.get("infra_failure_unbilled"):
+        # Synthesize the unbilled interval when runtime was observed on a worker
+        # without billing modules (e.g. split sandbox runner / backend seal).
+        billable_s = float(obs.get("billable_seconds") or 0.0)
+        billed_s = float(obs.get("billed_seconds") or 0.0)
+        start_ms = int(round(billed_s * 1000))
+        end_ms = int(round(billable_s * 1000))
+        if end_ms > start_ms:
+            eff_vcpus, eff_ram = _resolve_attempt_sandbox_resources(attempt)
+            pending = [
+                {
+                    "start_ms": start_ms,
+                    "end_ms": end_ms,
+                    "delta_seconds": (end_ms - start_ms) / 1000.0,
+                    "vcpus": float(eff_vcpus),
+                    "ram_gib": float(eff_ram),
+                    "observed_at": obs.get("observed_at") or obs.get("ended_at"),
+                }
+            ]
+    if not pending:
+        return 0
+
+    delivered_keys: set[tuple[int, int]] = set()
+    max_delivered_end_ms = int(round(float(obs.get("billed_seconds") or 0.0) * 1000))
+    now = timezone.now()
+    for item in pending:
+        start_ms = int(item["start_ms"])
+        end_ms = int(item["end_ms"])
+        delta_s = float(item["delta_seconds"])
+        vcpus = Decimal(str(item["vcpus"]))
+        ram_gib = Decimal(str(item["ram_gib"]))
+        raw_observed = item.get("observed_at")
+        event_ts = (
+            parse_datetime(raw_observed) if isinstance(raw_observed, str) else None
         )
-        emitted = True
-    return emitted
+        ok = _emit_sandbox_runtime_delta(
+            attempt,
+            delta_seconds=delta_s,
+            billed_start_seconds=start_ms / 1000.0,
+            billed_end_seconds=end_ms / 1000.0,
+            vcpus=vcpus,
+            ram_gib=ram_gib,
+            now=_as_utc(event_ts) if event_ts is not None else now,
+        )
+        if ok:
+            delivered_keys.add((start_ms, end_ms))
+            if end_ms > max_delivered_end_ms:
+                max_delivered_end_ms = end_ms
+        else:
+            break
+
+    if not delivered_keys:
+        return 0
+
+    with transaction.atomic():
+        locked = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
+            id=attempt_id
+        )
+        locked_obs = dict(locked.sandbox_runtime or {})
+        remaining = [
+            it
+            for it in (locked_obs.get("pending_billing_intervals") or [])
+            if (int(it["start_ms"]), int(it["end_ms"])) not in delivered_keys
+        ]
+        locked_obs["pending_billing_intervals"] = remaining
+        prev_billed = float(locked_obs.get("billed_seconds") or 0.0)
+        locked_obs["billed_seconds"] = max(prev_billed, max_delivered_end_ms / 1000.0)
+        locked_obs["scheduled_billed_seconds"] = max(
+            float(locked_obs.get("scheduled_billed_seconds") or 0.0),
+            locked_obs["billed_seconds"],
+        )
+        locked.sandbox_runtime = locked_obs
+        locked.save(update_fields=["sandbox_runtime", "updated_at"])
+    return len(delivered_keys)
+
+
+def _safe_flush_pending_sandbox_runtime_events(attempt_id: Any) -> int:
+    """Run post-commit flush without allowing transient errors to abort sibling commit hooks."""
+    try:
+        return flush_pending_sandbox_runtime_events(attempt_id)
+    except Exception:
+        logger.exception("sandbox_runtime_flush_failed attempt_id=%s", attempt_id)
+        return 0
+
+
+def _cancel_sandbox_workflow_after_credit_cap(job_id: str) -> bool:
+    """Deliver workflow cancellation signal after the run credit cap is hit, with
+    direct gateway cancel fallback so the running sandbox is actually stopped."""
+    from simulate.services.hosted_harness import RUN_CREDIT_LIMIT_CANCEL_REASON
+
+    delivered = False
+    try:
+        from simulate.temporal.client import cancel_hosted_harness_gateway_workflow
+
+        cancel_hosted_harness_gateway_workflow(str(job_id))
+        delivered = True
+    except Exception:
+        logger.exception("sandbox_credit_cap_workflow_cancel_failed job_id=%s", job_id)
+        try:
+            job = HostedHarnessJob.no_workspace_objects.filter(id=job_id).first()
+            if job is None:
+                return False
+            from simulate.services.hosted_harness_gateway import HostedHarnessGateway
+
+            HostedHarnessGateway(require_provider=False).cancel(
+                job, reason=RUN_CREDIT_LIMIT_CANCEL_REASON
+            )
+            delivered = True
+        except Exception:
+            logger.exception(
+                "sandbox_credit_cap_gateway_cancel_fallback_failed job_id=%s", job_id
+            )
+            return False
+
+    if delivered:
+        try:
+            with transaction.atomic():
+                locked = (
+                    HostedHarnessJob.no_workspace_objects.select_for_update()
+                    .filter(id=job_id)
+                    .first()
+                )
+                if locked is not None:
+                    metadata = dict((locked.payload or {}).get("metadata") or {})
+                    metadata["usage_limit_cancel_delivered_at"] = (
+                        timezone.now().isoformat()
+                    )
+                    locked.payload = {**(locked.payload or {}), "metadata": metadata}
+                    locked.save(update_fields=["payload", "updated_at"])
+        except Exception:
+            logger.debug(
+                "sandbox_credit_cap_cancel_delivery_stamp_failed job_id=%s",
+                job_id,
+                exc_info=True,
+            )
+    return delivered
+
+
+def _enforce_run_credit_cap_after_sandbox_tick(job_id: Any, now: datetime) -> bool:
+    """Re-check ``max_credits`` after sandbox compute accrues; stop the run when reached."""
+    if not is_cloud_billing_active():
+        return False
+    from simulate.services.hosted_harness import (
+        RUN_CREDIT_LIMIT_CANCEL_REASON,
+        validate_cancellation_reason,
+    )
+
+    validate_cancellation_reason(RUN_CREDIT_LIMIT_CANCEL_REASON)
+    with transaction.atomic():
+        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
+        if job.max_credits is None:
+            return False
+        pricing_failed = False
+        spent_credits = 0.0
+        projected_credits = 0.0
+        try:
+            with transaction.atomic():
+                sim_usd, _ = provisional_sim_usd(job)
+                eval_usd = (job.fix_eval_cost_usd or Decimal(0)).quantize(
+                    Decimal("0.0001")
+                )
+                hold_usd = pending_eval_hold_usd(job)
+                spent_credits = credits_of(sim_usd + eval_usd)
+                projected_credits = credits_of(sim_usd + eval_usd + hold_usd)
+        except Exception:
+            logger.exception("sandbox_tick_cap_check_failed job_id=%s", job.id)
+            pricing_failed = True
+        if not pricing_failed and projected_credits < job.max_credits:
+            return False
+        metadata = dict((job.payload or {}).get("metadata") or {})
+        if pricing_failed:
+            metadata["usage_limit"] = {
+                "allowed": False,
+                "error_code": "usage_check_failed",
+                "reason": "Unable to verify run credit limit right now.",
+                "limit": float(job.max_credits),
+            }
+        else:
+            metadata["usage_limit"] = {
+                "allowed": False,
+                "error_code": "RUN_CREDIT_LIMIT",
+                "reason": f"This run reached its limit of {job.max_credits} credits.",
+                "current_usage": spent_credits,
+                "limit": float(job.max_credits),
+            }
+        job.payload = {**(job.payload or {}), "metadata": metadata}
+        update_fields = ["payload", "updated_at"]
+        if job.limit_reached_at is None:
+            job.limit_reached_at = now
+            update_fields.append("limit_reached_at")
+        should_signal_cancel = not bool(metadata.get("usage_limit_cancel_delivered_at"))
+        if hasattr(job, "cancel_requested_at") and job.cancel_requested_at is None:
+            job.cancel_requested_at = now
+            update_fields.append("cancel_requested_at")
+            should_signal_cancel = True
+        if hasattr(job, "cancel_reason") and not job.cancel_reason:
+            job.cancel_reason = RUN_CREDIT_LIMIT_CANCEL_REASON
+            update_fields.append("cancel_reason")
+        job.save(update_fields=update_fields)
+        if should_signal_cancel:
+            target_job_id = str(job.id)
+            transaction.on_commit(
+                functools.partial(
+                    _cancel_sandbox_workflow_after_credit_cap,
+                    target_job_id,
+                )
+            )
+        return True
 
 
 def record_sandbox_runtime(
@@ -2154,13 +2855,22 @@ def record_sandbox_runtime(
     final: bool = False,
     vcpus: Decimal | float | int | None = None,
     ram_gib: Decimal | float | int | None = None,
+    ttl_seconds: int | None = None,
+    ended_at: datetime | None = None,
 ) -> None:
-    """Observe provision-to-confirmed-teardown duration and emit idempotent V2 sandbox
-    compute metering events (sandbox_vcpu_seconds and sandbox_ram_gib_seconds)."""
-    now = timezone.now()
+    """Observe active sandbox runtime and queue commit-safe, idempotent V2 sandbox
+    compute metering intervals (``sandbox_vcpu_seconds`` and ``sandbox_ram_gib_seconds``)."""
+    now = _as_utc(timezone.now())
+    attempt_id = attempt.id
+    job_id = attempt.job_id
+    should_flush = False
+    should_check_cap = False
+
     with transaction.atomic():
-        current = HostedHarnessAttempt.no_workspace_objects.select_for_update().get(
-            id=attempt.id
+        current = (
+            HostedHarnessAttempt.no_workspace_objects.select_for_update()
+            .select_related("job")
+            .get(id=attempt_id)
         )
         observation = dict(current.sandbox_runtime or {})
         if observation.get("ended_at") or (
@@ -2168,31 +2878,102 @@ def record_sandbox_runtime(
         ):
             return
         observation.setdefault("started_at", now.isoformat())
-        began = parse_datetime(observation["started_at"])
-        total_seconds = max(0.0, (now - began).total_seconds())
-        prev_billed = float(observation.get("billed_seconds") or 0.0)
-        delta_seconds = max(0.0, total_seconds - prev_billed)
-        observation["seconds"] = total_seconds
+        began_parsed = parse_datetime(observation["started_at"])
+        if began_parsed is None:
+            began = now
+            observation["started_at"] = now.isoformat()
+        else:
+            began = _as_utc(began_parsed)
+
+        eff_vcpus, eff_ram = _resolve_attempt_sandbox_resources(
+            current, vcpus=vcpus, ram_gib=ram_gib
+        )
+        observation["billed_vcpus"] = float(eff_vcpus)
+        observation["billed_ram_gib"] = float(eff_ram)
+        if ttl_seconds is not None and int(ttl_seconds) > 0:
+            observation["ttl_seconds"] = int(ttl_seconds)
+
+        if not final:
+            observation["last_alive_at"] = now.isoformat()
+
+        effective_end = _as_utc(ended_at) if ended_at is not None else now
+        if final:
+            candidates = [effective_end, now]
+            stored_ttl = observation.get("ttl_seconds")
+            if stored_ttl is not None:
+                try:
+                    ttl_int = int(stored_ttl)
+                    if ttl_int > 0:
+                        candidates.append(began + timedelta(seconds=ttl_int))
+                except (TypeError, ValueError):
+                    pass
+            # Apply the stale-heartbeat grace clamp only when no explicit exit
+            # timestamp was observed (e.g. delayed cleanup after a lost poll).
+            if ended_at is None:
+                last_alive_raw = observation.get("last_alive_at")
+                if last_alive_raw:
+                    last_alive_dt = parse_datetime(last_alive_raw)
+                    if last_alive_dt is not None:
+                        candidates.append(
+                            _as_utc(last_alive_dt)
+                            + timedelta(seconds=SANDBOX_FINAL_TICK_GRACE_SECONDS)
+                        )
+            effective_end = min(candidates)
+
+        wall_seconds = max(0.0, (now - began).total_seconds())
+        active_seconds = max(0.0, (effective_end - began).total_seconds())
+        raw_prev_scheduled = observation.get("scheduled_billed_seconds")
+        if raw_prev_scheduled is None:
+            raw_prev_scheduled = observation.get("billed_seconds") or 0.0
+        prev_scheduled = float(raw_prev_scheduled)
+        already_billed = float(observation.get("billed_seconds") or 0.0)
+
+        if final and _is_platform_infra_failure(current):
+            billable_total = already_billed
+            observation["scheduled_billed_seconds"] = already_billed
+            observation["infra_failure_unbilled"] = True
+            observation["pending_billing_intervals"] = []
+        else:
+            billable_total = max(prev_scheduled, active_seconds)
+
+        delta_seconds = max(0.0, billable_total - prev_scheduled)
+        observation["seconds"] = wall_seconds
+        observation["billable_seconds"] = billable_total
         observation["observed_at"] = now.isoformat()
         if final:
             observation["ended_at"] = now.isoformat()
-        if delta_seconds > 0 and is_cloud_billing_active():
-            eff_vcpus, eff_ram = _resolve_attempt_sandbox_resources(
-                current, vcpus=vcpus, ram_gib=ram_gib
-            )
-            if _emit_sandbox_runtime_delta(
-                current,
-                delta_seconds=delta_seconds,
-                billed_end_seconds=total_seconds,
-                vcpus=eff_vcpus,
-                ram_gib=eff_ram,
-                now=now,
-            ):
-                observation["billed_seconds"] = total_seconds
-                observation["billed_vcpus"] = float(eff_vcpus)
-                observation["billed_ram_gib"] = float(eff_ram)
+
+        if delta_seconds > 0 and not is_oss():
+            start_ms = int(round(prev_scheduled * 1000))
+            end_ms = int(round(billable_total * 1000))
+            if end_ms > start_ms:
+                pending = list(observation.get("pending_billing_intervals") or [])
+                pending.append(
+                    {
+                        "start_ms": start_ms,
+                        "end_ms": end_ms,
+                        "delta_seconds": (end_ms - start_ms) / 1000.0,
+                        "vcpus": float(eff_vcpus),
+                        "ram_gib": float(eff_ram),
+                        "observed_at": now.isoformat(),
+                    }
+                )
+                observation["pending_billing_intervals"] = pending
+                observation["scheduled_billed_seconds"] = end_ms / 1000.0
+                if is_cloud_billing_active():
+                    should_flush = True
+                    should_check_cap = not final
+
         current.sandbox_runtime = observation
         current.save(update_fields=["sandbox_runtime", "updated_at"])
+
+        if should_flush:
+            transaction.on_commit(
+                lambda: _safe_flush_pending_sandbox_runtime_events(attempt_id)
+            )
+
+    if should_check_cap:
+        _enforce_run_credit_cap_after_sandbox_tick(job_id, now)
 
 
 _EPOCH_RATE_REDIS: dict[str, Any] = {}

@@ -704,7 +704,10 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
             api = generated["program:api"]
             self.assertIn("--workers 2 ", api["command"])
             self.assertNotIn("--workers 1", api["command"])
-            self.assertEqual(api["environment"], 'FI_EMBEDDED_TEMPORAL_WORKER="false"')
+            self.assertEqual(
+                api["environment"],
+                'FI_EMBEDDED_TEMPORAL_WORKER="false",HOME="/home/appuser"',
+            )
             # Only [program:api] changes; [program:sandbox] keeps --workers 1.
             self.assertIn("--workers 1 ", generated["program:sandbox"]["command"])
 
@@ -713,7 +716,7 @@ class SplitWorkerSupervisorTests(unittest.TestCase):
                 worker["command"],
                 "/opt/futureagi/bin/after-bootstrap python manage.py run_standalone_temporal_worker",
             )
-            self.assertNotIn("environment", worker)
+            self.assertEqual(worker["environment"], 'HOME="/home/appuser"')
             self.assertEqual(worker["directory"], "/app/backend")
             self.assertEqual(worker["priority"], "35")
             self.assertEqual(worker["autostart"], "true")

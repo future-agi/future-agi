@@ -326,22 +326,18 @@ def test_licensed_activation_payload_and_cache_unchanged(
     assert token.allowed_services == ["falcon"]
     assert token.allowed_models == ["falcon_ai"]
     assert token.is_expired is False
-    assert wire.attempts == [
-        (
-            "POST",
-            activation_client.get_activation_url(),
-            {
-                "json": {
-                    "instance_id": INSTANCE_ID,
-                    "version": "1.8.0",
-                    "license_key_hash": hashlib.sha256(
-                        license_key.encode()
-                    ).hexdigest(),
-                },
-                "timeout": 10.0,
-            },
-        )
-    ]
+    assert len(wire.attempts) == 1
+    method, url, kwargs = wire.attempts[0]
+    assert (method, url) == ("POST", activation_client.get_activation_url())
+    assert kwargs["json"] == {
+        "instance_id": INSTANCE_ID,
+        "version": "1.8.0",
+        "license_key_hash": hashlib.sha256(license_key.encode()).hexdigest(),
+    }
+    assert kwargs["timeout"] == 10.0
+    headers = kwargs.get("headers") or {}
+    assert "X-FutureAGI-Activation-Proof" in headers
+    assert "X-FutureAGI-Activation-Timestamp" in headers
 
 
 def test_licensed_heartbeat_still_sends_signed_payload(wire, settings, monkeypatch):
@@ -366,7 +362,10 @@ def test_licensed_heartbeat_still_sends_signed_payload(wire, settings, monkeypat
     }
     assert payload["instance_id"] == INSTANCE_ID
     assert payload["license_id"] == "fixture-id"
-    secret = hashlib.sha256(b"fixture-license").hexdigest().encode()
+    from ee.licensing.validator import derive_heartbeat_key
+
+    secret = derive_heartbeat_key("fixture-license")
+    assert kwargs["headers"]["X-FutureAGI-Heartbeat-Key-Scheme"] == "hmac-v2"
     assert (
         kwargs["headers"]["X-FutureAGI-Heartbeat-Signature"]
         == hmac.new(secret, kwargs["content"], hashlib.sha256).hexdigest()

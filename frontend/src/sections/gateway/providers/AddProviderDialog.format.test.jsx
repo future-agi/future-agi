@@ -281,6 +281,7 @@ describe("provider format transitions", () => {
         "Gemini",
         "Azure",
         "Bedrock",
+        "Deepgram",
         "System One (decision models)",
       ]);
       await userEvent.click(

@@ -35,15 +35,12 @@
             else if (parts[i]) keep.push(parts[i]);
           }
           if (rawUrl === null) return false;
-          // Remove the secret from the address bar before anything else.
-          replaceState.call(
-            window.history,
-            window.history.state,
-            "",
-            window.location.pathname +
-              window.location.search +
-              (keep.length ? "#" + keep.join("&") : ""),
-          );
+          // Remove the secret from the address bar before anything else. The
+          // full same-origin address is used, so a path such as
+          // //host/x can't be read as another origin.
+          const clean = new URL(window.location.href);
+          clean.hash = keep.length ? "#" + keep.join("&") : "";
+          replaceState.call(window.history, window.history.state, "", clean.href);
           let held = null;
           try {
             if (rawToken) {
@@ -94,6 +91,128 @@
         window.addEventListener("hashchange", onNavigation);
       })();
     </script>
+    <!-- Sign-in handoff intake. Keep this before analytics-url-policy, GTM and
+         every app script. After Google, GitHub, Microsoft or SAML sign-in, or
+         an AWS Marketplace launch, the app opens with
+         #handoff=<one-time code>&kind=<sso|saml|aws_marketplace>, plus next,
+         is_new_user, auth and new_org when the server sends them. Take those values
+         out of the address bar at once with the browser's own replaceState
+         and hold them in memory only: window.__authHandoff is non-enumerable
+         and returns its value once (src/auth/handoff-redeem.js exchanges the
+         code for the session). Nothing is written to storage. If the address
+         cannot be replaced, window.__authHandoffScrubFailed is set: analytics
+         stay off and src/entry.js does not start the app. A handoff that
+         arrives as a fragment navigation on an open page is taken the same
+         way on popstate and hashchange, and announced with an auth:handoff
+         event. -->
+    <script id="auth-handoff-intake">
+      (function () {
+        // The browser's own replaceState, saved before GTM, the URL guards
+        // below or any SDK can wrap it.
+        var history = window.history;
+        var replaceState = history.replaceState;
+        var KEYS = ["handoff", "kind", "next", "is_new_user", "auth", "new_org"];
+        // A fragment parameter's name, decoded as URLSearchParams decodes it.
+        function nameOf(part) {
+          var end = part.indexOf("=");
+          var raw = end === -1 ? part : part.slice(0, end);
+          try { return decodeURIComponent(raw.replace(/\+/g, " ")).toLowerCase(); }
+          catch (error) { return raw.toLowerCase(); }
+        }
+        function fragmentParts(url) {
+          return url.hash ? url.hash.slice(1).split("&") : [];
+        }
+        function carries(href) {
+          try {
+            return fragmentParts(new URL(href)).some(function (part) {
+              return nameOf(part) === "handoff";
+            });
+          } catch (error) {
+            return false;
+          }
+        }
+        function decoded(raw) {
+          if (raw === undefined) return null;
+          try { return decodeURIComponent(raw.replace(/\+/g, " ")); }
+          catch (error) { return null; }
+        }
+        function take() {
+          var url = new URL(window.location.href);
+          var raw = {};
+          var keep = [];
+          var found = false;
+          var repeated = false;
+          fragmentParts(url).forEach(function (part) {
+            var name = nameOf(part);
+            if (KEYS.indexOf(name) === -1) {
+              if (part) keep.push(part);
+              return;
+            }
+            if (name === "handoff") found = true;
+            if (Object.prototype.hasOwnProperty.call(raw, name)) repeated = true;
+            var end = part.indexOf("=");
+            raw[name] = end === -1 ? "" : part.slice(end + 1);
+          });
+          if (!found) return false;
+          // Full same-origin addresses, so a path such as //host/x can't be
+          // read as another origin by replaceState or location.replace.
+          var clean = new URL(url.href);
+          clean.hash = keep.length ? "#" + keep.join("&") : "";
+          var bare = new URL(url.href);
+          bare.hash = "";
+          // Remove the code from the address bar before anything else.
+          try {
+            replaceState.call(history, history.state, "", clean.href);
+          } catch (error) {
+            // entry.js does not load the app and analytics stay off while this
+            // flag is set. A document without the fragment starts afresh.
+            window.__authHandoffScrubFailed = true;
+            try { window.location.replace(bare.href); } catch (navigationError) { /* The flag above stays set. */ }
+            return false;
+          }
+          // A repeated parameter or an undecodable value holds a handoff
+          // without a code, which src/auth/handoff-redeem.js turns down.
+          var held = {
+            code: repeated ? null : decoded(raw.handoff),
+            kind: decoded(raw.kind),
+            next: decoded(raw.next),
+            isNewUser: decoded(raw.is_new_user),
+            auth: decoded(raw.auth)
+          };
+          Object.defineProperty(window, "__authHandoff", {
+            configurable: true,
+            enumerable: false,
+            get: function () {
+              var value = held;
+              held = null;
+              return value;
+            }
+          });
+          return true;
+        }
+        function onNavigation(event) {
+          try {
+            // HashChangeEvent.newURL still holds the code after the address is
+            // cleaned; later router and analytics listeners never see the event.
+            if (event.type === "hashchange" && (carries(event.oldURL) || carries(event.newURL))) {
+              event.stopImmediatePropagation();
+            }
+            if (take() && typeof window.dispatchEvent === "function" && typeof Event === "function") {
+              window.dispatchEvent(new Event("auth:handoff"));
+            }
+          } catch (error) {
+            /* never break navigation */
+          }
+        }
+        try {
+          take();
+        } catch (error) {
+          /* A malformed address must never stop the app from starting. */
+        }
+        window.addEventListener("popstate", onNavigation);
+        window.addEventListener("hashchange", onNavigation);
+      })();
+    </script>
     <!-- Normalize sign-in callback URLs before other resources or analytics load.
          Only the address changes; nothing is captured or stored here.
          Callbacks without a saml_code parameter keep their existing flow. -->
@@ -102,31 +221,86 @@
          address check. Decide before callback cleanup; don't retain the URL. -->
     <script id="analytics-url-policy">
       (function () {
-        var params = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "auth", "token", "code"];
-        var marketplaceParams = ["onboarding_token", "onboarding_gcp_token"];
+        // One-time sign-in names: copies of ONE_TIME_PARAMS and
+        // ONE_TIME_PARAM_PREFIXES in src/utils/analytics-url.js, which a test
+        // compares. Names are compared in lower case. A marketplace sign-up
+        // name (onboarding_*) also needs a fresh document.
+        var oneTimeParams = ["sso_token", "access_token", "refresh_token", "handoff", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "code_challenge", "samlresponse", "samlrequest", "relaystate", "connect", "t"];
+        var oneTimePrefixes = ["onboarding_"];
+        // Names that keep tags off on every page as well: a copy of
+        // TAG_MANAGER_PARAMS in analytics-url.js, which a test compares.
+        var tagParams = ["oauth_provider", "auth", "token", "code"];
+        // Names that are one-time only on the pages that receive them: the id
+        // and params of each PAGE_PARAMS entry in analytics-url.js, with its
+        // pages as a path pattern. A test compares the ids and params, and
+        // checks each pattern against the entry's pages on sample paths.
+        var pageParams = [
+          { id: "support-sign-in", path: /^\/sos\/?$/i, params: ["access", "refresh"] },
+          { id: "mcp-authorization", path: /\/mcp\/(?:authorize|oauth\/(?:authorize|approve-info|approve|consent|token))\/?$/i, params: ["request_id", "code", "state"] },
+          { id: "sso-callback", path: /\/saml2_auth(?:\/|$)/i, params: ["code", "state", "c", "token"] },
+          { id: "connector-callback", path: /\/integrations\/slack\/callback\/?$|(?:^|(?!.)[\s\S])(?=.*\/mcp-connectors\/).*\/oauth\/callback\/?$/i, params: ["code", "state", "c"] },
+          { id: "github-install-return", path: /\/settings\/(?:workspace\/[^/]+\/)?integrations\/?$/i, params: ["code", "state"] }
+        ];
         var paths = /^\/(?:auth\/jwt\/(?:verify|invitation\/accept|invitation\/set-password)\/|shared\/|sos(?:\/|$))/i;
         var consentPath = /^\/mcp\/(?:oauth\/)?authorize(?:\/|$)/i;
+        function looksLikeNestedUrl(raw) {
+          if (!raw) return false;
+          return /^(?:\/|%2f|https?:\/\/|https?%3a%2f%2f|\/\/)/i.test(raw);
+        }
         function restriction(value, depth, base) {
           try {
             if (depth > 4) return "auth";
             // URLSearchParams decodes once; login/register also read an encoded path.
-            if (depth && /^%2f/i.test(value)) value = decodeURIComponent(value);
+            if (depth && /^(?:%2f|https?%3a%2f%2f)/i.test(value)) value = decodeURIComponent(value);
             var url = new URL(value, base || document.baseURI);
-            var fragment = new URLSearchParams(url.hash.slice(1));
-            function present(key) { return url.searchParams.has(key) || fragment.has(key); }
+            var rawHash = url.hash || "";
+            var hashRoute = rawHash.match(/^#(!?)(\/.*)$/);
+            var fragmentQuery = rawHash.slice(1);
+            if (!hashRoute) {
+              var qIdx = rawHash.indexOf("?");
+              if (qIdx >= 0 && !/[=&]/.test(rawHash.slice(1, qIdx))) {
+                fragmentQuery = rawHash.slice(qIdx + 1);
+              }
+            }
+            var fragment = hashRoute ? new URLSearchParams("") : new URLSearchParams(fragmentQuery);
+            // Query and fragment parameter names, in lower case.
+            var names = Array.from(url.searchParams.keys()).concat(Array.from(fragment.keys()))
+              .map(function (name) { return name.toLowerCase(); });
+            function present(list) {
+              return names.some(function (name) { return list.indexOf(name) >= 0; });
+            }
+            function marketplace() {
+              return names.some(function (name) {
+                return oneTimePrefixes.some(function (prefix) { return name.indexOf(prefix) === 0; });
+              });
+            }
             var path;
             try { path = decodeURIComponent(url.pathname).replace(/\/{2,}/g, "/"); }
             catch (error) { /* An unclassifiable path is denied below. */ }
             // A return to another origin is not a handoff to this app's consent page.
             var local = !depth || url.origin === new URL(base).origin;
             if (consentPath.test(path)) return local ? "consent" : "document";
-            // A forwarding page inherits consent only from an actual consent
-            // destination. Other restricted or unclassifiable returns stay tag-free.
-            var next = url.searchParams.get("returnTo");
-            var forwarded = next && restriction(next, depth + 1, url.href);
+            // Check hash routes (#/path?query and #!/path?query) recursively.
+            var hashForwarded = hashRoute && restriction(hashRoute[2], depth + 1, url.href);
+            if (local && hashForwarded === "consent") return "consent";
+            // Check all query and fragment parameter values carrying nested URLs
+            // (including returnTo, ReturnTo, next, duplicate params, and fragment values).
+            var forwarded = hashForwarded || null;
+            var allEntries = Array.from(url.searchParams.entries()).concat(Array.from(fragment.entries()));
+            for (var i = 0; i < allEntries.length; i++) {
+              var key = allEntries[i][0].toLowerCase();
+              var val = allEntries[i][1];
+              if (!val) continue;
+              if (key === "returnto" || looksLikeNestedUrl(val)) {
+                var sub = restriction(val, depth + 1, url.href);
+                if (local && sub === "consent" && key === "returnto") return "consent";
+                if (sub && !forwarded) forwarded = sub;
+              }
+            }
             if (local && forwarded === "consent") return "consent";
-            if (forwarded || marketplaceParams.some(present)) return "document";
-            return path === undefined || paths.test(path) || params.some(present) ? "auth" : null;
+            if (forwarded || marketplace()) return "document";
+            if (path === undefined || paths.test(path) || present(oneTimeParams) || present(tagParams)) return "auth";
+            return pageParams.some(function (page) { return page.path.test(path) && present(page.params); }) ? "auth" : null;
           } catch (error) {
             return "auth";
           }
@@ -155,7 +329,7 @@
     </script>
     <script id="saml-initial-marker-guard">
       (function () {
-        var reserved = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "auth"];
+        var reserved = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "handoff", "auth"];
         function scrubCodeUrl(url) {
           var fragment = new URL("https://saml.invalid/?" + url.hash.slice(1)).searchParams;
           if (!url.searchParams.has("saml_code") && !fragment.has("saml_code")) return false;

@@ -6,6 +6,11 @@ import CustomTooltip from "src/components/tooltip";
 import FalconIcon from "src/components/falcon-icon";
 import useFalconStore from "../store/useFalconStore";
 import { useFeatureAllowed } from "src/hooks/useCapabilities";
+import {
+  commandKOwner,
+  registerFalconLauncher,
+} from "src/sections/common/CommandPalette/shortcutOwner";
+import { useShortcutStore } from "src/sections/common/ux/useShortcuts";
 
 export { FalconIcon };
 
@@ -37,22 +42,37 @@ export default function FalconAIFab() {
   const isSidebarOpen = useFalconStore((s) => s.isSidebarOpen);
   const openFalconAI = useOpenFalconAI();
 
-  // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows) — only intercept
-  // when Falcon AI is licensed so unlicensed self-hosted deployments keep
-  // Cmd/Ctrl+K free for the command palette instead of routing to an upsell.
+  // Global keyboard shortcut: Cmd+K (Mac) / Ctrl+K (Windows). commandKOwner
+  // gives it to Falcon AI only where the deployment allows Falcon, this
+  // launcher is mounted and the command palette is closed; unlicensed
+  // deployments keep Cmd/Ctrl+K for the palette instead of routing to an
+  // upsell. The palette asks the same question, so exactly one of them
+  // answers whichever listener runs first: a press the palette already took
+  // (it closes on Cmd/Ctrl+K) is not taken again here.
   useEffect(() => {
     if (!falconAllowed) return undefined;
 
+    const unregister = registerFalconLauncher("falcon-fab");
     const handleKeyDown = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
-        e.preventDefault();
-        e.stopPropagation();
-        openFalconAI();
-      }
+      const isModK =
+        (e.metaKey || e.ctrlKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        String(e.key).toLowerCase() === "k";
+      if (!isModK || e.defaultPrevented) return;
+      const { paletteOpen } = useShortcutStore.getState();
+      if (commandKOwner({ falconAllowed, paletteOpen }) !== "falcon") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      openFalconAI();
     };
 
     window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+      unregister();
+    };
   }, [falconAllowed, openFalconAI]);
 
   // Hide FAB when Falcon AI is not licensed for this deployment
@@ -72,6 +92,7 @@ export default function FalconAIFab() {
   return (
     <CustomTooltip title="Chat (⌘K)" show={true} placement="left" arrow>
       <Fab
+        data-testid="falcon-ai-fab"
         onClick={openFalconAI}
         aria-label="Chat (⌘K)"
         size="medium"

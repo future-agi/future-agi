@@ -80,6 +80,9 @@ def org_membership_post_delete(sender, instance, **kwargs):
     # 2. Audit log
     if not is_audit_muted():
         try:
+            actor = get_current_actor()
+            if actor is not None and getattr(actor, "pk", None) == instance.user_id:
+                actor = None
             log_audit(
                 organization=instance.organization,
                 action="member.removed",
@@ -89,7 +92,7 @@ def org_membership_post_delete(sender, instance, **kwargs):
                     "role": instance.role,
                     "level": instance.level,
                 },
-                actor=get_current_actor(),
+                actor=actor,
             )
         except Exception:
             logger.exception("Error creating audit log in org_membership_post_delete")
@@ -104,6 +107,9 @@ def ws_membership_post_delete(sender, instance, **kwargs):
     """
     if not is_audit_muted():
         try:
+            actor = get_current_actor()
+            if actor is not None and getattr(actor, "pk", None) == instance.user_id:
+                actor = None
             log_audit(
                 organization=instance.workspace.organization,
                 action="member.removed",
@@ -114,7 +120,7 @@ def ws_membership_post_delete(sender, instance, **kwargs):
                     "role": instance.role,
                     "level": instance.level,
                 },
-                actor=get_current_actor(),
+                actor=actor,
             )
         except Exception:
             logger.exception("Error creating audit log in ws_membership_post_delete")

@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 from typing import Any
 
 import structlog
@@ -35,9 +36,12 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from simulate.temporal.types.hosted_runner import (
+    AcquireRunnerSlotInput,
+    AcquireRunnerSlotOutput,
     BuildRunnerJobInput,
     BuildRunnerJobOutput,
     FinalizeRunnerInput,
+    ReleaseRunnerSlotInput,
     RunHostedJobInput,
     RunHostedJobOutput,
 )
@@ -151,10 +155,19 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     # _resolve_voice_secret_env repeat the check for their own callers.
     _refuse_denied_secret_env_sources(job)
     _sink_env_bindings(job)
-    # Wait for child capacity before creating scratch state or leasing a scarce
-    # DID. Heartbeats keep the Temporal activity alive while all local child
-    # slots are occupied.
-    await _acquire_child_slot()
+    # Patched workflows admit via the global/per-org slot ledger before dispatch
+    # and pass requeue_on_busy=True so a busy worker yields immediately instead
+    # of burning this activity's start_to_close budget while another worker sits
+    # idle. Legacy unpatched histories keep the local blocking wait.
+    if input.requeue_on_busy:
+        if not await _try_acquire_child_slot():
+            return RunHostedJobOutput(
+                phase="worker_busy",
+                return_code=0,
+                detail="worker_at_child_capacity",
+            )
+    else:
+        await _acquire_child_slot()
 
     # SIP is the only mode that touches the DID pool (mirrors the native
     # _needs_phone gate). Lease before spawning, inject the slot into the job,
@@ -162,6 +175,7 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
     did_slot = None
     work_dir: str | None = None
     proc: asyncio.subprocess.Process | None = None
+    last_slot_renew = time.monotonic()
     try:
         # Scratch + run-root setup can fail (disk full, bad ALK_RUNNER_RUN_ROOT).
         # Keep it INSIDE the try so the finally still releases the child slot
@@ -261,6 +275,15 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                 if parsed is not None:
                     last = parsed
                     activity.heartbeat(parsed.get("phase"))
+                    if input.org_id and time.monotonic() - last_slot_renew >= 30.0:
+                        from simulate.services.hosted_runner_slots import (
+                            renew_runner_slot,
+                        )
+
+                        await asyncio.to_thread(
+                            renew_runner_slot, input.job_id, input.org_id
+                        )
+                        last_slot_renew = time.monotonic()
                 else:
                     # Surface the SDK child's engine logs + tracebacks (stderr is
                     # merged into stdout). These were previously dropped, hiding
@@ -293,6 +316,11 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
                 os.rmdir(run_root)
         if did_slot is not None:
             await _release_did_slot(did_slot)
+        if input.org_id:
+            from simulate.services.hosted_runner_slots import release_runner_slot
+
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
         _child_semaphore.release()
 
     return RunHostedJobOutput(
@@ -302,6 +330,14 @@ async def run_hosted_sdk_job(input: RunHostedJobInput) -> RunHostedJobOutput:
         submission_status=last.get("submission_status"),
         detail=last.get("detail"),
     )
+
+
+async def _try_acquire_child_slot(timeout: float = 0.05) -> bool:
+    try:
+        await asyncio.wait_for(_child_semaphore.acquire(), timeout=timeout)
+        return True
+    except TimeoutError:
+        return False
 
 
 async def _acquire_child_slot() -> None:
@@ -314,6 +350,31 @@ async def _acquire_child_slot() -> None:
             return
         except TimeoutError:
             activity.heartbeat("waiting_for_child_slot")
+
+
+@activity.defn(name="acquire_hosted_runner_slot")
+async def acquire_hosted_runner_slot(
+    input: AcquireRunnerSlotInput,
+) -> AcquireRunnerSlotOutput:
+    from simulate.services.hosted_runner_slots import try_acquire_runner_slot
+
+    admitted, reason = await asyncio.to_thread(
+        try_acquire_runner_slot, input.job_id, input.org_id
+    )
+    if admitted:
+        await _run_db(_record_status_reason, input.test_execution_id, None)
+    else:
+        await _run_db(
+            _record_status_reason, input.test_execution_id, "waiting_for_capacity"
+        )
+    return AcquireRunnerSlotOutput(admitted=admitted, reason=reason)
+
+
+@activity.defn(name="release_hosted_runner_slot")
+async def release_hosted_runner_slot(input: ReleaseRunnerSlotInput) -> None:
+    from simulate.services.hosted_runner_slots import release_runner_slot
+
+    await asyncio.to_thread(release_runner_slot, input.job_id, input.org_id)
 
 
 STATUS_REASON_KEY = "status_reason"
@@ -991,7 +1052,8 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
     or an empty stored key fails the job instead of falling back to any value
     in the worker environment. Each row must also belong to the job's
     organization (``metadata.organization_id``); a job without one cannot be
-    checked and is refused.
+    checked and is refused. The row's agent must still have the endpoint the
+    target was built for (``spec.target.config.url``).
     """
     refs = _target_secret_refs(job)
     if not refs:
@@ -1004,6 +1066,8 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             type="target_credential_scope_refused",
             non_retryable=True,
         )
+    target = (job.get("spec") or {}).get("target") or {}
+    endpoint_url = str((target.get("config") or {}).get("url") or "")
 
     def _resolve() -> dict[str, str]:
         close_old_connections()
@@ -1014,7 +1078,7 @@ async def _resolve_target_secret_env(job: dict[str, Any]) -> dict[str, str]:
             if not key:
                 continue
             value = _resolve_provider_credential(
-                ref, cache, organization_id=organization_id
+                ref, cache, organization_id=organization_id, endpoint_url=endpoint_url
             )
             if value:
                 resolved[str(key)] = str(value)
@@ -1123,11 +1187,13 @@ def _resolve_provider_credential(
     cache: dict[str, Any],
     *,
     organization_id: str | None = None,
+    endpoint_url: str | None = None,
 ) -> str | None:
     """Decrypt one provider_credentials ref.
 
     With ``organization_id`` set (the target path), the row must belong to
-    that organization before any secret is decrypted.
+    that organization before any secret is decrypted. With ``endpoint_url`` set
+    (the chat target's URL), the row's agent must still have that endpoint.
     """
     from simulate.models.agent_definition import ProviderCredentials
 
@@ -1151,6 +1217,8 @@ def _resolve_provider_credential(
         cache[credential_id] = credentials
     if organization_id is not None:
         _require_credential_organization(credentials, credential_id, organization_id)
+    if endpoint_url is not None:
+        _require_current_endpoint(credentials, endpoint_url)
     field = ref.get("field")
     value = (
         credentials.get_api_secret()
@@ -1188,6 +1256,33 @@ def _require_credential_organization(
             f"provider credential {credential_id} does not belong to this "
             "job's organization",
             type="target_credential_scope_refused",
+            non_retryable=True,
+        )
+
+
+def _require_current_endpoint(credentials: Any, endpoint_url: str) -> None:
+    """Refuse a chat target key whose agent no longer has the job's endpoint.
+
+    The job names the URL its target was built for. If the agent's endpoint
+    moved since (another scheme, host or port), the stored key now belongs to
+    the new endpoint and must not reach the old one. Checked before the key is
+    read; the error names neither the key nor a URL.
+    """
+    from simulate.services.agent_definition import same_endpoint
+
+    definitions: list[Any] = []
+    if credentials.agent_version is not None:
+        definitions.append(credentials.agent_version.agent_definition)
+    if credentials.agent_definition is not None:
+        definitions.append(credentials.agent_definition)
+    if not definitions or not all(
+        same_endpoint(endpoint_url, definition.websocket_url)
+        for definition in definitions
+    ):
+        raise ApplicationError(
+            "the chat target's endpoint changed after this run was built; "
+            "start the run again",
+            type="target_endpoint_changed",
             non_retryable=True,
         )
 

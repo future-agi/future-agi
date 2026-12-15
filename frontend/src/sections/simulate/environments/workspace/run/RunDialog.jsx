@@ -1,6 +1,6 @@
 import PropTypes from "prop-types";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Skeleton, Stack, Typography } from "@mui/material";
+import { Box, Button, Link, Skeleton, Stack, Typography } from "@mui/material";
 import { useDebounce } from "src/hooks/use-debounce";
 import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
@@ -436,18 +436,36 @@ export default function RunDialog({
     blocked = TRIALS_COPY.tooManyRuns(calls / planTrials, planTrials, maxCalls);
   // Tools that reach production or readiness checks that hold back every selected case.
   const blockedTools = plan.data ? plan.data.blocked_tools : [];
+  const RUNNER_PREREQ_CODES = new Set([
+    "public_base_url_missing",
+    "public_base_url_invalid",
+    "sandbox_sdk_missing",
+    "sandbox_provider_not_configured",
+    "simulator_model_not_configured",
+  ]);
+  const runnerWarnings = (plan.data?.warnings || []).filter((entry) =>
+    RUNNER_PREREQ_CODES.has(entry?.code),
+  );
+  const runnerDocsPath = runnerWarnings.find(
+    (entry) => entry?.details?.docs_path,
+  )?.details?.docs_path;
   if (!blocked && plan.data && !plan.data.runnable) {
     blocked =
-      plan.data.blocked_code === "all_cases_blocked"
-        ? COPY.allHeld
-        : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
+      runnerWarnings.length > 0
+        ? runnerWarnings.map((entry) => entry.message).join(" ")
+        : plan.data.blocked_code === "all_cases_blocked"
+          ? COPY.allHeld
+          : COPY.allBlocked(blockedTools.map((entry) => entry.tool));
   }
   // With `next` set, a run of unproved cases starts their check or runs them unvalidated, so it isn't held.
+  const hasNextStep = Boolean(
+    selection?.next && READY_TO_RUN_COPY.nextVerdict[selection.next],
+  );
   if (
     !blocked &&
     selection?.held_back?.count > 0 &&
     selection.running === 0 &&
-    !selection.next
+    !hasNextStep
   )
     blocked = COPY.allHeld;
 
@@ -777,7 +795,10 @@ export default function RunDialog({
               nothingPicked={pickedCount === 0}
               focus={focus}
               notes={heldNotes}
-              runHeld={Boolean(readyView?.holdsRun) || selection?.running === 0}
+              runHeld={
+                Boolean(readyView?.holdsRun) ||
+                (selection?.running === 0 && !hasNextStep)
+              }
               onSendingChange={setSendingCheck}
               onOpenAgentVersions={
                 onOpenAgentVersions &&
@@ -945,6 +966,20 @@ export default function RunDialog({
         {blocked && (
           <Typography sx={STOP_SX} data-testid="run-blocked">
             {blocked}
+            {runnerDocsPath && (
+              <>
+                {" "}
+                <Link
+                  href={`https://docs.futureagi.com${runnerDocsPath}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  underline="hover"
+                  data-testid="run-blocked-docs-link"
+                >
+                  Setup documentation
+                </Link>
+              </>
+            )}
           </Typography>
         )}
         {unknownPicks && (

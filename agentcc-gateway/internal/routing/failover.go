@@ -4,8 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
-	"os"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -22,16 +21,14 @@ type Failover struct {
 	cbReg             *CircuitBreakerRegistry
 	codes             map[int]bool
 	useCircuitBreaker func(string) bool
-	independentHealth func(string) bool
-	admit             func(context.Context, string) (*ProbeLease, error)
 	// orgBreakers holds BYOK breakers keyed by (org, provider). breakerScope is
 	// the org a request-scoped copy records into; empty means no org breaker.
-	orgBreakers  *ScopedCircuitBreakerRegistry
-	breakerScope string
+	orgBreakers       *ScopedCircuitBreakerRegistry
+	breakerScope      string
+	independentHealth func(string) bool
+	admit             func(context.Context, string) (*ProbeLease, error)
 }
 
-// targetExclusion is an admission-only decision that leaves the target out of
-// this traversal without acquiring a lease or spending an attempt.
 type targetExclusion struct{ exhausted error }
 
 func (e *targetExclusion) Error() string { return e.exhausted.Error() }
@@ -40,8 +37,6 @@ func (e *targetExclusion) Error() string { return e.exhausted.Error() }
 // eligible target remains. Errors returned by provider calls are not admissions.
 func ExcludeTarget(exhausted error) error { return &targetExclusion{exhausted: exhausted} }
 
-// exclusionOf returns the ExcludeTarget decision err carries, or nil when err
-// is not one.
 func exclusionOf(err error) *targetExclusion {
 	var policy *targetExclusion
 	if errors.As(err, &policy) {
@@ -58,11 +53,91 @@ type FailoverCallFunc func(ctx context.Context, providerID string, modelOverride
 type FailoverResult struct {
 	ProviderID       string
 	ModelOverride    string
-	Attempts         int
+	Attempts         int // attempts that spent max_attempts (each call its circuits admitted); a target its open circuit refused is not one
+	AdmittedAttempts int // the same count as Attempts
 	OriginalProvider string
 	FallbackUsed     bool
 	StrategyName     string
+	// AttemptRecords is every attempt of the run, in order: each call (the
+	// primary, each retry, each failover target), each target its open
+	// circuit excluded, and each hop the caller refused. Index counts from 1;
+	// the request-level fields (AttemptID, CredentialType, tokens, costs) are
+	// the request path's to fill.
+	AttemptRecords []models.Attempt
 }
+
+// ErrCircuitOpen is the error of an attempt its target's open circuit
+// excluded without a call.
+var ErrCircuitOpen = errors.New("routing: circuit open")
+
+type preferredProviderKey struct{}
+
+// WithPreferredProvider attaches a sticky preferred provider ID (e.g. from a
+// prompt_cache_key affinity pin) to ctx. Failover tries that provider first
+// while healthy and its circuit is closed, and falls over normally if it fails.
+func WithPreferredProvider(ctx context.Context, providerID string) context.Context {
+	if providerID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, preferredProviderKey{}, providerID)
+}
+
+// PreferredProviderFromContext returns any sticky preferred provider ID on ctx.
+func PreferredProviderFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	id, _ := ctx.Value(preferredProviderKey{}).(string)
+	return id
+}
+
+// ErrHopSkipped marks a fallback hop the gateway refused before dispatching
+// it (the hop's eligibility or its hold). A refused hop is not a provider
+// failure: Execute and the retryer recognise it with errors.Is, record no
+// breaker result for its target, do not retry it, and keep the previous
+// attempt's error as the run's error.
+var ErrHopSkipped = errors.New("routing: fallback hop skipped")
+
+// hopSkipped is a refused hop: why and the
+// previous attempt's error, which it unwraps to.
+type hopSkipped struct {
+	reason string
+	prev   error
+}
+
+func (e *hopSkipped) Error() string {
+	if e.prev == nil {
+		return ErrHopSkipped.Error() + " (" + e.reason + ")"
+	}
+	return ErrHopSkipped.Error() + " (" + e.reason + ") after: " + e.prev.Error()
+}
+
+func (e *hopSkipped) Is(target error) bool { return target == ErrHopSkipped }
+func (e *hopSkipped) Unwrap() error        { return e.prev }
+
+// SkipHop is the error of a fallback hop refused for reason
+// (models.ReasonPolicy or models.ReasonSkippedInsufficientCredits) after
+// prev, the previous attempt's error. A skip after a skip keeps the original
+// provider error.
+func SkipHop(prev error, reason string) error {
+	if _, before, ok := SkippedHop(prev); ok {
+		prev = before
+	}
+	return &hopSkipped{reason: reason, prev: prev}
+}
+
+// SkippedHop reports whether err is a refused hop and, if so, why and the
+// provider error before it.
+func SkippedHop(err error) (reason string, prev error, ok bool) {
+	var s *hopSkipped
+	if errors.As(err, &s) {
+		return s.reason, s.prev, true
+	}
+	return "", nil, false
+}
+
+// IsHopSkipped reports whether err is a refused hop.
+func IsHopSkipped(err error) bool { return errors.Is(err, ErrHopSkipped) }
 
 // NewFailover creates a failover handler with optional retry and circuit breaker.
 func NewFailover(cfg config.FailoverConfig, router *Router, retryer *Retryer, cbReg *CircuitBreakerRegistry) *Failover {
@@ -109,21 +184,6 @@ func (f *Failover) WithOrgCircuitBreakers(orgID string, filter func(string) bool
 	return scoped
 }
 
-// circuitBreakerFor returns the breaker that admits and records an attempt
-// on providerID, or nil when the attempt has none.
-func (f *Failover) circuitBreakerFor(providerID string) *CircuitBreaker {
-	if !f.cbReg.IsEnabled() {
-		return nil
-	}
-	if f.useCircuitBreaker == nil || f.useCircuitBreaker(providerID) {
-		return f.cbReg.Get(providerID)
-	}
-	if f.breakerScope == "" || f.orgBreakers == nil {
-		return nil
-	}
-	return f.orgBreakers.Get(f.breakerScope, providerID)
-}
-
 // WithIndependentHealth scopes the shared router prefilter for this traversal.
 func (f *Failover) WithIndependentHealth(independent func(string) bool) *Failover {
 	scoped := *f
@@ -139,81 +199,103 @@ func (f *Failover) WithAdmission(admit func(context.Context, string) (*ProbeLeas
 	return &scoped
 }
 
+// circuitBreakerFor returns the breaker that admits an attempt on providerID
+// by its scope, or nil when the attempt has none: the operator's breaker for
+// the provider, or the org's for its own key.
+func (f *Failover) circuitBreakerFor(providerID string) *CircuitBreaker {
+	if !f.cbReg.IsEnabled() {
+		return nil
+	}
+	if f.useCircuitBreaker == nil || f.useCircuitBreaker(providerID) {
+		// The provider's own breaker: BreakerKey with no model is the provider.
+		return f.cbReg.Get(BreakerKey(providerID, "", ""))
+	}
+	if f.breakerScope == "" || f.orgBreakers == nil {
+		return nil
+	}
+	return f.orgBreakers.Get(f.breakerScope, providerID)
+}
+
+// attemptBreakers returns the breakers of one attempt on providerID for
+// model, asking the request's filter once. scope admits the attempt as
+// circuitBreakerFor says. perModel is the model's own circuit on the
+// operator's instance (BreakerKey with no endpoint), which admits the attempt
+// too and takes its result, so one failing model does not refuse the
+// provider's others; an attempt on an org's own key has none, and its result
+// goes to scope.
+func (f *Failover) attemptBreakers(providerID, model string) (scope, perModel *CircuitBreaker) {
+	if !f.cbReg.IsEnabled() {
+		return nil, nil
+	}
+	if f.useCircuitBreaker == nil || f.useCircuitBreaker(providerID) {
+		return f.cbReg.Get(BreakerKey(providerID, "", "")), f.cbReg.Get(BreakerKey(providerID, model, ""))
+	}
+	if f.breakerScope == "" || f.orgBreakers == nil {
+		return nil, nil
+	}
+	return f.orgBreakers.Get(f.breakerScope, providerID), nil
+}
+
+// Settings returns f's failover config and retryer, so a router of an org's
+// own can keep the global failover behaviour while selecting differently.
+func (f *Failover) Settings() (config.FailoverConfig, *Retryer) {
+	return f.cfg, f.retryer
+}
+
+// Breakers returns f's circuit breaker registry, nil when it has none.
+func (f *Failover) Breakers() *CircuitBreakerRegistry {
+	if f == nil {
+		return nil
+	}
+	return f.cbReg
+}
+
 // IsEnabled returns true if failover is enabled and a router is available.
 func (f *Failover) IsEnabled() bool {
 	return f != nil && f.cfg.Enabled && f.router != nil
 }
 
-// IsGatewayToolRefusal reports a 400 the gateway raised itself, before any
-// upstream call, because the request's tool settings cannot be carried
-// faithfully (an error built by models.ErrToolRefusal). Another target or
-// model would not make the request valid, and one that ignores the setting
-// would answer 200 and hide the refusal, so it is never retried or failed
-// over, whatever status list is configured. It matches the marker the gateway
-// set at construction, never a code or message text, so an upstream error
-// that happens to carry the same code does not qualify.
-func IsGatewayToolRefusal(err error) bool {
-	var apiErr *models.APIError
-	return errors.As(err, &apiErr) && apiErr.Status == 400 && apiErr.IsToolRefusal()
-}
-
-// ShouldFailover returns true if the error should trigger a failover attempt.
+// ShouldFailover returns true if the error should trigger a failover
+// attempt: its status or its provider's own status is in the failover list,
+// or it is a provider timeout and on_timeout is set.
 func (f *Failover) ShouldFailover(err error) bool {
 	if err == nil || DispatchRejection(err) != nil || IsGatewayToolRefusal(err) {
 		return false
 	}
 
-	// Check APIError status code.
 	var apiErr *models.APIError
-	if errors.As(err, &apiErr) {
-		if f.codes[apiErr.Status] {
-			return true
-		}
-		return false
+	if errors.As(err, &apiErr) && matchesStatus(f.codes, apiErr) {
+		return true
 	}
-
-	// Check timeout errors.
-	if f.cfg.OnTimeout {
-		if isTimeoutError(err) {
-			return true
-		}
-	}
-
-	return false
+	return f.cfg.OnTimeout && isProviderTimeout(err)
 }
 
-// Execute runs the failover loop, trying providers until one succeeds or all fail.
+// Execute runs the failover loop, trying providers until one succeeds or all
+// fail. On failure it returns no result, only the run's error: the request
+// path records each attempt itself as it ends.
 func (f *Failover) Execute(ctx context.Context, model string, call FailoverCallFunc) (*FailoverResult, error) {
-	result, _, err := f.execute(ctx, model, call, false)
-	return result, err
+	res, _, err := f.executeObserved(ctx, model, call, nil, false)
+	return res, err
 }
 
 // ExecuteStream transfers the successful attempt's lease to the stream consumer.
-// Failed startup retries share a lease and complete only their final outcome.
 func (f *Failover) ExecuteStream(ctx context.Context, model string, call FailoverCallFunc) (*FailoverResult, *ProbeLease, error) {
-	return f.execute(ctx, model, call, true)
+	return f.executeObserved(ctx, model, call, nil, true)
 }
 
-func (f *Failover) execute(ctx context.Context, model string, call FailoverCallFunc, transfer bool) (*FailoverResult, *ProbeLease, error) {
-	excluded := make(map[string]bool)
-	var lastErr error
-	// exclusionErr is the latest exclusion for any reason but a dispatch
-	// rejection (a lock, say); rejectionErr the latest that is one (a target
-	// the caller's credential does not grant). They are kept apart so that a
-	// rejection never masks another reason a target was left out.
-	var exclusionErr, rejectionErr error
-	var circuitRefused bool
-	var originalProvider string
-	independent := f.independentHealth
-	if f.admit == nil && f.breakerScope != "" && f.useCircuitBreaker != nil {
-		// A routing-owned traversal uses its own credential filter. A server
-		// traversal instead supplies the resolved adapter at both boundaries.
-		independent = func(id string) bool { return !f.useCircuitBreaker(id) }
-	}
+func (f *Failover) ExecuteObserved(ctx context.Context, model string, call FailoverCallFunc, onExclude func(models.Attempt)) (*FailoverResult, error) {
+	res, _, err := f.executeObserved(ctx, model, call, onExclude, false)
+	return res, err
+}
 
-	// Refused targets are excluded, but only admitted provider calls spend the
-	// attempt budget. Selection ends once all distinct providers are excluded.
-	attempt := 0
+func (f *Failover) executeObserved(ctx context.Context, model string, call FailoverCallFunc, onExclude func(models.Attempt), transfer bool) (*FailoverResult, *ProbeLease, error) {
+	excluded := make(map[string]bool)
+	res := &FailoverResult{}
+	var lastErr error // the run's error: the latest provider failure
+	var prevErr error // what triggered the next attempt, for its reason
+
+	preferred := PreferredProviderFromContext(ctx)
+	attempt, tried := 0, 0
 	for attempt < f.cfg.MaxAttempts {
 		if err := ctx.Err(); err != nil {
 			if lastErr != nil {
@@ -221,155 +303,222 @@ func (f *Failover) execute(ctx context.Context, model string, call FailoverCallF
 			}
 			return nil, nil, err
 		}
-		// Select a target, excluding already-tried providers.
-		result, err := f.router.SelectForScope(model, excluded, false, independent)
+		var result *RoutingResult
+		var err error
+		if preferred != "" && !excluded[preferred] {
+			result, err = f.router.SelectPreferred(model, preferred, excluded)
+		} else if f.independentHealth != nil {
+			result, err = f.router.SelectForScope(model, excluded, false, f.independentHealth)
+		} else if len(excluded) == 0 {
+			result, err = f.router.Select(model)
+		} else {
+			result, err = f.router.SelectExcluding(model, excluded)
+		}
 		if err != nil {
 			if lastErr != nil {
-				return nil, nil, lastErr // Return the actual provider error, not "no targets"
+				return nil, nil, lastErr
 			}
-			// A rejection is the answer only when every target was left out
-			// for that reason: none was refused by its circuit, none excluded
-			// otherwise, and none (an unhealthy one, say) was never offered.
-			// Any other mix is ordinary unavailability, reported below.
-			if rejectionErr != nil && exclusionErr == nil && !circuitRefused && f.router.everyTargetIn(model, excluded) {
-				return nil, nil, rejectionErr
+			var refusal *models.APIError
+			if errors.As(err, &refusal) {
+				return nil, nil, err
 			}
-			if exclusionErr != nil && rejectionErr == nil && !circuitRefused {
-				return nil, nil, exclusionErr
+			if errors.Is(prevErr, ErrCircuitOpen) {
+				return nil, nil, models.ErrServiceUnavailable(fmt.Sprintf("every provider tried for model %q has an open circuit and is unavailable", model))
 			}
 			if len(excluded) > 0 || f.router.TargetCount(model) > 0 {
-				return nil, nil, ProvidersUnavailableError(fmt.Sprintf("all providers for model %q are unavailable", model))
+				return nil, nil, models.ErrServiceUnavailable(fmt.Sprintf("all providers for model %q are unavailable", model))
 			}
 			return nil, nil, err
 		}
 
-		if originalProvider == "" {
-			originalProvider = result.Target.ProviderID
+		target := result.Target
+		targetModel := target.ModelFor(model)
+		if res.OriginalProvider == "" {
+			res.OriginalProvider = target.ProviderID
+		}
+		kind := models.AttemptPrimary
+		if tried > 0 {
+			kind = models.AttemptFailover
+		}
+		tried++
+
+		var cbLease, recLease, extraModelLease *ProbeLease
+		if f.admit != nil {
+			lease, admitErr := f.admit(ctx, target.ProviderID)
+			if admitErr != nil {
+				if exclusionOf(admitErr) != nil || IsCircuitOpen(admitErr) {
+					a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
+					if onExclude != nil {
+						onExclude(a)
+					}
+					prevErr = ErrCircuitOpen
+					excluded[target.ProviderID] = true
+					continue
+				}
+				return nil, nil, admitErr
+			}
+			recLease = lease
+			if f.cbReg.IsEnabled() && (f.useCircuitBreaker == nil || f.useCircuitBreaker(target.ProviderID)) {
+				if modelCB := f.cbReg.Get(BreakerKey(target.ProviderID, targetModel, "")); modelCB != nil {
+					var ok bool
+					extraModelLease, ok = modelCB.Acquire()
+					if !ok {
+						recLease.Abandon()
+						a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
+						if onExclude != nil {
+							onExclude(a)
+						}
+						prevErr = ErrCircuitOpen
+						excluded[target.ProviderID] = true
+						continue
+					}
+				}
+			}
+		} else {
+			cb, modelCB := f.attemptBreakers(target.ProviderID, targetModel)
+			var ok bool
+			cbLease, ok = cb.Acquire()
+			if !ok {
+				a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
+				if onExclude != nil {
+					onExclude(a)
+				}
+				prevErr = ErrCircuitOpen
+				excluded[target.ProviderID] = true
+				continue
+			}
+			var modelLease *ProbeLease
+			modelLease, ok = modelCB.Acquire()
+			if !ok {
+				cbLease.Abandon()
+				a := res.record(ctx, kind, AttemptReason(prevErr), target.ProviderID, targetModel, time.Now(), ErrCircuitOpen)
+				if onExclude != nil {
+					onExclude(a)
+				}
+				prevErr = ErrCircuitOpen
+				excluded[target.ProviderID] = true
+				continue
+			}
+			recLease = modelLease
+			if recLease == nil {
+				recLease = cbLease
+				cbLease = nil
+			}
 		}
 
-		// Resolve and admit before retrying; refusal is explicit local provenance.
-		var lease *ProbeLease
-		var admissionErr error
-		if f.admit != nil {
-			lease, admissionErr = f.admit(ctx, result.Target.ProviderID)
-		} else {
-			cb := f.circuitBreakerFor(result.Target.ProviderID)
+		attempt++
+		callErr := f.callTarget(ctx, res, kind, prevErr, target, targetModel, call)
+		excluded[target.ProviderID] = true
+
+		if _, before, skipped := SkippedHop(callErr); skipped {
+			recLease.Abandon()
+			extraModelLease.Abandon()
+			cbLease.Abandon()
+			if lastErr == nil {
+				lastErr = before
+				if lastErr == nil {
+					lastErr = callErr
+				}
+			}
 			if ctx.Err() != nil {
-				admissionErr = ctx.Err()
-			} else {
-				var allowed bool
-				lease, allowed = cb.Acquire()
-				if !allowed {
-					admissionErr = CircuitOpenError()
-				}
-			}
-		}
-		if admissionErr != nil {
-			if IsCircuitOpen(admissionErr) {
-				circuitRefused = true
-				excluded[result.Target.ProviderID] = true
-				continue
-			}
-			if policy := exclusionOf(admissionErr); f.admit != nil && policy != nil {
-				if DispatchRejection(policy.exhausted) != nil {
-					rejectionErr = policy.exhausted
-				} else {
-					exclusionErr = policy.exhausted
-				}
-				excluded[result.Target.ProviderID] = true
-				continue
-			}
-			// A rejection of the request itself, not of this target, ends the
-			// traversal as it is, ahead of an earlier provider error.
-			if DispatchRejection(admissionErr) != nil {
-				return nil, nil, admissionErr
-			}
-			if lastErr != nil {
 				return nil, nil, lastErr
 			}
-			return nil, nil, admissionErr
-		}
-
-		// Create per-attempt timeout if configured so later attempts get full time.
-		attemptCtx := ctx
-		var attemptCancel context.CancelFunc
-		if f.cfg.PerAttemptTimeout > 0 {
-			attemptCtx, attemptCancel = context.WithTimeout(ctx, f.cfg.PerAttemptTimeout)
-		}
-
-		// Call the provider (with retry if configured).
-		attempt++
-		var callErr, previousErr error
-		invoke := func() error {
-			if err := attemptCtx.Err(); err != nil {
-				if previousErr != nil {
-					return previousErr
-				}
-				return err
-			}
-			previousErr = call(attemptCtx, result.Target.ProviderID, result.Target.ModelOverride)
-			return previousErr
-		}
-		if f.retryer.IsEnabled() {
-			_, callErr = f.retryer.Execute(attemptCtx, invoke)
-		} else {
-			callErr = invoke()
-		}
-		if callErr == nil && attemptCtx.Err() != nil {
-			callErr = attemptCtx.Err()
-		}
-
-		// Classify before canceling the short-lived startup/attempt context.
-		if callErr != nil || !transfer {
-			lease.Complete(attemptCtx, callErr)
-		}
-		if attemptCancel != nil {
-			attemptCancel()
+			continue
 		}
 
 		if callErr == nil {
-			return &FailoverResult{
-				ProviderID:       result.Target.ProviderID,
-				ModelOverride:    result.Target.ModelOverride,
-				Attempts:         attempt,
-				OriginalProvider: originalProvider,
-				FallbackUsed:     result.Target.ProviderID != originalProvider,
-				StrategyName:     result.StrategyName,
-			}, lease, nil
+			cbLease.Abandon()
+			res.ProviderID = target.ProviderID
+			res.ModelOverride = target.ModelOverride
+			res.Attempts = attempt
+			res.AdmittedAttempts = attempt
+			res.FallbackUsed = tried > 1
+			res.StrategyName = result.StrategyName
+			if transfer {
+				return res, JoinProbeLeases(recLease, extraModelLease), nil
+			}
+			recLease.Complete(ctx, nil)
+			extraModelLease.Complete(ctx, nil)
+			return res, nil, nil
 		}
 
-		lastErr = callErr
-		excluded[result.Target.ProviderID] = true
+		recLease.Complete(ctx, callErr)
+		extraModelLease.Complete(ctx, callErr)
+		cbLease.Abandon()
 
-		// Check if we should failover.
+		lastErr, prevErr = callErr, callErr
+
 		if !f.ShouldFailover(callErr) {
 			return nil, nil, callErr
 		}
 
-		// Check context cancellation.
 		if ctx.Err() != nil {
 			return nil, nil, lastErr
 		}
 	}
 
+	if lastErr == nil && errors.Is(prevErr, ErrCircuitOpen) {
+		return nil, nil, models.ErrServiceUnavailable(fmt.Sprintf("every provider tried for model %q has an open circuit", model))
+	}
 	return nil, nil, lastErr
 }
 
-// isTimeoutError checks if an error is a timeout.
-func isTimeoutError(err error) bool {
-	if errors.Is(err, context.DeadlineExceeded) {
-		return true
+// callTarget calls one target, through the retryer when it is enabled, and
+// records each try: the first as kind, every later one as a retry. prevErr
+// is the error before the first try. It returns the last try's error.
+func (f *Failover) callTarget(ctx context.Context, res *FailoverResult, kind models.AttemptKind, prevErr error, target RoutingTarget, targetModel string, call FailoverCallFunc) error {
+	// Create per-attempt timeout if configured so later attempts get full time.
+	attemptCtx := ctx
+	if f.cfg.PerAttemptTimeout > 0 {
+		var cancel context.CancelFunc
+		attemptCtx, cancel = context.WithTimeout(ctx, f.cfg.PerAttemptTimeout)
+		defer cancel()
 	}
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return true
+
+	var started time.Time
+	try := func() error {
+		started = time.Now()
+		return call(attemptCtx, target.ProviderID, target.ModelOverride)
 	}
-	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return true
+	onTry := func(n int, err error) {
+		k := kind
+		if n > 0 {
+			k = models.AttemptRetry
+		}
+		res.record(attemptCtx, k, AttemptReason(prevErr), target.ProviderID, targetModel, started, err)
+		prevErr = err
 	}
-	var apiErr *models.APIError
-	if errors.As(err, &apiErr) {
-		return apiErr.Status == 408 || apiErr.Status == 504
+
+	// Call the provider (with retry if configured).
+	_, err := f.retryer.ExecuteObserved(attemptCtx, try, onTry)
+	return err
+}
+
+// record builds the attempt that started at started and ended with err,
+// appends it while the run is under models.MaxAttempts, and returns it.
+func (r *FailoverResult) record(ctx context.Context, kind models.AttemptKind, reason, providerID, model string, started time.Time, err error) models.Attempt {
+	outcome, class, origin := AttemptResult(ctx, err)
+	if skipReason, _, ok := SkippedHop(err); ok {
+		reason = skipReason
 	}
-	return false
+	a := models.Attempt{
+		Index:        len(r.AttemptRecords) + 1,
+		Kind:         kind,
+		Reason:       reason,
+		Provider:     providerID,
+		Model:        model,
+		StatusCode:   AttemptStatus(err),
+		Outcome:      outcome,
+		ErrorClass:   class,
+		ErrorOrigin:  origin,
+		ErrorMessage: AttemptErrorMessage(err),
+		StartedAt:    started,
+	}
+	if outcome != models.OutcomeSkipped && outcome != models.OutcomeCircuitOpen {
+		a.LatencyMs = time.Since(started).Milliseconds()
+	}
+	if len(r.AttemptRecords) < models.MaxAttempts {
+		r.AttemptRecords = append(r.AttemptRecords, a)
+	}
+	return a
 }

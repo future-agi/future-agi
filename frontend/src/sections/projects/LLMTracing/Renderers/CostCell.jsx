@@ -86,6 +86,51 @@ const CostCell = ({ value, data }) => {
   const inputCost = data?.input_cost;
   const outputCost = data?.output_cost;
 
+  const hasTokenUsage =
+    Number(data?.total_tokens ?? 0) > 0 ||
+    Number(data?.prompt_tokens ?? 0) > 0 ||
+    Number(data?.completion_tokens ?? 0) > 0;
+  const isUnpriced =
+    data?.cost_status === "unknown" ||
+    data?.price_known === false ||
+    data?.unpriced === true ||
+    data?.cost_is_unknown === true ||
+    (isMoneyValue(totalCost) &&
+      Number(totalCost) === 0 &&
+      hasTokenUsage &&
+      data?.cost_is_explicit !== true &&
+      data?.price_known !== true &&
+      inputCost == null &&
+      outputCost == null);
+
+  if (isUnpriced) {
+    return (
+      <Tooltip
+        enterTouchDelay={0}
+        classes={{ tooltip: "ds-hovercard" }}
+        title="Price unknown for this model — usage is unpriced rather than free."
+        arrow
+        placement="bottom"
+      >
+        <Typography
+          variant="body2"
+          data-testid="cost-cell-unknown"
+          sx={{
+            fontSize: 12,
+            color: "text.secondary",
+            fontStyle: "italic",
+            px: 1.5,
+            width: "100%",
+            textAlign: "right",
+            whiteSpace: "nowrap",
+          }}
+        >
+          Unknown
+        </Typography>
+      </Tooltip>
+    );
+  }
+
   if (!isMoneyValue(totalCost)) {
     return (
       <Typography

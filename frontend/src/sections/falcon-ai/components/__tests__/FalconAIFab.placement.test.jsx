@@ -8,7 +8,7 @@ vi.mock("src/hooks/useCapabilities", () => ({
   useFeatureAllowed: () => ({ allowed: true }),
 }));
 
-vi.mock("../store/useFalconStore", () => ({
+vi.mock("../../store/useFalconStore", () => ({
   default: (selector) =>
     selector({
       isSidebarOpen: false,

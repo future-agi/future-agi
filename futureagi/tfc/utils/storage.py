@@ -10,6 +10,7 @@ import tempfile
 import time
 import traceback
 import uuid
+from datetime import timedelta
 from io import BytesIO
 from urllib.parse import urlparse
 
@@ -31,6 +32,7 @@ from tfc.utils.storage_client import (
     ensure_bucket,
     extract_object_key,
     get_object_url,
+    get_presigned_object_url,
     get_storage_client,
 )
 
@@ -1349,7 +1351,8 @@ def upload_file_to_s3(
                     )
                 )
 
-        # Generate and return the public URL of the uploaded file
+        # Return the object URL of the uploaded file; models and users read
+        # knowledge base files through signed links or the download route.
         url = get_object_url(bucket_name, object_key)
         return url
 
@@ -1358,7 +1361,121 @@ def upload_file_to_s3(
         raise ValueError(get_error_message("ERROR_FILE_UPLOAD").format(str(e))) from e
 
 
-def get_file_from_s3(kb_id, bucket_name=os.getenv("MINIO_BUCKET_NAME")):
+def _parse_uuid(value: object) -> uuid.UUID | None:
+    ref: object = getattr(value, "pk", value)
+    if isinstance(ref, uuid.UUID):
+        return ref
+    if not isinstance(ref, str):
+        return None
+    try:
+        return uuid.UUID(ref)
+    except ValueError:
+        return None
+
+
+def _log_unresolved_kb(
+    kb_id: object,
+    kb_uuid: uuid.UUID | None,
+    *,
+    has_org: bool,
+) -> None:
+    ref: object = getattr(kb_id, "pk", kb_id)
+    if ref is None or (isinstance(ref, str) and not ref.strip()):
+        return
+    logger.warning(
+        "knowledge_base_scope_unresolved",
+        kb_id=str(kb_uuid) if kb_uuid is not None else None,
+        has_org=has_org,
+    )
+
+
+def resolve_owned_kb_id(
+    kb_id: object,
+    *,
+    organization_id: object,
+    workspace_id: object = None,
+) -> uuid.UUID | None:
+    """Return the canonical KB UUID when the caller's organization owns it.
+
+    When ``workspace_id`` is given, the KB must be visible from that active
+    workspace in ``organization_id``. When ``workspace_id`` is ``None``, the
+    KB is checked against the organization's active default workspace (including
+    legacy null-workspace KBs), or only null-workspace KBs if the organization
+    has no active default workspace.
+    """
+    kb_uuid = _parse_uuid(kb_id)
+    org_uuid = _parse_uuid(organization_id)
+    has_org = org_uuid is not None
+    if kb_uuid is None or org_uuid is None:
+        _log_unresolved_kb(kb_id, kb_uuid, has_org=has_org)
+        return None
+
+    from accounts.models.workspace import Workspace
+    from model_hub.models.develop_dataset import KnowledgeBaseFile
+    from model_hub.utils.workspace_scope import workspace_filter
+
+    queryset = KnowledgeBaseFile.no_workspace_objects.filter(
+        id=kb_uuid,
+        organization_id=org_uuid,
+        deleted=False,
+    )
+
+    if workspace_id is not None:
+        ws_uuid = _parse_uuid(workspace_id)
+        if ws_uuid is None:
+            _log_unresolved_kb(kb_id, kb_uuid, has_org=True)
+            return None
+        workspace = Workspace.no_workspace_objects.filter(
+            pk=ws_uuid,
+            organization_id=org_uuid,
+            is_active=True,
+        ).first()
+        if workspace is None:
+            _log_unresolved_kb(kb_id, kb_uuid, has_org=True)
+            return None
+        queryset = queryset.filter(workspace_filter(workspace))
+    else:
+        default_workspace = Workspace.no_workspace_objects.filter(
+            organization_id=org_uuid,
+            is_active=True,
+            is_default=True,
+        ).first()
+        if default_workspace is not None:
+            queryset = queryset.filter(workspace_filter(default_workspace))
+        else:
+            queryset = queryset.filter(workspace__isnull=True)
+
+    if not queryset.exists():
+        _log_unresolved_kb(kb_id, kb_uuid, has_org=True)
+        return None
+    return kb_uuid
+
+
+# Knowledge base files are private: models read them through signed links that
+# stay valid for an hour, long enough for a multi-stage evaluation; users read
+# them through the authenticated download route.
+KB_FILE_URL_EXPIRY = timedelta(hours=1)
+
+
+def kb_file_url(key):
+    """A short-lived signed read link for one knowledge base object key."""
+    return get_presigned_object_url(UPLOAD_BUCKET_NAME, key, expires=KB_FILE_URL_EXPIRY)
+
+
+def list_kb_object_keys(kb_id, *, organization_id, workspace_id=None):
+    """Object keys of a knowledge base's files, when the caller owns the KB.
+
+    Returns an empty list when the KB does not resolve for ``organization_id``
+    (and ``workspace_id``, see :func:`resolve_owned_kb_id`). Raises
+    ``ValueError`` when the bucket is missing or the listing fails.
+    """
+    owned_kb_id = resolve_owned_kb_id(
+        kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    if owned_kb_id is None:
+        return []
 
     bucket_name = UPLOAD_BUCKET_NAME
 
@@ -1368,21 +1485,38 @@ def get_file_from_s3(kb_id, bucket_name=os.getenv("MINIO_BUCKET_NAME")):
 
     try:
         # List all objects in the knowledge-base/kb_id/ prefix
-        object_prefix = f"knowledge-base/{kb_id}/"
+        object_prefix = f"knowledge-base/{owned_kb_id}/"
         objects = minio_client.list_objects(
             bucket_name, prefix=object_prefix, recursive=True
         )
-
-        file_urls = []
-
-        for obj in objects:
-            url = get_object_url(bucket_name, obj.object_name)
-            file_urls.append(url)
-
-        return file_urls
+        return [obj.object_name for obj in objects]
     except Exception as e:
         logger.exception(f"Error retrieving files from S3: {str(e)}")
         raise ValueError("Error retrieving files from S3")
+
+
+def get_file_from_s3(
+    kb_id,
+    bucket_name=os.getenv("MINIO_BUCKET_NAME"),
+    *,
+    organization_id=None,
+    workspace_id=None,
+):
+    """``(object_key, signed_url)`` for each file of a KB the caller owns.
+
+    The key identifies the file (for de-duplication and its format); the
+    signed URL is what a model is given to read it.
+    """
+    keys = list_kb_object_keys(
+        kb_id,
+        organization_id=organization_id,
+        workspace_id=workspace_id,
+    )
+    try:
+        return [(key, kb_file_url(key)) for key in keys]
+    except Exception as e:
+        logger.exception("kb_file_url_signing_failed")
+        raise ValueError("Error retrieving files from S3") from e
 
 
 def audio_bytes_from_url_or_base64(

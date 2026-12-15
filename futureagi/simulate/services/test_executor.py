@@ -1,7 +1,6 @@
 # ruff: noqa: E402 -- imports follow the try/except stub blocks that define their fallbacks
 import contextlib
 import contextvars
-import gc
 import json
 import os
 import re
@@ -285,7 +284,11 @@ from simulate.models import (
     TestExecution,
 )
 from simulate.models.run_test import CreateCallExecution
-from simulate.models.simulator_agent import SimulatorAgent
+from simulate.models.scenarios import run_test_scenario_scope
+from simulate.models.simulator_agent import (
+    SimulatorAgent,
+    run_test_simulator_agent_scope,
+)
 from simulate.models.test_execution import EvalExplanationSummaryStatus
 from simulate.pydantic_schemas.chat import SimulationCallType
 from simulate.selectors.runs import user_executions
@@ -332,6 +335,7 @@ from simulate.utils.verdicts import (
     has_stored_verdict,
     held_harness_result,
     store_eval_row,
+    top_up_payer,
 )
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
@@ -747,8 +751,12 @@ class TestExecutor:
                 agent_version = run_test.agent_version
 
                 if simulator_id:
+                    # Only an agent in the run test's organization and
+                    # workspace scope; any other id uses the run test's own.
                     try:
-                        simulator_agent = SimulatorAgent.objects.get(id=simulator_id)
+                        simulator_agent = SimulatorAgent.objects.get(
+                            run_test_simulator_agent_scope(run_test), id=simulator_id
+                        )
                     except SimulatorAgent.DoesNotExist:
                         logger.warning(
                             f"Simulator agent not found: {simulator_id}, using default"
@@ -826,7 +834,7 @@ class TestExecutor:
             for scenario_id in scenario_ids:
                 try:
                     scenario = Scenarios.objects.get(
-                        id=scenario_id, organization=run_test.organization
+                        run_test_scenario_scope(run_test), id=scenario_id
                     )
                     scenario_objects[scenario_id] = scenario
 
@@ -4074,19 +4082,31 @@ class TestExecutor:
                 except ImportError:
                     emit = None
 
-                emit(
-                    UsageEvent(
-                        org_id=str(organization.id),
-                        event_type=BillingEventType.VOICE_CALL,
-                        amount=max(1, round(float(duration_minutes))),
-                        properties={
-                            "source": "simulate",
-                            "source_id": str(call_execution.id),
-                            "duration_seconds": call_execution.duration_seconds,
-                            "provider": call_execution.service_provider_call_id or "",
-                        },
-                    )
+                from simulate.services.harness_usage import (
+                    voice_billable_minutes,
+                    voice_billable_seconds,
+                    voice_call_usage_event_id,
                 )
+
+                billable_secs = voice_billable_seconds(call_execution.duration_seconds)
+                billable_mins = voice_billable_minutes(call_execution.duration_seconds)
+                if billable_secs > 0 and billable_mins > 0:
+                    emit(
+                        UsageEvent(
+                            event_id=voice_call_usage_event_id(call_execution.id),
+                            org_id=str(organization.id),
+                            event_type=BillingEventType.VOICE_CALL,
+                            amount=float(billable_mins),
+                            properties={
+                                "source": "simulate",
+                                "source_id": str(call_execution.id),
+                                "duration_seconds": call_execution.duration_seconds,
+                                "billable_seconds": billable_secs,
+                                "provider": call_execution.service_provider_call_id
+                                or "",
+                            },
+                        )
+                    )
             except Exception:
                 pass
 
@@ -5459,14 +5479,9 @@ class TestExecutor:
                     f"Updated call execution {call_execution.id} with S3 URLs. Fields: {fields_to_update}"
                 )
 
-            # Free memory after all conversions are complete
-            gc.collect()
-
         except Exception as e:
             logger.error(f"Error getting transcript data: {str(e)}")
             traceback.print_exc()
-            # Clean up memory on error
-            gc.collect()
 
         return transcript_data
 
@@ -5511,7 +5526,11 @@ class TestExecutor:
             # )
             scenario_ids = call_execution.test_execution.scenario_ids or []
             scenario_column_order_qs = (
-                Scenarios.objects.filter(id__in=scenario_ids, deleted=False)
+                Scenarios.objects.filter(
+                    run_test_scenario_scope(call_execution.test_execution.run_test),
+                    id__in=scenario_ids,
+                    deleted=False,
+                )
                 .select_related("dataset")
                 .values_list("dataset__column_order", flat=True)
                 if scenario_ids
@@ -5631,7 +5650,10 @@ class TestExecutor:
                                 column_dataset_name = column.dataset.name
                                 # Find which scenario uses this dataset
                                 column_scenario = Scenarios.objects.get(
-                                    dataset=column.dataset
+                                    run_test_scenario_scope(
+                                        call_execution.test_execution.run_test
+                                    ),
+                                    dataset=column.dataset,
                                 )
                                 if column_scenario:
                                     column_scenario_name = column_scenario.name
@@ -5642,7 +5664,11 @@ class TestExecutor:
                         test_scenarios = (
                             list(
                                 Scenarios.objects.filter(
-                                    id__in=scenario_ids, deleted=False
+                                    run_test_scenario_scope(
+                                        call_execution.test_execution.run_test
+                                    ),
+                                    id__in=scenario_ids,
+                                    deleted=False,
                                 ).values_list("name", flat=True)
                             )
                             if scenario_ids
@@ -5756,6 +5782,10 @@ class TestExecutor:
             source = eval_source(call_execution.test_execution_id)
             # A fix's check run counts what its evals bill, and nobody reads its localizer.
             check_run = source == FIX_CHECK_RUN_EVAL_SOURCE
+            # A later winner's top-up of another fix's run names its payer in the row it grades.
+            payer = top_up_payer(
+                (call_execution.eval_outputs or {}).get(str(eval_config.id))
+            )
             eval_result = run_eval_func(
                 config=config,
                 mappings=updated_mapping,
@@ -5768,7 +5798,9 @@ class TestExecutor:
                 source=source,
                 call_context=_call_context,
                 on_billed=partial(
-                    accrue_run_eval_cost, call_execution.test_execution_id
+                    accrue_run_eval_cost,
+                    call_execution.test_execution_id,
+                    **({"top_up_for": payer} if payer else {}),
                 ),
             )
 

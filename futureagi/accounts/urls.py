@@ -14,6 +14,7 @@ from accounts.views.gcp_marketplace import (
     gcp_marketplace_verify_token,
 )
 from accounts.views.handoff_exchange import HandoffRedeemView, WebSocketTicketView
+from accounts.views.invite_join import InviteJoinAPIView
 from accounts.views.keys import GetKeysView, SecretKeyAPIViewSet
 from accounts.views.organization_selection import (
     OrganizationSelectionView,
@@ -52,6 +53,7 @@ from accounts.views.signup import (
     user_signup,
 )
 from accounts.views.two_factor_views import (
+    OrgTwoFactorAffectedKeysView,
     OrgTwoFactorPolicyView,
     RecoveryCodesRegenerateView,
     RecoveryCodesView,
@@ -233,6 +235,11 @@ rbac_urls = [
         "organization/invite/cancel/",
         InviteCancelAPIView.as_view(),
         name="rbac_invite_cancel",
+    ),
+    path(
+        "organization/invite/join/<uuid:invite_id>/<str:token>/",
+        InviteJoinAPIView.as_view(),
+        name="rbac_invite_join",
     ),
     path(
         "organization/members/",
@@ -418,6 +425,11 @@ org_2fa_urls = [
         "organization/2fa-policy/",
         OrgTwoFactorPolicyView.as_view(),
         name="org_2fa_policy",
+    ),
+    path(
+        "organization/2fa-policy/affected-keys/",
+        OrgTwoFactorAffectedKeysView.as_view(),
+        name="org_2fa_affected_keys",
     ),
 ]
 

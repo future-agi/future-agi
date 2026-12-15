@@ -98,6 +98,7 @@ def _stub_job(
         assembled_bundle_id=None,
         run_test_id=None,
         test_execution_id=None,
+        environment_version_id=None,
         state=state,
         current_stage=stage,
         scenario_count=scenario_count,
@@ -408,7 +409,7 @@ class TestStopCheckpointOrderAndStage:
         gateway = object.__new__(HostedHarnessGateway)
         gateway._provider_error = None
         gateway.client = SimpleNamespace(name="e2b", get=lambda _ref: sandbox)
-        gateway._await_guest_seal = lambda _a: order.append("seal")
+        gateway._await_guest_seal = lambda _a, **_kw: order.append("seal")
         gateway._delete_and_record = lambda _a, **_kw: order.append("delete") or job
 
         attempt_mgr = MagicMock()
@@ -444,6 +445,14 @@ class TestStopCheckpointOrderAndStage:
                 "simulate.services.harness_versioning.assembly.release_certify_claim_best_effort"
             ),
             patch("simulate.services.harness_cancel.confirm_cancel"),
+            # The wait for the guest to exit would poll this fake sandbox for the
+            # whole shutdown window: it is replaced, and only its place is recorded.
+            patch.object(
+                HostedHarnessGateway,
+                "_await_guest_exit",
+                autospec=True,
+                side_effect=lambda *_a: order.append("guest_exit"),
+            ),
         ):
             gateway.cancel(job, reason=USER_CANCELED, await_seal=True)
 
@@ -452,6 +461,7 @@ class TestStopCheckpointOrderAndStage:
             "upload_cancel",
             "signal_guest",
             "seal",
+            "guest_exit",
             "pack_tar",
             "download_tar",
             "save_checkpoint",
@@ -1472,6 +1482,10 @@ class TestPerStageLaunchCommands:
             patch(
                 "simulate.services.hosted_harness_gateway.scope_dispatch_to_registered",
                 side_effect=lambda p, _j: p,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.HostedHarnessGateway._finish_refused_cleanup",
+                return_value=None,
             ),
             patch(
                 "simulate.services.hosted_harness_gateway.HostedHarnessGateway._record_created_sandbox",

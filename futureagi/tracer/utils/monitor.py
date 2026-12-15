@@ -125,7 +125,10 @@ def get_interval_kind(monitor: UserAlertMonitor) -> str:
     """Calendar bucket kind for the monitor's frequency (Trunc parity)."""
     interval = timedelta(minutes=monitor.alert_frequency)
 
-    if monitor.metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
+    if monitor.metric_type in (
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+        MonitorMetricTypeChoices.DAILY_COST,
+    ):
         interval = timedelta(days=1)
     elif monitor.metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         interval = timedelta(days=30)
@@ -408,7 +411,10 @@ def _get_metric_value(
 
     # DAILY/MONTHLY are trailing windows regardless of alert_frequency.
     ch_start = start_time
-    if metric_type == MonitorMetricTypeChoices.DAILY_TOKENS_SPENT:
+    if metric_type in (
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+        MonitorMetricTypeChoices.DAILY_COST,
+    ):
         ch_start = end_time - timedelta(days=1)
     elif metric_type == MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT:
         ch_start = end_time - timedelta(days=30)

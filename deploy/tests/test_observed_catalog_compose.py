@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -297,6 +298,42 @@ class ComposeContractTests(unittest.TestCase):
                 self.assertIn("fi-collector-data", config["volumes"])
                 self.assertIn("property-catalog-kafka-data", config["volumes"])
                 self.assertNotIn("property-catalog-sequencer-data", config["volumes"])
+
+    def test_property_catalog_kafka_uses_standard_broker_image_and_metadata_healthcheck(
+        self,
+    ):
+        def duration_seconds(value):
+            if isinstance(value, (int, float)):
+                return value / 1_000_000_000
+            total = 0.0
+            for amount, unit in re.findall(r"(\d+(?:\.\d+)?)(ns|us|µs|ms|s|m|h)", str(value)):
+                scale = {
+                    "ns": 1e-9,
+                    "us": 1e-6,
+                    "µs": 1e-6,
+                    "ms": 1e-3,
+                    "s": 1.0,
+                    "m": 60.0,
+                    "h": 3600.0,
+                }[unit]
+                total += float(amount) * scale
+            return total
+
+        services = compose()["services"]
+        topic_init_image = services["property-catalog-topic-init"]["image"]
+        self.assertNotIn("kafka-native", topic_init_image)
+        for name in ("property-catalog-kafka-volume-init", "property-catalog-kafka"):
+            with self.subTest(service=name):
+                self.assertEqual(services[name]["image"], topic_init_image)
+        hc = services["property-catalog-kafka"]["healthcheck"]
+        probe = " ".join(hc["test"])
+        self.assertIn("/opt/kafka/bin/kafka-topics.sh", probe)
+        self.assertIn("--list", probe)
+        self.assertIn("KAFKA_HEAP_OPTS=", probe)
+        self.assertNotIn("nc -z", probe)
+        self.assertGreaterEqual(duration_seconds(hc["timeout"]), 10.0)
+        self.assertGreaterEqual(duration_seconds(hc["start_period"]), 30.0)
+        self.assertGreaterEqual(hc["retries"], 30)
 
     def test_old_topic_overrides_do_not_change_observation_namespace(self):
         config = compose(

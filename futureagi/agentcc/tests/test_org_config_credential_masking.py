@@ -51,6 +51,10 @@ GATEWAY_CONFIG = "/agentcc/gateways/default/config/"
 UPDATE_CONFIG = "/agentcc/gateways/default/update-config/"
 UPDATE_PROVIDER = "/agentcc/gateways/default/update-provider/"
 REMOVE_PROVIDER = "/agentcc/gateways/default/remove-provider/"
+HEALTH_CHECK = "/agentcc/gateways/default/health_check/"
+GATEWAYS = "/agentcc/gateways/"
+GATEWAY_DETAIL = "/agentcc/gateways/default/"
+GATEWAY_PROVIDERS = "/agentcc/gateways/default/providers/"
 ORG_CONFIGS = "/agentcc/org-configs/"
 
 ROLES = {
@@ -182,6 +186,14 @@ def healthy_gateway():
         client.health_check.return_value = {"status": "ok"}
         get_client.return_value = client
         yield client
+
+
+@pytest.fixture
+def no_resync():
+    # A successful health check dispatches a config re-sync off the request
+    # path; these tests read only the probe's answer.
+    with patch("agentcc.views.gateway.push_all_org_configs_activity") as resync:
+        yield resync
 
 
 @pytest.fixture
@@ -835,9 +847,10 @@ class TestProviderLookupScope:
         row.refresh_from_db()
         assert row.deleted is True
 
-    def test_member_without_workspace_finds_no_provider(
+    def test_member_without_workspace_cannot_change_a_provider(
         self, organization, provider_push
     ):
+        # Updating and removing a provider need an organization Admin or Owner.
         row = _provider(organization, "scope-org")
         member = _org_user(organization, "member")
 
@@ -856,8 +869,8 @@ class TestProviderLookupScope:
             {"name": "scope-org"},
         )
 
-        assert updated.status_code == 404
-        assert removed.status_code == 404
+        assert updated.status_code == 403
+        assert removed.status_code == 403
         assert _unchanged(row)
         provider_push.assert_not_called()
 
@@ -906,6 +919,89 @@ class TestProviderLookupScope:
 
         assert response.status_code == 200, response.data
         assert set(response.data["result"]["providers"]) == expected
+
+    def test_health_check_lists_only_providers_in_scope(
+        self,
+        organization,
+        workspace,
+        auth_client,
+        other_workspace,
+        healthy_gateway,
+        no_resync,
+    ):
+        _provider(organization, "scope-org")
+        _provider(organization, "scope-same", workspace=workspace)
+        _provider(organization, "scope-other", workspace=other_workspace)
+
+        response = auth_client.post(HEALTH_CHECK, {}, format="json")
+
+        assert response.status_code == 200, response.data
+        result = response.data["result"]
+        listed = {p["name"] for p in result["providers"]["providers"]}
+        assert listed == {"scope-org", "scope-same"}
+        assert result["provider_count"] == 2
+
+    @pytest.mark.parametrize(
+        ("role", "expected"),
+        [("member", set()), ("admin", {"scope-org", "scope-other"})],
+    )
+    def test_health_check_without_workspace_follows_the_shared_rule(
+        self, organization, other_workspace, healthy_gateway, no_resync, role, expected
+    ):
+        _provider(organization, "scope-org")
+        _provider(organization, "scope-other", workspace=other_workspace)
+        user = _org_user(organization, role)
+
+        response = _post_without_workspace(
+            "health_check", HEALTH_CHECK, user, organization, {}
+        )
+
+        assert response.status_code == 200, response.data
+        listed = {p["name"] for p in response.data["result"]["providers"]["providers"]}
+        assert listed == expected
+
+    @pytest.mark.parametrize("path", [GATEWAYS, GATEWAY_DETAIL])
+    def test_gateway_read_counts_only_providers_in_scope(
+        self,
+        organization,
+        workspace,
+        auth_client,
+        other_workspace,
+        healthy_gateway,
+        path,
+    ):
+        _provider(organization, "scope-org", models_list=["m-org"])
+        _provider(
+            organization, "scope-same", workspace=workspace, models_list=["m-same"]
+        )
+        _provider(
+            organization,
+            "scope-other",
+            workspace=other_workspace,
+            models_list=["m-other-1", "m-other-2"],
+        )
+
+        response = auth_client.get(path)
+
+        assert response.status_code == 200, response.data
+        result = response.data["result"]
+        gateway = result[0] if isinstance(result, list) else result
+        assert gateway["provider_count"] == 2
+        assert gateway["model_count"] == 2
+
+    def test_provider_status_lists_only_providers_in_scope(
+        self, organization, workspace, auth_client, other_workspace, healthy_gateway
+    ):
+        healthy_gateway.provider_health.return_value = {"providers": []}
+        _provider(organization, "scope-org")
+        _provider(organization, "scope-same", workspace=workspace)
+        _provider(organization, "scope-other", workspace=other_workspace)
+
+        response = auth_client.get(GATEWAY_PROVIDERS)
+
+        assert response.status_code == 200, response.data
+        listed = {p["name"] for p in response.data["result"]["providers"]}
+        assert listed == {"scope-org", "scope-same"}
 
     @pytest.mark.parametrize(
         ("placement", "limit_error"), [("other", True), ("same", False)]

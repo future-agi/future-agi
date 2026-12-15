@@ -24,6 +24,7 @@ import {
   draftCheck,
   mapEditForSave,
   normalizeGuardrails,
+  RULE_TO_CATALOG,
   ruleBodyForSave,
 } from "../catalog/rule-model";
 import { writableOrgConfig } from "../../utils/orgConfig";
@@ -210,22 +211,56 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     [gatewayId, run],
   );
 
-  // Only a non-empty checks array represents policy-synced checks; an empty
-  // `checks: []` carrier alongside `rules: [...]` stores ordinary rules that
-  // can be removed via update-config (matching guardrailsForSave).
+  // Only checks-list entries tagged with `_policy` represent policy-synced
+  // checks; plain `checks: [...]` (from legacy configs) and `checks: []`
+  // carriers can be removed here via DELETE update-guardrail / update-config.
+  const hasChecksArray = Array.isArray(saved?.checks);
   const isPolicyChecksList =
-    Array.isArray(saved?.checks) && saved.checks.length > 0;
+    hasChecksArray && saved.checks.some((entry) => Boolean(entry?._policy));
+  const hasNonEmptyChecksArray = hasChecksArray && saved.checks.length > 0;
   const canRemoveRule = !isPolicyChecksList;
+
+  const isRowPolicyManaged = useCallback(
+    (row) => {
+      if (!hasChecksArray || !row) return false;
+      return saved.checks.some((entry) => {
+        if (!entry?._policy || !entry?.name) return false;
+        const catalogName = RULE_TO_CATALOG[entry.name] || entry.name;
+        return (
+          catalogName === row.id ||
+          entry.name === row.ruleName ||
+          entry.name === row.id
+        );
+      });
+    },
+    [hasChecksArray, saved],
+  );
+
+  const canRemoveRow = useCallback(
+    (row) => !isRowPolicyManaged(row),
+    [isRowPolicyManaged],
+  );
 
   const removeRule = useCallback(
     (row) =>
       run(
         () => {
-          if (isPolicyChecksList) {
+          if (isRowPolicyManaged(row)) {
             throw new Error(
               "Policy-managed checks cannot be removed here. Remove this check from the Policies tab.",
               { cause: "policy_managed_check_removal" },
             );
+          }
+          if (hasNonEmptyChecksArray) {
+            return axios
+              .delete(endpoints.gateway.updateGuardrail(gatewayId), {
+                ...REQUEST_CONFIG,
+                data: { name: row.ruleName },
+              })
+              .then(({ data }) => data?.result)
+              .catch((err) => {
+                throw asRequestError(err, `Removing ${row.label}`);
+              });
           }
           return saveSection((checks) => {
             const next = { ...checks };
@@ -237,7 +272,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
         `Could not remove ${row.label}`,
         { rejectUnapplied: true },
       ),
-    [isPolicyChecksList, run, saveSection],
+    [gatewayId, hasNonEmptyChecksArray, isRowPolicyManaged, run, saveSection],
   );
 
   const saveTimeout = useCallback(
@@ -260,6 +295,7 @@ export function useRuleActions({ gatewayId, saved, orgConfig = null }) {
     toggleRule,
     removeRule,
     canRemoveRule,
+    canRemoveRow,
     saveTimeout,
     isSaving: write.isPending,
   };

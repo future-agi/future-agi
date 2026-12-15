@@ -1,0 +1,753 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.hyperdx.io/docs/api",
+    "sha256": "d7683da4d731862d30734b53d88a8f772b1d79e621b78e82aba7ec4dccff6199"
+  },
+  "tools": [
+    {
+      "name": "list_hdx_alerts",
+      "title": "List HyperDX hdx alerts",
+      "description": "Retrieve a paginated list of hdx alerts from HyperDX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hdx alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hdx_alert",
+      "title": "Get HyperDX hdx alert",
+      "description": "Fetch full details for one HyperDX hdx alert by alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "HyperDX hdx alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hdx_alert",
+      "title": "Create HyperDX hdx alert",
+      "description": "Create a new hdx alert record in HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Alert name"
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Trigger threshold"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Evaluation window (e.g. 5m)"
+          },
+          "source": {
+            "type": "string",
+            "description": "SAVED_SEARCH or TILE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "name",
+          "threshold",
+          "interval",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hdx_alert",
+      "title": "Update HyperDX hdx alert",
+      "description": "Update fields on an existing HyperDX hdx alert.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "HyperDX hdx alert identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Alert name"
+          },
+          "threshold": {
+            "type": "number",
+            "description": "Trigger threshold"
+          },
+          "interval": {
+            "type": "string",
+            "description": "Evaluation window (e.g. 5m)"
+          },
+          "source": {
+            "type": "string",
+            "description": "SAVED_SEARCH or TILE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hdx_alert",
+      "title": "Delete HyperDX hdx alert",
+      "description": "Permanently delete a hdx alert from HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/alerts/{alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "HyperDX hdx alert identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hdx_dashboards",
+      "title": "List HyperDX hdx dashboards",
+      "description": "Retrieve a paginated list of hdx dashboards from HyperDX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hdx dashboards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hdx_dashboard",
+      "title": "Get HyperDX hdx dashboard",
+      "description": "Fetch full details for one HyperDX hdx dashboard by dashboard_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "HyperDX hdx dashboard identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hdx_dashboard",
+      "title": "Create HyperDX hdx dashboard",
+      "description": "Create a new hdx dashboard record in HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/dashboards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "tiles": {
+            "type": "array",
+            "description": "Chart tile definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "name",
+          "tiles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_hdx_dashboard",
+      "title": "Update HyperDX hdx dashboard",
+      "description": "Update fields on an existing HyperDX hdx dashboard.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "HyperDX hdx dashboard identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Dashboard title"
+          },
+          "tiles": {
+            "type": "array",
+            "description": "Chart tile definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hdx_dashboard",
+      "title": "Delete HyperDX hdx dashboard",
+      "description": "Permanently delete a hdx dashboard from HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/dashboards/{dashboard_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "dashboard_id": {
+            "type": "string",
+            "description": "HyperDX hdx dashboard identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "dashboard_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hdx_saved_views",
+      "title": "List HyperDX hdx saved views",
+      "description": "Retrieve a paginated list of hdx saved views from HyperDX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/saved-searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hdx saved views per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hdx_saved_view",
+      "title": "Get HyperDX hdx saved view",
+      "description": "Fetch full details for one HyperDX hdx saved view by view_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/saved-searches/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "HyperDX hdx saved view identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hdx_saved_view",
+      "title": "Create HyperDX hdx saved view",
+      "description": "Create a new hdx saved view record in HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/saved-searches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Saved search label"
+          },
+          "query": {
+            "type": "string",
+            "description": "Lucene log/trace query"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "name",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hdx_saved_view",
+      "title": "Delete HyperDX hdx saved view",
+      "description": "Permanently delete a hdx saved view from HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/saved-searches/{view_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view_id": {
+            "type": "string",
+            "description": "HyperDX hdx saved view identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "view_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_hdx_webhooks",
+      "title": "List HyperDX hdx webhooks",
+      "description": "Retrieve a paginated list of hdx webhooks from HyperDX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum hdx webhooks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_hdx_webhook",
+      "title": "Get HyperDX hdx webhook",
+      "description": "Fetch full details for one HyperDX hdx webhook by webhook_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "HyperDX hdx webhook identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_hdx_webhook",
+      "title": "Create HyperDX hdx webhook",
+      "description": "Create a new hdx webhook record in HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/webhooks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Webhook destination label"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target HTTPS URL"
+          },
+          "service": {
+            "type": "string",
+            "description": "slack, generic, or incidentio"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "name",
+          "url",
+          "service"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_hdx_webhook",
+      "title": "Delete HyperDX hdx webhook",
+      "description": "Permanently delete a hdx webhook from HyperDX.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/webhooks/{webhook_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "webhook_id": {
+            "type": "string",
+            "description": "HyperDX hdx webhook identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "webhook_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_hdx_chart_series",
+      "title": "Query HyperDX telemetry chart",
+      "description": "Run an aggregated ClickHouse-backed time-series query in HyperDX.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/charts/series"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "series": {
+            "type": "array",
+            "description": "Series aggregation specs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "startTime": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          },
+          "endTime": {
+            "type": "integer",
+            "description": "End epoch ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "series",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_hdx_events",
+      "title": "Search HyperDX logs & spans",
+      "description": "Full-text search across HyperDX logs and OpenTelemetry spans.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/events/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Lucene query string"
+          },
+          "startTime": {
+            "type": "integer",
+            "description": "Start epoch ms"
+          },
+          "endTime": {
+            "type": "integer",
+            "description": "End epoch ms"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.hyperdx.io",
+        "required": [
+          "query",
+          "startTime",
+          "endTime"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
+import { getColDefCol } from "src/utils/ag-grid-coldef";
 import {
   Box,
   Button,
@@ -119,7 +120,9 @@ const TextCellSheet = ({ open, params, onClose, onCellValueChanged }) => {
   const sheetRef = useRef(null);
   const { api, node, column, event } = params || {};
   const title =
-    params?.colDef?.headerName || params?.colDef?.col?.name || "Edit value";
+    params?.colDef?.headerName ||
+    getColDefCol(params?.colDef)?.name ||
+    "Edit value";
 
   useEffect(() => {
     if (open) setText(params?.value == null ? "" : String(params.value));

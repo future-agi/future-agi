@@ -15,6 +15,15 @@ export default function TraceSummaryUsage({ summary, coverage }) {
     coverage?.coverage_unknown &&
     coverage.request_count > 0 &&
     moneySign(summary.total_cost) === 0;
+  const unknownPrice =
+    summary?.cost_status === "unknown" ||
+    summary?.price_known === false ||
+    summary?.unpriced === true ||
+    (!observedZero &&
+      moneySign(summary.total_cost) === 0 &&
+      Number(summary?.total_tokens ?? 0) > 0 &&
+      summary?.cost_is_explicit !== true &&
+      summary?.price_known !== true);
 
   return (
     <>
@@ -33,9 +42,16 @@ export default function TraceSummaryUsage({ summary, coverage }) {
           whiteSpace: "nowrap",
         }}
       >
-        <Typography variant="caption">
+        <Typography
+          variant="caption"
+          title={
+            unknownPrice
+              ? "Price unknown for this model — usage is unpriced rather than free."
+              : undefined
+          }
+        >
           {coverage && "Observed cost: "}
-          {formatCost(summary.total_cost)}
+          {unknownPrice ? "Unknown price" : formatCost(summary.total_cost)}
         </Typography>
         {observedZero && (
           <Typography
@@ -56,6 +72,10 @@ TraceSummaryUsage.propTypes = {
   summary: PropTypes.shape({
     total_tokens: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
     total_cost: PropTypes.oneOfType([PropTypes.number, PropTypes.string]),
+    cost_status: PropTypes.string,
+    price_known: PropTypes.bool,
+    unpriced: PropTypes.bool,
+    cost_is_explicit: PropTypes.bool,
   }).isRequired,
   coverage: PropTypes.shape({
     coverage_unknown: PropTypes.bool,

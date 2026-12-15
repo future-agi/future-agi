@@ -2441,7 +2441,9 @@ def _number_ranges(numbers: list[int]) -> str:
     return ", ".join(f"#{one}" for one in spans)
 
 
-def conversation_overview(conversation: HostedHarnessConversation) -> dict[str, Any]:
+def conversation_overview(
+    conversation: HostedHarnessConversation, *, audience: str = "customer"
+) -> dict[str, Any]:
     """What the chat should know about its environment before the first question."""
     from simulate.services.harness_scenarios import apply_ordering, coverage_grid
     from simulate.services.harness_versioning import drafts
@@ -2467,6 +2469,7 @@ def conversation_overview(conversation: HostedHarnessConversation) -> dict[str, 
     }
     grid = coverage_grid(scenarios, "task", "overlay")
     agent = (environment.payload or {}).get("agent") or {}
+    recent_runs = conversation_runs(conversation, limit=5, audience=audience)["runs"]
     overview = {
         "environment": {
             "id": str(environment.id),
@@ -2508,7 +2511,7 @@ def conversation_overview(conversation: HostedHarnessConversation) -> dict[str, 
                 name for name in _FORCED_OVERLAYS if name not in overlays
             ],
         },
-        "recent_runs": conversation_runs(conversation, limit=5)["runs"],
+        "recent_runs": recent_runs,
         "build_changes": [
             {key: item.get(key) for key in ("instruction", "target_stage", "status")}
             for item in ((job.payload or {}).get("metadata") or {}).get("adjustments")
@@ -2737,9 +2740,44 @@ def _superseded_call_ids(runs: list[HostedHarnessJob]) -> set[uuid.UUID]:
 
 
 def conversation_runs(
-    conversation: HostedHarnessConversation, *, run_id: str = "", limit: int = 10
+    conversation: HostedHarnessConversation,
+    *,
+    run_id: str = "",
+    limit: int = 10,
+    audience: str = "customer",
 ) -> dict[str, Any]:
-    """The environment's Runs, newest first, or one Run's per-call results."""
+    """The environment's Runs, newest first, or one Run's per-call results.
+
+    The list's pass_rate comes from the v3 call classifier
+    (``run_outcome_summaries``); the detail's per-row ``outcome`` follows the
+    receipt rules (``receipt_outcome_expressions``), so the two can differ.
+
+    The detail lists receipts only. A cancelled call that never sealed has no
+    receipt, so it has no row, though ``receipt_outcome_counts`` still counts it
+    under ``by_status["cancelled"]``.
+
+    A Run's failure and each call's receipt failure read as the job read
+    (``serialize_job``) shows them to ``audience``.
+    """
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+    )
+    from simulate.services.harness_provider import (
+        _public_failure,
+        _sanitize_customer_receipt,
+    )
+
+    attr_on = attribution_enabled()
+    customer_view = attr_on and audience != "staff"
+
+    def run_failure(run: HostedHarnessJob) -> dict[str, Any]:
+        shown = run.failure if audience == "staff" else _public_failure(run.failure)
+        return {
+            "failure": None if customer_view else (shown or None),
+            **({"public_failure": public_failure(run)} if attr_on else {}),
+        }
+
     job = conversation.job
     environment = job.environment or job
     runs = user_environment_runs(environment)
@@ -2766,7 +2804,7 @@ def conversation_runs(
                     "failed": run.failed_count,
                     "pass_rate": graded.get(run.test_execution_id, {}).get("pass_rate"),
                     "measured": graded.get(run.test_execution_id, {}).get("measured"),
-                    "failure": run.failure or None,
+                    **run_failure(run),
                 }
                 for run in page
             ]
@@ -2797,6 +2835,7 @@ def conversation_runs(
     for receipt in receipts.order_by("scenario__number", "created_at"):
         body = receipt.body if isinstance(receipt.body, dict) else {}
         call = body.get("call") or {}
+        shown_body = _sanitize_customer_receipt(body) if customer_view else body
         calls.append(
             {
                 "number": receipt.scenario.number,
@@ -2822,14 +2861,14 @@ def conversation_runs(
                     if isinstance(one, dict)
                 ],
                 "evaluations": body.get("evaluations") or [],
-                "failure": body.get("failure"),
+                "failure": shown_body.get("failure"),
             }
         )
     return {
         "run_id": str(run.id),
         "state": run.state,
         "stage": run.current_stage,
-        "failure": run.failure or None,
+        **run_failure(run),
         "calls": calls,
     }
 
@@ -2847,6 +2886,7 @@ def start_conversation_run(
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.harness_versioning.rebuild import turn_command
     from simulate.services.hosted_harness import create_selected_harness_run
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     refuse_run(turn_command(conversation))
@@ -2869,6 +2909,7 @@ def start_conversation_run(
             status_code=400,
         )
     require_harness_call_usage(environment)
+    endpoint_base_url = public_base_url()
     child, created = create_selected_harness_run(
         environment,
         scenario_keys=[rows[number] for number in wanted],
@@ -2882,7 +2923,7 @@ def start_conversation_run(
         retry = child.payload["retry"]
         start_hosted_harness_gateway_workflow(
             str(child.id),
-            str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+            endpoint_base_url,
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

@@ -66,6 +66,13 @@ export default function SideDrawer({
       onClose={onClose}
       sx={rootSx}
       PaperProps={{
+        role:
+          other.variant === "persistent"
+            ? PaperProps?.role
+            : (PaperProps?.role ?? "dialog"),
+        ...(other.variant === "persistent"
+          ? {}
+          : { "aria-modal": PaperProps?.["aria-modal"] ?? true }),
         ...PaperProps,
         sx: paperSx,
       }}

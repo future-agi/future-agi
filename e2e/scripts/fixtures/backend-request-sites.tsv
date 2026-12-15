@@ -1,5 +1,6 @@
 # e2e-relative file<TAB>expression<TAB>exact multiplicity<TAB>dispatch/exception category
 # Collector-only helpers and public test doubles do not create another backend context.
+# Bundle uploads wrap the backend first hop; journal reads go only to loopback mock-daytona.
 benchmarks/context-hub/drivers/j1.mjs	attached route.fetch(	1	firstHopOptions
 benchmarks/context-hub/drivers/j1.mjs	factory context=browser	1	browser; not an API context
 benchmarks/context-hub/drivers/j2.mjs	factory context=browser	1	browser; not an API context
@@ -43,6 +44,7 @@ flows/dashboards/catalog-source-parity.spec.ts	factory ingestion=request	1	colle
 flows/dashboards/conversation-attribute-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/derived-metric.spec.ts	factory req=request	1	collector
 flows/dashboards/eval-metric-latest-per-trace.spec.ts	factory req=request	1	collector
+flows/dashboards/eval-score-distribution.spec.ts	factory req=request	1	collector
 flows/dashboards/numeric-attribute-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/preset-burst-requests.spec.ts	binding requestId,request,timestamp	1	CDP Network.requestWillBeSent event data; not an API context
 flows/dashboards/preset-burst-requests.spec.ts	factory context=browser	1	browser; not an API context
@@ -97,6 +99,8 @@ flows/gateway/unpriced-request-cost.spec.ts	factory gateway=request	1	gateway â†
 flows/gateway/unpriced-request-cost.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
 flows/gateway/unpriced-request-cost.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
+flows/journeys/onboarding-org-name-reload.spec.ts	binding page,request	1	backendRequestContext
+flows/journeys/onboarding-org-name-reload.spec.ts	send request.get `${E2E.apiUrl}/accounts/organizations/`	1	reviewed first-hop expression
 flows/knowledge-base/download-boundaries.spec.ts	binding scopeActors:scopes,scopeProbe,request	1	backendRequestContext
 flows/knowledge-base/download-boundaries.spec.ts	send request.get path	6	reviewed first-hop expression
 flows/knowledge-base/file-download.spec.ts	binding scopeActors,browser,request	1	backendRequestContext
@@ -151,9 +155,11 @@ flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_IN
 flows/settings/host-update-status.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/settings/host-update-status.spec.ts	send request.fetch `${E2E.apiUrl}${STATUS_PATH}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	send request.get `${E2E.apiUrl}${STATUS_PATH}`	4	reviewed first-hop expression
+flows/simulate/bundle-upload.spec.ts	attached page.request	8	undefined
 flows/simulate/evidence-import-from-observe.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-observe-in-drawer.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-tenant-scope.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
+flows/simulate/review-changes-accept-all-failure.spec.ts	attached route.fetch(	1	firstHopOptions
 flows/simulate/sandbox-logs.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${envLogEndpoint}`	2	backendRequestContext
 flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${runLogEndpoint}`	1	backendRequestContext
@@ -196,6 +202,7 @@ flows/skills/j6-reviewed-rollback.spec.ts	binding scopeActors,browser,request,sc
 flows/skills/j6-reviewed-rollback.spec.ts	factory context=browser	1	browser; not an API context
 flows/skills/j6-reviewed-rollback.spec.ts	send request.fetch `${E2E.apiUrl}${API}${path}`	1	backendRequestContext
 flows/skills/runtime-bootstrap.spec.ts	binding actor,request,probe	1	collector
+flows/skills/skill-traces-switch.spec.ts	binding page,actor,probe,request	2	backendRequestContext
 flows/skills/skill-traces.spec.ts	binding actor,request,page,probe,mockModel	1	raw; backendRequestContext
 flows/skills/skill-traces.spec.ts	binding scopeActors,browser,request	1	backendRequestContext
 harness/alert-webhook-boundaries.spec.ts	binding scopeActors:actors,scopeProbe:probe,request	1	backendRequestContext
@@ -208,6 +215,9 @@ harness/decision-mock.spec.ts	send request.post url	2	reviewed first-hop express
 harness/kb-upload.spec.ts	binding actor,request	1	backendRequestContext
 harness/legacy-eval-fixture.spec.ts	binding scopeActors:scopes,scopeProbe:probe,request	1	backendRequestContext
 harness/legacy-eval-fixture.spec.ts	send request.post `${E2E.apiUrl}${FIXTURE}`	1	reviewed first-hop expression
+harness/link-executor-egress.spec.ts	factory req=request	1	spec-owned executor on a loopback ephemeral port
+harness/link-executor-egress.spec.ts	send req.get `${stack.url}/health`	1	spec-owned executor only
+harness/link-executor-egress.spec.ts	send req.post `${stack.url}/execute`	1	spec-owned executor only
 harness/link-executor.spec.ts	factory req=request	1	link canaries :28082/:28083 + collector
 harness/link-executor.spec.ts	send req.get `${url}/requests`	2	reviewed first-hop expression
 harness/link-isolation.spec.ts	binding request	1	raw; app
@@ -274,6 +284,3 @@ scripts/journey-check.test.mjs	factory c=browser	3	journey-check test text in st
 scripts/journey-check.test.mjs	factory context=browser	1	journey-check test text in strings; never run
 stack/check-skills-capabilities.ts	factory req=request	1	ApiClient
 stack/skills-failure-screenshot.test.mjs	factory -=browser	2	browser; not an API context
-
-# Bundle uploads wrap the backend first hop; journal reads go only to loopback mock-daytona.
-flows/simulate/bundle-upload.spec.ts	attached page.request	8

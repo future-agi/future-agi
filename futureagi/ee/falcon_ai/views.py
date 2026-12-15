@@ -1,13 +1,18 @@
 import io
+import os
+import re
 import uuid
 
 import structlog
+from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
 from django.db.models import Count, Max
+from django.http import HttpResponse
+from django.urls import reverse
 from drf_yasg import openapi
 from drf_yasg.utils import no_body, swagger_auto_schema
 from rest_framework import status
 from rest_framework.parsers import MultiPartParser
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -465,7 +470,7 @@ class FileUploadView(FalconAILicenseRequired, APIView):
             return _gm.bad_request("File type not allowed")
 
         # Reject active HTML/SVG payloads even if mislabeled as text/plain.
-        head_lower = file_bytes[:512].lstrip().lower()
+        head_lower = file_bytes[:512].lstrip(b"\xef\xbb\xbf").lstrip().lower()
         if any(
             head_lower.startswith(marker)
             for marker in (b"<!doctype html", b"<html", b"<script", b"<svg")
@@ -527,14 +532,6 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                 metadata={
                     "Content-Disposition": f'attachment; filename="{safe_disp_name}"',
                     "X-Content-Type-Options": "nosniff",
-                },
-            )
-            presigned_url = storage_client.get_presigned_object_url(
-                UPLOAD_BUCKET_NAME,
-                object_key,
-                response_headers={
-                    "response-content-disposition": f'attachment; filename="{file_name}"',
-                    "response-content-type": content_type,
                 },
             )
         except (MinioException, StorageTransportError) as error:
@@ -632,6 +629,8 @@ class FileUploadView(FalconAILicenseRequired, APIView):
             text_content=text_content,
         )
 
+        download_url = build_falcon_file_download_url(request, falcon_file)
+
         response = Response(
             {
                 "status": True,
@@ -640,10 +639,107 @@ class FileUploadView(FalconAILicenseRequired, APIView):
                     "name": falcon_file.name,
                     "size": falcon_file.size,
                     "content_type": falcon_file.content_type,
-                    "url": presigned_url,
+                    "url": download_url,
                 },
             },
             status=201,
         )
         response["X-Content-Type-Options"] = "nosniff"
         return response
+
+
+FALCON_DOWNLOAD_SIGNER_SALT = "falcon-ai-file-download"
+FALCON_DOWNLOAD_URL_TTL_SECONDS = 900
+
+
+def build_falcon_file_download_url(request, falcon_file: FalconFile) -> str:
+    """Return a short-lived signed backend download URL for a Falcon file.
+
+    Serving through the backend guarantees ``Content-Disposition: attachment``
+    and ``X-Content-Type-Options: nosniff`` on every storage backend (MinIO,
+    S3, and GCS), including backends whose presigned URLs cannot override
+    ``X-Content-Type-Options``.
+    """
+    signer = TimestampSigner(salt=FALCON_DOWNLOAD_SIGNER_SALT)
+    token = signer.sign_object(
+        {
+            "file_id": str(falcon_file.id),
+            "org_id": str(falcon_file.organization_id),
+        }
+    )
+    path = reverse("falcon-file-download", kwargs={"token": token})
+    if request is None:
+        return path
+    return str(request.build_absolute_uri(path))
+
+
+class FalconFileDownloadView(APIView):
+    """Serve a private Falcon upload via short-lived signed token with safe headers."""
+
+    authentication_classes: list[type] = []
+    permission_classes = [AllowAny]
+
+    def get(self, request, token: str):
+        from minio.error import MinioException
+        from urllib3.exceptions import HTTPError as StorageTransportError
+
+        from tfc.settings.settings import UPLOAD_BUCKET_NAME
+        from tfc.utils import storage_client
+
+        signer = TimestampSigner(salt=FALCON_DOWNLOAD_SIGNER_SALT)
+        try:
+            payload = signer.unsign_object(
+                token, max_age=FALCON_DOWNLOAD_URL_TTL_SECONDS
+            )
+        except (SignatureExpired, BadSignature, ValueError):
+            return _gm.forbidden_response("Invalid or expired download link")
+
+        file_id = payload.get("file_id") if isinstance(payload, dict) else None
+        org_id = payload.get("org_id") if isinstance(payload, dict) else None
+        if not file_id or not org_id:
+            return _gm.forbidden_response("Invalid download link")
+
+        falcon_file = FalconFile.objects.filter(
+            id=file_id, organization_id=org_id
+        ).first()
+        if falcon_file is None or not falcon_file.storage_key:
+            return _gm.not_found("File not found")
+
+        try:
+            client = storage_client.get_storage_client()
+        except ValueError as error:
+            return _storage_configuration_error(
+                "S3_ENDPOINT" if os.getenv("S3_ENDPOINT") else "S3_ENDPOINT_URL",
+                error,
+            )
+
+        obj = None
+        try:
+            obj = client.get_object(UPLOAD_BUCKET_NAME, falcon_file.storage_key)
+            data = obj.read()
+        except (MinioException, StorageTransportError) as error:
+            return _storage_unavailable(error)
+        finally:
+            if obj is not None:
+                try:
+                    obj.close()
+                    if hasattr(obj, "release_conn"):
+                        obj.release_conn()
+                except Exception as error:  # noqa: BLE001 - close is best effort
+                    logger.warning(
+                        "falcon_file_download_close_failed",
+                        error_type=type(error).__name__,
+                    )
+
+        safe_content_type = (
+            falcon_file.content_type
+            if falcon_file.content_type in FileUploadView.ALLOWED_TYPES
+            else "application/octet-stream"
+        )
+        safe_disp_name = re.sub(r'["\\\r\n]', "_", falcon_file.name or "download")
+        resp = HttpResponse(data, content_type=safe_content_type)
+        resp["Content-Disposition"] = f'attachment; filename="{safe_disp_name}"'
+        resp["X-Content-Type-Options"] = "nosniff"
+        resp["Cache-Control"] = "private, no-store"
+        resp["Content-Security-Policy"] = "sandbox"
+        return resp

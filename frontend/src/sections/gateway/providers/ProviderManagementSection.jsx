@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
@@ -234,8 +235,8 @@ export default function ProviderManagementSection() {
       title="Providers · Bring Your Own Key (BYOK)"
       description={
         <>
-          Add your own provider API keys for AI Gateway routing and usage
-          tracking. Have a Claude Pro/Max, ChatGPT/Codex, or Gemini
+          Add your own provider API keys (including Anthropic API keys) for AI
+          Gateway routing and usage tracking. Have a ChatGPT/Codex or Gemini
           subscription? Sign in via OAuth in{" "}
           <Link
             component={RouterLink}
@@ -288,6 +289,29 @@ export default function ProviderManagementSection() {
       }
     >
       <Stack spacing={2}>
+      {(location.state?.from === "settings" ||
+        new URLSearchParams(location.search).get("from") === "settings") && (
+        <Box
+          data-testid="back-to-settings-breadcrumb"
+          sx={{ display: "flex", alignItems: "center", gap: 1 }}
+        >
+          <Link
+            component={RouterLink}
+            href="/dashboard/settings/user-management"
+            underline="hover"
+            color="text.secondary"
+            variant="body2"
+          >
+            ← Back to Settings
+          </Link>
+          <Typography variant="body2" color="text.disabled">
+            /
+          </Typography>
+          <Typography variant="body2" color="text.primary">
+            AI providers (BYOK)
+          </Typography>
+        </Box>
+      )}
       <CustomTabs
         value={tab}
         onChange={handleTabChange}

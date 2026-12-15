@@ -83,6 +83,29 @@ class FakeStorageSDK:
             "?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Signature=fake"
         )
 
+    def get_object(self, bucket, object_key):
+        for put in reversed(self.put_calls):
+            if put["bucket"] == bucket and put["object_key"] == object_key:
+                data = put["data"]
+                break
+        else:
+            data = b""
+
+        class _Obj:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def read(self):
+                return self._payload
+
+            def close(self):
+                return None
+
+            def release_conn(self):
+                return None
+
+        return _Obj(data)
+
 
 @pytest.mark.django_db
 class TestConversationListView:
@@ -389,8 +412,8 @@ class TestFileUploadView:
             UPLOAD_BUCKET_NAME, falcon_file.storage_key
         )
         assert falcon_file.storage_url == expected_url
-        assert "X-Amz-Signature=" in resp.data["result"]["url"]
-        assert falcon_file.storage_key in resp.data["result"]["url"]
+        download_url = resp.data["result"]["url"]
+        assert "/falcon-ai/files/download/" in download_url
         [client] = FakeStorageSDK.instances
         assert client.endpoint == endpoint
         assert client.access_key == access_key
@@ -405,12 +428,21 @@ class TestFileUploadView:
         assert put["object_key"] == falcon_file.storage_key
         assert put["data"] == b"Falcon file upload text"
         assert put["content_type"] == "text/plain"
-        [presign] = client.presign_calls
-        assert presign["bucket"] == UPLOAD_BUCKET_NAME
-        assert presign["object_key"] == falcon_file.storage_key
-        assert presign["response_headers"]["response-content-disposition"] == (
-            'attachment; filename="falcon notes.txt"'
+        # Serving through the signed backend download path guarantees both
+        # Content-Disposition: attachment and X-Content-Type-Options: nosniff
+        # on S3, GCS, and MinIO alike.
+        from urllib.parse import urlparse
+
+        dl_path = urlparse(download_url).path
+        dl_resp = auth_client.get(dl_path)
+        assert dl_resp.status_code == 200
+        assert dl_resp.content == b"Falcon file upload text"
+        assert dl_resp["X-Content-Type-Options"] == "nosniff"
+        assert (
+            dl_resp["Content-Disposition"] == 'attachment; filename="falcon notes.txt"'
         )
+        assert dl_resp["Cache-Control"] == "private, no-store"
+        assert dl_resp["Content-Security-Policy"] == "sandbox"
 
     @pytest.mark.parametrize(
         ("endpoint", "public_url", "host", "secure", "base_url"),
@@ -477,8 +509,8 @@ class TestFileUploadView:
         expected_url = (
             f"{base_url or public_url}/{UPLOAD_BUCKET_NAME}/{falcon_file.storage_key}"
         )
-        assert "X-Amz-Signature=" in resp.data["result"]["url"]
-        assert falcon_file.storage_key in resp.data["result"]["url"]
+        download_url = resp.data["result"]["url"]
+        assert "/falcon-ai/files/download/" in download_url
         assert falcon_file.storage_url == expected_url
         client = FakeStorageSDK.instances[0]
         assert client.endpoint == host
@@ -486,8 +518,22 @@ class TestFileUploadView:
         assert client.secure is secure
         assert client.bucket_exists_calls == [UPLOAD_BUCKET_NAME]
         assert len(client.put_calls) == 1
-        presign_client = FakeStorageSDK.instances[-1]
-        assert len(presign_client.presign_calls) == 1
+
+    def test_upload_rejects_utf8_bom_prefixed_html_and_download_rejects_invalid_token(
+        self, auth_client, monkeypatch, storage
+    ):
+        monkeypatch.setattr(storage, "STORAGE_BACKEND", "s3")
+        bom_html = SimpleUploadedFile(
+            "notes.txt",
+            b"\xef\xbb\xbf<html><script>alert(1)</script></html>",
+            content_type="text/plain",
+        )
+        resp = auth_client.post(self.URL, {"file": bom_html}, format="multipart")
+        assert resp.status_code == 400
+        assert FalconFile.objects.count() == 0
+
+        tampered = auth_client.get("/falcon-ai/files/download/not-a-valid-token/")
+        assert tampered.status_code == 403
 
     @pytest.mark.parametrize("setting", ["S3_ENDPOINT", "S3_ENDPOINT_URL", "MINIO_URL"])
     @pytest.mark.parametrize(
@@ -1012,3 +1058,161 @@ class TestSkillListView:
         # URL import can seed built-in skills on first request; only assert
         # that this rejected request did not create its unique skill.
         assert not Skill.objects.filter(name=skill_name).exists()
+
+
+def test_message_serializer_mints_fresh_signed_download_url_for_history_files(
+    monkeypatch,
+):
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from ee.falcon_ai.models import FalconFile
+    from ee.falcon_ai.serializers import MessageSerializer
+
+    file_uuid = uuid.uuid4()
+    other_org_uuid = uuid.uuid4()
+    other_ws_uuid = uuid.uuid4()
+
+    in_scope_file = SimpleNamespace(
+        id=file_uuid, organization_id="org-uuid-1", workspace_id="ws-uuid-1"
+    )
+    wrong_org_file = SimpleNamespace(
+        id=other_org_uuid, organization_id="org-uuid-other", workspace_id="ws-uuid-1"
+    )
+    wrong_ws_file = SimpleNamespace(
+        id=other_ws_uuid, organization_id="org-uuid-1", workspace_id="ws-uuid-other"
+    )
+
+    conv = SimpleNamespace(
+        pk="conv-1", organization_id="org-uuid-1", workspace_id="ws-uuid-1"
+    )
+    fake_msg = SimpleNamespace(
+        id="msg-1",
+        conversation=conv,
+        conversation_id="conv-1",
+        role="user",
+        content="See attached",
+        thoughts=None,
+        tool_calls=[],
+        completion_card=None,
+        files=[
+            {
+                "id": str(file_uuid),
+                "name": "notes.txt",
+                "size": 12,
+                "content_type": "text/plain",
+                "url": "https://s3.amazonaws.com/bucket/falcon-ai/org/id/notes.txt?X-Amz-Signature=stale",
+            },
+            {
+                "id": str(other_org_uuid),
+                "name": "other-org.txt",
+                "size": 10,
+                "content_type": "text/plain",
+                "url": "https://s3.amazonaws.com/bucket/stale",
+            },
+            {
+                "id": str(other_ws_uuid),
+                "name": "other-ws.txt",
+                "size": 10,
+                "content_type": "text/plain",
+                "url": "https://s3.amazonaws.com/bucket/stale",
+            },
+            {
+                "id": "not-a-valid-uuid",
+                "name": "legacy.txt",
+                "size": 5,
+                "content_type": "text/plain",
+                "url": "https://s3.amazonaws.com/bucket/stale",
+            },
+        ],
+        feedback=None,
+        input_tokens=0,
+        output_tokens=0,
+        model_used="",
+        latency_ms=0,
+        created_at=None,
+        updated_at=None,
+    )
+
+    with patch.object(
+        FalconFile.objects,
+        "filter",
+        return_value=[in_scope_file, wrong_org_file, wrong_ws_file],
+    ) as mock_filter:
+        data = MessageSerializer(fake_msg).data
+
+    mock_filter.assert_called_once()
+    call_kwargs = mock_filter.call_args.kwargs
+    assert call_kwargs["organization_id"] == "org-uuid-1"
+    assert call_kwargs["workspace_id"] == "ws-uuid-1"
+    assert "not-a-valid-uuid" not in [str(x) for x in call_kwargs["id__in"]]
+
+    assert len(data["files"]) == 4
+    rewritten_url = data["files"][0]["url"]
+    assert rewritten_url.startswith("/falcon-ai/files/download/")
+    assert "X-Amz-Signature" not in rewritten_url
+    assert data["files"][1]["url"] is None
+    assert data["files"][2]["url"] is None
+    assert data["files"][3]["url"] is None
+
+
+def test_message_serializer_many_batches_falcon_file_lookup_in_one_query():
+    import uuid
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from ee.falcon_ai.models import FalconFile
+    from ee.falcon_ai.serializers import MessageSerializer
+
+    f1, f2, f3 = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    conv = SimpleNamespace(
+        pk="conv-batch", organization_id="org-batch", workspace_id="ws-batch"
+    )
+    rows = [
+        SimpleNamespace(
+            id=f"msg-{idx}",
+            conversation=conv,
+            conversation_id="conv-batch",
+            role="user",
+            content=f"Message {idx}",
+            thoughts=None,
+            tool_calls=[],
+            completion_card=None,
+            files=[
+                {
+                    "id": str(fid),
+                    "name": f"f{idx}.txt",
+                    "size": 4,
+                    "content_type": "text/plain",
+                    "url": "https://s3.amazonaws.com/stale",
+                }
+            ],
+            feedback=None,
+            input_tokens=0,
+            output_tokens=0,
+            model_used="",
+            latency_ms=0,
+            created_at=None,
+            updated_at=None,
+        )
+        for idx, fid in enumerate((f1, f2, f3), start=1)
+    ]
+    backing = [
+        SimpleNamespace(id=fid, organization_id="org-batch", workspace_id="ws-batch")
+        for fid in (f1, f2, f3)
+    ]
+
+    with patch.object(
+        FalconFile.objects, "filter", return_value=backing
+    ) as mock_filter:
+        serialized = MessageSerializer(rows, many=True).data
+
+    mock_filter.assert_called_once()
+    assert mock_filter.call_args.kwargs["organization_id"] == "org-batch"
+    assert mock_filter.call_args.kwargs["workspace_id"] == "ws-batch"
+    assert set(mock_filter.call_args.kwargs["id__in"]) == {f1, f2, f3}
+    assert all(
+        msg["files"][0]["url"].startswith("/falcon-ai/files/download/")
+        for msg in serialized
+    )

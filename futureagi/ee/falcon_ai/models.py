@@ -2,7 +2,6 @@ import uuid
 
 import structlog
 from django.db import models
-from django.utils import timezone
 
 from tfc.utils.base_model import BaseModel
 
@@ -321,7 +320,9 @@ class MCPConnector(BaseModel):
     )  # encrypted in production
 
     # Monotonic generation shared by every runtime credential-row writer.
-    credential_generation = models.PositiveBigIntegerField(default=0, editable=False)
+    credential_generation = models.PositiveBigIntegerField(
+        default=0, db_default=0, editable=False
+    )
 
     # OAuth 2.1 fields
     oauth_client_id = models.CharField(max_length=500, blank=True, default="")
@@ -419,15 +420,11 @@ class MCPConnector(BaseModel):
 
     def save_if_target_unchanged(self, loaded_target, fields, expected=None) -> bool:
         """Save ``fields`` only while the row still points at ``loaded_target``."""
-        server_url, transport = loaded_target
-        now = timezone.now()
-        values = {field: getattr(self, field) for field in fields}
-        values["updated_at"] = now
-        written = MCPConnector.no_workspace_objects.filter(
-            pk=self.pk, server_url=server_url, transport=transport, **(expected or {})
-        ).update(**values)
-        if written:
-            self.updated_at = now
+        from ee.falcon_ai.oauth_registration import (
+            update_connector_if_target_unchanged,
+        )
+
+        if update_connector_if_target_unchanged(self, loaded_target, fields, expected):
             return True
         logger.warning("mcp_connector_target_changed", connector_id=str(self.pk))
         self.clear_credentials()

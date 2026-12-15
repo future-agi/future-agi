@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "transcend-privacy"
+version: "1.0.0"
+name: "Transcend"
+description: "Privacy infrastructure automating programmatic DSR erasure/access across SaaS tools and databases."
+vendor:
+  name: "Transcend"
+  domains:
+    - "transcend.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "privacy"
+  - "data-governance"
+  - "compliance"
+tags:
+  - "transcend"
+  - "dsr"
+  - "sombra"
+  - "gdpr"
+  - "ccpa"
+docsUrl: "https://docs.transcend.io/docs/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.transcend.io/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

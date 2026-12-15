@@ -1,0 +1,108 @@
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/discord-v10.openapi.json.gz
+tools:
+  - name: get_current_bot_user
+    title: Get the bot user
+    description: >-
+      Return the bot user the token belongs to (id, username). Use it to check the connection.
+    operation: { operationId: get_my_user }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+    response: { fields: [id, username, bot] }
+
+  - name: list_my_guilds
+    title: List servers
+    description: >-
+      List the servers (guilds) the bot is a member of, with ids and names. Page with after set to the last id returned.
+    operation: { operationId: list_my_guilds }
+    params:
+      exclude: [shard]
+      describe: { before: "Return guilds before this guild id.", after: "Return guilds after this guild id.", limit: "Maximum guilds to return, 1 to 200.", with_counts: "Include approximate member counts." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+
+  - name: get_guild
+    title: Get a server
+    description: >-
+      Get one server (guild) by id, for example `123456789012345678`.
+    operation: { operationId: get_guild }
+    params:
+      describe: { guild_id: "Server (guild) id.", with_counts: "Include approximate member and presence counts." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+
+  - name: list_guild_channels
+    title: List channels
+    description: >-
+      List the channels of a server with their ids, names and types.
+    operation: { operationId: list_guild_channels }
+    params:
+      describe: { guild_id: "Server (guild) id." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+
+  - name: get_channel
+    title: Get a channel
+    description: >-
+      Get one channel or thread by id.
+    operation: { operationId: get_channel }
+    params:
+      describe: { channel_id: "Channel id." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+
+  - name: list_messages
+    title: List channel messages
+    description: >-
+      List recent messages in a channel, newest first. Page backwards with before set to the oldest message id returned. Needs the bot's View Channel and Read Message History permissions and, for content, the Message Content intent.
+    operation: { operationId: list_messages }
+    params:
+      describe: { channel_id: "Channel id.", around: "Get messages around this message id.", before: "Get messages before this message id.", after: "Get messages after this message id.", limit: "Maximum messages to return, 1 to 100." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+
+  - name: get_message
+    title: Get a message
+    description: >-
+      Get one message by channel id and message id.
+    operation: { operationId: get_message }
+    params:
+      describe: { channel_id: "Channel id.", message_id: "Message id." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+
+  - name: list_guild_roles
+    title: List roles
+    description: >-
+      List the roles of a server with their ids, names and permissions.
+    operation: { operationId: list_guild_roles }
+    params:
+      describe: { guild_id: "Server (guild) id." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto
+
+  - name: search_guild_members
+    title: Search members
+    description: >-
+      Search a server's members whose username or nickname starts with the query, for example `alice`.
+    operation: { operationId: search_guild_members }
+    params:
+      describe: { guild_id: "Server (guild) id.", query: "Name prefix to match.", limit: "Maximum members to return, 1 to 1000." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+
+  - name: get_guild_member
+    title: Get a member
+    description: >-
+      Get one server member by user id, with nickname and role ids.
+    operation: { operationId: get_guild_member }
+    params:
+      describe: { guild_id: "Server (guild) id.", user_id: "User id." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+
+  - name: list_guild_scheduled_events
+    title: List scheduled events
+    description: >-
+      List the scheduled events of a server.
+    operation: { operationId: list_guild_scheduled_events }
+    params:
+      describe: { guild_id: "Server (guild) id.", with_user_count: "Include the number of interested users." }
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true }
+    posture: auto

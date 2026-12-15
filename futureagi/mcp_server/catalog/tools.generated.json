@@ -7999,7 +7999,7 @@
     },
     {
       "name": "create_agent",
-      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. An agent registered here, and any later version of it, cannot be built into a test environment on this release; to test a Vapi, Retell, LiveKit or phone agent, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead; only a code agent's versions are built from with create_environment_build's agent version body.",
+      "description": "Register a Vapi, Retell, LiveKit or phone agent (agent_type voice) or a text agent, with its first version, without building anything. Supply agent_name, agent_type and commit_message plus the configuration required for the chosen provider. A Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent is connected, and its first version is checked: poll get_agent_version until its preflight_status has passed, then build from that version with create_environment_build's agent version body once get_build_preflight is ok. An agent registered with nothing to connect (a text agent, or a Vapi or Retell agent without its api_key) gets a first version with no checked settings, which cannot be built: get_build_preflight reports it as blocked and create_environment_build refuses it with version_not_buildable. To test a Vapi, Retell, LiveKit or phone agent without registering it first, call preflight_environment_build and then create_environment_build with the platform body, which creates the agent and its first version itself. Make later versions of it with change_agent_version. For a code agent from GitHub or an upload, use connect_agent instead. For a Vapi or Retell agent with an assistant id and api key, it reads the assistant from the provider and checks the credentials with it.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -8325,7 +8325,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -9973,7 +9973,7 @@
     },
     {
       "name": "set_production_version",
-      "description": "Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. Returns the version and the environments moved to it.",
+      "description": "Make an agent version the agent's production version, the one a build uses by default and environments following production move to. Refused until the version's check has passed, and for an agent an environment manages. A follower whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges. Returns the version and the environments moved to it; followers still validating move once their check passes.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -9995,7 +9995,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -10564,6 +10564,10 @@
             "type": "string",
             "enum": [
               "reading",
+              "reading_sources",
+              "applying_sources",
+              "source_failed",
+              "needs_review",
               "awaiting_approval",
               "needs_input",
               "building",
@@ -10758,6 +10762,8 @@
                   "vapi",
                   "retell",
                   "retell_chat",
+                  "http",
+                  "chat_endpoint",
                   "phone",
                   "auto",
                   "hosted_agent",
@@ -10843,7 +10849,7 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
@@ -11186,6 +11192,19 @@
                 "anyOf": [
                   {
                     "title": "Subfolder",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
                     "type": "string",
                     "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
                     "maxLength": 512
@@ -11480,7 +11499,7 @@
     },
     {
       "name": "create_environment_build",
-      "description": "Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider's name for the agent from the preflight probe's target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment's first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a code agent's version from connect_agent or change_agent_version, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version's source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version's own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment's ID; poll get_environment_build until it is built, then read get_harness_environment.",
+      "description": "Start an environment build. There are two bodies. (a) A Vapi, Retell, LiveKit or phone agent: build it directly with this body; the build creates the agent and its first version itself, so do not call create_agent first. Call preflight_environment_build with the same body first and build only when ready_to_submit is true. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full, retention_days: 30, allow_bundle_download: false}, metadata {name, authoring_key (the same name), agent_name (optional, the provider's name for the agent from the preflight probe's target_name)}, no source, and agent {connector, mode: connect_only, config, secret_refs: {}, call_direction: inbound}. connector and config: vapi {assistant_id}; retell or retell_chat {agent_id}; livekit {agent_name, livekit_url, target_system_prompt}; phone {phone_number (E.164), target_system_prompt}. A Vapi or Retell agent reached by phone also sends phone_number in config, and a LiveKit agent reached by phone uses the phone body. Voice config may add inbound and target_speaks_first. Put the provider keys in the top-level credential_values: VAPI_API_KEY, RETELL_API_KEY, or LIVEKIT_API_KEY and LIVEKIT_API_SECRET. They are write-only: stored with the environment's first agent version and never returned. A LiveKit agent reached by phone sends its LiveKit keys to preflight_environment_build only, not here. (b) An agent version: a version of an agent connected with connect_agent (a code agent) or with create_agent (a Vapi or Retell agent registered with its assistant_id and api_key, a LiveKit agent or a phone agent), its later versions from change_agent_version included, or a version of an agent an environment made (the agent a platform build created, or one from create_environment_agent_version). Call get_build_preflight first and build only when it is ok, from its version_id. Send schema_version futureagi.harness-job.v1, scenario_count, artifacts {level: full}, source (the version's source from get_agent_version: {kind: github, repository, ref, visibility: public} or {kind: archive, archive_artifact_id}; for any other version {kind: provider, visibility: public}), agent {connector: auto, config: {}, secret_refs: {}} and metadata {name, authoring_key (the same name), agent_definition_id, agent_version_id}. The version's own source, agent and values are used. The builder designs the world, actors and scenarios in a build sandbox, which makes model calls and may incur usage charges. Send a fresh Idempotency-Key (a UUID) for each build and reuse it only to retry the same build, which returns that build instead of starting another. The returned job.job_id is the environment's ID; poll get_environment_build until it is built, then read get_harness_environment.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -11493,6 +11512,11 @@
           },
           "source_selection": {
             "$ref": "#/definitions/HarnessDesignSourceSelection"
+          },
+          "hold_until_checked": {
+            "title": "Hold until checked",
+            "description": "When the connected agent version named in metadata.agent_version_id is still being checked, store the build and start it once the check passes, instead of refusing it with version_not_ready.",
+            "type": "boolean"
           },
           "schema_version": {
             "title": "Schema version",
@@ -11629,6 +11653,8 @@
                   "vapi",
                   "retell",
                   "retell_chat",
+                  "http",
+                  "chat_endpoint",
                   "phone",
                   "auto",
                   "hosted_agent",
@@ -11714,7 +11740,7 @@
               "max_artifact_bytes": {
                 "title": "Max artifact bytes",
                 "type": "integer",
-                "default": 1073741824,
+                "default": 5368709120,
                 "minimum": 0
               }
             }
@@ -12066,6 +12092,19 @@
                   }
                 ]
               },
+              "entry": {
+                "anyOf": [
+                  {
+                    "title": "Entry",
+                    "type": "string",
+                    "pattern": "^(?:(?!/)(?!.*(^|/)\\.{1,2}(/|$))[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*)?$",
+                    "maxLength": 512
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "archive_artifact_id": {
                 "anyOf": [
                   {
@@ -12323,6 +12362,7 @@
           "body": [
             "test_focus",
             "source_selection",
+            "hold_until_checked",
             "schema_version",
             "run_id",
             "source",
@@ -16661,7 +16701,7 @@
     },
     {
       "name": "set_environment_default_version",
-      "description": "Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes. Returns every version.",
+      "description": "Make an agent, environment or suite version (piece agent, environment or suite) the environment's default, the one a run uses when it names none. Pass expected_default_id, the current default from list_environment_versions; a default that moved since is refused. An agent version whose pairing still has to validate answers 202 and moves once it passes; that check runs in a build sandbox and makes model calls, which may incur usage charges. Returns every version.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -16701,7 +16741,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -16828,7 +16868,7 @@
     },
     {
       "name": "set_environment_agent_policy",
-      "description": "Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id).",
+      "description": "Choose how the environment picks its agent version, policy follow (move with the agent's production version) or pinned (stay on version_id). Moving to another agent version whose pairing still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the environment moves once the check passes.",
       "group": "simulation",
       "inputSchema": {
         "type": "object",
@@ -16860,7 +16900,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": true,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -20877,7 +20917,7 @@
     },
     {
       "name": "make_epoch_candidate_default",
-      "description": "Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A candidate its checks refused is shipped only by a person, in Future AGI.",
+      "description": "Make an Epoch's winning candidate the environment's default agent version, so later runs use it. A pairing that still has to validate runs its check in a build sandbox that makes model calls, which may incur usage charges; the default moves once it passes. A candidate its checks refused is shipped only by a person, in Future AGI.",
       "group": "epoch",
       "inputSchema": {
         "type": "object",
@@ -20905,7 +20945,7 @@
         "readOnlyHint": false,
         "destructiveHint": false,
         "idempotentHint": false,
-        "openWorldHint": false
+        "openWorldHint": true
       },
       "request": {
         "method": "POST",
@@ -21507,6 +21547,10 @@
             "maxLength": 255,
             "description": "Gateway key id (not the API key's UUID primary key)."
           },
+          "account_pool_id": {
+            "type": "string",
+            "description": "Comma-separated connected account pool IDs."
+          },
           "request_id": {
             "type": "string"
           },
@@ -21599,6 +21643,7 @@
             "user_id",
             "session_id",
             "api_key_id",
+            "account_pool_id",
             "request_id",
             "model",
             "provider",
@@ -22224,7 +22269,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -22313,7 +22358,7 @@
           },
           "chart_config": {
             "title": "Chart config",
-            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, or metric.",
+            "description": "Chart presentation. chart_type must be one of line, stacked_line, column, stacked_column, bar, stacked_bar, pie, table, metric, or distribution (a score histogram for a query_config with query_mode distribution).",
             "type": "object"
           }
         },
@@ -22494,6 +22539,15 @@
               "month"
             ],
             "default": "day"
+          },
+          "query_mode": {
+            "title": "Query mode",
+            "description": "time_series when omitted. distribution returns ten score buckets for one numeric trace eval plus unscored_count, from the same filters.",
+            "type": "string",
+            "enum": [
+              "time_series",
+              "distribution"
+            ]
           },
           "metrics": {
             "type": "array",
@@ -22988,6 +23042,7 @@
             "project_ids",
             "time_range",
             "granularity",
+            "query_mode",
             "metrics",
             "filters",
             "breakdowns",

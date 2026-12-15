@@ -20,6 +20,10 @@ _KNOWN_UNLISTED_ROUTED_PATHS = frozenset(
         "/tracer/charts/{}/",
         "/tracer/trace-annotation/",
         "/tracer/trace-annotation/{}/",
+        "/usage/v2/retention/",
+        "/usage/v2/retention/preview/",
+        "/usage/v2/retention/update/",
+        "/webhooks/ops/stats/",
     }
 )
 

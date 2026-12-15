@@ -41,13 +41,20 @@ def _allow_fix_my_agent_in_simulate_tests(monkeypatch):
     from tfc import ee_gating
 
     real_check = ee_gating.check_ee_feature
+    active = True
 
     def _check(feature, *args, **kwargs):
-        if ee_gating._feature_name(feature) == ee_gating.EEFeature.FIX_MY_AGENT.value:
+        if (
+            active
+            and ee_gating._feature_name(feature)
+            == ee_gating.EEFeature.FIX_MY_AGENT.value
+        ):
             return None
         return real_check(feature, *args, **kwargs)
 
     monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+    yield
+    active = False
 
 
 @pytest.fixture(autouse=True)
@@ -73,6 +80,16 @@ def harness_public_base_url(settings):
     """A configured public URL, as hosted runs require; a test of the unset or plain
     HTTP case sets its own value."""
     settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
+
+
+@pytest.fixture(autouse=True)
+def hosted_runner_configured(settings):
+    """Configured sandbox and simulator-model credentials, as hosted run-plan
+    preflight expects; tests of unconfigured runners override them explicitly."""
+    settings.HOSTED_SANDBOX_PROVIDER = "daytona"
+    settings.DAYTONA_API_KEY = "test-daytona-key"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-test"
+    settings.SIMULATOR_LLM_API_KEY = "test-simulator-key"
 
 
 @pytest.fixture(autouse=True)

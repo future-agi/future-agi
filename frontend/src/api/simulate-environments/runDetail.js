@@ -209,6 +209,10 @@ export function useRunDetail(
   const execution = query.data?.execution;
   const summary = execution?.summary;
   const liveWebMetrics = query.data?.summary?.live_web_metrics ?? null;
+  // Whether any call recorded step trajectories (the RLDS and SFT exports'
+  // data); null until the server says.
+  const hasStepTrajectories =
+    query.data?.summary?.has_step_trajectories ?? null;
   const { data: kpis } = useKpis(executionId, {
     enabled:
       !!execution &&
@@ -380,7 +384,14 @@ export function useRunDetail(
 
   const isLoading = !!executionId && query.isPending;
 
-  return { identity, stats, liveWebMetrics, isLoading, error: query.error };
+  return {
+    identity,
+    stats,
+    liveWebMetrics,
+    hasStepTrajectories,
+    isLoading,
+    error: query.error,
+  };
 }
 
 /**
@@ -455,7 +466,7 @@ export { useOptimizationRuns, mapOptimizationRuns } from "./optimizer";
  *   (voice `CallTranscriptSerializer`, chat `ChatMessageSerializer`).
  * @property {{ turnCount: ?number, latencyMs: ?number, userPct: ?number,
  *   aiPct: ?number, words: number, silenceS: ?number, ttfwMs: ?number,
- *   toolCalls: number }} stats  `silenceS`/`ttfwMs` have no backend field (GAP).
+ *   toolCalls: number }} stats  `silenceS` has no backend field (GAP); `ttfwMs` comes from `ttfw_ms`.
  * @property {?number} tokens        `total_tokens` (null for most voice runs).
  * @property {?number} cost          Dollars from `cost_cents` (null when absent).
  * @property {?string} summary       `call_summary`.
@@ -687,16 +698,42 @@ function callEvalResult(evalId, data, canonical) {
 // A transcript row's text. Voice rows carry a string; a hosted chat row's
 // `content` is a list of OpenAI-style `{role, content}` parts (strings or
 // `{text}` also occur). Always returns a string.
-function messageText(content) {
+function messageText(content, include) {
   if (content == null) return "";
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
-    return content.map(messageText).filter(Boolean).join("\n");
+    return content
+      .map((part) => messageText(part, include))
+      .filter(Boolean)
+      .join("\n");
   }
   if (typeof content === "object") {
-    return messageText(content.content ?? content.text ?? "");
+    if (include && !include(content)) return "";
+    return messageText(content.content ?? content.text ?? "", include);
   }
   return String(content);
+}
+
+const NON_CONVERSATION_ROLES = new Set([
+  "tool",
+  "tool_calls",
+  "tool_call_result",
+  "function",
+  "world_actor",
+  "system",
+]);
+
+const NON_CONVERSATION_CONTENT_KINDS = new Set([
+  "tool_calls",
+  "tool_call_result",
+  "system",
+]);
+
+function isConversationPart(part) {
+  return (
+    !NON_CONVERSATION_CONTENT_KINDS.has(String(part.kind || "").toLowerCase()) &&
+    !NON_CONVERSATION_ROLES.has(String(part.role || "").toLowerCase())
+  );
 }
 
 /**
@@ -709,23 +746,25 @@ export function mapCallDetail(raw) {
   if (!raw) return null;
 
   const isChat = raw.simulation_call_type === "text";
-  const turns = callTranscript(raw).map((t) => ({
-    role: normalizeRole(t.speaker_role),
-    speakerName: t.speaker_name || "",
-    actorId: t.actor_id || "",
-    actorRole: t.actor_role || "",
-    channel: t.channel || "",
-    text: messageText(t.content),
-    at: t.start_time_seconds ?? null,
-    toolCalls: t.tool_calls ?? null,
-    toolLabel: t.tool_label ?? null,
+  const transcriptRows = callTranscript(raw);
+  const turns = transcriptRows.map((row) => ({
+    role: normalizeRole(row.speaker_role),
+    speakerName: row.speaker_name || "",
+    actorId: row.actor_id || "",
+    actorRole: row.actor_role || "",
+    channel: row.channel || "",
+    text: messageText(row.content),
+    at: row.start_time_seconds ?? null,
+    toolCalls: row.tool_calls ?? null,
+    toolLabel: row.tool_label ?? null,
   }));
 
-  const words = turns.reduce(
-    (a, s) =>
-      a + (s.text ? s.text.trim().split(/\s+/).filter(Boolean).length : 0),
-    0,
-  );
+  const words = transcriptRows.reduce((total, row, index) => {
+    const role = turns[index].role || normalizeRole(row.role);
+    if (NON_CONVERSATION_ROLES.has(role)) return total;
+    const text = messageText(row.content, isConversationPart);
+    return total + (text ? text.trim().split(/\s+/).filter(Boolean).length : 0);
+  }, 0);
 
   const aiPct = raw.agent_talk_percentage ?? null;
   const evalMetrics = withScoringStatus(
@@ -761,6 +800,8 @@ export function mapCallDetail(raw) {
     direction: raw.call_type ?? null,
     phone: raw.phone_number ?? null,
     provider: raw.provider ?? null,
+    providerEndReason: raw.provider_end_reason ?? null,
+    mediaConnectedOffsetMs: raw.media_connected_offset_ms ?? null,
     // A chat call's `duration` is 0; `duration_seconds` is right for chat and voice.
     durationS: raw.duration_seconds ?? raw.duration ?? null,
     persona: raw.persona ?? null,
@@ -785,9 +826,9 @@ export function mapCallDetail(raw) {
       aiPct,
       userPct: aiPct == null ? null : Math.round((100 - aiPct) * 10) / 10,
       words,
-      // No backend field for either — GAP, MockBadged in the drawer.
+      // No backend field for silenceS — GAP, MockBadged in the drawer.
       silenceS: null,
-      ttfwMs: null,
+      ttfwMs: raw.ttfw_ms ?? null,
       // Counted by the API, which leaves out hand-offs to other agents.
       toolCalls: raw.tool_call_count,
     },

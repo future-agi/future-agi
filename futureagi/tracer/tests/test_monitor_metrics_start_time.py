@@ -40,6 +40,7 @@ SPANS_METRICS = [
     MonitorMetricTypeChoices.TOKEN_USAGE,
     MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
     MonitorMetricTypeChoices.MONTHLY_TOKENS_SPENT,
+    MonitorMetricTypeChoices.DAILY_COST,
 ]
 HISTORICAL_SPANS = [
     MonitorMetricTypeChoices.ERROR_RATES_FOR_FUNCTION_CALLING,
@@ -48,6 +49,7 @@ HISTORICAL_SPANS = [
     MonitorMetricTypeChoices.LLM_API_FAILURE_RATES,
     MonitorMetricTypeChoices.SPAN_RESPONSE_TIME,
     MonitorMetricTypeChoices.LLM_RESPONSE_TIME,
+    MonitorMetricTypeChoices.DAILY_COST,
 ]
 
 
@@ -87,6 +89,26 @@ def test_historical_stats_event_time_window(metric_type: str) -> None:
 def test_time_series_buckets_start_time(metric_type: str) -> None:
     sql, _ = _builder().build_time_series_query(metric_type, START, END, 3600)
     assert "toUInt32(start_time)" in sql, "series must bucket on event time"
+    assert "toUInt32(created_at)" not in sql
+    _assert_event_time_window(sql)
+
+
+@pytest.mark.parametrize(
+    "metric_type",
+    [
+        MonitorMetricTypeChoices.DAILY_COST,
+        MonitorMetricTypeChoices.DAILY_TOKENS_SPENT,
+    ],
+)
+def test_rolling_daily_time_series_uses_event_time_window(metric_type: str) -> None:
+    sql, _ = _builder().build_rolling_daily_time_series_query(
+        metric_type,
+        START,
+        END,
+        first_bucket_start=datetime(2026, 8, 2, tzinfo=UTC),
+        frequency_seconds=3600,
+    )
+    assert "toStartOfHour(assumeNotNull(start_time))" in sql
     assert "toUInt32(created_at)" not in sql
     _assert_event_time_window(sql)
 

@@ -35,7 +35,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
-from ee.falcon_ai import oauth_client, views_connectors
+from ee.falcon_ai import oauth_client, outbound, views_connectors
 from ee.falcon_ai._ssrf_compat import AsyncGuardedHTTPTransport, GuardedHTTPTransport
 from ee.falcon_ai.credentials import encrypt_falcon_token
 from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
@@ -140,6 +140,7 @@ def _environment(monkeypatch):
     clear_proxy_env(monkeypatch)
     monkeypatch.delenv(DENY_PRIVATE, raising=False)
     monkeypatch.delenv(LINK_LOCAL_ALLOWED, raising=False)
+    monkeypatch.delenv("FALCON_MCP_ALLOW_PRIVATE_URLS", raising=False)
     MCPConnectorProxy._session_cache.clear()
     yield
     MCPConnectorProxy._session_cache.clear()
@@ -152,7 +153,8 @@ def hosted():
 
 
 @pytest.fixture
-def self_hosted():
+def self_hosted(monkeypatch):
+    monkeypatch.setenv("FALCON_MCP_ALLOW_PRIVATE_URLS", "true")
     with override_settings(CLOUD_DEPLOYMENT=""):
         yield
 
@@ -237,28 +239,34 @@ def checked_calls(monkeypatch):
     real client would refuse fails here too; then the real method runs."""
     calls = []
 
-    def url_of(name, args, kwargs):
-        if "url" in kwargs:
-            return str(kwargs["url"])
-        return str(args[1] if name == "stream" else args[0])
+    def record(cls_name, name, args, kwargs):
+        if name == "stream":
+            method_name = (
+                str(kwargs["method"]) if "method" in kwargs else str(args[0])
+            ).upper()
+            url = str(kwargs["url"] if "url" in kwargs else args[1])
+            calls.append((f"{cls_name}.{name}", method_name, url))
+        else:
+            url = str(kwargs["url"] if "url" in kwargs else args[0])
+            calls.append((f"{cls_name}.{name}", url))
 
     def install(cls, name):
         real = getattr(cls, name)
         signature = inspect.signature(real)
-        label = f"{cls.__name__}.{name}"
+        cls_name = cls.__name__
 
         if inspect.iscoroutinefunction(real):
 
             async def method(self, *args, **kwargs):
                 signature.bind(self, *args, **kwargs)
-                calls.append((label, url_of(name, args, kwargs)))
+                record(cls_name, name, args, kwargs)
                 return await real(self, *args, **kwargs)
 
         else:
 
             def method(self, *args, **kwargs):
                 signature.bind(self, *args, **kwargs)
-                calls.append((label, url_of(name, args, kwargs)))
+                record(cls_name, name, args, kwargs)
                 return real(self, *args, **kwargs)
 
         monkeypatch.setattr(cls, name, method)
@@ -267,6 +275,7 @@ def checked_calls(monkeypatch):
     install(httpx.Client, "post")
     install(httpx.Client, "stream")
     install(httpx.AsyncClient, "post")
+    install(httpx.AsyncClient, "stream")
     return calls
 
 
@@ -466,8 +475,8 @@ def test_discovering_tools_at_a_refused_address_opens_no_connection(
 
     assert unchecked == []
     assert connects == []
-    assert result == REQUEST_FAILED
-    assert saved.errors == ["MCP request failed"]
+    assert result == {"success": False, "error": outbound.URL_NOT_ALLOWED}
+    assert saved.errors == [outbound.URL_NOT_ALLOWED]
     assert saved.discoveries == []
 
 
@@ -481,7 +490,7 @@ def test_a_connection_test_at_a_refused_address_opens_no_connection(
 
     assert unchecked == []
     assert connects == []
-    assert result == REQUEST_FAILED
+    assert result == {"success": False, "error": outbound.URL_NOT_ALLOWED}
 
 
 @pytest.mark.parametrize("url", NO_PUBLIC_SERVER)
@@ -912,7 +921,7 @@ def test_a_tool_call_goes_through_the_address_check_to_the_checked_address(
 
     assert unchecked == []
     assert connects == ["127.0.0.1"]
-    assert checked_calls == [("Client.post", url)]
+    assert checked_calls == [("Client.stream", "POST", url)]
     assert result == TOOL_ANSWERED
 
 
@@ -927,7 +936,7 @@ def test_an_async_tool_call_goes_through_the_address_check_to_the_checked_addres
 
     assert unchecked == []
     assert connects == ["127.0.0.1"]
-    assert checked_calls == [("AsyncClient.post", url)]
+    assert checked_calls == [("AsyncClient.stream", "POST", url)]
     assert result == TOOL_ANSWERED
 
 
@@ -941,7 +950,7 @@ def test_discovering_tools_goes_through_the_address_check(
 
     assert unchecked == []
     assert connects == ["127.0.0.1"]
-    assert checked_calls == [("Client.post", url)]
+    assert checked_calls == [("Client.stream", "POST", url)]
     assert result == {"success": True, "tools": [TOOL], "count": 1}
     assert saved.discoveries == [[TOOL]]
 
@@ -955,7 +964,7 @@ def test_a_connection_test_goes_through_the_address_check(
 
     assert unchecked == []
     assert connects == ["127.0.0.1"]
-    assert checked_calls == [("Client.post", url)]
+    assert checked_calls == [("Client.stream", "POST", url)]
     assert result == {"success": True, "status_code": 200}
 
 
@@ -972,8 +981,8 @@ def test_oauth_discovery_and_registration_go_through_the_address_check(
     assert unchecked == []
     assert connects == ["127.0.0.1", "127.0.0.1"]
     assert checked_calls == [
-        ("Client.get", f"{base}/.well-known/oauth-authorization-server"),
-        ("Client.post", f"{base}/register"),
+        ("Client.stream", "GET", f"{base}/.well-known/oauth-authorization-server"),
+        ("Client.stream", "POST", f"{base}/register"),
     ]
     assert response.status_code == 200
     assert response.data["authorization_url"].startswith(
@@ -1002,8 +1011,8 @@ def test_a_sign_in_goes_through_the_address_check(
     assert unchecked == []
     assert connects == ["127.0.0.1", "127.0.0.1"]
     assert checked_calls == [
-        ("Client.post", f"{base}/token"),
-        ("Client.post", f"{base}/mcp"),
+        ("Client.stream", "POST", f"{base}/token"),
+        ("Client.stream", "POST", f"{base}/mcp"),
     ]
     assert response.status_code == 200
     assert b"Connected successfully" in response.content
@@ -1025,8 +1034,8 @@ def test_renewing_a_sign_in_goes_through_the_address_check(
     assert unchecked == []
     assert connects == ["127.0.0.1", "127.0.0.1"]
     assert checked_calls == [
-        ("Client.post", f"{base}/token"),
-        ("Client.post", f"{base}/mcp"),
+        ("Client.stream", "POST", f"{base}/token"),
+        ("Client.stream", "POST", f"{base}/mcp"),
     ]
     assert result == TOOL_ANSWERED
     tool_request = server.requests[-1].headers

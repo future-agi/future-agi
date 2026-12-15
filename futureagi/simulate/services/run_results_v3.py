@@ -129,6 +129,7 @@ CALL_ROW_METADATA_KEYS = (
     "row_data",
     "row_id",
     "persona",
+    "persona_attribution",
     "use_case",
     "goal",
     "hosted_harness_receipt",
@@ -567,16 +568,21 @@ def _shared_columns(call: CallExecution, sources: _RowSources) -> dict[str, Any]
         or sources.scenario_metadata.get("goal")
         or call.scenario.name
     )
-    ideal_outcome = (
-        row_data.get("outcome")
-        or sources.scenario_dimensions.get("outcome")
-        or row_dimensions.get("outcome")
-    )
-    situation = (
-        row_data.get("situation")
-        or sources.scenario_dimensions.get("situation")
-        or row_dimensions.get("situation")
-    )
+    detached_template = metadata.get("persona_attribution") in ("mapped", "unknown")
+    if detached_template:
+        ideal_outcome = row_data.get("ideal_outcome") or row_data.get("outcome")
+        situation = row_data.get("situation")
+    else:
+        ideal_outcome = (
+            row_data.get("outcome")
+            or sources.scenario_dimensions.get("outcome")
+            or row_dimensions.get("outcome")
+        )
+        situation = (
+            row_data.get("situation")
+            or sources.scenario_dimensions.get("situation")
+            or row_dimensions.get("situation")
+        )
     return {
         "scenario": call.scenario.name,
         "scenario_details": str(situation) if situation else None,
@@ -1204,6 +1210,7 @@ def build_call_rows(
                     str(conversation_branch) if conversation_branch else None
                 ),
                 "persona": shared["persona"],
+                "persona_attribution": metadata.get("persona_attribution"),
                 "persona_details": shared["persona_details"],
                 # TODO: drop once clients read sub_goal_results.
                 "sub_goals": [goal["name"] for goal in sub_goal_results],

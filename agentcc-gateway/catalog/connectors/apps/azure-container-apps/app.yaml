@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "azure-container-apps"
+version: "1.0.0"
+name: "Azure Container Apps"
+description: "Deploy serverless microservices and event-driven jobs on Azure Container Apps environments."
+vendor:
+  name: "Microsoft"
+  domains:
+    - "azure.microsoft.com"
+    - "azure.com"
+    - "microsoft.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "serverless"
+  - "containers"
+  - "azure"
+tags:
+  - "azure"
+  - "container-apps"
+  - "dapr"
+  - "keda"
+docsUrl: "https://learn.microsoft.com/en-us/rest/api/containerapps/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/rest/api/containerapps/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -141,6 +141,12 @@ _CAUSE_DIAGNOSES: dict[str, tuple[str, str, str, str]] = {
         "A dependency service declared by your repository (for example, in Docker Compose) did not become ready in time.",
         "Check your service definitions, migrations, and startup scripts in your repository, fix the issue, and rebuild.",
     ),
+    "tool_not_bound": (
+        "agent_code",
+        "Your agent's tools couldn't be bound to the test world",
+        "Your agent started and answered, but its tools aren't in a shape the test world can bind.",
+        "Change the listed tools to module-level definitions or HTTP endpoints (see Supported agents -> Tool shapes), then rebuild.",
+    ),
 }
 
 _CODE_OWNER_CODES = frozenset(
@@ -166,6 +172,7 @@ _CODE_OWNER_CODES = frozenset(
         "component_ambiguous",
         "runtime_environment_reserved_name",
         "agent_type_unsupported",
+        "tool_not_bound",
     }
 )
 

@@ -25,15 +25,21 @@ def test_nested_discovery_requires_current_access(scope_state, connector):
 
     state = scope_state
     membership = grant(state)
+    context = ToolContext(state.member, state.org, state.private)
     with workspace_context(state.private, state.org, state.member):
         set_workspace_context(require_workspace=True)
-        resources = gather_available_resources(str(state.org.pk))
+        resources = gather_available_resources(str(state.org.pk), context=context)
         assert resources["mcp_tools"] == [
-            {"name": SCHEMA["name"], "description": SCHEMA["description"]}
+            {
+                "name": SCHEMA["name"],
+                "description": SCHEMA["description"],
+                "connector_id": str(connector.pk),
+            }
         ]
         membership.is_active = False
         membership.save(update_fields=["is_active"])
-        assert gather_available_resources(str(state.org.pk))["mcp_tools"] == []
+        resources = gather_available_resources(str(state.org.pk), context=context)
+        assert resources["mcp_tools"] == []
 
 
 def test_background_connector_discovery_without_actor_returns_none(

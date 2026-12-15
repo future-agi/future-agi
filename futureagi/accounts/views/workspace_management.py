@@ -26,13 +26,14 @@ from django.utils.http import urlsafe_base64_encode
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.authentication import MemberWorkspaceAuthentication
 from accounts.invite_tokens import invite_token_generator
 from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
 from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
-from accounts.permissions import RefuseOrgApiKeyChanges
+from accounts.permissions import MemberWorkspaceScope, RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
     DeactivateUserResponseSerializer,
@@ -65,6 +66,12 @@ from accounts.serializers.workspace import (
     WorkspaceListRequestSerializer,
     WorkspaceListSerializer,
 )
+from accounts.services.invite_grants import (
+    INVITE_OVERWRITE,
+    InviteGrantRefused,
+    check_pending_invite_grant,
+)
+from accounts.services.invite_identity import InviteAddressRefused
 from accounts.services.member_role_service import (
     MemberRoleUpdateError,
     _enforce_not_last_owner,
@@ -84,6 +91,7 @@ from accounts.utils import (
     removed_membership_refusal,
     resolve_org,
     resolve_org_role,
+    send_invite_email,
     workspace_invite_has_deactivated_account,
 )
 from analytics.utils import (
@@ -102,7 +110,7 @@ from tfc.permissions.rbac import (
     _is_workspace_bound_key,
     bound_key_names_other_workspace,
 )
-from tfc.permissions.utils import can_invite_at_level
+from tfc.permissions.utils import can_invite_at_level, get_org_membership
 from tfc.settings import settings
 from tfc.settings.settings import ssl
 from tfc.utils.api_contracts import validated_request
@@ -173,6 +181,13 @@ def clear_user_redis_cache(user_id):
 
         # Deactivate all tokens in database
         user_tokens.update(is_active=False)
+
+        # Once this commits, every open socket of the user rechecks its token,
+        # whichever organization it is bound to, and one opened with a retired
+        # token closes.
+        from sockets.membership import revalidate_user_sockets
+
+        revalidate_user_sockets(user_id)
 
         logger.info(f"Cleared Redis cache for user {user_id}")
         return True
@@ -380,6 +395,83 @@ def _restore_invited_workspace_membership(workspace, member, role, inviter):
     return True
 
 
+def _merged_invite_workspace_access(invite, workspaces, ws_level):
+    """The invite's seats in active workspaces of its organization plus each
+    of ``workspaces`` at ``ws_level``. Where both name a workspace, the
+    higher level is kept, so adding workspaces never lowers a seat."""
+    live = {
+        str(ws_id)
+        for ws_id in Workspace.objects.filter(
+            organization_id=invite.organization_id, is_active=True
+        ).values_list("id", flat=True)
+    }
+    merged: dict[str, int] = {}
+    for entry in invite.workspace_access or []:
+        if not isinstance(entry, dict):
+            continue
+        ws_id = str(entry.get("workspace_id"))
+        if ws_id not in live:
+            continue
+        level = entry.get("level", Level.WORKSPACE_VIEWER)
+        merged[ws_id] = max(merged.get(ws_id, level), level)
+    for workspace in workspaces:
+        ws_id = str(workspace.id)
+        merged[ws_id] = max(merged.get(ws_id, ws_level), ws_level)
+    return [{"workspace_id": ws_id, "level": level} for ws_id, level in merged.items()]
+
+
+def _add_to_pending_invite(
+    invite, target_user, organization, inviter, org_level, workspaces, workspace_role
+):
+    """Add a workspace invite for an account that can sign in to its pending
+    invite here, and mail it that invite with its join link.
+
+    The invite keeps its organization level unless ``org_level`` (the
+    requested organization role's, which the inviter may grant) is higher,
+    and keeps each workspace seat it offers at the higher of its level and
+    the requested one. It gets a fresh expiry and records this inviter.
+    Following the link in the email adds the memberships. Returns an error
+    message, with nothing written, when the inviter may not change this
+    invite or the address cannot be sent it; otherwise None.
+    """
+    invite = (
+        OrganizationInvite.objects.select_for_update()
+        .filter(pk=invite.pk, status=InviteStatus.PENDING)
+        .first()
+    )
+    if invite is None:
+        return get_error_message("INVITE_NOT_FOUND")
+    ws_level = Level.from_string(Level.normalize_ws_role(workspace_role))
+    workspace_access = _merged_invite_workspace_access(invite, workspaces, ws_level)
+    if org_level is None or org_level < invite.level:
+        org_level = invite.level
+    try:
+        check_pending_invite_grant(
+            inviter,
+            organization,
+            operation=INVITE_OVERWRITE,
+            org_level=org_level,
+            workspace_levels={
+                entry["workspace_id"]: entry["level"] for entry in workspace_access
+            },
+            existing_invite=invite,
+        )
+        message = send_invite_email(
+            target_user.email, organization, inviter, prepare_only=True, offer=invite
+        )
+    except (InviteGrantRefused, InviteAddressRefused) as exc:
+        return str(exc)
+    if message is None or message.account != target_user:
+        return get_error_message("CANNOT_INVITE_ADDRESS")
+    invite.level = org_level
+    invite.workspace_access = workspace_access
+    invite.invited_by = inviter
+    invite.save(update_fields=["level", "workspace_access", "invited_by", "updated_at"])
+    invite.refresh_expiration()
+    transaction.on_commit(message.deliver)
+    return None
+
+
 class WorkspaceInviteAPIView(APIView):
     """API for inviting users to workspaces"""
 
@@ -522,9 +614,11 @@ class WorkspaceInviteAPIView(APIView):
                 from tfc.constants.roles import RoleMapping
 
                 workspace_role = RoleMapping.get_workspace_role(role)
+                requested_org_level = Level.from_string(role)
             else:
                 # Role is already a workspace-level role
                 workspace_role = role
+                requested_org_level = None
 
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
@@ -563,11 +657,63 @@ class WorkspaceInviteAPIView(APIView):
                         )
                         continue
 
-                    # Activate the org membership of a pending invitee.
-                    # Without this, login returns requires_org_setup=True.
                     org_mem = OrganizationMembership.all_objects.filter(
                         user=target_user, organization=organization, deleted=False
                     ).first()
+
+                    # An account that can sign in joins this organization
+                    # only from the link in its invite email. Unless it is
+                    # already an active member here, the requested
+                    # workspaces and role go onto its pending invite here,
+                    # and the invite email carries the link. No membership
+                    # or seat is turned on until the link is followed.
+                    if target_user.is_active and not (org_mem and org_mem.is_active):
+                        pending_invite = (
+                            OrganizationInvite.pending_for(target_user)
+                            .filter(organization=organization)
+                            .order_by("created_at")
+                            .first()
+                        )
+                        if pending_invite is not None:
+                            error = _add_to_pending_invite(
+                                pending_invite,
+                                target_user,
+                                organization,
+                                user,
+                                requested_org_level,
+                                workspaces,
+                                workspace_role,
+                            )
+                            if error is not None:
+                                errors.append({"email": email, "error": error})
+                                continue
+                            results.append(
+                                {
+                                    "email": email,
+                                    "status": "invited",
+                                    "workspaces": [str(w.id) for w in workspaces],
+                                    "select_all": select_all,
+                                    "total_workspaces": workspaces.count(),
+                                }
+                            )
+                            continue
+                        if org_mem is not None:
+                            # An inactive membership with no invite pending
+                            # was removed; it is not turned on here.
+                            errors.append(
+                                {
+                                    "email": email,
+                                    "error": get_error_message(
+                                        "INVITE_MEMBERSHIP_REMOVED"
+                                    ),
+                                }
+                            )
+                            continue
+
+                    # Activate the org membership of an invitee whose account
+                    # is not active yet: it was made by an invite and has
+                    # never signed in. Without this, login returns
+                    # requires_org_setup=True.
                     if org_mem and not org_mem.is_active:
                         org_mem.is_active = True
                         org_mem.deleted = False
@@ -619,18 +765,37 @@ class WorkspaceInviteAPIView(APIView):
                     )
 
                 except User.DoesNotExist:
-                    # User doesn't exist in organization
-                    # Check if user exists in another organization
+                    # User doesn't exist in organization.
+                    first_workspace = workspaces.first()
+                    if not first_workspace:
+                        errors.append(
+                            {
+                                "email": email,
+                                "error": "No valid workspace found for invitation",
+                            }
+                        )
+                        continue
+
+                    # Answer identically whether the address belongs to another
+                    # organization or is unknown, without modifying the other
+                    # organization's account.
                     user_in_other_org = (
-                        User.objects.filter(email=email, is_active=True)
+                        User.objects.filter(email__iexact=email)
                         .exclude(organization=organization)
-                        .first()
+                        .exists()
                     )
 
                     if user_in_other_org:
-                        return self._gm.bad_request(
-                            "User already exists in another organization"
+                        results.append(
+                            {
+                                "email": email,
+                                "status": "invited",
+                                "workspaces": [str(w.id) for w in workspaces],
+                                "select_all": select_all,
+                                "total_workspaces": workspaces.count(),
+                            }
                         )
+                        continue
                     else:
                         # Create new user for this organization
                         try:
@@ -643,17 +808,6 @@ class WorkspaceInviteAPIView(APIView):
                             # Temporary password for the new user, mailed in
                             # the invite email below
                             password = generate_password()
-
-                            # Use first workspace as default workspace for user config
-                            first_workspace = workspaces.first()
-                            if not first_workspace:
-                                errors.append(
-                                    {
-                                        "email": email,
-                                        "error": "No valid workspace found for invitation",
-                                    }
-                                )
-                                continue
 
                             # Determine organization role
                             if role in organization_level_roles:
@@ -762,10 +916,32 @@ class WorkspaceInviteAPIView(APIView):
             return self._gm.bad_request("Error in inviting users to workspace")
 
 
+def _user_list_membership_role(memberships):
+    """Return the active organization grant as a role on each listed user."""
+    cases = []
+    for level, role in sorted(Level.LEVEL_TO_ORG_STRING.items(), reverse=True):
+        if level == Level.ADMIN:
+            grant = org_admin_q()
+        else:
+            legacy_roles = [
+                name
+                for name, value in Level.ORG_STRING_TO_LEVEL.items()
+                if value == level
+            ]
+            grant = Q(level__gte=level) | Q(level__isnull=True, role__in=legacy_roles)
+        cases.append(When(grant, then=Value(role)))
+    return Subquery(
+        memberships.filter(user_id=OuterRef("pk"))
+        .annotate(list_role=Case(*cases, output_field=CharField()))
+        .values("list_role")[:1]
+    )
+
+
 class UserListAPIView(APIView):
     """API for getting paginated list of users with filtering at workspace level"""
 
-    permission_classes = [IsAuthenticated]
+    authentication_classes = [MemberWorkspaceAuthentication]
+    permission_classes = [IsAuthenticated, MemberWorkspaceScope]
     _gm = GeneralMethods()
     pagination_class = ExtendedPageNumberPagination
 
@@ -820,14 +996,26 @@ class UserListAPIView(APIView):
                         )
                     except Workspace.DoesNotExist:
                         return self._gm.bad_request("No workspace context available")
+            if bound_key_names_other_workspace(request, current_workspace.id):
+                return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
 
-            # Check permissions: allow org-level OWNER/ADMIN or workspace-level ADMIN
-            org_role = resolve_org_role(user, organization)
-            has_org_permission = org_role and org_role in [
-                OrganizationRoles.OWNER,
-                OrganizationRoles.ADMIN,
-                OrganizationRoles.MEMBER,
-            ]
+            # Check permissions: organization Member or above, or workspace
+            # Admin. The stored levels decide; the legacy role text is read
+            # only where a level is absent.
+            caller_membership = get_org_membership(user, organization=organization)
+            if caller_membership is not None:
+                has_org_permission = caller_membership.level_or_legacy >= Level.MEMBER
+            else:
+                org_role = resolve_org_role(user, organization)
+                has_org_permission = bool(
+                    org_role
+                    and org_role
+                    in [
+                        OrganizationRoles.OWNER,
+                        OrganizationRoles.ADMIN,
+                        OrganizationRoles.MEMBER,
+                    ]
+                )
 
             has_workspace_permission = False
             if current_workspace and not has_org_permission:
@@ -836,7 +1024,7 @@ class UserListAPIView(APIView):
                         workspace=current_workspace, user=user, is_active=True
                     )
                     has_workspace_permission = (
-                        workspace_membership.role == OrganizationRoles.WORKSPACE_ADMIN
+                        workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
                     )
                 except WorkspaceMembership.DoesNotExist:
                     pass
@@ -846,26 +1034,32 @@ class UserListAPIView(APIView):
                     get_error_message("UNAUTHORIZED_ACCESS")
                 )
 
-            # Build base queryset: include users who either
-            # - are explicit members of the current workspace, or
-            # - have an organization-level role implying workspace access (Owner/Admin/Member/Viewer)
-            allowed_org_roles = [
-                OrganizationRoles.OWNER,
-                OrganizationRoles.ADMIN,
-                OrganizationRoles.MEMBER,
-                OrganizationRoles.MEMBER_VIEW_ONLY,
-            ]
-
-            org_user_ids = OrganizationMembership.no_workspace_objects.filter(
+            workspace_user_ids = WorkspaceMembership.no_workspace_objects.filter(
+                workspace=current_workspace, is_active=True
+            ).values("user_id")
+            memberships = OrganizationMembership.no_workspace_objects.filter(
                 organization=organization, is_active=True
-            ).values_list("user_id", flat=True)
-            users = User.objects.filter(id__in=org_user_ids).filter(
-                Q(
-                    id__in=WorkspaceMembership.no_workspace_objects.filter(
-                        workspace=current_workspace, is_active=True
-                    ).values_list("user_id", flat=True)
+            )
+            bound_key = _is_workspace_bound_key(request)
+            if bound_key:
+                # Organization admins have access without a workspace membership.
+                include_by_role = org_admin_q()
+                list_org_role = _user_list_membership_role(memberships)
+            else:
+                include_by_role = Q(
+                    user__organization_role__in=[
+                        OrganizationRoles.OWNER,
+                        OrganizationRoles.ADMIN,
+                        OrganizationRoles.MEMBER,
+                        OrganizationRoles.MEMBER_VIEW_ONLY,
+                    ]
                 )
-                | Q(organization_role__in=allowed_org_roles)
+                list_org_role = F("organization_role")
+            org_user_ids = memberships.filter(
+                Q(user_id__in=workspace_user_ids) | include_by_role
+            ).values("user_id")
+            users = User.objects.filter(id__in=org_user_ids).annotate(
+                list_org_role=list_org_role
             )
 
             # Apply search filter
@@ -940,17 +1134,6 @@ class UserListAPIView(APIView):
 
             # 3) Rank mappings (higher number = higher precedence)
             # Normalize everything to workspace-level for display/filter/sort
-            org_role_rank = Case(
-                When(organization_role=OrganizationRoles.OWNER, then=Value(70)),
-                When(organization_role=OrganizationRoles.ADMIN, then=Value(60)),
-                When(organization_role=OrganizationRoles.MEMBER, then=Value(40)),
-                When(
-                    organization_role=OrganizationRoles.MEMBER_VIEW_ONLY, then=Value(20)
-                ),
-                default=Value(0),
-                output_field=IntegerField(),
-            )
-
             ws_role_rank = Case(
                 When(ws_role=OrganizationRoles.WORKSPACE_ADMIN, then=Value(50)),
                 When(ws_role=OrganizationRoles.WORKSPACE_MEMBER, then=Value(30)),
@@ -962,24 +1145,20 @@ class UserListAPIView(APIView):
             # Derived workspace-rank from org role
             org_as_ws_rank = Case(
                 When(
-                    organization_role__in=[
+                    list_org_role__in=[
                         OrganizationRoles.OWNER,
                         OrganizationRoles.ADMIN,
                     ],
                     then=Value(50),
                 ),
-                When(organization_role=OrganizationRoles.MEMBER, then=Value(30)),
-                When(
-                    organization_role=OrganizationRoles.MEMBER_VIEW_ONLY, then=Value(10)
-                ),
+                When(list_org_role=OrganizationRoles.MEMBER, then=Value(30)),
+                When(list_org_role=OrganizationRoles.MEMBER_VIEW_ONLY, then=Value(10)),
                 default=Value(0),
                 output_field=IntegerField(),
             )
 
-            users = users.annotate(
-                org_role_rank=org_role_rank,
-                ws_role_rank=ws_role_rank,
-                org_as_ws_rank=org_as_ws_rank,
+            users = users.alias(
+                ws_role_rank=ws_role_rank, org_as_ws_rank=org_as_ws_rank
             )
 
             # 4) Effective workspace role and rank, plus status
@@ -987,7 +1166,7 @@ class UserListAPIView(APIView):
                 When(
                     Q(org_as_ws_rank__gte=F("ws_role_rank"))
                     & Q(
-                        organization_role__in=[
+                        list_org_role__in=[
                             OrganizationRoles.OWNER,
                             OrganizationRoles.ADMIN,
                         ]
@@ -996,12 +1175,12 @@ class UserListAPIView(APIView):
                 ),
                 When(
                     Q(org_as_ws_rank__gte=F("ws_role_rank"))
-                    & Q(organization_role=OrganizationRoles.MEMBER),
+                    & Q(list_org_role=OrganizationRoles.MEMBER),
                     then=Value(OrganizationRoles.WORKSPACE_MEMBER),
                 ),
                 When(
                     Q(org_as_ws_rank__gte=F("ws_role_rank"))
-                    & Q(organization_role=OrganizationRoles.MEMBER_VIEW_ONLY),
+                    & Q(list_org_role=OrganizationRoles.MEMBER_VIEW_ONLY),
                     then=Value(OrganizationRoles.WORKSPACE_VIEWER),
                 ),
                 default=Coalesce(
@@ -1010,7 +1189,7 @@ class UserListAPIView(APIView):
                 output_field=CharField(),
             )
 
-            users = users.annotate(
+            users = users.alias(
                 computed_workspace_role=effective_role,
                 computed_role_rank=Greatest(F("org_as_ws_rank"), F("ws_role_rank")),
                 computed_status=Case(
@@ -1041,7 +1220,9 @@ class UserListAPIView(APIView):
 
             # Serialize results with context for role determination
             serializer = UserListSerializer(
-                paginated_users, many=True, context={"request": request}
+                paginated_users,
+                many=True,
+                context={"request": request, "use_list_org_role": bound_key},
             )
 
             # Add workspace context to response
@@ -1049,11 +1230,13 @@ class UserListAPIView(APIView):
             response_data = list(response_data)  # Convert to list if it's not already
 
             # Add workspace-specific information
+            page_users = paginated_users or []
             for user_data in response_data:
                 user_obj = next(
-                    (u for u in paginated_users if str(u.id) == user_data["id"]), None
+                    (u for u in page_users if str(u.id) == user_data["id"]), None
                 )
                 if user_obj:
+                    list_org_role = getattr(user_obj, "list_org_role", None)
                     # Get workspace membership details or derive from org role
                     try:
                         workspace_membership = (
@@ -1064,6 +1247,15 @@ class UserListAPIView(APIView):
                             )
                         )
                         user_data["workspace_role"] = workspace_membership.role
+                        if bound_key and list_org_role in (
+                            OrganizationRoles.OWNER,
+                            OrganizationRoles.ADMIN,
+                        ):
+                            # The role the role filter used: organization-wide
+                            # access outranks a lower explicit workspace row.
+                            user_data["workspace_role"] = (
+                                OrganizationRoles.WORKSPACE_ADMIN
+                            )
                         user_data["workspace_member_since"] = (
                             workspace_membership.created_at.strftime("%Y-%m-%d")
                             if workspace_membership.created_at
@@ -1075,16 +1267,11 @@ class UserListAPIView(APIView):
                             else None
                         )
                     except WorkspaceMembership.DoesNotExist:
-                        # Derive workspace role from organization role for non-members
-                        # If organization_role is None, user is workspace-only, so no default role
-                        if user_obj.organization_role:
-                            user_data["workspace_role"] = (
-                                RoleMapping.get_workspace_role(
-                                    user_obj.organization_role
-                                )
-                            )
-                        else:
-                            user_data["workspace_role"] = None
+                        user_data["workspace_role"] = (
+                            RoleMapping.get_workspace_role(list_org_role)
+                            if list_org_role
+                            else None
+                        )
                         user_data["workspace_member_since"] = ""
                         user_data["invited_by"] = None
 
@@ -1688,21 +1875,21 @@ class ResendInviteAPIView(APIView):
                     user_id=str(target_user.id),
                 )
                 return self._sent_response(target_user_id, current_workspace)
-            has_pending_invite = OrganizationInvite.objects.filter(
-                organization=organization,
-                target_email__iexact=target_user.email,
-                status=InviteStatus.PENDING,
-            ).exists()
-            if not has_pending_invite:
+            # Refresh the matching OrganizationInvite's expiry too, so this
+            # path behaves the same as InviteResendAPIView (#2437), with the
+            # same resend rule, checked before anything is written.
+            try:
+                pending_invite = refresh_pending_invite_expiration(
+                    organization, target_user.email, actor=user
+                )
+            except InviteGrantRefused as refused:
+                return self._gm.forbidden_response(refused.message)
+            if pending_invite is None:
                 logger.info(
                     "invite_email_skipped_no_pending_invite",
                     user_id=str(target_user.id),
                 )
                 return self._sent_response(target_user_id, current_workspace)
-
-            # Refresh the matching OrganizationInvite's expiry too, so this
-            # path behaves the same as InviteResendAPIView (#2437).
-            refresh_pending_invite_expiration(organization, target_user.email)
 
             # Rotate the password; the new one is mailed in the resend email
             new_password = generate_password()
@@ -1865,6 +2052,18 @@ class DeleteUserAPIView(APIView):
                     if is_last_active_owner(target_user, organization):
                         return self._gm.bad_request("Cannot delete the last owner")
 
+                    from agentcc.services.auth_bridge import (
+                        active_user_key_ids,
+                        mark_keys_revoked,
+                        revoke_user_keys,
+                    )
+
+                    # The user's gateway keys are read while the user exists (a
+                    # deleted user's keys keep no link to the user) and marked
+                    # revoked with the delete; the gateway is told after commit.
+                    key_ids = active_user_key_ids(target_user_id, organization.id)
+                    mark_keys_revoked(key_ids)
+
                     # Clear Redis cache for immediate logout
                     clear_user_redis_cache(target_user_id)
 
@@ -1875,6 +2074,8 @@ class DeleteUserAPIView(APIView):
 
                     # Delete user
                     target_user.delete()
+
+                revoke_user_keys(target_user_id, organization.id, key_ids=key_ids)
 
                 return self._gm.success_response(
                     {
@@ -1966,8 +2167,10 @@ class DeactivateUserAPIView(APIView):
                         target_user.deactivate_account(organization.id)
 
             # The membership bulk updates above send no model signal.
+            from agentcc.services.auth_bridge import revoke_user_keys
             from sockets.membership import close_sockets_for_membership
 
+            revoke_user_keys(target_user_id, organization.id)
             close_sockets_for_membership(target_user_id, organization.id)
 
             return self._gm.success_response(
@@ -2093,6 +2296,10 @@ class ManageTeamView(APIView):
         workspace_id = request.query_params.get("workspace_id")
         if bound_key_names_other_workspace(request, workspace_id):
             return self._gm.forbidden_response(BOUND_KEY_OTHER_WORKSPACE)
+        bound_key = _is_workspace_bound_key(request)
+        if bound_key and not workspace_id:
+            # A bound key reads its own workspace when it names none.
+            workspace_id = str(request.org_api_key.workspace_id)
         workspace = None
         if workspace_id:
             try:
@@ -2126,6 +2333,30 @@ class ManageTeamView(APIView):
             Q(organization=organization) | Q(invited_organizations=organization),
             is_active=is_active,
         )
+        if bound_key and workspace is not None:
+            # Members of the key's workspace, and the organization Admins who
+            # have access to it.
+            in_workspace = WorkspaceMembership.no_workspace_objects.filter(
+                workspace=workspace, is_active=True
+            ).values("user_id")
+            org_admins = OrganizationMembership.no_workspace_objects.filter(
+                org_admin_q(), organization=organization, is_active=True
+            ).values("user_id")
+            team_members_qs = team_members_qs.filter(
+                Q(id__in=in_workspace) | Q(id__in=org_admins)
+            )
+        if is_active:
+            # Leave out members whose membership here was removed or
+            # deactivated. Kept: accounts with an active row and accounts with
+            # no row at all (legacy). Invitees who have not joined yet are
+            # inactive accounts, listed with is_active=false.
+            org_rows = OrganizationMembership._base_manager.filter(
+                user_id=OuterRef("pk"), organization=organization
+            )
+            live_rows = org_rows.filter(deleted=False)
+            team_members_qs = team_members_qs.filter(
+                ~Q(Exists(org_rows)) | Q(Exists(live_rows.filter(is_active=True)))
+            )
         if search_query:
             team_members_qs = team_members_qs.filter(
                 Q(name__icontains=search_query) | Q(email__icontains=search_query)
@@ -2239,7 +2470,8 @@ class ManageTeamView(APIView):
                         )
 
         response = {}
-        response["org_name"] = organization.display_name
+        response["org_name"] = organization.display_name or organization.name
+        response["is_new"] = bool(organization.is_new)
         if workspace:
             response["workspace_name"] = workspace.name
         response["results"] = user_data
@@ -2282,7 +2514,6 @@ class ManageTeamView(APIView):
             if org_display_name:
                 organization.name = org_display_name
                 organization.display_name = org_display_name
-                organization.name = org_display_name
                 # Subscription tracking requires ee — skip the lookup and report
                 # the org as unmanaged when absent.
                 if OrganizationSubscription is not None:

@@ -41,7 +41,7 @@ jobs:
       - name: Run full test suite with coverage
         run: yarn test:ci
         env:
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Upload coverage reports
         uses: codecov/codecov-action@v3

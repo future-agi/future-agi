@@ -42,6 +42,45 @@ def _not_measured_reason(entry: dict[str, Any]) -> str:
     return f"Not measured: {entry['eval']} ({entry['reason']})"
 
 
+def run_member(member: Any, organization: Any) -> Any:
+    """The member a run's agent evaluators act as.
+
+    That is the member recorded on the run, while an active user and an active
+    member of the run's organization. Otherwise there is none, and the
+    evaluators' member-scoped tools do not load.
+    """
+    if member is None or organization is None:
+        return None
+    if not getattr(member, "is_active", False):
+        return None
+    if member.get_membership_level(organization) is None:
+        return None
+    return member
+
+
+def scope_agent_evaluator(
+    config: dict[str, Any],
+    eval_template: Any,
+    member: Any,
+    organization: Any,
+    workspace: Any,
+) -> None:
+    """Set an agent evaluator's tool scope from the run.
+
+    The tools act as the run's member, in the run's organization and workspace,
+    then the template's (its workspace only within the same organization).
+    Values in a stored or request configuration never set the scope.
+    """
+    from evaluations.engine.instance import _resolve_eval_tenant_ids
+
+    config["user_id"] = str(member.id) if member is not None else None
+    config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+        eval_template,
+        getattr(organization, "id", None),
+        getattr(workspace, "id", None),
+    )
+
+
 def _run_async(coro):
     """Run a coroutine from sync context, handling the case where an event loop is already running."""
     try:
@@ -92,12 +131,15 @@ class DirectEvaluator:
         eval_source: str = "dataset_optimization",
         template_variables: Optional[Set[str]] = None,
         max_parallel_evals: int = 5,
+        member: Any | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.execution_model = execution_model
         self.initial_agent_prompt = initial_agent_prompt
         self.organization = organization
         self.workspace = workspace
+        # The run's own member; agent evaluators' tools act as them.
+        self.member = run_member(member, organization)
         self.eval_source = eval_source
         self.template_variables = template_variables
         self.max_parallel_evals = max_parallel_evals
@@ -571,6 +613,7 @@ class DirectEvaluator:
                 model=model,
                 workspace=self.workspace,
                 source=self.eval_source,
+                user=getattr(self, "member", None),
                 **run_kwargs,
             )
 
@@ -635,6 +678,17 @@ class DirectEvaluator:
             config = template_config.copy()
             # An ordinary evaluator is never given a decision model.
             refuse_decision_model(config.get("model"))
+            # A stored config never sets who an agent evaluator's tools run as.
+            for identity_key in ("user_id", "organization_id", "workspace_id"):
+                config.pop(identity_key, None)
+            if eval_type_id == "AgentEvaluator":
+                scope_agent_evaluator(
+                    config,
+                    eval_template,
+                    getattr(self, "member", None),
+                    getattr(self, "organization", None),
+                    getattr(self, "workspace", None),
+                )
             eval_instance = eval_class(**config)
             result = eval_instance.run(**mapping)
 

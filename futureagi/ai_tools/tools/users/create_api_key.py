@@ -33,6 +33,7 @@ class CreateApiKeyTool(BaseTool):
     def execute(self, params: CreateApiKeyInput, context: ToolContext) -> ToolResult:
         from django.db import IntegrityError
 
+        from accounts.middleware.require_2fa import org_requires_caller_2fa
         from accounts.models.user import OrgApiKey
         from accounts.services.organization_access import is_organization_admin
         from ai_tools.tools.users._membership import refuse_support_session
@@ -57,6 +58,15 @@ class CreateApiKeyTool(BaseTool):
             return ToolResult.error(
                 f"Invalid key_type '{params.key_type}'. Must be one of: {', '.join(valid_types)}",
                 error_code="VALIDATION_ERROR",
+            )
+
+        # A system key is never checked against a second factor, so while the
+        # organization requires 2FA, grace period included, its creator needs
+        # their own. Personal and MCP keys are checked on each use instead.
+        if params.key_type == "system" and org_requires_caller_2fa(actor, org):
+            return ToolResult.error(
+                "Set up two-factor authentication to view or create this key.",
+                error_code="2fa_required",
             )
 
         try:

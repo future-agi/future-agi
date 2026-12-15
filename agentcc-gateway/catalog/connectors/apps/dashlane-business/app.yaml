@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "dashlane-business"
+version: "1.0.0"
+name: "Dashlane Business"
+description: "Enterprise credential management with SSO integration, phishing alerts, and password health scores."
+vendor:
+  name: "Dashlane"
+  domains:
+    - "dashlane.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "password-manager"
+  - "security"
+  - "iam"
+tags:
+  - "dashlane"
+  - "credentials"
+  - "darkweb-alerts"
+docsUrl: "https://support.dashlane.com/hc/en-us/sections/360004193760"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://support.dashlane.com/hc/en-us/sections/360004193760"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

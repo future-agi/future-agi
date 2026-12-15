@@ -18,7 +18,7 @@ from django.db import (
     transaction,
 )
 from django.db.models import BooleanField, Case, OuterRef, Q, Subquery, When
-from django.http import HttpRequest, JsonResponse
+from django.http import Http404, HttpRequest, JsonResponse
 from django.utils import timezone
 from django_redis.exceptions import ConnectionInterrupted
 from redis.exceptions import ConnectionError as RedisConnectionError
@@ -29,6 +29,7 @@ from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import (
     APIException,
     AuthenticationFailed,
+    ParseError,
     PermissionDenied,
 )
 from rest_framework.response import Response
@@ -47,7 +48,11 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.no_workspace_access import refuse_without_workspace
 from accounts.saml_credential import SamlCredentialInvalid, validate_saml_credential
-from accounts.services.api_key_user import INVALID_API_KEY_MESSAGE, api_key_user
+from accounts.services.api_key_user import (
+    INVALID_API_KEY_MESSAGE,
+    TWO_FACTOR_EXEMPT_KEY_TYPES,
+    api_key_user,
+)
 from accounts.services.auth_security_rate import admission_route, admit
 from accounts.services.client_usage import record_client_seen
 from accounts.services.default_workspace import get_or_create_default_workspace
@@ -167,6 +172,11 @@ class ViewerReadOnly(PermissionDenied):
 WORKSPACE_WRITE_DENIED = "Write access denied to this workspace"
 _VIEWER_REASON_PREFIX = "/simulate/"
 
+# Joining an organization from an invite link changes no workspace of the
+# organization the request is in, and someone in no organization yet uses it
+# to join their first.
+INVITE_JOIN_PATH = "/accounts/organization/invite/join/"
+
 # These paths are excluded from workspace write checks because they:
 # - Don't modify workspace data (switch operations, profile updates)
 # - Or need to be accessible regardless of workspace role
@@ -179,6 +189,8 @@ WORKSPACE_WRITE_EXEMPT_PATHS = (
     "/accounts/2fa/",  # Users can always manage their own second factor state
     "/accounts/passkey/",  # Users can always manage their own passkey challenges
     "/accounts/passkeys/",  # Users can always manage their own passkey records
+    # Users can always join an organization from their own invite link
+    INVITE_JOIN_PATH,
 )
 _WRITE_METHODS = ("post", "put", "patch", "delete")
 NO_ORGANIZATION_WRITE_DENIED = "You're not a member of any organization."
@@ -200,6 +212,7 @@ NO_ORGANIZATION_SELF_SERVICE_PATHS = (
     "/accounts/2fa/",
     "/accounts/passkey/",
     "/accounts/passkeys/",
+    INVITE_JOIN_PATH,
 )
 
 
@@ -494,6 +507,7 @@ class APIKeyAuthentication(BaseAuthentication):
 
                 # Set workspace context after JWT authentication
                 self._set_workspace_context(request, user)
+                self._enforce_org_2fa(request, user)
                 return user, token
             except SamlCredentialInvalid as exc:
                 security_logger.warning(
@@ -555,6 +569,7 @@ class APIKeyAuthentication(BaseAuthentication):
                 raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
             self._set_api_key_context(request, user, org_api_key)
+            self._enforce_org_2fa(request, user)
             record_client_seen(
                 getattr(request, "workspace", None),
                 request.headers.get("User-Agent"),
@@ -568,6 +583,30 @@ class APIKeyAuthentication(BaseAuthentication):
         request.org_api_key = org_api_key
         self._bind_user_context(user)
         self._set_workspace_context(request, user)
+
+    def _enforce_org_2fa(self, request, user):
+        """Enforce organization Require-2FA policy for DRF-authenticated requests.
+
+        A machine key (system, coding agent, RL trainer) is never checked against
+        the acting user's second factor: no block and no grace headers. A personal
+        key and a signed-in user are checked.
+        """
+        from accounts.middleware.require_2fa import evaluate_org_2fa
+
+        org_api_key = getattr(request, "org_api_key", None)
+        if (
+            org_api_key is not None
+            and getattr(org_api_key, "type", None) in TWO_FACTOR_EXEMPT_KEY_TYPES
+        ):
+            return
+
+        org = getattr(request, "organization", None)
+        decision, grace_end = evaluate_org_2fa(request, user, org)
+        if decision == "block":
+            raise PermissionDenied("2FA required", code="2fa_required")
+        if decision == "grace" and grace_end is not None:
+            django_request = getattr(request, "_request", request)
+            django_request._two_factor_grace_ends = grace_end
 
     @staticmethod
     def _bind_request_scope(
@@ -1108,6 +1147,44 @@ class APIKeyAuthentication(BaseAuthentication):
             return default_workspace
 
 
+class MemberWorkspaceAuthentication(APIKeyAuthentication):
+    """Resolve a bound key on member endpoints to the key's own workspace.
+
+    The key's user is not given a seat there; MemberWorkspaceScope and the
+    view check the user's access to it.
+    """
+
+    def _get_requested_workspace(self, request, user, organization):
+        from tfc.permissions.rbac import (
+            BOUND_KEY_OTHER_WORKSPACE,
+            _is_workspace_bound_key,
+        )
+
+        if not _is_workspace_bound_key(request):
+            return super()._get_requested_workspace(request, user, organization)
+
+        # As on every route a bound key reaches: a route naming another
+        # workspace, or selections that disagree, are an unavailable selection.
+        # A header or query parameter naming another workspace on its own is
+        # refused by MemberWorkspaceScope.
+        explicit_scope_id(
+            request,
+            "workspace",
+            bound_id=_bound_workspace_id(request.org_api_key),
+            bound_route_only=True,
+        )
+        workspace = request.org_api_key.workspace
+        if (
+            workspace is None
+            or workspace.deleted
+            or not workspace.is_active
+            or workspace.organization_id != organization.pk
+        ):
+            raise PermissionDenied(BOUND_KEY_OTHER_WORKSPACE)
+        # The caller checks the user's read and write access to this workspace.
+        return workspace
+
+
 class LangfuseBasicAuthentication(APIKeyAuthentication):
     """Authenticate Langfuse SDK requests that use HTTP Basic Auth.
 
@@ -1179,6 +1256,8 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
             raise AuthenticationFailed(INVALID_API_KEY_MESSAGE)
 
         self._set_api_key_context(request, user, org_api_key)
+        # The organization's Require-2FA policy applies as on the X-Api-Key path.
+        self._enforce_org_2fa(request, user)
         return user, None
 
 
@@ -1817,6 +1896,13 @@ def custom_exception_handler(exc, context):
             **_cache_unavailable_metadata(exc),
         )
         exc = CacheUnavailable()
+    if isinstance(exc, Http404):
+        msg = str(exc)
+        if re.fullmatch(r"No [A-Za-z0-9_]+ matches the given query\.", msg):
+            exc = Http404("Not found.")
+    elif isinstance(exc, ParseError):
+        exc = ParseError("Malformed JSON request body.")
+
     response = exception_handler(exc, context)
 
     if isinstance(exc, FeatureUnavailable):

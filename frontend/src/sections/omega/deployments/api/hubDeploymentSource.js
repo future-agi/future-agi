@@ -1,14 +1,24 @@
+import { apiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 import { adaptHubBundle, validateHubVersion } from "../lib/hubBundle";
 import { checkHubAbort, HUB_LIMITS } from "../lib/hubArchive";
 import { parsePinnedHubRef } from "../lib/hubPinnedRef";
 
-const HUB_API = "/omega-hub/v1";
-const seg = (value) => encodeURIComponent(String(value ?? ""));
 const versionPath = (publisher, name, version) =>
-  `${HUB_API}/entries/${seg(publisher)}/${seg(name)}/versions/${seg(version)}`;
+  apiPath("/omega-hub/v1/entries/{publisher}/{name}/versions/{version}", {
+    publisher,
+    name,
+    version,
+  });
 const versionBundlePath = (publisher, name, version) =>
-  `${versionPath(publisher, name, version)}/bundle`;
+  apiPath(
+    "/omega-hub/v1/entries/{publisher}/{name}/versions/{version}/bundle",
+    {
+      publisher,
+      name,
+      version,
+    },
+  );
 
 class HubApiError extends Error {
   constructor({ status, code, message, fix, body }) {

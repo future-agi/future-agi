@@ -12,7 +12,10 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
-const defaultRedisOpTimeout = 5 * time.Second
+const (
+	defaultRedisOpTimeout            = 5 * time.Second
+	maxExpiredSessionIndexPruneBatch = 64
+)
 
 // redisSessionBackend stores MCP sessions in Redis with sliding idle TTL so
 // any gateway replica accepts follow-up requests for a session initialized on
@@ -63,7 +66,7 @@ func (b *redisSessionBackend) do(op string, fn func(rdb redis.UniversalClient) e
 	return nil
 }
 
-type storedSession struct {
+type redisStoredSession struct {
 	ID            string             `json:"id"`
 	ClientInfo    Implementation     `json:"client_info"`
 	Capabilities  ClientCapabilities `json:"capabilities"`
@@ -91,10 +94,32 @@ if ttl > 0 then
 end
 return 1
 `)
+	mcpIndexAddAndPruneScript = redis.NewScript(`
+redis.call('ZADD', KEYS[1], tonumber(ARGV[1]), ARGV[2])
+local expired = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[3], 'LIMIT', 0, tonumber(ARGV[4]))
+if #expired > 0 then
+  redis.call('ZREM', KEYS[1], unpack(expired))
+end
+return 1
+`)
 )
 
+func (b *redisSessionBackend) indexAddAndPrune(ctx context.Context, op, id string, ttl time.Duration) {
+	now := time.Now()
+	expiresAtMs := now.Add(ttl).UnixMilli()
+	_ = b.do(op, func(rdb redis.UniversalClient) error {
+		return mcpIndexAddAndPruneScript.Run(ctx, rdb,
+			[]string{b.indexKey()},
+			strconv.FormatInt(expiresAtMs, 10),
+			id,
+			strconv.FormatInt(now.UnixMilli(), 10),
+			maxExpiredSessionIndexPruneBatch,
+		).Err()
+	})
+}
+
 func (b *redisSessionBackend) create(s *Session) error {
-	payload, err := json.Marshal(storedSession{
+	payload, err := json.Marshal(redisStoredSession{
 		ID:            s.ID,
 		ClientInfo:    s.ClientInfo,
 		Capabilities:  s.Capabilities,
@@ -114,10 +139,7 @@ func (b *redisSessionBackend) create(s *Session) error {
 		return err
 	}
 
-	expiresAtMs := float64(time.Now().Add(b.ttl).UnixMilli())
-	_ = b.do("create_index", func(rdb redis.UniversalClient) error {
-		return rdb.ZAdd(ctx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: s.ID}).Err()
-	})
+	b.indexAddAndPrune(ctx, "create_index", s.ID, b.ttl)
 	return nil
 }
 
@@ -140,7 +162,7 @@ func (b *redisSessionBackend) get(id string) (*Session, error) {
 		return nil, nil
 	}
 
-	var rec storedSession
+	var rec redisStoredSession
 	if err := json.Unmarshal([]byte(raw), &rec); err != nil {
 		return nil, &StoreError{Op: "get_decode"}
 	}
@@ -153,10 +175,7 @@ func (b *redisSessionBackend) get(id string) (*Session, error) {
 	}
 	s.Touch()
 
-	expiresAtMs := float64(time.Now().Add(b.ttl).UnixMilli())
-	_ = b.do("get_index", func(rdb redis.UniversalClient) error {
-		return rdb.ZAdd(ctx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: id}).Err()
-	})
+	b.indexAddAndPrune(ctx, "get_index", id, b.ttl)
 	return s, nil
 }
 
@@ -176,10 +195,7 @@ func (b *redisSessionBackend) touch(id string) error {
 		return err
 	}
 	if alive {
-		expiresAtMs := float64(time.Now().Add(b.ttl).UnixMilli())
-		_ = b.do("touch_index", func(rdb redis.UniversalClient) error {
-			return rdb.ZAdd(ctx, b.indexKey(), redis.Z{Score: expiresAtMs, Member: id}).Err()
-		})
+		b.indexAddAndPrune(ctx, "touch_index", id, b.ttl)
 	}
 	return nil
 }
@@ -222,4 +238,49 @@ func (b *redisSessionBackend) count() (int, error) {
 		return 0, err
 	}
 	return count, nil
+}
+
+// Save implements SessionStore so Streamable HTTP sealed session records
+// persist in Redis across replicas.
+func (b *redisSessionBackend) Save(ctx context.Context, id string, data []byte, ttl time.Duration) error {
+	if ttl <= 0 {
+		ttl = b.ttl
+	}
+	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultRedisOpTimeout)
+	defer cancel()
+	if err := b.do("save", func(rdb redis.UniversalClient) error {
+		return rdb.Set(opCtx, b.sessionKey(id), data, ttl).Err()
+	}); err != nil {
+		return err
+	}
+	b.indexAddAndPrune(opCtx, "save_index", id, ttl)
+	return nil
+}
+
+// Load implements SessionStore.
+func (b *redisSessionBackend) Load(ctx context.Context, id string) ([]byte, bool, error) {
+	opCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), defaultRedisOpTimeout)
+	defer cancel()
+	var raw []byte
+	var found bool
+	if err := b.do("load", func(rdb redis.UniversalClient) error {
+		val, err := rdb.Get(opCtx, b.sessionKey(id)).Bytes()
+		if errors.Is(err, redis.Nil) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		raw = val
+		found = true
+		return nil
+	}); err != nil {
+		return nil, false, err
+	}
+	return raw, found, nil
+}
+
+// Delete implements SessionStore.
+func (b *redisSessionBackend) Delete(ctx context.Context, id string) error {
+	return b.delete(id)
 }

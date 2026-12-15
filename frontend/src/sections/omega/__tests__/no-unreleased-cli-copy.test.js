@@ -54,6 +54,15 @@ const GATED = {
     importers: HUB_CLI,
     lines: 5,
   },
+  "deployments/new/SourceStep.jsx": { self: DEPLOY_CLI, lines: 5 },
+  "deployments/new/AnyAgentFrameworkPanel.jsx": {
+    importers: DEPLOY_CLI,
+    lines: 1,
+  },
+  "sandboxes/components/SandboxSdkModal.jsx": {
+    importers: DEPLOY_CLI,
+    lines: 2,
+  },
 };
 
 // A pure builder is not a rendered offer. Pin its declaration + split prefix,

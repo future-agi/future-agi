@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "proposify"
+version: "1.0.0"
+name: "Proposify"
+description: "Sales proposal platform for creating branded proposals, pricing tables, and e-sign closing."
+vendor:
+  name: "Proposify"
+  domains:
+    - "proposify.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "proposals"
+  - "sales"
+  - "documents"
+tags:
+  - "proposals"
+  - "closing"
+  - "templates"
+  - "signatures"
+docsUrl: "https://developers.proposify.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.proposify.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

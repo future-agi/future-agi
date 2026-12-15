@@ -579,8 +579,8 @@ def main():
     organization = Organization.objects.get(id=os.environ["SEED_ORG_ID"])
     workspace = Workspace.objects.get(id=os.environ["SEED_WORKSPACE_ID"])
     suffix = os.environ["SEED_SUFFIX"]
-    # A real trace id: the Traces tab lists the call's spans, and a step opens only a trace it lists.
-    trace_id = uuid.uuid4().hex
+    # A real trace id: hyphenated UUID matches collector spans.trace_id and trace.py detail reads.
+    trace_id = str(uuid.uuid4())
     agent = AgentDefinition.objects.create(
         agent_name=f"e2e-participants-agent-{suffix}",
         agent_type=AgentDefinition.AgentTypeChoices.TEXT,

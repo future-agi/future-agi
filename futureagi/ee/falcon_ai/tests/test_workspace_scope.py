@@ -163,6 +163,7 @@ class ScopeProbe(BaseTool):
                     "user": get_current_user(),
                     "organization": get_current_organization(),
                     "objects": Dataset.objects.count(),
+                    "all_objects": Dataset.all_objects.count(),
                     "unscoped": Dataset.no_workspace_objects.count(),
                 },
             )
@@ -190,7 +191,8 @@ def test_native_scope_survives_nested_tools_and_restores_caller(
         "user": state.member,
         "organization": state.org,
         "objects": 0,
-        "unscoped": 0,
+        "all_objects": 0,
+        "unscoped": 2,
     }
     assert get_current_workspace() == ambient_workspace
     assert get_current_user() == state.owner
@@ -208,7 +210,7 @@ def test_native_scope_restores_caller_after_exception(scope_state, ambient_empty
 
         def run(self, params, context):
             observed.append(workspace_scope_is_empty())
-            raise RuntimeError("synthetic tool failure")
+            raise ValueError("synthetic tool failure")
 
     set_workspace_context(
         workspace=None,

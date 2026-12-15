@@ -495,6 +495,157 @@ def test_a_creation_can_pin_a_specific_ready_version(
     assert not_ready.json()["error"] == "version_not_ready"
     assert HostedHarnessJob.no_workspace_objects.count() == 1
 
+    held = _job(
+        _post(
+            client,
+            workspace,
+            {
+                **_creation(agent, agent_version_id=str(third.id)),
+                "hold_until_checked": True,
+            },
+        )
+    )
+    assert held.agent_version_id == third.id
+    assert held.state == HostedHarnessJob.State.RECEIVED
+    assert gates.start.call_count == 1
+
+
+def _reading(job, version, name="Checkout read"):
+    metadata = {
+        **job.payload["metadata"],
+        "design_review": {"status": "reading", "agent_version_id": str(version.id)},
+    }
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(
+        name=name,
+        state=HostedHarnessJob.State.RECEIVED,
+        current_stage="understanding_agent",
+        payload={**job.payload, "metadata": metadata},
+    )
+
+
+def test_a_version_another_environment_is_still_reading_is_not_built(
+    client,
+    auth_client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production)
+    started = gates.start.call_count
+
+    refused = _post(
+        client, workspace, _creation(agent, agent_version_id=str(production.id))
+    )
+
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.content
+    body = refused.json()
+    assert body["error"] == "version_not_ready"
+    assert (
+        'is still being read for the environment "Checkout read"' in (body["message"])
+    )
+    assert "nothing was built" in body["message"]
+    assert body["check_step"] == "reading"
+    assert body["reading_environment"] == {
+        "id": str(first.id),
+        "name": "Checkout read",
+    }
+    assert HostedHarnessJob.no_workspace_objects.count() == 1
+    assert gates.start.call_count == started
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(production.id)},
+    ).json()
+    version_check = next(one for one in preflight["checks"] if one["name"] == "version")
+    assert preflight["ok"] is False
+    assert version_check["status"] == "in_progress"
+    assert (
+        'still being read for the environment "Checkout read"'
+        in (version_check["message"])
+    )
+
+    detail = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+    ).json()
+    assert detail["preflight_status"] == "passed"
+    assert detail["reading_environment"] == {
+        "id": str(first.id),
+        "name": "Checkout read",
+    }
+
+    HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+        state=HostedHarnessJob.State.QUEUED, current_stage="queued"
+    )
+
+    built = _job(
+        _post(client, workspace, _creation(agent, agent_version_id=str(production.id)))
+    )
+    assert built.agent_version_id == production.id
+    assert (
+        auth_client.get(
+            f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+        ).json()["reading_environment"]
+        is None
+    )
+
+
+def test_a_reading_environment_does_not_refuse_its_own_bind(
+    client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    from simulate.services.harness_agent_versions import _require_ready
+
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production)
+    runtime = _side_row(production.id)
+
+    _require_ready(runtime, job_id=first.id)
+    with pytest.raises(HostedHarnessError) as refused:
+        _require_ready(runtime)
+    assert refused.value.code == "version_not_ready"
+
+
+def test_a_reading_in_another_organization_neither_refuses_nor_shows(
+    client,
+    auth_client,
+    workspace,
+    gates,
+    agent,
+    production,  # noqa: F811
+):
+    first = _job(_post(client, workspace, _creation(agent)))
+    _reading(first, production, name="Elsewhere read")
+    elsewhere = Organization.objects.create(name="Elsewhere")
+    HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+        organization=elsewhere, workspace=None
+    )
+
+    detail = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/versions/{production.id}/"
+    ).json()
+    assert detail["reading_environment"] is None
+    listed = auth_client.get(f"/simulate/agent-definitions/{agent.id}/versions/").json()
+    assert str(production.id) in {row["id"] for row in listed["results"]}
+    assert all(row["reading_environment"] is None for row in listed["results"])
+
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{agent.id}/build-preflight/",
+        {"version_id": str(production.id)},
+    ).json()
+    version_check = next(one for one in preflight["checks"] if one["name"] == "version")
+    assert version_check["status"] == "ok"
+    assert "Elsewhere read" not in version_check["message"]
+
+    built = _job(
+        _post(client, workspace, _creation(agent, agent_version_id=str(production.id)))
+    )
+    assert built.agent_version_id == production.id
+
 
 def test_an_agent_without_a_version_cannot_be_built_from(
     client,
@@ -622,8 +773,8 @@ def test_build_preflight_refuses_a_version_the_build_would_refuse(
         "name": "version",
         "status": "blocked",
         "message": (
-            "v1 can't be built from here: it was made before agent versions were"
-            " checked, and this agent's source can't be synced"
+            "v1 can't be built from here: it has no checked settings to build from,"
+            " and this agent's source can't be synced"
         ),
     }
     dialog_request = _body(
@@ -637,6 +788,102 @@ def test_build_preflight_refuses_a_version_the_build_would_refuse(
     assert built.status_code == status.HTTP_409_CONFLICT, built.content
     assert built.json()["error"] == "version_not_buildable"
     assert built.json()["reason"] == "unchecked"
+
+
+UNCHECKED = "can't be built from here: it has no checked settings to build from"
+
+
+def _made_with_nothing_to_connect(auth_client, **fields):
+    """An agent made with the create form and nothing to connect: its first version
+    has no checked settings."""
+    response = auth_client.post(
+        "/simulate/agent-definitions/create/",
+        {
+            "agent_name": f"Plain {uuid.uuid4().hex[:8]}",
+            "commit_message": "Initial version",
+            "inbound": True,
+            "languages": ["en"],
+            **fields,
+        },
+        format="json",
+    )
+    assert response.status_code == status.HTTP_201_CREATED, response.content
+    return AgentDefinition.objects.get(id=response.json()["agent"]["id"])
+
+
+def _refused_as_its_preflight_says(auth_client, client, workspace, gates, version):
+    """A provider build naming the version is refused before anything is made, with
+    the advice its build preflight gives."""
+    definition = version.agent_definition
+    preflight = auth_client.get(
+        f"/simulate/agent-definitions/{definition.id}/build-preflight/",
+        {"version_id": str(version.id)},
+    ).json()
+
+    built = _post(client, workspace, _dialog_request(definition, version))
+
+    assert built.status_code == status.HTTP_409_CONFLICT, built.content
+    body = built.json()
+    assert (body["error"], body["reason"]) == ("version_not_buildable", "unchecked")
+    assert body["agent_version_id"] == str(version.id)
+    assert not HostedHarnessJob.no_workspace_objects.exists()
+    gates.start.assert_not_called()
+    checked = preflight["checks"][0]
+    assert preflight["ok"] is False
+    assert (checked["name"], checked["status"]) == ("version", "blocked")
+    label = f"v{version.version_number}"
+    assert checked["message"].startswith(f"{label} {UNCHECKED}")
+    assert body["message"] == checked["message"].replace(label, "This agent version", 1)
+    return body["message"]
+
+
+@pytest.mark.parametrize(
+    ("fields", "advice"),
+    [
+        (
+            {"agent_type": "voice", "provider": "vapi", "assistant_id": "asst-1"},
+            ". Sync the agent to make a version that can be built",
+        ),
+        ({"agent_type": "text"}, ", and this agent's source can't be synced"),
+    ],
+    ids=["vapi-without-key", "text"],
+)
+def test_a_build_naming_a_first_version_with_nothing_to_connect_is_refused(
+    auth_client, client, workspace, gates, fields, advice
+):
+    definition = _made_with_nothing_to_connect(auth_client, **fields)
+    version = AgentVersion.objects.get(agent_definition=definition)
+
+    message = _refused_as_its_preflight_says(
+        auth_client, client, workspace, gates, version
+    )
+
+    assert message == f"This agent version {UNCHECKED}{advice}"
+
+
+def test_a_build_naming_a_version_the_old_form_saved_is_refused(
+    auth_client, client, workspace, gates
+):
+    definition = _made_with_nothing_to_connect(auth_client, agent_type="text")
+    saved = auth_client.post(
+        f"/simulate/agent-definitions/{definition.id}/versions/create/",
+        {"commit_message": "From the old form", "description": "Answer briefly."},
+        format="json",
+    )
+    assert saved.status_code == status.HTTP_201_CREATED, saved.content
+    version = AgentVersion.objects.get(id=saved.json()["version"]["id"])
+    assert version.version_number == 2
+    assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=version
+    ).exists()
+
+    message = _refused_as_its_preflight_says(
+        auth_client, client, workspace, gates, version
+    )
+
+    assert message == (
+        f"This agent version {UNCHECKED}, and this agent's source can't be synced"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1229,8 +1476,8 @@ def test_an_older_livekit_agent_builds_once_a_version_is_added(
     url = f"/simulate/agent-definitions/{definition.id}/build-preflight/"
 
     assert auth_client.get(url).json()["checks"][0]["message"] == (
-        "v1 can't be built from here: it was made before agent versions were"
-        " checked. Add a version of the agent to make a version that can be built"
+        "v1 can't be built from here: it has no checked settings to build from."
+        " Add a version of the agent to make a version that can be built"
     )
 
     # A settings change that keeps the destination adds the version to build from.
@@ -2578,6 +2825,9 @@ def test_a_vapi_build_naming_a_reused_agents_unstored_version_binds_it_as_before
     AgentVersion.no_workspace_objects.filter(id=first.id).update(
         status=AgentVersion.StatusChoices.ACTIVE
     )
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=first).update(
+        preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED
+    )
     assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
         agent_version=draft
     ).exists()
@@ -2647,6 +2897,9 @@ def test_an_auto_livekit_build_naming_a_reused_repository_agents_draft_builds_no
     settings.HARNESS_AGENT_READING_ENABLED = True
     settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
     connected = _connected_from_agents_page(user, workspace)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=connected.version.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
     draft = connected.definition.create_version(
         description="Greet callers.", commit_message="v2", status="draft"
     )

@@ -46,6 +46,7 @@ import (
 
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/bundle"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/emit"
+	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/liveness"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/manifest"
 	"github.com/futureagi/agentcc-gateway/internal/connectorcatalog/overlay"
 )
@@ -81,13 +82,14 @@ func run(args []string, stdout, stderr io.Writer) int {
 		allowTest := fset.Bool("allow-test-apps", false, "admit test-only records (lifecycle status test): for a staging catalog directory only")
 		checkDNS := fset.Bool("check-dns", false, "verify every active provider's static upstream host resolves in DNS before publishing")
 		probeHTTP := fset.Bool("probe-http", false, "probe static vendor_mcp HTTP endpoints for 404/410 responses (implies --check-dns)")
+		pruneUnreachable := fset.Bool("prune-unreachable", false, "prune unreachable providers before building the bundle (implies --check-dns)")
 		dnsTimeout := fset.Duration("dns-timeout", 5*time.Second, "per-host timeout for --check-dns and --probe-http")
 		dnsConc := fset.Int("dns-concurrency", 16, "max concurrent DNS/HTTP liveness probes")
 		if fset.Parse(args) != nil || fset.NArg() > 0 {
 			return misused(stderr, fset)
 		}
-		live := livenessConfig{checkDNS: *checkDNS, probeHTTP: *probeHTTP, timeout: *dnsTimeout, concurrency: *dnsConc}
-		err = runBuild(stdout, *catalogDir, *djangoCopy, *date, *commit, *allowTest, live)
+		live := livenessConfig{checkDNS: *checkDNS || *pruneUnreachable, probeHTTP: *probeHTTP, timeout: *dnsTimeout, concurrency: *dnsConc}
+		err = runBuild(stdout, *catalogDir, *djangoCopy, *date, *commit, *allowTest, live, *pruneUnreachable)
 	case "check":
 		djangoCopy := fset.String("django-copy", "auto", "the Django copy to compare (auto, a path, or empty for none)")
 		sourcesOnly := fset.Bool("sources-only", false, "check the records, their version bumps and the emitters' refusals, not dist/**")
@@ -156,7 +158,7 @@ func catalogDirOK(dir string) error {
 	return nil
 }
 
-func runBuild(stdout io.Writer, catalogDir, djangoCopy, date, commit string, allowTest bool, live livenessConfig) error {
+func runBuild(stdout io.Writer, catalogDir, djangoCopy, date, commit string, allowTest bool, live livenessConfig, pruneUnreachable bool) error {
 	if err := catalogDirOK(catalogDir); err != nil {
 		return err
 	}
@@ -177,23 +179,31 @@ func runBuild(stdout io.Writer, catalogDir, djangoCopy, date, commit string, all
 		}
 		return gitHead(catalogDir)
 	}
-	out, err := generate(os.DirFS(catalogDir), allowTest, when, source)
+	fsys := os.DirFS(catalogDir)
+	src, err := sourcesAllowing(fsys, allowTest)
 	if err != nil {
 		return err
 	}
 	if live.enabled() {
-		cat, err := out.bundle.Catalog()
+		rep, err := live.run(src)
 		if err != nil {
 			return err
 		}
-		rep, err := live.run(cat)
-		if err != nil {
-			return err
-		}
-		if err := rep.Err(); err != nil {
+		if pruneUnreachable {
+			if len(rep.DeadProviders) > 0 {
+				var summary liveness.PruneSummary
+				src, summary = liveness.FilterReachable(src, rep)
+				fmt.Fprintf(stdout, "pruned %d unreachable providers (%d apps removed, %d default providers re-elected)\n",
+					len(summary.RemovedProviders), len(summary.RemovedApps), len(summary.UpdatedDefaults))
+			}
+		} else if err := rep.Err(); err != nil {
 			return fmt.Errorf("upstream liveness check failed (%d hosts checked, %d endpoints probed):\n%w",
 				rep.CheckedHosts, rep.CheckedEndpoints, err)
 		}
+	}
+	out, err := generateFromCatalog(fsys, src, allowTest, when, source)
+	if err != nil {
+		return err
 	}
 	if err := write(catalogDir, copyPath, out); err != nil {
 		return err
@@ -338,7 +348,18 @@ func resolveDjangoCopy(catalogDir, flagValue string) (string, error) {
 	if info, err := os.Stat(app); err != nil || !info.IsDir() {
 		return "", errors.New("--django-copy auto: no futureagi/agentcc beside agentcc-gateway; pass --django-copy PATH, or --django-copy= for no copy")
 	}
-	return filepath.Join(app, "connector_catalog", "catalog.json"), nil
+	plain := filepath.Join(app, "connector_catalog", "catalog.json")
+	if _, err := os.Stat(plain); err == nil {
+		return plain, nil
+	}
+	gz := filepath.Join(app, "connector_catalog", "catalog.json.gz")
+	if _, err := os.Stat(gz); err == nil {
+		return gz, nil
+	}
+	if _, err := os.Stat(filepath.Join(catalogDir, filepath.FromSlash(bundleGzPath))); err == nil {
+		return gz, nil
+	}
+	return plain, nil
 }
 
 func boolInt(b bool) int {

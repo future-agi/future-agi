@@ -43,6 +43,9 @@ from model_hub.apps import (
     operator_startup_mutation_authorized,
 )
 
+# A run that rewrites values needs this confirmation; --dry-run does not.
+CONFIRM = "--external-readers-updated"
+
 
 class _InMemoryQuerySet:
     """Faithful in-memory QuerySet for IntegrationConnection._base_manager unit tests."""
@@ -242,13 +245,13 @@ class TestIntegrationsReencryptLifecycle:
 
         # 3. Run integrations_reencrypt in small chunks (proves cursor pagination).
         run_out = StringIO()
-        call_command("integrations_reencrypt", "--chunk", "2", stdout=run_out)
+        call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=run_out)
         assert "migrated 5; remaining 0; undecryptable 0" in run_out.getvalue()
         assert connection_store.update_calls == 5
 
         # Re-running is idempotent: 0 migrated, 0 remaining, 0 extra writes.
         rerun_out = StringIO()
-        call_command("integrations_reencrypt", stdout=rerun_out)
+        call_command("integrations_reencrypt", CONFIRM, stdout=rerun_out)
         assert "migrated 0; remaining 0; undecryptable 0" in rerun_out.getvalue()
         assert connection_store.update_calls == 5
 
@@ -328,7 +331,7 @@ class TestIntegrationsReencryptLifecycle:
 
         # Resume: migrates only the remaining 3 rows and reports 0 remaining.
         buf = StringIO()
-        call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+        call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=buf)
         assert "migrated 3; remaining 0; undecryptable 0" in buf.getvalue()
 
         # Drop key A: all 5 rows decrypt cleanly under key B alone.
@@ -356,13 +359,13 @@ class TestIntegrationsReencryptLifecycle:
         # Pass 1: 2 unlocked rows migrated, 1 locked row still remaining -> CommandError.
         buf1 = StringIO()
         with pytest.raises(CommandError, match="remain on an older key"):
-            call_command("integrations_reencrypt", "--chunk", "1", stdout=buf1)
+            call_command("integrations_reencrypt", "--chunk", "1", CONFIRM, stdout=buf1)
         assert "migrated 2; remaining 1; undecryptable 0" in buf1.getvalue()
 
         # Unlock and re-run: finishes the remaining 1 row and exits cleanly.
         connection_store.locked_pks.clear()
         buf2 = StringIO()
-        call_command("integrations_reencrypt", "--chunk", "1", stdout=buf2)
+        call_command("integrations_reencrypt", "--chunk", "1", CONFIRM, stdout=buf2)
         assert "migrated 1; remaining 0; undecryptable 0" in buf2.getvalue()
 
         settings.INTEGRATION_ENCRYPTION_KEYS = key_b
@@ -397,7 +400,7 @@ class TestIntegrationsReencryptLifecycle:
         # Real run migrates the 2 key-A rows, preserves key-B, empty, and stray rows, and raises CommandError.
         buf = StringIO()
         with pytest.raises(CommandError, match="cannot be decrypted"):
-            call_command("integrations_reencrypt", stdout=buf)
+            call_command("integrations_reencrypt", CONFIRM, stdout=buf)
         assert "migrated 2; remaining 0; undecryptable 1" in buf.getvalue()
 
         assert row_empty.encrypted_credentials == b""
@@ -417,13 +420,13 @@ class TestIntegrationsReencryptLifecycle:
         with pytest.raises(EncryptionKeyNotConfigured):
             reencrypt.run()
         with pytest.raises(CommandError, match="INTEGRATION_ENCRYPTION_KEY"):
-            call_command("integrations_reencrypt", stdout=StringIO())
+            call_command("integrations_reencrypt", CONFIRM, stdout=StringIO())
 
         settings.INTEGRATION_ENCRYPTION_KEY = "not-a-valid-fernet-key"
         with pytest.raises(EncryptionKeyNotConfigured):
             reencrypt.run()
         with pytest.raises(CommandError, match="not a valid Fernet key"):
-            call_command("integrations_reencrypt", stdout=StringIO())
+            call_command("integrations_reencrypt", CONFIRM, stdout=StringIO())
 
         settings.INTEGRATION_ENCRYPTION_KEY = Fernet.generate_key().decode()
         with pytest.raises(CommandError, match="--chunk"):
@@ -431,10 +434,54 @@ class TestIntegrationsReencryptLifecycle:
         with pytest.raises(ValueError, match="chunk"):
             reencrypt.run(chunk=0)
 
+    def test_a_rewriting_run_needs_external_readers_confirmed(
+        self, settings, connection_store, monkeypatch
+    ):
+        """Without --external-readers-updated a run that would rewrite refuses before
+        it reads or writes a row; --dry-run and the count need no confirmation."""
+        key_a = Fernet.generate_key().decode()
+        key_b = Fernet.generate_key().decode()
+        _configure_keys(settings, "keys_list", key_a)
+        row = connection_store.add(CredentialManager.encrypt({"n": "placeholder"}))
+        stored = row.encrypted_credentials
+        _configure_keys(settings, "keys_list", key_b, key_a)
+
+        runs = []
+        real_run = reencrypt.run
+
+        def recording_run(**kwargs):
+            runs.append(kwargs)
+            return real_run(**kwargs)
+
+        monkeypatch.setattr(reencrypt, "run", recording_run)
+
+        with pytest.raises(CommandError, match="span collector deployment") as refused:
+            call_command("integrations_reencrypt", stdout=StringIO())
+        assert CONFIRM in str(refused.value)
+        assert runs == []
+        assert connection_store.update_calls == 0
+        assert row.encrypted_credentials == stored
+
+        dry = StringIO()
+        with pytest.raises(CommandError, match="remain on an older key"):
+            call_command("integrations_reencrypt", "--dry-run", stdout=dry)
+        assert "migrated 0; remaining 1; undecryptable 0" in dry.getvalue()
+        assert reencrypt.count_left()["total"] == 1
+        assert connection_store.update_calls == 0
+
+        out = StringIO()
+        call_command("integrations_reencrypt", CONFIRM, stdout=out)
+        assert "migrated 1; remaining 0; undecryptable 0" in out.getvalue()
+        assert CredentialManager.on_newest_key(row.encrypted_credentials) is True
+
     def test_real_django_queryset_builds_uuid_cursor_and_skip_locked(self):
         """Verify default COLUMNS cover every BinaryField and enc:: TextField CredentialManager column."""
         from django.apps import apps
 
+        from agentcc.models.account_pool import (
+            AgentccAccountPoolOAuthConfig,
+            AgentccAccountPoolRecord,
+        )
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.provider_credential import AgentccProviderCredential
@@ -446,24 +493,38 @@ class TestIntegrationsReencryptLifecycle:
         from simulate.models.harness_versioning import HarnessAgentVersionRuntime
         from simulate.models.hosted_harness import HostedHarnessSecret
         from simulate.models.rl_session import RlSession
+        from tracer.models.bulk_export import BulkExportJob
+        from tracer.models.export_schedule import ExportSchedule
+        from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
             (AgentccProviderCredential, ("encrypted_credentials",)),
             (AgentccGuardrailPolicy, ("encrypted_check_configs",)),
             (AgentccEmailAlert, ("encrypted_config",)),
+            (AgentccAccountPoolOAuthConfig, ("encrypted_client_secret",)),
+            (AgentccAccountPoolRecord, ("encrypted_credentials",)),
             (ProviderCredentials, ("api_key", "api_secret")),
             (HarnessCredentialFile, ("encrypted_content",)),
             (HarnessEnvironmentCredentials, ("encrypted_environment",)),
             (HostedHarnessSecret, ("encrypted_value",)),
             (HarnessAgentVersionRuntime, ("credential_blob",)),
             (RlSession, ("sandbox_token",)),
+            (BulkExportJob, ("encrypted_credentials",)),
+            (ExportSchedule, ("encrypted_credentials",)),
+            (ProjectOtlpForwarding, ("headers_encrypted",)),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
         if apps.is_installed("ee.falcon_ai"):
             mcp_connector = apps.get_model("falcon_ai", "MCPConnector")
-            assert (mcp_connector, "auth_header_value") in discovered_pairs
+            for col in (
+                "auth_header_value",
+                "oauth_client_secret",
+                "oauth_access_token",
+                "oauth_refresh_token",
+            ):
+                assert (mcp_connector, col) in discovered_pairs
 
         for model, cols in discovered:
             cursor_pk = uuid.uuid4()
@@ -510,9 +571,52 @@ class TestIntegrationsReencryptLifecycle:
                     if (model, field.name) not in registered:
                         missing.append(f"{model._meta.label}.{field.name}")
                     assert (model, field.name) in discovered
+        from tracer.models.otlp_forwarding import ProjectOtlpForwarding
+
+        assert (ProjectOtlpForwarding, "headers_encrypted") in registered
+        assert (ProjectOtlpForwarding, "headers_encrypted") in discovered
         assert missing == [], (
             f"CredentialManager-encrypted columns missing from reencrypt.COLUMNS: {missing}"
         )
+
+        from tracer.models.external_eval_config import ExternalEvalConfig
+        from tracer.models.monitor import EncryptedDeliveryField
+
+        delivery_registered = {
+            (model, col) for model, cols in reencrypt.DELIVERY_COLUMNS for col in cols
+        }
+        missing_delivery = []
+        for model in apps.get_models():
+            if model._meta.abstract or model._meta.proxy:
+                continue
+            for field in model._meta.local_fields:
+                if isinstance(field, EncryptedDeliveryField):
+                    if (model, field.name) not in delivery_registered:
+                        missing_delivery.append(f"{model._meta.label}.{field.name}")
+        assert missing_delivery == [], (
+            f"EncryptedDeliveryField columns missing from reencrypt.DELIVERY_COLUMNS: {missing_delivery}"
+        )
+
+        json_registered = {
+            (model, col, key)
+            for model, col, keys in reencrypt.JSON_KEY_COLUMNS
+            for key in keys
+        }
+        for secret_key in ExternalEvalConfig.SECRET_CREDENTIAL_KEYS:
+            assert (ExternalEvalConfig, "credentials", secret_key) in json_registered
+
+        falcon_opt = {
+            col
+            for app_label, model_name, cols in reencrypt.OPTIONAL_MODEL_COLUMNS
+            if (app_label, model_name) == ("falcon_ai", "MCPConnector")
+            for col in cols
+        }
+        assert {
+            "auth_header_value",
+            "oauth_client_secret",
+            "oauth_access_token",
+            "oauth_refresh_token",
+        } <= falcon_opt
 
     def test_enc_text_columns_rotate_skip_plaintext_and_flag_malformed(
         self, settings, monkeypatch
@@ -557,7 +661,7 @@ class TestIntegrationsReencryptLifecycle:
 
         buf = StringIO()
         with pytest.raises(CommandError, match="cannot be decrypted"):
-            call_command("integrations_reencrypt", stdout=buf)
+            call_command("integrations_reencrypt", CONFIRM, stdout=buf)
         assert "migrated 1; remaining 0; undecryptable 2" in buf.getvalue()
 
         assert row_a.sandbox_token.startswith("enc::")
@@ -619,7 +723,7 @@ class TestIntegrationsReencryptLifecycle:
         # Rotate to [B, A], run command, verify 4 migrated and 0 remaining.
         _configure_keys(settings, "keys_list", key_b, key_a)
         buf = StringIO()
-        call_command("integrations_reencrypt", stdout=buf)
+        call_command("integrations_reencrypt", CONFIRM, stdout=buf)
         output = buf.getvalue()
         assert "migrated 4; remaining 0; undecryptable 0" in output
         assert (
@@ -745,7 +849,7 @@ def test_real_db_reencrypt_rotates_binary_and_enc_text_columns(settings):
     assert dry["undecryptable"] == 0
 
     buf = StringIO()
-    call_command("integrations_reencrypt", "--chunk", "2", stdout=buf)
+    call_command("integrations_reencrypt", "--chunk", "2", CONFIRM, stdout=buf)
     assert "remaining 0; undecryptable 0" in buf.getvalue()
 
     # Retire key A completely: every single DB row must decrypt cleanly under key B alone.
@@ -924,3 +1028,128 @@ class TestSettingsMultiKeyStartupValidation:
                     CredentialManager.encrypt({"ok": True})
                 assert bad not in str(exc_info.value)
                 assert key_b not in str(exc_info.value)
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credentials(
+    settings,
+):
+    """End-to-end PG rotation for enc:v1: UserAlertMonitor webhooks and ExternalEvalConfig JSON secrets."""
+    from accounts.models.organization import Organization
+    from model_hub.models.ai_model import AIModel
+    from model_hub.models.evaluation import EvalTemplate
+    from tracer.models.external_eval_config import ExternalEvalConfig
+    from tracer.models.monitor import UserAlertMonitor
+    from tracer.models.project import Project
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptV1-{uuid.uuid4().hex[:8]}")
+    proj = Project.no_workspace_objects.create(
+        name=f"ReencryptV1P-{uuid.uuid4().hex[:8]}",
+        organization=org,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    tpl = EvalTemplate.objects.create(
+        name=f"ReencryptV1Tpl-{uuid.uuid4().hex[:8]}", organization=org
+    )
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+    monitor = UserAlertMonitor.objects.create(
+        name="rotation-monitor",
+        organization=org,
+        project=proj,
+        slack_webhook_url="https://hooks.slack.com/services/T0/B0/ROTATE1",
+        webhook_url="https://example.com/webhooks/ROTATE2",
+    )
+    ext_cfg = ExternalEvalConfig.objects.create(
+        organization=org,
+        platform="langfuse",
+        eval_template=tpl,
+        name="rotation-ext-eval",
+        mapping={"input": "input"},
+        status="pending",
+        credentials=ExternalEvalConfig.encrypt_credentials(
+            {
+                "langfuse_host": "https://cloud.langfuse.com",
+                "langfuse_public_key": "pk-rotate-1",
+                "langfuse_secret_key": "sk-rotate-secret-1",
+            }
+        ),
+    )
+
+    # Rotate with [key_b, key_a]
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["tracer_useralertmonitor.slack_webhook_url"] >= 1
+    assert dry["remaining_by_column"]["tracer_useralertmonitor.webhook_url"] >= 1
+    assert (
+        dry["remaining_by_column"][
+            "tracer_external_eval_config.credentials.langfuse_secret_key"
+        ]
+        >= 1
+    )
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 3
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Retire key_a completely: both stores must still decrypt under key_b alone
+    _configure_keys(settings, "keys_list", key_b)
+    monitor.refresh_from_db()
+    assert monitor.slack_webhook_url == "https://hooks.slack.com/services/T0/B0/ROTATE1"
+    assert monitor.webhook_url == "https://example.com/webhooks/ROTATE2"
+
+    ext_cfg.refresh_from_db()
+    decrypted = ext_cfg.get_decrypted_credentials()
+    assert decrypted["langfuse_secret_key"] == "sk-rotate-secret-1"
+    assert decrypted["langfuse_public_key"] == "pk-rotate-1"
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_project_otlp_forwarding_headers(
+    settings, organization, workspace
+):
+    """ProjectOtlpForwarding.headers_encrypted rotates under [key_b, key_a] and decrypts with key_b alone."""
+    from model_hub.models import AIModel
+    from tracer.models.otlp_forwarding import ProjectOtlpForwarding
+    from tracer.models.project import Project
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    project = Project.no_workspace_objects.create(
+        trace_type="observe",
+        name="OTLP Reencrypt Project",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+    )
+
+    _configure_keys(settings, "keys_list", key_a)
+    ciphertext_a = CredentialManager.encrypt({"Authorization": "Bearer otlp-secret-1"})
+    fwd = ProjectOtlpForwarding.objects.create(
+        project=project,
+        endpoint_url="https://otlp.example.com/v1/traces",
+        headers_encrypted=ciphertext_a,
+    )
+
+    _configure_keys(settings, "keys_list", f"{key_b},{key_a}")
+    pre = reencrypt.count_status()
+    col_key = f"{ProjectOtlpForwarding._meta.db_table}.headers_encrypted"
+    assert pre["remaining"][col_key] == 1
+    assert pre["undecryptable"][col_key] == 0
+
+    out = StringIO()
+    call_command("integrations_reencrypt", CONFIRM, stdout=out)
+    assert "remaining 0; undecryptable 0" in out.getvalue()
+
+    _configure_keys(settings, "keys_list", key_b)
+    fwd.refresh_from_db()
+    assert CredentialManager.decrypt(bytes(fwd.headers_encrypted)) == {
+        "Authorization": "Bearer otlp-secret-1"
+    }

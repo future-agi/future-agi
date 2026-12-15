@@ -143,6 +143,7 @@ from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
 from tfc.utils.error_codes import (
+    UsageLimitDeclined,
     get_error_for_api_status,
     get_error_message,
     get_specific_error_message,
@@ -456,6 +457,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
                     "masked_actual_key": self._mask_gateway_provider_credential(cred),
                     "auth_failed_at": None,
                     "auth_error_class": None,
+                    "source": "gateway",
                 }
             )
         return entries
@@ -465,7 +467,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     )
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
-        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        legacy_items = [
+            {**item, "source": item.get("source") or "model_hub"}
+            for item in self.get_serializer(queryset, many=True).data
+        ]
         gateway_items = self._gateway_byok_entries(
             item.get("provider") for item in legacy_items
         )
@@ -2049,8 +2054,15 @@ class RunPrompts:
                 ]
 
                 # Ensure all futures complete
+                declined_rows = 0
                 for future in as_completed(futures):
-                    future.result()  # This will raise exceptions if any occurred in a thread
+                    # This will raise exceptions if any occurred in a thread.
+                    # True means the usage limiter declined the row.
+                    if future.result() is True:
+                        declined_rows += 1
+
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(futures) and declined_rows == len(futures)
 
             # Check if prompt was edited during processing by comparing updated_at
             # This prevents this workflow from overwriting status when a new workflow was started
@@ -2069,15 +2081,25 @@ class RunPrompts:
             current_status = current_prompt["status"]
             current_updated_at = current_prompt["updated_at"]
 
-            # Only set COMPLETED if:
+            # Only set COMPLETED (FAILED when every row was declined) if:
             # 1. Status is still RUNNING
             # 2. updated_at hasn't changed (no edit happened during processing)
             if (
                 current_status == StatusType.RUNNING.value
                 and current_updated_at == start_updated_at
             ):
+                if all_rows_declined:
+                    logger.warning(
+                        "RunPrompts_run_prompt_usage_declined",
+                        run_prompt_id=str(self.run_prompt_id),
+                        declined_rows=declined_rows,
+                    )
                 RunPrompter.objects.filter(id=self.run_prompt_id).update(
-                    status=StatusType.COMPLETED.value
+                    status=(
+                        StatusType.FAILED.value
+                        if all_rows_declined
+                        else StatusType.COMPLETED.value
+                    )
                 )
             else:
                 # Either status changed or prompt was edited during processing
@@ -2142,6 +2164,7 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
+            usage_declined = False
             # api_call_log_row = None
             try:
                 logger.info(
@@ -2181,6 +2204,13 @@ class RunPrompts:
                             row_id=row_id,
                         )
                         raise ValueError("Error in API call validation")
+                    elif (
+                        api_call_log_row.status
+                        == APICallStatusChoices.RATE_LIMITED.value
+                    ):
+                        # The usage limiter declined this row: nothing is sent
+                        # to the model and nothing is charged.
+                        raise UsageLimitDeclined(api_call_log_row.status)
                     elif (
                         api_call_log_row.status != APICallStatusChoices.PROCESSING.value
                     ):
@@ -2297,6 +2327,20 @@ class RunPrompts:
                 )
                 value_info["reason"] = value_info.get("data", {}).get("response")
 
+            except UsageLimitDeclined as declined:
+                logger.warning(
+                    "RunPrompts_process_row_usage_declined",
+                    run_prompt_id=str(self.run_prompt_id),
+                    row_id=row_id,
+                    status=declined.status,
+                )
+                response = str(declined)
+                value_info = {
+                    "reason": str(declined),
+                    "error_code": declined.error_code,
+                }
+                status = CellStatus.ERROR.value
+                usage_declined = True
             except TemplateRenderError as error:
                 response = str(error)
                 value_info = {"reason": response}
@@ -2488,6 +2532,8 @@ class RunPrompts:
                 row_id=row_id,
                 status=status,
             )
+            # True tells the caller the usage limiter declined this row.
+            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -2735,7 +2781,9 @@ class PreviewRunPromptColumnView(APIView):
             organization_id = dataset.organization_id
             workspace_id = dataset.workspace_id
             model_manager = LiteLLMModelManager(
-                config.get("model", ""), organization_id=organization_id
+                config.get("model", ""),
+                organization_id=organization_id,
+                workspace_id=workspace_id,
             )
             provider = model_manager.get_provider(
                 model_name=config.get("model", ""), organization_id=organization_id
@@ -3404,10 +3452,24 @@ class LiteLLMModelListView(APIView):
             models_to_filter = iter(model_manager.models)
 
             if search_query:
+                search_lower = search_query.strip().lower()
+
+                def _matches_model_search(entry: dict) -> bool:
+                    name_val = str(entry.get("model_name", "") or "").lower()
+                    prov_val = str(entry.get("providers", "") or "").lower()
+                    qualified = (
+                        name_val
+                        if "/" in name_val or not prov_val
+                        else f"{prov_val}/{name_val}"
+                    )
+                    return (
+                        search_lower in name_val
+                        or search_lower in qualified
+                        or (bool(prov_val) and search_lower in prov_val)
+                    )
+
                 models_to_filter = (
-                    m
-                    for m in models_to_filter
-                    if search_query.lower() in m.get("model_name", "").lower()
+                    m for m in models_to_filter if _matches_model_search(m)
                 )
 
             if model_type:
@@ -3508,10 +3570,14 @@ class LiteLLMModelVoicesView(APIView):
             organization = (
                 getattr(request, "organization", None) or request.user.organization
             )
+            workspace = getattr(request, "workspace", None)
+            workspace_id = getattr(workspace, "id", None)
 
             # Initialize model manager to get model details
             model_manager = LiteLLMModelManager(
-                model_name=model_name, organization_id=organization.id
+                model_name=model_name,
+                organization_id=organization.id,
+                workspace_id=workspace_id,
             )
 
             # Find the specific model
@@ -3720,17 +3786,32 @@ def run_all_prompts_task(run_prompt_ids, row_ids):
             )
 
             # Run the prompt for each row ID
+            declined_rows = 0
             for row_id in row_ids:
                 try:
                     row = Row.objects.get(id=row_id)
                     column = Column.objects.get(source_id=run_prompt_id)
-                    run_prompts.process_row(row, column, edit_mode=True)
+                    # True means the usage limiter declined the row.
+                    if run_prompts.process_row(row, column, edit_mode=True) is True:
+                        declined_rows += 1
                 except Exception as e:
                     run_prompt.status = StatusType.FAILED.value
                     run_prompt.save(update_fields=["status"])
                     raise e
 
-            run_prompt.status = StatusType.COMPLETED.value
+            # A run whose every row the usage limiter declined did not succeed.
+            all_rows_declined = bool(row_ids) and declined_rows == len(row_ids)
+            if all_rows_declined:
+                logger.warning(
+                    "run_all_prompts_task_usage_declined",
+                    run_prompt_id=str(run_prompt_id),
+                    declined_rows=declined_rows,
+                )
+            run_prompt.status = (
+                StatusType.FAILED.value
+                if all_rows_declined
+                else StatusType.COMPLETED.value
+            )
             run_prompt.save(update_fields=["status"])
 
     except Exception as e:

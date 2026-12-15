@@ -184,9 +184,6 @@ NOT_FETCHED = [
     ),
     pytest.param("https://[fe80::1]/", {}, id="ipv6-link-local"),
     pytest.param("https://168.63.129.16/", {}, id="metadata-address-in-public-space"),
-    pytest.param(
-        "https://user@10.0.0.7/reports", {}, id="user-info-before-a-private-address"
-    ),
     pytest.param("https://unknown.example.com/", {}, id="name-with-no-answer"),
 ]
 
@@ -194,6 +191,9 @@ NOT_FETCHED = [
 # so the test answers every lookup with a public address to show that the
 # answer plays no part.
 NOT_LOOKED_UP = [
+    pytest.param(
+        "https://user@10.0.0.7/reports", id="user-info-before-a-private-address"
+    ),
     pytest.param("https://localhost/status", id="localhost"),
     pytest.param("https://localhost./status", id="localhost-with-a-trailing-dot"),
     pytest.param("https://reports/", id="single-label"),

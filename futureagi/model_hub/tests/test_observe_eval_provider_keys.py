@@ -112,7 +112,7 @@ def test_trace_detail_tolerates_legacy_detail_read_without_unserved_attr():
         ),
         patch(
             "tracer.services.clickhouse.v2.query_builders.trace_detail._withhold_trace_recordings",
-            side_effect=lambda _req, _span_map, trace_data, **kw: trace_data,
+            side_effect=lambda _req, _span_map, trace_data, **kw: (trace_data, False),
         ),
         patch(
             "tracer.models.project.Project.no_workspace_objects.filter",
@@ -427,9 +427,94 @@ def test_api_key_list_includes_active_gateway_byok_providers_masked_and_deduped(
     assert len(response.data) == 2
     by_provider = {item["provider"]: item for item in response.data}
     assert set(by_provider.keys()) == {"openai", "openrouter"}
+    assert by_provider["openai"]["source"] == "model_hub"
     or_entry = by_provider["openrouter"]
+    assert or_entry["source"] == "gateway"
     assert or_entry["id"] == str(gw_openrouter.id)
     assert or_entry["organization"] == str(org.pk)
     assert "supersecretkey" not in str(or_entry["masked_actual_key"])
     assert or_entry["masked_actual_key"].startswith("sk-o")
     assert or_entry["masked_actual_key"].endswith("5678")
+
+
+@pytest.mark.unit
+def test_api_key_serializer_includes_model_hub_source_field():
+    from model_hub.serializers.run_prompt import (
+        ApiKeyResponseSerializer,
+        ApiKeySerializer,
+    )
+
+    fake_key = SimpleNamespace(
+        id=uuid.uuid4(),
+        provider="anthropic",
+        organization=None,
+        masked_actual_key="sk-a**********1234",
+        auth_failed_at=None,
+        auth_error_class=None,
+    )
+    serialized = ApiKeySerializer(fake_key).data
+    assert serialized["source"] == "model_hub"
+
+    resp_ser = ApiKeyResponseSerializer(
+        data={
+            "id": str(uuid.uuid4()),
+            "provider": "openrouter",
+            "organization": None,
+            "masked_actual_key": "sk-o**********5678",
+            "source": "gateway",
+        }
+    )
+    assert resp_ser.is_valid(), resp_ser.errors
+    assert resp_ser.validated_data["source"] == "gateway"
+
+
+def test_add_items_returns_400_when_all_items_fail():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock, patch
+
+    from model_hub.views.annotation_queues import QueueItemViewSet
+
+    view = QueueItemViewSet()
+    queue = SimpleNamespace(id="q-1", workspace=None, status="active")
+    org = SimpleNamespace(id="org-1")
+    req = SimpleNamespace(
+        organization=org,
+        workspace=None,
+        user=SimpleNamespace(id="u-1"),
+        validated_data={
+            "items": [
+                {
+                    "source_type": "dataset_row",
+                    "source_id": "00000000-0000-0000-0000-000000000099",
+                }
+            ]
+        },
+        data={},
+    )
+    qs_mock = MagicMock()
+    qs_mock.order_by.return_value.values_list.return_value.first.return_value = 0
+
+    with (
+        patch.object(view, "_get_queue_for_management", return_value=queue),
+        patch.object(view, "_require_queue_manager", return_value=None),
+        patch(
+            "model_hub.views.annotation_queues.resolve_source_objects_bulk",
+            return_value={},
+        ),
+        patch(
+            "model_hub.views.annotation_queues.QueueItem.objects.filter",
+            return_value=qs_mock,
+        ),
+        patch(
+            "model_hub.views.annotation_queues._finalize_bulk_add",
+            return_value=(0, "active"),
+        ),
+    ):
+        resp = view._add_items_enumerated(req, queue, req.validated_data["items"])
+
+    assert resp.status_code == 400
+    assert resp.data["status"] is False
+    assert resp.data["result"]["added"] == 0
+    assert resp.data["result"]["duplicates"] == 0
+    assert len(resp.data["result"]["errors"]) == 1
+    assert "Not found: dataset_row=" in resp.data["result"]["errors"][0]

@@ -137,6 +137,8 @@ def workspace_scope_q(workspace: Any, field: str = "workspace") -> Q:
 
 
 def accessible_workspace_selections(user: Any) -> Any:
+    # One query, and no legacy-account fallback: as User.can_access_workspace,
+    # a selector needs an active organization membership.
     fn = _load_attr(
         "accounts.services.workspace_selection", "accessible_workspace_selections"
     )

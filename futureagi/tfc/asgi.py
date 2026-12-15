@@ -8,6 +8,7 @@ https://docs.djangoproject.com/en/4.2/howto/deployment/asgi/
 """
 
 import asyncio
+import gc
 import json
 import os
 
@@ -57,6 +58,11 @@ _django_app = HubBodyLimit(
 warm_http_urlconf()
 if settings.STARTUP_SCHEMA_GUARD_ENABLED:
     warm_migration_modules()
+if not getattr(settings, "TESTING", False) and hasattr(gc, "freeze"):
+    # Exclude immortalized Django/URLconf startup objects from future cyclic GC
+    # sweeps so generation-2 collections do not stall the GIL under load.
+    gc.collect()
+    gc.freeze()
 
 # MCP Streamable HTTP app - lazy loaded to avoid import errors if mcp not installed
 _mcp_app = None

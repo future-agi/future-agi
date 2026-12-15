@@ -115,7 +115,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="rlevaluation",
             name="auto_started",
-            field=models.BooleanField(default=False),
+            field=models.BooleanField(db_default=False, default=False),
         ),
         migrations.AddField(
             model_name="rlevaluation",
@@ -153,7 +153,9 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name="rlsession",
             name="checkpoint",
-            field=models.CharField(blank=True, default="", max_length=128),
+            field=models.CharField(
+                blank=True, db_default="", default="", max_length=128
+            ),
         ),
         migrations.AddField(
             model_name="rlsession",

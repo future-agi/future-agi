@@ -1,5 +1,5 @@
 /* eslint-disable react/prop-types */
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   Box,
   Stack,
@@ -16,9 +16,21 @@ import {
   Button,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { enqueueSnackbar } from "notistack";
+import axiosInstance from "src/utils/axios";
+import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
+import { EnterpriseMark } from "src/components/capability-gate";
+import {
+  CONTACT_URL,
+  UPGRADE_CTA,
+} from "src/components/oss-upgrade-gate/constants";
+import {
+  CAPABILITY,
+  useOptionalFeatureDenied,
+} from "src/hooks/useCapabilities";
 
 const CAPTURE_DISCLOSURE =
   "Full-content capture exports tool inputs and outputs to your organization's collector. It masks secret-named fields and recognized Bearer, sk-, AIza, AKIA/ASIA and JWT formats. Prefix-less Future AGI keys can remain in other text. Other sensitive content may still be exported. Off by default; only an organization Owner or Admin can enable it. Enabling and disabling are audited.";
@@ -37,6 +49,56 @@ const SecurityConfigTab = ({
   const privacyConfig = privacy || {};
   const { canEdit, disabledReason } = useGatewayAdmin();
   const toolConfig = toolPolicy || {};
+  const dataMaskingDenied = useOptionalFeatureDenied(CAPABILITY.DATA_MASKING);
+
+  // Gateway request log storage mode (reachable in Standalone and Cloud)
+  const [logStorageMode, setLogStorageMode] = useState("raw_050");
+  const [logStorageSaving, setLogStorageSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const retentionUrl = getBillingV2Endpoint("retention");
+    if (!retentionUrl) return undefined;
+    axiosInstance
+      .get(retentionUrl)
+      .then((res) => {
+        if (!active) return;
+        const payload = res?.data?.result ?? res?.data ?? {};
+        if (typeof payload.gateway_log_storage_mode === "string") {
+          setLogStorageMode(payload.gateway_log_storage_mode);
+        }
+      })
+      .catch(() => {
+        // Keep default when retention endpoint is unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleLogStorageModeChange = async (event) => {
+    const nextMode = event.target.value;
+    const prevMode = logStorageMode;
+    const updateUrl = getBillingV2Endpoint("retentionUpdate");
+    if (!updateUrl || !canEdit) return;
+    setLogStorageMode(nextMode);
+    setLogStorageSaving(true);
+    try {
+      await axiosInstance.post(updateUrl, {
+        gateway_log_storage_mode: nextMode,
+      });
+      enqueueSnackbar("Gateway request log storage updated", {
+        variant: "success",
+      });
+    } catch {
+      setLogStorageMode(prevMode);
+      enqueueSnackbar("Failed to update gateway request log storage", {
+        variant: "error",
+      });
+    } finally {
+      setLogStorageSaving(false);
+    }
+  };
 
   // IP ACL state
   const [newAllowIP, setNewAllowIP] = useState("");
@@ -264,6 +326,38 @@ const SecurityConfigTab = ({
         </Paper>
       )}
 
+      {/* ===== GATEWAY REQUEST LOG STORAGE ===== */}
+      <Paper
+        variant="outlined"
+        sx={{ p: 2, mb: 3 }}
+        data-testid="gateway-log-storage-section"
+      >
+        <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
+          <Icon icon="solar:database-linear" width={20} />
+          <Typography variant="subtitle1" fontWeight="600">
+            Gateway Request Log Storage
+          </Typography>
+        </Stack>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Control whether gateway requests are stored for Logs, Sessions, and
+          Analytics. Changes take effect immediately for new requests.
+        </Typography>
+        <TextField
+          select
+          size="small"
+          label="Log storage mode"
+          value={logStorageMode}
+          onChange={handleLogStorageModeChange}
+          disabled={!canEdit || logStorageSaving}
+          inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
+          sx={{ minWidth: 320 }}
+        >
+          <MenuItem value="raw_050">Store full request logs (default)</MenuItem>
+          <MenuItem value="redacted_050">Store redacted request logs</MenuItem>
+          <MenuItem value="off">Off — do not store request logs</MenuItem>
+        </TextField>
+      </Paper>
+
       {/* ===== PRIVACY ===== */}
       <Paper variant="outlined" sx={{ p: 2, mb: 3 }}>
         <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 1 }}>
@@ -271,6 +365,7 @@ const SecurityConfigTab = ({
           <Typography variant="subtitle1" fontWeight="600">
             Privacy & PII Redaction
           </Typography>
+          {dataMaskingDenied && <EnterpriseMark />}
         </Stack>
 
         <FormControlLabel
@@ -315,15 +410,37 @@ const SecurityConfigTab = ({
             "Save to apply. Export also requires the operator's body-capture setting, full content mode and retention that permits bodies."}
         </Typography>
 
-        <Alert severity="info" sx={{ mb: 2 }}>
-          Control PII redaction in request/response logging. Define custom regex
-          patterns to mask sensitive data.
-        </Alert>
+        {dataMaskingDenied ? (
+          <Alert
+            severity="info"
+            sx={{ mb: 2 }}
+            action={
+              <Button
+                color="inherit"
+                size="small"
+                href={CONTACT_URL}
+                target="_blank"
+                rel="noopener"
+              >
+                {UPGRADE_CTA}
+              </Button>
+            }
+          >
+            Privacy &amp; PII redaction requires an Enterprise license. Upgrade
+            to unlock data masking in AI Gateway logs.
+          </Alert>
+        ) : (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            Control PII redaction in request/response logging. Define custom
+            regex patterns to mask sensitive data.
+          </Alert>
+        )}
 
         <FormControlLabel
           control={
             <Switch
               checked={privacyConfig.enabled || false}
+              disabled={dataMaskingDenied && !privacyConfig.enabled}
               onChange={(e) => updatePrivacy("enabled", e.target.checked)}
             />
           }

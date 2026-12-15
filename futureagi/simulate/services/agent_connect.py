@@ -24,9 +24,12 @@ from simulate.models import (
     HarnessAgentVersionRuntime,
     HostedHarnessJob,
 )
+from simulate.serializers.harness_job import SETTLED_PROVIDER_CONNECTORS
 from simulate.services.harness_agent_versions import (
     CONNECTED_OWNER,
+    _connector_agent_type,
     advisory_xact_lock,
+    connector_provider,
     create_agent_version,
     uploaded_fingerprint,
 )
@@ -607,6 +610,7 @@ def _match_candidates(
     default: str,
     claim: bool = False,
     claimed: list[Any] | None = None,
+    refused: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     on_branch = [
         (row, row_entry)
@@ -616,15 +620,26 @@ def _match_candidates(
     match = next((row for row, row_entry in on_branch if row_entry == entry), None)
     if match is None and kind != "archive":
         if entry:
-            match = next((row for row, row_entry in on_branch if not row_entry), None)
-            if match is not None and claim:
-                # The agent's row before its version's, the order a bind takes them
-                # in; held until the caller's transaction ends.
-                _lock_definition(match.agent_definition_id)
-                if not _claim_entry(match, entry):
-                    match = None
-                elif claimed is not None:
-                    claimed.append(match.agent_version_id)
+            # Same test as _claim_entry, so a row it would refuse is never picked.
+            blank = [
+                row
+                for row, row_entry in on_branch
+                if not row_entry and "entry" not in (row.agent_payload or {})
+            ]
+            if not claim:
+                match = next(iter(blank), None)
+            else:
+                for row in blank:
+                    # The agent's row before its version's, the order a bind takes
+                    # them in; held until the caller's transaction ends.
+                    _lock_definition(row.agent_definition_id)
+                    if _claim_entry(row, entry):
+                        match = row
+                        if claimed is not None:
+                            claimed.append(row.agent_version_id)
+                        break
+                    if refused is not None:
+                        refused.append(row.agent_version_id)
         elif len({row_entry for _, row_entry in on_branch}) == 1:
             match = on_branch[0][0]
     if match is None:
@@ -657,6 +672,7 @@ def existing_connected_agent(
     allow_network: bool = True,
     raise_on_uncached: bool = False,
     claimed: list[Any] | None = None,
+    refused: list[Any] | None = None,
 ) -> tuple[AgentDefinition, AgentVersion] | None:
     """The agent already connected from this repository, folder and branch (or
     upload) and entry file in the workspace, with its first version. A blank branch
@@ -664,7 +680,8 @@ def existing_connected_agent(
     the one agent of its folder and branch, and an agent connected with no entry
     file stands for the first entry picked there; with ``claim`` that entry is
     recorded on it, so another entry gets its own agent, and the version whose row
-    was claimed is appended to ``claimed`` when one is given."""
+    was claimed is appended to ``claimed`` when one is given; the version of each
+    row whose claim was refused, to ``refused``."""
     rows = _connected_rows(organization_id, workspace_id, source)
     subfolder, entry, ref = _picked(source, source)
     candidates = _subfolder_candidates(rows, subfolder)
@@ -688,6 +705,7 @@ def existing_connected_agent(
         default=default,
         claim=claim,
         claimed=claimed,
+        refused=refused,
     )
 
 
@@ -774,6 +792,7 @@ def connect_checked_source(
     required_names: Iterable[str] | None = None,
     found_checked: bool = False,
     required_choices: Iterable[Iterable[str]] | None = None,
+    connector: str = "auto",
 ) -> Connected:
     """Make the agent and its first version from a source already checked, under the
     lock every connect of it takes; the agent that already stands for it is answered
@@ -784,13 +803,20 @@ def connect_checked_source(
     while the agent's row is held."""
     workspace_id = getattr(workspace, "id", None)
     user_id = str(getattr(user, "pk", "") or "") or None
+    normalized = str(connector or "auto").strip().lower()
+    stored_connector = (
+        normalized if normalized in SETTLED_PROVIDER_CONNECTORS else "auto"
+    )
     default_branch = _warm_default_branch(organization.id, workspace_id, source)
     can_retry_outside_lock = not connection.in_atomic_block
     found = None
     claimed: list[Any] = []
+    refused: list[Any] = []
+    select_after = False
     while True:
         # A retried attempt's claim was rolled back with it.
         claimed.clear()
+        refused.clear()
         try:
             with transaction.atomic():
                 advisory_xact_lock(
@@ -805,6 +831,7 @@ def connect_checked_source(
                     allow_network=not can_retry_outside_lock,
                     raise_on_uncached=can_retry_outside_lock,
                     claimed=claimed,
+                    refused=refused,
                 )
                 if found is not None:
                     break
@@ -812,7 +839,12 @@ def connect_checked_source(
                     organization=organization,
                     workspace=workspace,
                     agent_name=str(name).strip()[:255],
-                    agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+                    agent_type=_connector_agent_type(stored_connector),
+                    provider=(
+                        None
+                        if stored_connector == "auto"
+                        else connector_provider(stored_connector)
+                    ),
                     inbound=True,
                     description="",
                     found_checked_at=timezone.now() if found_checked else None,
@@ -823,7 +855,7 @@ def connect_checked_source(
                     env=None,
                     source=source,
                     agent_payload={
-                        "connector": "auto",
+                        "connector": stored_connector,
                         "config": {},
                         "definition_owner": CONNECTED_OWNER,
                         **({"entry": source["entry"]} if source.get("entry") else {}),
@@ -838,13 +870,17 @@ def connect_checked_source(
                     required_choices=required_choices,
                 )
                 if project_selection is not None and project_selection.has_any:
-                    apply_production_project_selection(
-                        agent_definition=definition,
-                        selection=project_selection,
-                        workspace=workspace,
-                        user_id=user_id,
-                        existing_agent=False,
-                    )
+                    # A refused claim left other agents' rows held in this
+                    # transaction; a project lock must not follow them.
+                    select_after = bool(refused)
+                    if not select_after:
+                        apply_production_project_selection(
+                            agent_definition=definition,
+                            selection=project_selection,
+                            workspace=workspace,
+                            user_id=user_id,
+                            existing_agent=False,
+                        )
                 break
         except _DefaultBranchUncached:
             default_branch = _default_branch(organization.id, workspace_id, source)
@@ -866,6 +902,15 @@ def connect_checked_source(
             created=False,
             claimed=claimed[0] if claimed else None,
         )
+    if select_after and project_selection is not None:
+        with transaction.atomic():
+            apply_production_project_selection(
+                agent_definition=definition,
+                selection=project_selection,
+                workspace=workspace,
+                user_id=user_id,
+                existing_agent=False,
+            )
     logger.info(
         "agent_connect_created",
         agent_definition_id=str(definition.id),

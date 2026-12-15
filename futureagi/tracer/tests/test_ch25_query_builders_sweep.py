@@ -262,6 +262,7 @@ _MONITOR_METRIC_TYPES = [
     "token_usage",
     "daily_tokens_spent",
     "monthly_tokens_spent",
+    "daily_cost",
     "evaluation_metrics",
 ]
 
@@ -318,3 +319,21 @@ def test_monitor_metrics_v2_time_series_no_legacy(metric_type):
         allow_legacy_eval_cdc=metric_type == "evaluation_metrics",
     )
     assert "SETTINGS" in sql, f"v2 settings missing on time_series[{metric_type}]"
+
+
+@pytest.mark.parametrize("metric_type", ["daily_cost", "daily_tokens_spent"])
+def test_monitor_metrics_v2_rolling_daily_no_legacy(metric_type):
+    from datetime import datetime
+
+    sql, _ = _monitor_builder().build_rolling_daily_time_series_query(
+        metric_type,
+        datetime(2026, 8, 1),
+        datetime(2026, 8, 8),
+        first_bucket_start=datetime(2026, 8, 2),
+        frequency_seconds=3600,
+    )
+    _assert_no_legacy(
+        sql,
+        f"MonitorMetrics.rolling_daily[{metric_type}]",
+    )
+    assert "SETTINGS" in sql, f"v2 settings missing on rolling_daily[{metric_type}]"

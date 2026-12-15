@@ -347,7 +347,7 @@ const ALL_CATALOG_ITEMS = [
     id: "phone",
     tab: "other",
     name: "Phone number",
-    next: "Enter its number. We call it, or it calls our test number",
+    next: "Enter your agent's number so we can call it",
     icon: "solar:phone-calling-rounded-linear",
     keywords: "call telephone pstn voice",
     channels: ["voice"],

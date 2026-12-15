@@ -10,6 +10,7 @@ import {
   listEntryAsCheck,
   normalizeGuardrails,
   ruleAsCheck,
+  rulesBesideChecksList,
 } from "../guardrails/catalog/rule-model";
 
 import {
@@ -350,10 +351,40 @@ export function guardrailsForSave(edited, saved) {
   if (isStoredChecksMap(saved)) {
     next = checksMapForSave(edited, saved);
   } else if (Array.isArray(saved?.checks) && saved.checks.length > 0) {
+    // A rule beside the checks list (normalizeGuardrails shows it) stays a
+    // rule: its draft edits it in `rules`, never in the list the policy sync
+    // rewrites. A draft without it (the Org Config editor's Guardrails tab
+    // drafts the list only) leaves it as stored; such a rule is removed with
+    // DELETE update-guardrail, never by a section save. A rule the list
+    // shadows goes back as stored while the list has entries (a draft value
+    // that is not a check edits nothing in savedList).
+    const besideList = rulesBesideChecksList(saved);
+    const listChecks = {};
+    const ruleChecks = {};
+    Object.entries(checks).forEach(([name, check]) => {
+      if (besideList.has(name)) ruleChecks[name] = check;
+      else listChecks[name] = check;
+    });
     next = {
       ...rest,
-      checks: savedList(saved.checks, checks, listEntryAsCheck, saved),
+      checks: savedList(saved.checks, listChecks, listEntryAsCheck, saved),
     };
+    if (besideList.size > 0) {
+      const listKept = next.checks.length > 0;
+      saved.rules.forEach((rule) => {
+        const name = catalogNameOf(rule);
+        if (!name) return;
+        if (besideList.has(name)) {
+          if (!Object.prototype.hasOwnProperty.call(ruleChecks, name)) {
+            ruleChecks[name] = true;
+          }
+        } else if (listKept) {
+          ruleChecks[name] = true;
+        }
+      });
+      next.rules = savedList(saved.rules, ruleChecks, ruleAsCheck, saved);
+      return next;
+    }
   } else {
     next = {
       ...rest,

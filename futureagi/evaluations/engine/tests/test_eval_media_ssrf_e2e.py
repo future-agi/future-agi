@@ -152,6 +152,10 @@ def test_byok_openrouter_judge_media_fetch_blocks_imds_end_to_end(monkeypatch):
                 "model_hub.models.custom_models", fromlist=["CustomAIModel"]
             ).CustomAIModel.DoesNotExist,
         ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.filter",
+            return_value=SimpleNamespace(values=lambda *a, **kw: []),
+        ),
         patch.object(LiteLLMModelManager, "_find_api_key_entry", return_value=None),
     ):
         template = SimpleNamespace(

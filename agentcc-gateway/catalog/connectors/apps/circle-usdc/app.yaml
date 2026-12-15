@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "circle-usdc"
+version: "1.0.0"
+name: "Circle Programmable Wallets"
+description: "Enterprise USDC and EURC stablecoin infrastructure for programmable wallets, minting, and CCTP."
+vendor:
+  name: "Circle"
+  domains:
+    - "circle.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "crypto-payments"
+  - "stablecoins"
+  - "fintech"
+tags:
+  - "circle"
+  - "usdc"
+  - "eurc"
+  - "wallets"
+  - "cctp"
+docsUrl: "https://developers.circle.com/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.circle.com/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

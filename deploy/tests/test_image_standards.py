@@ -1761,7 +1761,7 @@ BUNDLED_BINARIES = (
     "fi-collector",
     "agentcc-gateway",
     "temporal",
-    "minio",
+    "versitygw",
     "redis-server",
     "nginx",
     "supervisord",
@@ -1811,13 +1811,13 @@ class StandaloneVerifyBinaries(unittest.TestCase):
     def test_a_missing_foreign_or_broken_binary_fails(self):
         binaries = dict.fromkeys(BUNDLED_BINARIES, STARTS)
         del binaries["nginx"]
-        binaries["minio"] = elf_header(0xB7)  # aarch64 on an x86_64 host
+        binaries["versitygw"] = elf_header(0xB7)  # aarch64 on an x86_64 host
         binaries["temporal"] = elf_header(0x3E)  # right machine, cannot exec
         code, out = self.run_script(binaries)
         failures = code.splitlines()
         self.assertEqual(len(failures), 3, code)
         self.assertIn("nginx: not on PATH", failures)
-        self.assertIn("minio: built for another architecture", failures)
+        self.assertIn("versitygw: built for another architecture", failures)
         self.assertTrue(any(line.startswith("temporal: ") for line in failures))
         self.assertEqual(out.count("ok  "), len(BUNDLED_BINARIES) - 3)
 
@@ -2353,6 +2353,77 @@ class FrontendEntrypoint(unittest.TestCase):
             self.assertEqual(values["VITE_INSIGHTS_HUB"], tricky_hub)
             self.assertEqual(values["VITE_SKILL_TRACES"], tricky_skills)
 
+    def test_config_js_writes_posthog_settings_only_when_set(self):
+        """VITE_POSTHOG_KEY and VITE_POSTHOG_HOST reach config.js only when set
+        to a non-empty value. Unset, the file is byte-for-byte what the
+        entrypoint wrote before it knew them: the header, one empty entry per
+        CONFIG_NAMES name in order, and the footer. The expected bytes are
+        built here from the script's unchanged CONFIG_NAMES list, never taken
+        from the script's own output."""
+        script = (ROOT / "frontend/docker-entrypoint.sh").read_text(encoding="utf-8")
+        listed = re.search(
+            r'^CONFIG_NAMES="\n(.*?)^"$', script, re.MULTILINE | re.DOTALL
+        )
+        self.assertIsNotNone(listed, "no CONFIG_NAMES block in the entrypoint")
+        names = listed.group(1).split()
+        self.assertIn("VITE_HOST_API", names)
+        self.assertEqual(len(names), len(set(names)))
+        for name in ("VITE_POSTHOG_KEY", "VITE_POSTHOG_HOST"):
+            # Every CONFIG_NAMES name is written, as "" when unset.
+            self.assertNotIn(name, names)
+
+        def generate(**settings):
+            with tempfile.TemporaryDirectory() as directory:
+                config_path = Path(directory) / "config.js"
+                # Nothing the entrypoint reads comes from the host: not a
+                # developer's VITE_POSTHOG_KEY, nor AGENTCC_GATEWAY_PORT.
+                env = {
+                    key: value
+                    for key, value in os.environ.items()
+                    if key not in names
+                    and not key.startswith(("FRONTEND_", "VITE_"))
+                }
+                env["CONFIG_PATH"] = str(config_path)
+                env["FRONTEND_CONFIG_ONLY"] = "true"
+                env.update(settings)
+                result = subprocess.run(
+                    ["sh", str(ROOT / "frontend/docker-entrypoint.sh"), "true"],
+                    env=env,
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return config_path.read_bytes()
+
+        footer = b"};\n"
+        body = b"window.__FUTURE_AGI_CONFIG__ = {\n" + b"".join(
+            f'  {name}: "",\n'.encode() for name in names
+        )
+        unset = generate()
+        self.assertEqual(unset, body + footer)
+        # Set to an empty value is the same as unset.
+        self.assertEqual(generate(VITE_POSTHOG_KEY="", VITE_POSTHOG_HOST=""), unset)
+
+        key_line = b'  VITE_POSTHOG_KEY: "phc_e2e_flags_mock",\n'
+        host_line = b'  VITE_POSTHOG_HOST: "/ingest",\n'
+        self.assertEqual(
+            generate(VITE_POSTHOG_KEY="phc_e2e_flags_mock"), body + key_line + footer
+        )
+        self.assertEqual(
+            generate(VITE_POSTHOG_HOST="/ingest"), body + host_line + footer
+        )
+        both = generate(
+            VITE_POSTHOG_KEY="phc_e2e_flags_mock", VITE_POSTHOG_HOST="/ingest"
+        )
+        self.assertEqual(both, body + key_line + host_line + footer)
+        # Removing the two lines gives back the unset file exactly.
+        self.assertEqual(both.replace(key_line, b"").replace(host_line, b""), unset)
+        # Escaped like every other value, so a value cannot leave its string.
+        self.assertIn(
+            b'  VITE_POSTHOG_HOST: "https://h\\"x\\\\y",\n',
+            generate(VITE_POSTHOG_HOST='https://h"x\\y'),
+        )
+
     def test_requires_at_least_one_listener_and_tls_files(self):
         result, _ = self.run_entrypoint(
             FRONTEND_HTTP_ENABLED="false", FRONTEND_TLS_ENABLED="false"
@@ -2682,8 +2753,9 @@ class NginxAccessLog(unittest.TestCase):
         self.assertEqual(len(mapping), 1)
         for page in ("verify", "invitation/accept", "invitation/set-password"):
             self.assertIn(page, mapping[0])
+        self.assertIn("/invite/join/", mapping[0])
         self.assertIn("/shared/", mapping[0])
-        self.assertEqual(mapping[0].count('"$1:token"'), 2)
+        self.assertEqual(mapping[0].count('"$1:token"'), 3)
         self.assertIn("default $uri;", mapping[0])
 
 
@@ -3167,6 +3239,7 @@ class Workflows(unittest.TestCase):
             "simulation-runner": "simulation-runner",
             "dispatch-ee": "ee",
             "release-worker": "bump",
+            "release-insights-agent": "bump",
             "dispatch-docs": "docs",
             "helm-chart": "helm-chart",
             "build-digests": "update-manifest",
@@ -3201,6 +3274,69 @@ class Workflows(unittest.TestCase):
         for built in ("release-worker", "dispatch-ee", "simulation-runner"):
             with self.subTest(job="bump-deployment", built=built):
                 self.assertIn(f"needs.{built}.result == 'success'", bump)
+        # The Insights agent is optional until vars.INSIGHTS_AGENT_RELEASE_REF
+        # is set: the bump takes its outputs but never its result, the job
+        # never fails the run by itself, and its outputs come only from the
+        # registry-verified step. The per-region pin step decides the rest.
+        agent = jobs["release-insights-agent"]
+        agent_if = " ".join(agent["if"].split())
+        self.assertIn("release-insights-agent", jobs["bump-deployment"]["needs"])
+        self.assertNotIn("needs.release-insights-agent.result", bump)
+        self.assertIs(agent["continue-on-error"], True)
+        self.assertIn("vars.INSIGHTS_AGENT_RELEASE_REF != ''", agent_if)
+        for built in ("build", "backend", "code-executor"):
+            with self.subTest(job="release-insights-agent", built=built):
+                self.assertIn(f"needs.{built}.result == 'success'", agent_if)
+        for output in ("digest", "source_sha"):
+            with self.subTest(output=output):
+                self.assertEqual(
+                    agent["outputs"][output],
+                    "${{ steps.verified.outputs." + output + " }}",
+                )
+        self.assertEqual(agent["steps"][-1]["id"], "verified")
+        steps = jobs["bump-deployment"]["steps"]
+        (pin,) = [s for s in steps if s.get("name") == "Pin the Insights agent per region"]
+        (opened,) = [s for s in steps if s.get("name") == "Open bump PR"]
+        (verify,) = [
+            s
+            for s in steps
+            if s.get("name") == "Verify no platform image was left behind"
+        ]
+        # Gate off: the pin step does not run at all, so no values file is
+        # touched by Insights logic and every region gets the plain bump.
+        self.assertEqual(pin["if"], "vars.INSIGHTS_AGENT_RELEASE_REF != ''")
+        self.assertIn("release-insights-agent.py region", pin["run"])
+        # Gate on: an enabled region with no verified agent image fails the
+        # step (region_action exits 1); nothing holds a region back, and the
+        # verify and PR steps cover both regions' values files.
+        for step in (pin, verify, opened):
+            for held in (
+                "hold)",
+                "git checkout --",
+                "INSIGHTS_HELD",
+                "BUMPED_VALUES_FILES",
+                "INSIGHTS_DRAIN",
+                "gh pr comment",
+            ):
+                with self.subTest(step=step["name"], held=held):
+                    self.assertNotIn(held, step["run"])
+        self.assertIn("exit 1", pin["run"])
+        for values in (
+            "eu/gcp/deployment/values.yaml",
+            "us/gcp/deployment/values.yaml",
+        ):
+            with self.subTest(values=values):
+                self.assertIn(values, verify["run"])
+        self.assertIn(
+            "git add eu/gcp/deployment/values.yaml us/gcp/deployment/values.yaml",
+            opened["run"],
+        )
+        self.assertIn("${INSIGHTS_PINNED_REGIONS:+", opened["run"])
+        # Malformed input still stops the job before the PR.
+        self.assertNotIn("continue-on-error", pin)
+        self.assertNotIn("continue-on-error", jobs["bump-deployment"])
+        self.assertLess(steps.index(pin), steps.index(verify))
+        self.assertLess(steps.index(verify), steps.index(opened))
         # The runner's base: the backend this run built, else the registry's.
         (digest,) = [
             s for s in jobs["resolve-sdk"]["steps"] if s.get("id") == "backend"

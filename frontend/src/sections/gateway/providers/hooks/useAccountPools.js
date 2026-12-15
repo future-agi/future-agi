@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiPath } from "src/api/contracts/api-surface";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 
@@ -21,13 +21,81 @@ const SILENT_POOL_REQUEST_CONFIG = { ...POOL_REQUEST_CONFIG, _retry: true };
 const poolConfig = (silent) =>
   silent ? SILENT_POOL_REQUEST_CONFIG : POOL_REQUEST_CONFIG;
 
-export function extractPoolError(err, fallback = "Account pool request failed") {
+function isPrivateOrBlockedHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
+  if (!host) return true;
+  if (host === "metadata.google.internal" || host === "0.0.0.0" || host === "::") {
+    return true;
+  }
+  if (/^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) {
+    return true;
+  }
+  const m172 = /^172\.(\d+)\./.exec(host);
+  if (m172 && Number(m172[1]) >= 16 && Number(m172[1]) <= 31) {
+    return true;
+  }
+  return false;
+}
+
+export function isLoopbackHostname(hostname) {
+  const host = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/\.$/, "");
   return (
-    err?.error?.message ||
-    err?.response?.data?.error?.message ||
-    err?.message ||
-    fallback
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "127.0.0.1" ||
+    host === "::1"
   );
+}
+
+/**
+ * Validates whether a browser OAuth redirect_uri can be used for subscription sign-in.
+ * Mirrors gateway isSafeOAuthRedirectURI: allows https on public hosts and http/https
+ * on loopback (localhost / 127.0.0.1 / ::1) per RFC 8252 §7.3; rejects plain http on
+ * private/LAN/public hosts and non-HTTP schemes.
+ */
+export function isBrowserOAuthCallbackSupported(uri) {
+  const raw = String(uri || "").trim();
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    const protocol = parsed.protocol.toLowerCase();
+    if (protocol !== "https:" && protocol !== "http:") return false;
+    if (!parsed.hostname) return false;
+    if (isLoopbackHostname(parsed.hostname)) return true;
+    if (protocol !== "https:") return false;
+    return !isPrivateOrBlockedHost(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function extractPoolError(err, fallback = "Account pool request failed") {
+  const code = String(
+    err?.error?.code || err?.response?.data?.error?.code || "",
+  ).toLowerCase();
+  const raw = String(
+    err?.error?.message ||
+      err?.response?.data?.error?.message ||
+      err?.message ||
+      "",
+  ).trim();
+  const lowered = raw.toLowerCase();
+
+  if (code === "oauth_client_not_configured") {
+    return "Workspace OAuth client is not configured yet. Add a Custom OAuth Client below before signing in.";
+  }
+  if (
+    lowered.includes("redirect_uri") &&
+    (lowered.includes("https") || lowered.includes("public host"))
+  ) {
+    return "Browser OAuth sign-in requires a public HTTPS HOST_API (or localhost). Configure HTTPS for HOST_API, use OpenAI Codex manual sign-in, or connect via Terminal / CLI.";
+  }
+  if (lowered.startsWith("invalid input:")) {
+    const cleaned = raw.slice("invalid input:".length).trim();
+    if (!cleaned) return fallback;
+    return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+  }
+  return raw || fallback;
 }
 
 // `queryClient` lets callers outside a QueryClientProvider pass an inert
@@ -37,7 +105,10 @@ export function useAccountPools({ enabled = true, silent = false, queryClient } 
     {
       queryKey: ACCOUNT_POOLS_QUERY_KEY,
       queryFn: async () => {
-        const res = await axios.get(ACCOUNT_POOLS_BASE, poolConfig(silent));
+        const res = await axios.get(
+          apiPath("/agentcc/account-pools/").replace(/\/$/, ""),
+          poolConfig(silent),
+        );
         return res?.data ?? res;
       },
       enabled,
@@ -55,7 +126,7 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
       queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
       queryFn: async () => {
         const res = await axios.get(
-          `${ACCOUNT_POOLS_BASE}/models`,
+          uncontractedApiPath("/agentcc/account-pools/models"),
           poolConfig(silent),
         );
         return res?.data ?? res;
@@ -71,7 +142,10 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
 
 /** One real Connected Account test run (see testConnectedModel). */
 export async function postPoolTestRun(body, { signal } = {}) {
-  return axios.post(`${ACCOUNT_POOLS_BASE}/test`, body, {
+  return axios.post(
+    uncontractedApiPath("/agentcc/account-pools/test"),
+    body,
+    {
     ...SILENT_POOL_REQUEST_CONFIG,
     signal,
   });
@@ -82,7 +156,7 @@ export function useCreatePoolAccount() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        ACCOUNT_POOLS_BASE,
+        apiPath("/agentcc/account-pools/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -101,7 +175,9 @@ export function useUpdatePoolAccount() {
   return useMutation({
     mutationFn: async ({ id, patch }) => {
       const res = await axios.patch(
-        `${ACCOUNT_POOLS_BASE}/${encodeURIComponent(id)}`,
+        apiPath("/agentcc/account-pools/{account_id}/", {
+          account_id: id,
+        }).replace(/\/$/, ""),
         patch,
         POOL_REQUEST_CONFIG,
       );
@@ -120,7 +196,9 @@ export function useDeletePoolAccount() {
   return useMutation({
     mutationFn: async (id) => {
       const res = await axios.delete(
-        `${ACCOUNT_POOLS_BASE}/${encodeURIComponent(id)}`,
+        apiPath("/agentcc/account-pools/{account_id}/", {
+          account_id: id,
+        }).replace(/\/$/, ""),
         POOL_REQUEST_CONFIG,
       );
       return res?.data ?? res;
@@ -137,7 +215,7 @@ export function useStartPoolOAuth() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/oauth/start`,
+        apiPath("/agentcc/account-pools/oauth/start/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -151,7 +229,7 @@ export function useExchangePoolOAuth() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/oauth/exchange`,
+        apiPath("/agentcc/account-pools/oauth/exchange/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -170,7 +248,9 @@ export function useRefreshPoolOAuth() {
   return useMutation({
     mutationFn: async (id) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/${encodeURIComponent(id)}/oauth/refresh`,
+        apiPath("/agentcc/account-pools/{account_id}/oauth/refresh/", {
+          account_id: id,
+        }).replace(/\/$/, ""),
         {},
         POOL_REQUEST_CONFIG,
       );
@@ -188,7 +268,7 @@ export function useSaveOAuthClientConfig() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/oauth/client-config`,
+        apiPath("/agentcc/account-pools/oauth/client-config/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -205,7 +285,7 @@ export function useUpdatePoolPolicy() {
   return useMutation({
     mutationFn: async (payload) => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/policy`,
+        apiPath("/agentcc/account-pools/policy/").replace(/\/$/, ""),
         payload,
         POOL_REQUEST_CONFIG,
       );
@@ -223,7 +303,7 @@ export function useRefreshPoolModels() {
   return useMutation({
     mutationFn: async () => {
       const res = await axios.post(
-        `${ACCOUNT_POOLS_BASE}/models/refresh`,
+        uncontractedApiPath("/agentcc/account-pools/models/refresh"),
         {},
         POOL_REQUEST_CONFIG,
       );

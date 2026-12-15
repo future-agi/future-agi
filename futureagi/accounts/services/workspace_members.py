@@ -91,7 +91,10 @@ def list_workspace_members(
 
 
 def _explicit_members(workspace, organization):
-    ws_memberships = WorkspaceMembership.objects.filter(
+    # The workspace is already authorized by the caller; the ambient request
+    # workspace must not narrow it further. This manager also leaves out
+    # soft-deleted rows.
+    ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
         workspace=workspace,
         is_active=True,
         deleted=False,

@@ -1,0 +1,73 @@
+# Vendor evidence, fetched 2026-11-16: https://developers.rebrandly.com/docs/mcp-installation.md
+# Generic HTTP configuration contains "transport": "http",
+# "url": "https://mcp.rebrandly.com/v1/mcp", and "REBRANDLY_API_KEY": "YOUR_API_KEY".
+# "The per-platform guides below use an **API key** header instead"
+# "**Account permissions** apply - you can only access what your Rebrandly user permissions allow."
+# "**Plan limits** still apply to link creation and other operations."
+# "**Best practice:** Use a dedicated API key for your MCP and don't share it or use it for other purposes. You can always create more keys."
+# This is the MCP-specific header, not the REST API's apikey header.
+# No explicit vendor release label is stated; unknown is not a GA assertion.
+# Version, agent mode, ask posture, untrusted/listed quality, and lifecycle are catalog policy.
+schema: "connector-manifest/v1#provider"
+app: rebrandly
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.rebrandly.com/v1/mcp
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: REBRANDLY_API_KEY
+      secret: true
+      label: Rebrandly API key
+      help: "Create a dedicated API key from your Rebrandly profile > API > New API key; do not share or reuse it. Your account permissions and plan limits still apply."
+      helpUrl: https://developers.rebrandly.com/docs/mcp-installation.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_plan
+  notes: "Plan limits still apply to link creation and other operations."
+  source: https://developers.rebrandly.com/docs/mcp-installation.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: kind
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: publisher
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: transport.kind
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: transport.url
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: hosted
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: accountModes
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: auth.kind
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: tools.source
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.model
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.notes
+    url: https://developers.rebrandly.com/docs/mcp-installation.md
+    fetchedAt: 2026-11-16

@@ -104,6 +104,41 @@ def _parse_endpoint(raw_endpoint: str) -> tuple[str, bool | None]:
     return authority, parsed.scheme == "https" if has_scheme else None
 
 
+# Where the Standalone app reaches the object storage bundled in its own
+# container: nginx on port 9005 (S3_ENDPOINT_URL in docker-compose.yml) in
+# front of VersityGW on port 9007, both on loopback.
+_BUNDLED_STORE_AUTHORITIES = frozenset(
+    f"{host}:{port}"
+    for host in ("127.0.0.1", "localhost", "[::1]")
+    for port in (9005, 9007)
+)
+
+
+def _is_bundled_store_endpoint(raw_endpoint: str) -> bool:
+    """Whether the endpoint is the store bundled in the Standalone container."""
+    try:
+        authority, _ = _parse_endpoint(raw_endpoint)
+    except ValueError:
+        return False
+    return authority in _BUNDLED_STORE_AUTHORITIES
+
+
+# The Standalone image bundles VersityGW instead of MinIO and says so with
+# STORAGE_BUNDLED_SERVER=versitygw (deploy/standalone/Dockerfile). Its bucket
+# policies accept no principal-type condition, so it gets its own denial. Only
+# when the app's endpoint is that bundled store: S3_* pointed at another store
+# (a compose override) keeps the MinIO behaviour, even with STORAGE_BUNDLED.
+# The value is compared exactly, as bin/start and tfc/settings compare it.
+BUNDLED_VERSITYGW = (
+    STORAGE_BACKEND == "minio"
+    and STORAGE_BUNDLED
+    and os.getenv("STORAGE_BUNDLED_SERVER", "") == "versitygw"
+    and _is_bundled_store_endpoint(
+        os.getenv("S3_ENDPOINT") or os.getenv("S3_ENDPOINT_URL") or ""
+    )
+)
+
+
 def _configured_authority(raw_endpoint: str) -> tuple[str, bool | None]:
     """Validate like _parse_endpoint, but keep the host[:port] as configured.
 
@@ -367,10 +402,8 @@ def extract_object_key(file_url: str, bucket_name: str) -> str:
 
 ANONYMOUS_READ_ACTION = "s3:GetObject"
 
-# Everything the app reads only with its own keys is private; prefixes served by
-# public URL (get_object_url) are the exceptions: run recordings and artifacts
-# (alk-harness/, alk-sim/), Falcon attachments (falcon-ai/) and user uploads. A
-# new prefix read only with the app's keys goes here.
+# Prefixes the app reads only with its own keys or serves through short-lived
+# signed URLs. A new prefix read that way goes here.
 PRIVATE_PREFIXES = (
     # Agent code: fix runs, uploaded sources, connected repository checkouts,
     # chat workspaces and the contracts read from them.
@@ -397,6 +430,13 @@ PRIVATE_PREFIXES = (
     # Trial visual media (browser/desktop screenshots and replay videos) that may capture
     # authenticated portals and must only be served through short-lived presigned URLs.
     "harness-trial-media/",
+    # Knowledge base files: models read them through short-lived signed URLs,
+    # users through the authenticated download route.
+    "knowledge-base/",
+    # RL session logs and reviewed environment contracts: only the backend
+    # reads them, with its own keys.
+    "rl-logs/",
+    "environment-contracts/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 
@@ -428,8 +468,13 @@ def _private_objects_statement(bucket_name: str) -> dict:
     refuses "aws:PrincipalType" as a MalformedPolicy and accepts only
     "aws:principaltype"; AWS key names are case-insensitive. Values are lists,
     as MinIO stores them.
+
+    The bundled VersityGW refuses any policy naming that key, and needs no
+    condition: it applies a bucket policy to unsigned requests only, and the
+    app signs (and presigns) with the gateway's root keys, which no bucket
+    policy applies to.
     """
-    return {
+    statement = {
         "Sid": PRIVATE_OBJECTS_SID,
         "Effect": "Deny",
         "Principal": {"AWS": ["*"]},
@@ -437,7 +482,20 @@ def _private_objects_statement(bucket_name: str) -> dict:
         "Resource": [
             f"arn:aws:s3:::{bucket_name}/{prefix}*" for prefix in PRIVATE_PREFIXES
         ],
-        "Condition": {"StringEquals": {"aws:principaltype": ["Anonymous"]}},
+    }
+    if not BUNDLED_VERSITYGW:
+        statement["Condition"] = {"StringEquals": {"aws:principaltype": ["Anonymous"]}}
+    return statement
+
+
+def _bucket_policy(bucket_name: str) -> dict:
+    """The whole policy of a bucket the app owns."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            _anonymous_read_statement(bucket_name),
+            _private_objects_statement(bucket_name),
+        ],
     }
 
 
@@ -507,6 +565,14 @@ def _tighten_existing_bucket_policy(client: Minio, bucket_name: str) -> bool:
     try:
         current = client.get_bucket_policy(bucket_name)
     except Exception as exc:
+        if (
+            BUNDLED_VERSITYGW
+            and isinstance(exc, S3Error)
+            and exc.code == "NoSuchBucketPolicy"
+        ):
+            # The bundled store's bucket is the app's, so it gets the whole
+            # policy: without one nobody can read any object by its URL.
+            return _write_missing_bucket_policy(client, bucket_name)
         # The storage's own answer (NoSuchBucketPolicy, AccessDenied) stays the
         # same on the next call; a dropped connection may not.
         logger.debug(
@@ -536,6 +602,24 @@ def _tighten_existing_bucket_policy(client: Minio, bucket_name: str) -> bool:
     return True
 
 
+def _write_missing_bucket_policy(client: Minio, bucket_name: str) -> bool:
+    """Give an existing bucket of the bundled store its whole policy; never fail
+    the caller. False when the write failed, so the next call tries again."""
+    try:
+        client.set_bucket_policy(bucket_name, json.dumps(_bucket_policy(bucket_name)))
+    except (S3Error, urllib3.exceptions.HTTPError, OSError) as exc:
+        logger.warning(
+            "storage_bucket_policy_write_failed", bucket=bucket_name, error=str(exc)
+        )
+        return False
+    logger.info(
+        "storage_bucket_policy_written",
+        bucket=bucket_name,
+        detail="the bucket had no policy",
+    )
+    return True
+
+
 def ensure_bucket(client: Minio, bucket_name: str) -> None:
     """Create the bucket if needed, readable (not writable or listable) by URL,
     except agent source. Policy only applies on S3/MinIO."""
@@ -550,14 +634,21 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
             # code means ours: BucketAlreadyExists is someone else's bucket.
             if exc.code != "BucketAlreadyOwnedByYou":
                 raise
-        policy = {
-            "Version": "2012-10-17",
-            "Statement": [
-                _anonymous_read_statement(bucket_name),
-                _private_objects_statement(bucket_name),
-            ],
-        }
-        client.set_bucket_policy(bucket_name, json.dumps(policy))
+        try:
+            client.set_bucket_policy(
+                bucket_name, json.dumps(_bucket_policy(bucket_name))
+            )
+        except Exception as exc:
+            # Without its policy nobody can read the bucket's objects by URL.
+            # The storage's own error goes on to the caller, whose handlers
+            # for storage errors (S3Error) answer it as they answer others.
+            logger.error(
+                "storage_bucket_policy_write_failed",
+                bucket=bucket_name,
+                error=str(exc),
+                detail="the storage refused the access policy of a new bucket",
+            )
+            raise
         _checked_bucket_policies.add(bucket_name)
         return
     # MinIO only: an operator's own S3 bucket policy is theirs. Once per process,

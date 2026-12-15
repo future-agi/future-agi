@@ -606,7 +606,10 @@ def test_pending_entries_are_retried_even_when_new_entries_used_the_deadline(
     org = make_org()
     entry_id = _xadd(rds, org, _tool(org, "tc_late", "tool:tc_late"))
     with (
-        patch.object(ms, "settle_spend", side_effect=OperationalError("db down")),
+        patch(
+            "ee.usage.services.tool_credit_settlement.settle_tool_outbox_spend",
+            side_effect=OperationalError("db down"),
+        ),
         pytest.raises(OperationalError),
     ):
         ms.drain_managed_settlements(rds)

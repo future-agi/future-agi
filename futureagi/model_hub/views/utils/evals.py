@@ -1,9 +1,11 @@
 import copy
 import json
+import math
 import re
 import time
 import uuid
 from decimal import Decimal
+from typing import Any
 
 import structlog
 from django.db import OperationalError, close_old_connections
@@ -131,6 +133,22 @@ def _canonical_playground_output(
     return payload
 
 
+def _resolve_test_output_type(config, template):
+    """Output type for a test run.
+
+    The request parser stores the type in the nested config, not at the top
+    level, so a request without a top-level ``output`` would otherwise be
+    formatted as "choices" and return the raw judge label.
+    """
+    nested = config.get("config")
+    nested_output = nested.get("output") if isinstance(nested, dict) else None
+    template_config = getattr(template, "config", None)
+    template_output = (
+        template_config.get("output") if isinstance(template_config, dict) else None
+    )
+    return config.get("output") or nested_output or template_output or "choices"
+
+
 def _build_eval_setup(
     config,
     template,
@@ -144,6 +162,7 @@ def _build_eval_setup(
     with_examples=True,
     use_working_copy=False,
     resolved_version=None,
+    actor_user_id=None,
 ):
     call_type = config.get("call_type", None)
     protect = False
@@ -192,6 +211,9 @@ def _build_eval_setup(
         workspace_id=workspace.id if workspace else None,
         use_working_copy=use_working_copy,
     )
+    # The authenticated user the agent evaluator's tools run as. Read by the
+    # evaluator's set-up below, so set first.
+    runner.actor_user_id = actor_user_id
     # Ground-truth and feedback examples join the evaluator's message. A caller
     # that measured that message before sending passes ``with_examples=False``,
     # so what it measured is what is sent.
@@ -350,6 +372,8 @@ def run_eval_func(
             with_examples=with_examples,
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
+            # The authenticated user the agent evaluator's tools run as.
+            actor_user_id=getattr(kwargs.get("user"), "id", None),
         )
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
@@ -581,7 +605,7 @@ def run_eval_func(
             "output": (
                 template.config.get("output", "score")
                 if not kwargs.get("test", False)
-                else config.get("output", "choices")
+                else _resolve_test_output_type(config, template)
             ),
         }
         if partial_input_warning:
@@ -661,8 +685,17 @@ def run_eval_func(
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            raw_llm_cost = eval_cost.get("total_cost")
+            try:
+                _llm_float = float(raw_llm_cost) if raw_llm_cost is not None else 0.0
+                llm_cost = (
+                    raw_llm_cost
+                    if raw_llm_cost is not None and math.isfinite(_llm_float)
+                    else 0
+                )
+            except (TypeError, ValueError):
+                llm_cost = 0
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -671,7 +704,7 @@ def run_eval_func(
             # Composite children can return token usage with a zero `cost`;
             # in that case, charge model token pricing plus the per-run fee.
             _fallback_cost = 0
-            _pricing_source = ""
+            _pricing_source = eval_cost.get("pricing_source", "")
             try:
                 from agentic_eval.core_evals.fi_utils.token_count_helper import (
                     calculate_total_cost,
@@ -683,10 +716,22 @@ def run_eval_func(
                     or ModelChoices.TURING_LARGE.value
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
-                _pricing_source = _fallback.get("pricing_source", "")
+                _fallback_cost = _fallback.get("total_cost") or 0
+                if not _pricing_source:
+                    _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
+
+            cost_unknown = (
+                raw_llm_cost is None or llm_cost == 0
+            ) and _pricing_source == "unknown"
+            if cost_unknown:
+                logger.warning(
+                    "eval_unknown_model_pricing",
+                    template=template.name,
+                    model=model,
+                    pricing_source="unknown",
+                )
 
             is_composite_source = source in {
                 "composite_eval",
@@ -735,20 +780,30 @@ def run_eval_func(
                 )
                 if billed is None:
                     billed = credits
+                    event_props = {
+                        "source": source,
+                        "source_id": str(template.id),
+                        **cost_properties,
+                        **token_usage_properties(_token_usage),
+                    }
+                    if cost_unknown:
+                        event_props.setdefault("pricing_source", "unknown")
+                    else:
+                        event_props["raw_cost_usd"] = str(actual_cost)
                     emit(
                         UsageEvent(
+                            event_id=str(
+                                uuid.uuid5(
+                                    uuid.NAMESPACE_URL,
+                                    f"eval:model_hub:{api_call_log_row.log_id}",
+                                )
+                            ),
                             org_id=str(org.id),
                             event_type=_get_billing_event_type(
                                 api_call_type, model, evaluator=eval_instance
                             ),
                             amount=credits,
-                            properties={
-                                "source": source,
-                                "source_id": str(template.id),
-                                "raw_cost_usd": str(actual_cost),
-                                **cost_properties,
-                                **token_usage_properties(_token_usage),
-                            },
+                            properties=event_props,
                         )
                     )
             if on_billed is not None:
@@ -839,6 +894,61 @@ def run_eval_func(
         raise e
 
 
+def _is_scope_id(value: object) -> bool:
+    return isinstance(value, (uuid.UUID, str, int)) and not isinstance(value, bool)
+
+
+def _resolve_preview_scope(
+    row, user, *, runner=None, organization=None, workspace=None
+):
+    """Resolve the request organization and workspace for a preview row.
+
+    Prefer an explicit ``organization`` argument when the caller passes one,
+    then the request-scoped ``row.dataset`` relation loaded inside the
+    metadata retry boundary, then an explicit ``runner.organization_id``,
+    falling back to ``get_current_organization()`` or ``user.organization``
+    only for synthetic callers without a dataset or organization scope.
+    """
+    row_dataset = getattr(row, "dataset", None)
+    raw_row_org_id = getattr(row_dataset, "organization_id", None)
+    row_org_id = raw_row_org_id if _is_scope_id(raw_row_org_id) else None
+    raw_workspace_id = (
+        getattr(workspace, "id", None)
+        if workspace is not None
+        else getattr(row_dataset, "workspace_id", None)
+    )
+    row_workspace_id = raw_workspace_id if _is_scope_id(raw_workspace_id) else None
+
+    if organization is not None:
+        raw_org_id = getattr(organization, "id", None)
+        cred_org_id = raw_org_id if _is_scope_id(raw_org_id) else None
+        cred_workspace_id = None
+        if (
+            row_org_id is not None
+            and cred_org_id is not None
+            and str(row_org_id) == str(cred_org_id)
+        ):
+            cred_workspace_id = row_workspace_id
+        return organization, cred_org_id, cred_workspace_id
+
+    if row_dataset is not None and row_org_id is not None:
+        preview_org = getattr(row_dataset, "organization", None)
+        return preview_org, row_org_id, row_workspace_id
+
+    if isinstance(runner, EvaluationRunner):
+        raw_runner_org_id: Any = getattr(runner, "organization_id", None)
+        if _is_scope_id(raw_runner_org_id):
+            raw_runner_ws_id = getattr(runner, "workspace_id", None)
+            runner_ws_id = raw_runner_ws_id if _is_scope_id(raw_runner_ws_id) else None
+            preview_org = Organization.objects.filter(id=raw_runner_org_id).first()
+            return preview_org, raw_runner_org_id, runner_ws_id
+
+    preview_org = get_current_organization() or getattr(user, "organization", None)
+    raw_fallback_org_id = getattr(preview_org, "id", None)
+    cred_org_id = raw_fallback_org_id if _is_scope_id(raw_fallback_org_id) else None
+    return preview_org, cred_org_id, None
+
+
 def process_eval_for_single_row(
     runner,
     user,
@@ -853,17 +963,10 @@ def process_eval_for_single_row(
     dataset_id,
     model=ModelChoices.TURING_LARGE.value,
     runtime_config=None,
+    organization=None,
 ):
     try:
         close_old_connections()
-        eval_template = runner._prepare_template(eval_template)
-        runner.eval_template = eval_template
-        eval_instance = runner._create_eval_instance(
-            config=data_config,
-            eval_class=eval_class,
-            model=model,
-            runtime_config=runtime_config,
-        )
 
         # Extract base column IDs from mappings (handle JSON paths like uuid.field)
         mapping_uids = []
@@ -876,9 +979,31 @@ def process_eval_for_single_row(
                     mapping_uids.append(base_col_id)
 
         col_map = read_evaluation_column_types(mapping_uids)
-        # process_mapping reads the row's dataset and workspace. Load them
-        # inside the retry boundary first so those checks use the cache.
-        read_evaluation_workspace(row)
+        # process_mapping and credential scope read the row's dataset and
+        # workspace. Load them inside the retry boundary first so those checks
+        # use the cache.
+        preview_workspace = read_evaluation_workspace(row)
+        preview_org, cred_org_id, cred_workspace_id = _resolve_preview_scope(
+            row,
+            user,
+            runner=runner,
+            organization=organization,
+            workspace=preview_workspace,
+        )
+
+        eval_template = runner._prepare_template(eval_template)
+        runner.eval_template = eval_template
+        create_eval_kwargs = {
+            "config": data_config,
+            "eval_class": eval_class,
+            "model": model,
+            "runtime_config": runtime_config,
+        }
+        if cred_org_id is not None:
+            create_eval_kwargs["organization_id"] = cred_org_id
+            create_eval_kwargs["workspace_id"] = cred_workspace_id
+        eval_instance = runner._create_eval_instance(**create_eval_kwargs)
+
         required_field, mapping = process_mapping(
             mappings, row, run_prompt_column=run_prompt_column, runner=runner
         )
@@ -897,7 +1022,7 @@ def process_eval_for_single_row(
             mappings,
             config=api_call_config,
             eval_template=eval_template,
-            org=get_current_organization() or user.organization,
+            org=preview_org,
             preview=True,
             req_map={"required_field": required_field, "mapping": mapping},
         )
@@ -977,11 +1102,17 @@ def process_eval_for_single_row(
         output["output_type"] = eval_template.config.get("output")
         output["runtime"] = response.get("runtime")
 
+        if cred_org_id is not None:
+            gt_org_id = cred_org_id
+            gt_workspace_id = cred_workspace_id
+        else:
+            gt_org_id = runner.organization_id
+            gt_workspace_id = runner.workspace_id
         output["ground_truth_examples"] = GroundTruthService.resolve_preview_examples(
             eval_template=eval_template,
             eval_inputs=eval_inputs,
-            organization_id=runner.organization_id,
-            workspace_id=runner.workspace_id,
+            organization_id=gt_org_id,
+            workspace_id=gt_workspace_id,
         )
 
         # if source == DatasetSourceChoices.SDK.value:

@@ -35,6 +35,8 @@ import { useCreatePromptDraft } from "src/api/develop/prompt";
 import { getOutputFormatFromCatalogType } from "src/sections/develop-detail/RunPrompt/common";
 import logger from "src/utils/logger";
 import DrawerHeader from "./DrawerHeader";
+import DeleteTracesDialog from "./DeleteTracesDialog";
+import { TRACE_DELETE_NOTICE, useCanDeleteTraces } from "./traceDelete";
 import { CaptureCoverageNotice } from "./TraceDetailPanel";
 import DrawerToolbar from "./DrawerToolbar";
 import TraceDisplayPanel, { DEFAULT_VIEW_CONFIG } from "./TraceDisplayPanel";
@@ -535,6 +537,8 @@ const TraceDetailDrawerV2 = ({
   sharedToken = null,
 }) => {
   const navigate = useNavigate();
+  const canDeleteTraces = useCanDeleteTraces();
+  const [deleteTraceDialogOpen, setDeleteTraceDialogOpen] = useState(false);
 
   const { mutate: createPromptDraft, isPending: isCreatingDraft } =
     useCreatePromptDraft({
@@ -1402,6 +1406,13 @@ const TraceDetailDrawerV2 = ({
             }
           }}
           onShare={readOnly ? undefined : () => setShareDialogOpen(true)}
+          onDelete={
+            !readOnly && traceId && projectId
+              ? () => setDeleteTraceDialogOpen(true)
+              : undefined
+          }
+          canDelete={canDeleteTraces}
+          deleteDisabledReason={TRACE_DELETE_NOTICE}
         />
 
         {/* Toolbar — tab bar + filter/display/save buttons */}
@@ -2080,6 +2091,7 @@ const TraceDetailDrawerV2 = ({
             onClose={() => setTagsAnchorEl(null)}
             traceId={traceId}
             spanId={selectedSpanId}
+            projectId={projectId}
             currentTags={
               selectedSpanData
                 ? getSpan(selectedSpanData)?.tags || []
@@ -2128,6 +2140,18 @@ const TraceDetailDrawerV2 = ({
               Delete
             </Button>
           }
+        />
+        <DeleteTracesDialog
+          open={deleteTraceDialogOpen}
+          onClose={() => setDeleteTraceDialogOpen(false)}
+          projectId={projectId}
+          traceIds={traceId ? [traceId] : []}
+          traceName={data?.name || undefined}
+          onDeleted={() => {
+            setDeleteTraceDialogOpen(false);
+            refreshParentGrid?.();
+            onClose();
+          }}
         />
       </Drawer>
     </Portal>
