@@ -71,7 +71,9 @@ async def test_websocket_receive_drops_frames_after_workspace_access_close():
     assert consumer._close_sent is True
 
     consumer.receive_json = AsyncMock()
-    await consumer.websocket_receive({"type": "websocket.receive", "text": '{"type":"chat"}'})
+    await consumer.websocket_receive(
+        {"type": "websocket.receive", "text": '{"type":"chat"}'}
+    )
     consumer.receive_json.assert_not_awaited()
 
 

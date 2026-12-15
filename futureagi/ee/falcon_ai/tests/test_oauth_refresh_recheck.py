@@ -72,7 +72,9 @@ def test_refresh_access_token_does_not_save_when_before_save_refuses():
 
     with (
         patch("ee.falcon_ai.oauth_client._decode_token", return_value="plain-refresh"),
-        patch("ee.falcon_ai.oauth_client._encode_token", side_effect=lambda v: f"enc:{v}"),
+        patch(
+            "ee.falcon_ai.oauth_client._encode_token", side_effect=lambda v: f"enc:{v}"
+        ),
         patch("ee.falcon_ai.oauth_client.check_connector_call_address"),
         patch(
             "ee.falcon_ai.oauth_client._bounded_request_json",
