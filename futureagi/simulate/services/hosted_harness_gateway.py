@@ -2613,6 +2613,20 @@ _OPTIONAL_API_KEY_READS = (
     re.compile(r"""\b(?:environ\.get|getenv)\s*\(\s*["']""" + _API_KEY + r"""["']"""),
 )
 _SCRIPT_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx")
+_KEY_READ_SKIP_DIRS = frozenset(
+    {
+        "examples",
+        "example",
+        "docs",
+        "doc",
+        "cookbook",
+        "cookbooks",
+        "samples",
+        "sample",
+        "notebooks",
+        "tutorials",
+    }
+)
 _STATEMENT_STARTS = frozenset({tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT})
 _STATEMENT_ENDS = frozenset({tokenize.NEWLINE, tokenize.ENDMARKER})
 _LAYOUT_TOKENS = frozenset({tokenize.NL, tokenize.COMMENT, tokenize.ENCODING})
@@ -3238,8 +3252,33 @@ def _python_extra_api_key_reads_in(text: str) -> tuple[set[str], set[str]]:
     return hard, optional
 
 
+def _is_sample_folder(name: str) -> bool:
+    name = name.lower()
+    return name in _KEY_READ_SKIP_DIRS or "example" in name
+
+
+def _is_agent_key_source(path: str, subfolder: str | None, entry: str = "") -> bool:
+    folder = (subfolder or "").strip("/")
+    if folder and entry and not entry.startswith(f"{folder}/"):
+        entry = f"{folder}/{entry}"
+    home = entry.rsplit("/", 1)[0] if "/" in entry else folder
+    parent = path.rsplit("/", 1)[0] if "/" in path else ""
+    if home and not path.startswith(f"{home}/"):
+        if not parent or home.startswith(f"{parent}/"):
+            return not (
+                path.endswith((".py", *_SCRIPT_SUFFIXES))
+                and _is_sample_folder(parent.rsplit("/", 1)[-1])
+            )
+        if folder and not path.startswith(f"{folder}/"):
+            return False
+        below = path[len(folder) + 1 :] if folder else path
+    else:
+        below = path[len(home) + 1 :] if home else path
+    return not any(_is_sample_folder(part) for part in below.split("/")[:-1])
+
+
 def detect_source_api_key_reads(
-    archive: bytes, *, subfolder: str | None = None
+    archive: bytes, *, subfolder: str | None = None, entry: str | None = None
 ) -> tuple[list[str], list[str], list[str]]:
     """The API keys the code reads: required ones, optional ones read only via
     Python nullable lookups or JS fallback reads, and required ones read only via
@@ -3250,10 +3289,14 @@ def detect_source_api_key_reads(
     implied: set[str] = set()
     implied_optional: set[str] = set()
     vertex_mode = False
+    entry_path = _relative_source_path(entry or "")
     try:
-        for name, text in _source_texts(
-            archive, subfolder, skip_name=_is_test_file_name
+        for path, text in _source_texts(
+            archive, subfolder, relative=True, skip_name=_is_test_file_name
         ):
+            if not _is_agent_key_source(path, subfolder, entry_path):
+                continue
+            name = path.rsplit("/", 1)[-1].lower()
             code = _code_only(name, text)
             if _VERTEX_FLAG_RE.search(code):
                 vertex_mode = True

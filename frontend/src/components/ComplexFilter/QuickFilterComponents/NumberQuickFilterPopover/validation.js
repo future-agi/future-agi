@@ -6,7 +6,7 @@ const RangeOperators = new Set(RANGE_FILTER_OPS);
 // "Required" is only for a field with no number in it. No column this filter
 // reads holds a number below 0, so a negative gets its own sentence.
 const filterNumber = z
-  .number({ required_error: "Required", invalid_type_error: "Required" })
+  .number({ error: "Required" })
   .nonnegative("Enter a value of 0 or more");
 
 export const NumberQuickFilterValidationSchema = z

@@ -25,6 +25,7 @@ and relays each episode call to it with the sandbox's own bearer token.
 
 from __future__ import annotations
 
+import asyncio
 import functools
 import http.client
 import io
@@ -136,6 +137,9 @@ _ISOLATION_OPERATOR_HINT = (
 _READY_TIMEOUT_SECONDS = 120
 # A tool call streams for as long as the episode's world takes; the gap between chunks is bounded.
 _RELAY_TIMEOUT = (10.0, 300.0)
+# SSE comment heartbeat so idle 60s proxies do not drop long-running grading calls.
+_SSE_KEEPALIVE_SECONDS = 15.0
+_SSE_KEEPALIVE_BYTES = b": keepalive\n\n"
 _LIVE = (RlSession.State.OPEN, RlSession.State.STARTING, RlSession.State.READY)
 LIVE_STATES = _LIVE
 _TERMINAL = (
@@ -154,6 +158,14 @@ _BOOT_TIMED_OUT = {
     "code": "sandbox_start_timed_out",
     "message": "the session's sandbox did not start in time",
 }
+
+
+def _session_ttl_seconds() -> int:
+    """Sandbox lifetime for an RL session, clamped to the active provider's max TTL."""
+    max_ttl = hosted_sandbox.sandbox_runtime_policy().max_ttl_seconds
+    if max_ttl is not None and max_ttl > 0:
+        return min(MAX_SESSION_SECONDS, max_ttl)
+    return MAX_SESSION_SECONDS
 
 
 def _refuse(code: str, message: str, status_code: int) -> HostedHarnessError:
@@ -1176,7 +1188,7 @@ def touch_session(session: RlSession) -> RlSession:
             # Never past the sandbox's own lifetime, nor a starting session past its boot's.
             # Postgres's LEAST skips the NULL a session that is not starting gives.
             expires_at=Least(
-                F("created_at") + timedelta(seconds=MAX_SESSION_SECONDS),
+                F("created_at") + timedelta(seconds=_session_ttl_seconds()),
                 Value(now + timedelta(seconds=IDLE_SECONDS)),
                 Case(
                     When(
@@ -2571,7 +2583,7 @@ def _boot(
                 cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
                 memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
                 disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
-                ttl_seconds=MAX_SESSION_SECONDS,
+                ttl_seconds=_session_ttl_seconds(),
                 os_user=str(
                     getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
                 ),
@@ -2626,7 +2638,7 @@ def _boot(
                         activate_slot(
                             slot.id,
                             provider_ref=exc.unverified_sandbox_id,
-                            ttl_seconds=MAX_SESSION_SECONDS,
+                            ttl_seconds=_session_ttl_seconds(),
                             kind=SandboxSlot.Kind.RL_SESSION,
                             owner_id=str(session.id),
                             organization_id=session.organization_id,
@@ -2655,7 +2667,7 @@ def _boot(
                         activate_slot(
                             slot.id,
                             provider_ref=unverified_id,
-                            ttl_seconds=MAX_SESSION_SECONDS,
+                            ttl_seconds=_session_ttl_seconds(),
                             kind=SandboxSlot.Kind.RL_SESSION,
                             owner_id=str(session.id),
                             organization_id=session.organization_id,
@@ -2667,7 +2679,7 @@ def _boot(
             activate_slot(
                 slot.id,
                 provider_ref=str(sandbox.id),
-                ttl_seconds=MAX_SESSION_SECONDS,
+                ttl_seconds=_session_ttl_seconds(),
                 kind=SandboxSlot.Kind.RL_SESSION,
                 owner_id=str(session.id),
                 organization_id=session.organization_id,
@@ -2753,7 +2765,7 @@ def _boot(
         )
         raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
-        sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
+        sandbox, SANDBOX_PORT, expires_in_seconds=_session_ttl_seconds()
     )
     health = _wait_until_up(preview)
     isolation = health.get("isolation")
@@ -3111,12 +3123,19 @@ async def _chunks(
     on_done=None,
     prefix: bytes = b"",
     prefix_eof: bool = False,
+    keepalive_seconds: float | None = None,
 ) -> AsyncIterator[bytes]:
     # Off the request's thread: a slow chunk must hold neither it nor its teardown.
     read = sync_to_async(_next_chunk, thread_sensitive=False)
     chunks = None if prefix_eof else upstream.iter_content(chunk_size=None)
     sent = 0
     seen: list[bytes] = []
+    heartbeat = (
+        _SSE_KEEPALIVE_SECONDS if keepalive_seconds is None else keepalive_seconds
+    )
+    pending: asyncio.Task[bytes | None] | None = None
+    at_boundary = True
+    tail = b""
     try:
         if prefix:
             sent += len(prefix)
@@ -3130,8 +3149,24 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(prefix)
+            tail = (tail + prefix)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield prefix
-        while chunks is not None and (chunk := await read(chunks)) is not None:
+        while chunks is not None:
+            if event_stream and heartbeat > 0:
+                pending = asyncio.create_task(read(chunks))
+                while True:
+                    done, _ = await asyncio.wait({pending}, timeout=heartbeat)
+                    if done:
+                        chunk = pending.result()
+                        pending = None
+                        break
+                    if at_boundary:
+                        yield _SSE_KEEPALIVE_BYTES
+            else:
+                chunk = await read(chunks)
+            if chunk is None:
+                break
             sent += len(chunk)
             if sent > MAX_RESPONSE_BYTES:
                 # The status is sent, so the trainer must see the cut, never a short success.
@@ -3144,6 +3179,8 @@ async def _chunks(
                 raise _too_large()
             if on_done is not None:
                 seen.append(chunk)
+            tail = (tail + chunk)[-4:]
+            at_boundary = tail.endswith((b"\n\n", b"\r\n\r\n"))
             yield chunk
         if on_done is not None:
             try:
@@ -3152,6 +3189,9 @@ async def _chunks(
             except Exception:  # noqa: BLE001 - the trainer has its answer; the record is ours
                 logger.exception("rl_episode_record_failed")
     finally:
+        if pending is not None and not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
         upstream.close()
 
 
@@ -3977,7 +4017,7 @@ def _bind_rl_ephemeral_gateway_key(
     ephemeral = issue_ephemeral_sandbox_key(
         run_id=_rl_gateway_run_id(session.id),
         models=_rl_ephemeral_allowed_models(simulator_env),
-        ttl_seconds=MAX_SESSION_SECONDS,
+        ttl_seconds=_session_ttl_seconds(),
         extra_metadata={
             "org_id": org_id,
             "user_id": user_id,
