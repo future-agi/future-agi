@@ -452,8 +452,14 @@ class APIKeyAuthentication(BaseAuthentication):
         """
         if org_api_key.is_expired:
             if org_api_key.enabled:
-                org_api_key.enabled = False
-                org_api_key.save(update_fields=["enabled"])
+                updated = OrgApiKey.no_workspace_objects.filter(
+                    pk=org_api_key.pk,
+                    enabled=True,
+                    deleted=False,
+                    expires_at=org_api_key.expires_at,
+                ).update(enabled=False)
+                if updated:
+                    org_api_key.enabled = False
             raise AuthenticationFailed(
                 get_error_message("API_KEY_EXPIRED"),
                 code=ApiErrorCode.API_KEY_EXPIRED,
@@ -525,7 +531,7 @@ class APIKeyAuthentication(BaseAuthentication):
         if _has_nul(api_key, secret_key):
             raise AuthenticationFailed("Invalid API key")
         try:
-            org_api_key = OrgApiKey.objects.select_related(
+            org_api_key = OrgApiKey.no_workspace_objects.select_related(
                 "organization", "workspace", "minted_by"
             ).get(
                 api_key=api_key,
@@ -1300,6 +1306,11 @@ class AuthMonitoringMiddleware:
 
     @staticmethod
     def _sign_in_failed(request, response):
+        if getattr(request, "_pre_auth_validation_error", False):
+            return False
+        data = getattr(response, "data", None)
+        if isinstance(data, dict) and data.get("requires_2fa"):
+            return True
         if 400 <= response.status_code < 500:
             return True
         # The Django admin's login form redirects when it succeeds and shows the
@@ -1334,7 +1345,11 @@ class AuthMonitoringMiddleware:
 
     def _refuse_throttled(self, request):
         """The 403 for a throttled IP, or None to let the request through."""
-        client_ip, _ = get_client_ip(request)
+        from tfc.utils.client_ip import trusted_proxies_configured
+
+        client_ip, routable = get_client_ip(request)
+        if not trusted_proxies_configured() and not routable:
+            return None
 
         if request.path.endswith("password-reset-initiate/"):
             # Check if IP is blocked

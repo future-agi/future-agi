@@ -28,6 +28,24 @@ from tracer.services.derived_metrics.pg_response_hooks import (
 
 
 class CustomUserManager(PgResponseManagerMixin, BaseUserManager):
+    @classmethod
+    def normalize_email(cls, email):
+        """Normalize the email domain with IDNA and refuse ASCII-folding domains."""
+        email = email or ""
+        try:
+            email_name, domain_part = email.strip().rsplit("@", 1)
+        except ValueError:
+            return email
+        if domain_part.isascii():
+            return f"{email_name}@{domain_part.lower()}"
+        try:
+            ascii_domain = domain_part.encode("idna").decode("ascii").lower()
+        except UnicodeError as exc:
+            raise ValueError("Invalid internationalized email domain") from exc
+        if "xn--" not in ascii_domain:
+            raise ValueError("Email domain contains disallowed folding characters")
+        return f"{email_name}@{ascii_domain}"
+
     def create_user(self, email, password=None, **extra_fields):
         if not email:
             raise ValueError("The Email field must be set")

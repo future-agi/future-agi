@@ -429,10 +429,26 @@ async def monitor_call_until_complete(input: MonitorCallInput) -> MonitorCallOut
                 try:
                     # Async version avoids thread-pool exhaustion. Returns
                     # FAGICallData with normalized status/duration/ended_reason.
-                    fagi_call_data = await voice_manager.get_call_async(
-                        call_id=input.provider_call_id,
-                        call_data_stored=False,
-                    )
+                    # Bound Vapi poll requests to the remaining activity budget.
+                    if vapi_poll:
+                        from ee.voice.services.vapi_service import (
+                            CALL_RESULT_READ_BUDGET_SECONDS,
+                        )
+
+                        remaining = max(1.0, input.max_duration_seconds - elapsed)
+                        poll_timeout = min(CALL_RESULT_READ_BUDGET_SECONDS, remaining)
+                        fagi_call_data = await asyncio.wait_for(
+                            voice_manager.get_call_async(
+                                call_id=input.provider_call_id,
+                                call_data_stored=False,
+                            ),
+                            timeout=poll_timeout,
+                        )
+                    else:
+                        fagi_call_data = await voice_manager.get_call_async(
+                            call_id=input.provider_call_id,
+                            call_data_stored=False,
+                        )
                     call_status = fagi_call_data.status
                     duration_seconds = fagi_call_data.duration_seconds
                     ended_reason = fagi_call_data.ended_reason

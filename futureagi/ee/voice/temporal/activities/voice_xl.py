@@ -482,16 +482,19 @@ async def fetch_verified_client_call_data(
                     cost=call.cost_cents / 100.0 if call.cost_cents else 0.0,
                     raw_log={vapi_key: stored_primary},
                 )
-                client_call_id = await sync_to_async(
-                    customer_service.find_client_call, thread_sensitive=False
-                )(
-                    FindClientCallInput(
-                        customer_api_key=client_api_key,
-                        customer_assistant_id=input.client_assistant_id or "",
-                        our_call_data=our_call_data,
-                        customer_voice_service_provider=input.client_provider,
-                        time_window_seconds=10,
-                    )
+                client_call_id = await asyncio.wait_for(
+                    sync_to_async(
+                        customer_service.find_client_call, thread_sensitive=False
+                    )(
+                        FindClientCallInput(
+                            customer_api_key=client_api_key,
+                            customer_assistant_id=input.client_assistant_id or "",
+                            our_call_data=our_call_data,
+                            customer_voice_service_provider=input.client_provider,
+                            time_window_seconds=10,
+                        )
+                    ),
+                    timeout=CALL_RESULT_READ_BUDGET_SECONDS,
                 )
                 customer_leg_only = True
 

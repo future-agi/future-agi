@@ -196,13 +196,20 @@ class TestEndpointClientKeys:
         for other in ("openai", "anthropic", "openrouter", "groq"):
             assert llm.provider_api_keys[other] is None
 
-    def test_openai_slot_keeps_env_key_first(self, clean_env, sdk_clients):
+    def test_openai_slot_uses_env_for_placeholder_and_refuses_org_key_conflict(
+        self, clean_env, sdk_clients
+    ):
         clean_env.setenv("OPENAI_API_KEY", PLATFORM_OPENAI_KEY)
 
-        llm = _build("openai", "test-org-openai-key")
-
-        assert llm.provider_api_keys["openai"] == PLATFORM_OPENAI_KEY
+        placeholder_llm = _build("openai", "api_key")
+        assert placeholder_llm.provider_api_keys["openai"] == PLATFORM_OPENAI_KEY
         sdk_clients[0].assert_called_once_with(api_key=PLATFORM_OPENAI_KEY)
+
+        sdk_clients[0].reset_mock()
+        org_llm = _build("openai", "test-org-openai-key")
+        assert org_llm.provider_api_keys["openai"] is None
+        assert org_llm.llm_client is None
+        sdk_clients[0].assert_not_called()
 
     def test_anthropic_slot_uses_caller_key_when_env_unset(self, clean_env):
         with (

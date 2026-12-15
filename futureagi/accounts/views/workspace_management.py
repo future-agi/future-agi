@@ -613,11 +613,14 @@ class WorkspaceInviteAPIView(APIView):
                         org_mem.save()
 
                     # Add user to workspaces
+                    target_workspace_level = Level.from_string(workspace_role)
+                    updated_workspace_ids = []
+                    any_created = False
                     for workspace in workspaces:
                         if _restore_invited_workspace_membership(
                             workspace, target_user, workspace_role, user
                         ):
-                            created = False
+                            updated_workspace_ids.append(str(workspace.id))
                         else:
                             # No soft-deleted membership exists, create or get existing active one
                             membership, created = (
@@ -626,6 +629,7 @@ class WorkspaceInviteAPIView(APIView):
                                     user=target_user,
                                     defaults={
                                         "role": workspace_role,
+                                        "level": target_workspace_level,
                                         "invited_by": user,
                                         "is_active": True,
                                         "organization_membership": (
@@ -637,20 +641,56 @@ class WorkspaceInviteAPIView(APIView):
                                 )
                             )
 
-                            if not created:
-                                # Update existing membership
-                                membership.role = workspace_role
-                                membership.save()
+                            if created:
+                                any_created = True
+                                updated_workspace_ids.append(str(workspace.id))
+                            else:
+                                # Enforce caller rank vs target level before mutating
+                                # an existing active workspace membership, and keep
+                                # level in sync with role.
+                                if has_org_permission:
+                                    caller_ws_level = Level.from_string(org_role)
+                                else:
+                                    caller_ws_row = (
+                                        WorkspaceMembership.no_workspace_objects.filter(
+                                            workspace=workspace,
+                                            user=user,
+                                            is_active=True,
+                                            deleted=False,
+                                        ).first()
+                                    )
+                                    caller_ws_level = (
+                                        caller_ws_row.level_or_legacy
+                                        if caller_ws_row is not None
+                                        else 0
+                                    )
+                                if membership.level_or_legacy >= caller_ws_level:
+                                    errors.append(
+                                        {
+                                            "email": email,
+                                            "workspace_id": str(workspace.id),
+                                            "error": "You can only change the workspace role of someone below your level.",
+                                        }
+                                    )
+                                    continue
 
-                    results.append(
-                        {
-                            "email": email,
-                            "status": "added" if created else "updated",
-                            "workspaces": [str(w.id) for w in workspaces],
-                            "select_all": select_all,
-                            "total_workspaces": workspaces.count(),
-                        }
-                    )
+                                membership.role = workspace_role
+                                membership.level = target_workspace_level
+                                membership.save(
+                                    update_fields=["role", "level", "updated_at"]
+                                )
+                                updated_workspace_ids.append(str(workspace.id))
+
+                    if updated_workspace_ids:
+                        results.append(
+                            {
+                                "email": email,
+                                "status": "added" if any_created else "updated",
+                                "workspaces": updated_workspace_ids,
+                                "select_all": select_all,
+                                "total_workspaces": len(updated_workspace_ids),
+                            }
+                        )
 
                 except User.DoesNotExist:
                     # User doesn't exist in organization.
@@ -2172,6 +2212,11 @@ class DeactivateUserAPIView(APIView):
                     OrganizationMembership.no_workspace_objects.filter(
                         user=target_user, organization=organization
                     ).update(is_active=False, updated_at=timezone.now())
+                    from mcp_server.oauth_revocation import revoke_mcp_oauth_grants
+
+                    revoke_mcp_oauth_grants(
+                        user_id=target_user.id, organization_id=organization.id
+                    )
 
                     # Deactivate all workspace memberships for this user in this org
                     WorkspaceMembership.no_workspace_objects.filter(
