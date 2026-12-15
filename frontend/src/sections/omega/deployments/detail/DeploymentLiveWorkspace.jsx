@@ -334,7 +334,7 @@ export function DeploymentOverviewMetrics({ deployment, healthProbe = null }) {
   const metrics = deployment.metrics || {};
   const statusInfo = deriveDeploymentStatus(deployment, healthProbe);
   const replicaSummary = formatReplicaSummary(statusInfo.replicas);
-  const scaling = normalizeScaling(deployment.scale ?? deployment.scaling);
+  const scaling = normalizeScaling(deployment.scaling);
   const tracing = normalizeTracing(deployment.tracing, deployment.observe);
 
   const hasLatency =
@@ -698,7 +698,6 @@ export function DeploymentRevisionsPane({ deployment }) {
   const revQuery = useQuery({
     queryKey: ["deployment-revisions-live", scope, deployment.id],
     queryFn: () => api.revisionsList(deployment.id),
-    enabled: !Array.isArray(deployment.revisions),
   });
 
   const revisions = revQuery.data ?? deployment.revisions ?? [];
@@ -1182,8 +1181,8 @@ export function DeploymentEnvSecretsPane({ deployment }) {
   const scope = useScope();
 
   const savedScaling = useMemo(
-    () => normalizeScaling(deployment.scale ?? deployment.scaling),
-    [deployment.scale, deployment.scaling],
+    () => normalizeScaling(deployment.scaling),
+    [deployment.scaling],
   );
   const savedTracing = useMemo(
     () => normalizeTracing(deployment.tracing, deployment.observe),

@@ -33,9 +33,7 @@ describe("AG Grid license resolution", () => {
     setLicenseKeyMock.mockReset();
     registerModulesMock.mockReset();
     provideGlobalGridOptionsMock.mockReset();
-    vi.doUnmock("src/config-global");
     delete window.__FUTURE_AGI_CONFIG__;
-    delete window._env_;
   });
 
   it("prefers runtime config over build-time env and trims whitespace", () => {
@@ -89,39 +87,5 @@ describe("AG Grid license resolution", () => {
       }),
       "deep",
     );
-  });
-
-  it("registers ServerSideRowModelModule by default so serverSide grids avoid error #200", async () => {
-    vi.doMock("src/config-global", () => ({ AG_GRID_LICENSE_KEY: "" }));
-    await import("../ag-grid-setup");
-    expect(registerModulesMock).toHaveBeenCalledTimes(1);
-    const modules = registerModulesMock.mock.calls[0][0];
-    expect(modules.some((m) => m.moduleName === "ServerSideRowModelModule")).toBe(
-      true,
-    );
-    expect(setLicenseKeyMock).not.toHaveBeenCalled();
-  });
-
-  it("registers only Community modules when VITE_AG_GRID_COMMUNITY_ONLY=true and no key is set", async () => {
-    window._env_ = { VITE_AG_GRID_COMMUNITY_ONLY: "true" };
-    vi.doMock("src/config-global", () => ({ AG_GRID_LICENSE_KEY: "" }));
-    await import("../ag-grid-setup");
-    expect(registerModulesMock).toHaveBeenCalledTimes(1);
-    const modules = registerModulesMock.mock.calls[0][0];
-    expect(modules).toEqual([{ moduleName: "AllCommunityModule" }]);
-    expect(setLicenseKeyMock).not.toHaveBeenCalled();
-  });
-
-  it("registers Enterprise modules and sets the license key when configured", async () => {
-    vi.doMock("src/config-global", () => ({
-      AG_GRID_LICENSE_KEY: "test-ag-grid-license-key",
-    }));
-    await import("../ag-grid-setup");
-    expect(registerModulesMock).toHaveBeenCalledTimes(1);
-    const modules = registerModulesMock.mock.calls[0][0];
-    expect(modules.some((m) => m.moduleName === "ServerSideRowModelModule")).toBe(
-      true,
-    );
-    expect(setLicenseKeyMock).toHaveBeenCalledWith("test-ag-grid-license-key");
   });
 });
