@@ -29630,11 +29630,7 @@ export interface AgentFixListEnvironmentApi {
   id: string;
   /** @minLength 1 */
   name: string;
-  /**
-   * ``voice`` or ``chat``.
-   * @minLength 1
-   */
-  agent_type: string;
+  agent_type: string | null;
 }
 
 export interface AgentFixRunListApi {
