@@ -638,7 +638,7 @@ class PhoneNumberDispatcherWorkflow:
             # On total failure, release active slots and return pending grants
             # to the head of pending_queue so waiting calls are retried.
             existing_queued = {r.call_id for r in self._state.pending_queue}
-            requeue_requests: list[PhoneNumberRequest] = []
+            requeue_batch: list[PhoneNumberRequest] = []
             for grant in self._pending_grants:
                 call_id = grant["call_id"]
                 if call_id in self._state.active_phone_numbers:
@@ -652,7 +652,7 @@ class PhoneNumberDispatcherWorkflow:
                         self._state.org_phone_number_counts.pop(org_id, None)
                     self._state.total_released += 1
                     if call_id not in existing_queued:
-                        requeue_requests.append(
+                        requeue_batch.append(
                             PhoneNumberRequest(
                                 call_id=call_id,
                                 org_id=grant.get("org_id", org_id),
@@ -662,8 +662,8 @@ class PhoneNumberDispatcherWorkflow:
                             )
                         )
                         existing_queued.add(call_id)
-            if requeue_requests:
-                self._state.pending_queue = requeue_requests + self._state.pending_queue
+            if requeue_batch:
+                self._state.pending_queue = requeue_batch + self._state.pending_queue
                 self._state.pending_count = len(self._state.pending_queue)
             self._pending_grants.clear()
 
