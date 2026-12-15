@@ -79,6 +79,48 @@ func TestCompletion_ATokenIDPromptCannotBeRead(t *testing.T) {
 	}
 }
 
+// A request's suffix, which the provider reads too, is a second message of
+// the chat request the checks read; a check's rewrite of it is written into
+// the suffix sent, and a rewrite of only the prompt leaves the suffix as
+// sent.
+func TestCompletion_WritesTheRewriteIntoTheSuffix(t *testing.T) {
+	for _, tc := range []struct{ rewritePrompt, rewriteSuffix, wantPrompt, wantSuffix string }{
+		{"", "end ***", `"my ssn 1"`, "end ***"},
+		{"my ssn ***", "end ***", `"my ssn ***"`, "end ***"},
+		{"my ssn ***", "", `"my ssn ***"`, "end 2"},
+	} {
+		req := &models.CompletionRequest{Model: "m", Prompt: json.RawMessage(`"my ssn 1"`), Suffix: "end 2"}
+		p := Completion(req, req.ToChatRequest())
+		chat, _ := p.ChatRequest(context.Background())
+		if len(chat.Messages) != 2 || string(chat.Messages[1].Content) != `"end 2"` {
+			t.Fatalf("chat request %+v, want the suffix as its second message", chat.Messages)
+		}
+		if tc.rewritePrompt != "" {
+			chat.Messages[0].Content, _ = json.Marshal(tc.rewritePrompt)
+		}
+		if tc.rewriteSuffix != "" {
+			chat.Messages[1].Content, _ = json.Marshal(tc.rewriteSuffix)
+		}
+		if err := p.ApplyChecks(); err != nil {
+			t.Fatal(err)
+		}
+		if string(req.Prompt) != tc.wantPrompt || req.Suffix != tc.wantSuffix {
+			t.Errorf("prompt %s, suffix %q; want %s, %q", req.Prompt, req.Suffix, tc.wantPrompt, tc.wantSuffix)
+		}
+	}
+	// A rewrite that cannot be written leaves the suffix as sent too.
+	req := &models.CompletionRequest{Model: "m", Prompt: json.RawMessage(`["call 555-123","4567 now"]`), Suffix: "end 2"}
+	p := Completion(req, req.ToChatRequest())
+	p.chat.Messages[0].Content, _ = json.Marshal("call *** now")
+	p.chat.Messages[1].Content, _ = json.Marshal("end ***")
+	if err := p.ApplyChecks(); err == nil || req.Suffix != "end 2" {
+		t.Errorf("error %v, suffix %q; want an error and the suffix as sent", err, req.Suffix)
+	}
+}
+
+// A suffix rewrite reaches the serialized body the key-policy projection
+// check reads (Body), and a suffix rewrite that is not text is refused
+// without changing the prompt or the suffix sent.
 func TestCompletion_WritesSuffixAndBodyAndPreservesOnError(t *testing.T) {
 	req := &models.CompletionRequest{
 		Model:  "m",
@@ -86,11 +128,10 @@ func TestCompletion_WritesSuffixAndBodyAndPreservesOnError(t *testing.T) {
 		Suffix: "contact alice@example.com",
 	}
 	chat := req.ToChatRequest()
-	chat.Messages = append(chat.Messages, models.Message{
-		Role:    "user",
-		Content: json.RawMessage(`"contact alice@example.com"`),
-	})
 	p := Completion(req, chat)
+	if len(chat.Messages) != 2 || string(chat.Messages[1].Content) != `"contact alice@example.com"` {
+		t.Fatalf("chat request %+v, want the suffix as its second message", chat.Messages)
+	}
 
 	chat.Messages[1].Content = json.RawMessage(`"contact [REDACTED:email]"`)
 	if err := p.ApplyChecks(); err != nil {
@@ -99,8 +140,8 @@ func TestCompletion_WritesSuffixAndBodyAndPreservesOnError(t *testing.T) {
 	if string(req.Prompt) != `"hello"` || req.Suffix != "contact [REDACTED:email]" {
 		t.Fatalf("prompt=%s suffix=%q", req.Prompt, req.Suffix)
 	}
-	if !strings.Contains(string(p.Body()), `"contact [REDACTED:email]"`) {
-		t.Fatalf("Body() missing rewritten suffix: %s", p.Body())
+	if !strings.Contains(string(p.Body()), `"contact [REDACTED:email]"`) || strings.Contains(string(p.Body()), "alice@example.com") {
+		t.Fatalf("Body() does not hold the rewritten suffix: %s", p.Body())
 	}
 
 	// Non-text suffix rewrite is rejected without mutating prompt or suffix.
@@ -110,10 +151,6 @@ func TestCompletion_WritesSuffixAndBodyAndPreservesOnError(t *testing.T) {
 		Suffix: "old suffix",
 	}
 	chatErr := reqErr.ToChatRequest()
-	chatErr.Messages = append(chatErr.Messages, models.Message{
-		Role:    "user",
-		Content: json.RawMessage(`"old suffix"`),
-	})
 	pErr := Completion(reqErr, chatErr)
 	chatErr.Messages[0].Content = json.RawMessage(`"new prompt"`)
 	chatErr.Messages[1].Content = json.RawMessage(`{invalid`)

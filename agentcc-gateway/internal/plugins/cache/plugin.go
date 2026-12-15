@@ -393,13 +393,18 @@ func cacheNamespace(rc *models.RequestContext) string {
 		ns = "default"
 	}
 	if rc.Metadata[completionSuffixMetadata] != "" {
-		// Isolate suffixed native completions from chat requests with identical messages;
-		// NUL cannot appear in HTTP headers, so clients cannot collide with this partition.
+		// A native completion's suffix is the last user message of
+		// rc.Request: its own partition keeps it from matching a chat
+		// request with the same two user messages. No header value holds
+		// a NUL byte, so no client-chosen namespace can name it.
 		ns += "\x00completion_suffix"
 	}
 	return ns
 }
 
+// completionSuffixMetadata marks a native /v1/completions request with a
+// suffix (set by the handler; the HTTP metadata parser reserves the cache_
+// prefix, so callers cannot forge it).
 const completionSuffixMetadata = "cache_native_suffix"
 
 // keyPoliciesMetadata holds the key-policy fingerprint the request's cache key

@@ -1805,3 +1805,70 @@ def test_each_column_and_the_attribute_it_is_read_from_agree(
             assert EMAIL not in json.dumps(stored), column
         else:
             assert stored == sent, column
+
+
+@pytest.mark.parametrize(
+    "case_id,links_value",
+    [
+        (
+            "json-list",
+            lambda trace_hex: json.dumps(
+                [
+                    {"trace_id": trace_hex, "span_id": EMAIL},
+                    {"trace_id": trace_hex, "span_id": "0123456789abcdef"},
+                ]
+            ),
+        ),
+        (
+            "json-dict",
+            lambda trace_hex: json.dumps({"trace_id": trace_hex, "span_id": EMAIL}),
+        ),
+        (
+            "bare-dict",
+            lambda trace_hex: {"trace_id": trace_hex, "span_id": EMAIL},
+        ),
+        (
+            "opaque-string",
+            lambda _trace_hex: f"link-{EMAIL}",
+        ),
+        (
+            "malformed-json-string",
+            lambda _trace_hex: f'[{{"span_id": "{EMAIL}"',
+        ),
+        (
+            "list-with-non-dict-entries",
+            lambda trace_hex: [
+                EMAIL,
+                json.dumps({"trace_id": trace_hex, "span_id": EMAIL}),
+            ],
+        ),
+    ],
+)
+def test_bulk_non_list_and_non_dict_link_attributes_are_scrubbed(
+    auth_client, project, trace, case_id, links_value
+):
+    """Bulk span create scrubs fi.otel.links even when sent as JSON text, a
+    bare dict, an opaque string, or a list containing non-dict entries."""
+    _redaction(project, True)
+    raw_links = links_value(trace.pk.hex)
+    sent_span = {
+        **_span(project, trace, f"bulk-links-{case_id}"),
+        "span_attributes": {"fi.otel.links": raw_links},
+        "eval_attributes": {"fi.otel.links": raw_links},
+    }
+
+    response = _post(auth_client, [sent_span])
+
+    assert response.status_code == 200, response.content
+    stored = _stored(f"bulk-links-{case_id}")
+    expected_token = _id_token(project, "EMAIL_ADDRESS", EMAIL)
+    for attr_field in ("span_attributes", "eval_attributes"):
+        stored_links = getattr(stored, attr_field)["fi.otel.links"]
+        assert EMAIL not in json.dumps(stored_links), (case_id, attr_field)
+        assert expected_token in json.dumps(stored_links), (case_id, attr_field)
+        if case_id == "json-list":
+            parsed = json.loads(stored_links)
+            assert parsed == [
+                {"trace_id": trace.pk.hex, "span_id": expected_token},
+                {"trace_id": trace.pk.hex, "span_id": "0123456789abcdef"},
+            ]

@@ -262,9 +262,8 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	// checks on the request read: a check's rewrite of rc.Request (a
 	// remediation) is written into req's prompt and suffix, or the request is
 	// refused when it cannot be.
-	if req.Suffix != "" && len(rc.Request.Messages) == 1 {
-		rc.Request.Messages = append(rc.Request.Messages[:1:1], textMessage("user", req.Suffix))
-	}
+	// requestview.Completion adds req's suffix to rc.Request as its second
+	// user message.
 	rc.PassThrough = requestview.Completion(req, rc.Request)
 
 	// The canonical request omits the native integer logprobs option. Carry
@@ -274,8 +273,8 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	if req.Logprobs != nil {
 		rc.Metadata["cache_native_logprobs"] = strconv.Itoa(*req.Logprobs)
 	}
-	// Native completion suffixes become a second user message on rc.Request;
-	// isolate them in cacheNamespace so they never collide with 2-message chat.
+	// The suffix is a second user message of rc.Request (requestview.Completion),
+	// which the cache keeps apart from a chat request's.
 	if req.Suffix != "" {
 		rc.Metadata["cache_native_suffix"] = "1"
 	}

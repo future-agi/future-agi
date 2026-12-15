@@ -383,6 +383,20 @@ class OrganizationMembershipAdmin(admin.ModelAdmin):
             .select_related("user", "organization", "invited_by")
         )
 
+    def save_model(self, request, obj, form, change):
+        if change and "is_active" in form.changed_data and not obj.is_active:
+            from django.db import transaction
+
+            with transaction.atomic():
+                super().save_model(request, obj, form, change)
+                WorkspaceMembership.no_workspace_objects.filter(
+                    user_id=obj.user_id,
+                    workspace__organization_id=obj.organization_id,
+                    is_active=True,
+                ).update(is_active=False)
+            return
+        super().save_model(request, obj, form, change)
+
 
 DELETED_WHILE_OPEN = (
     "This API key was deleted while the form was open; the changes were not saved."

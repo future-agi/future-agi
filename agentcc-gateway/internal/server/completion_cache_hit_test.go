@@ -224,8 +224,10 @@ func TestNativeCompletionCacheRoundTripLogprobs(t *testing.T) {
 	}
 }
 
-// A native completion's suffix is forwarded upstream and included in rc.Request,
-// so suffixed requests partition separately from 2-message chat and different suffixes miss.
+// A native completion's suffix reaches the provider and is part of what the
+// checks read, so it is part of the cache key: a completion whose suffix
+// differs is a miss, and one with a suffix never shares an entry with a chat
+// request whose two user messages are its prompt and suffix (either way).
 func TestNativeCompletionCacheKeepsTheSuffixApart(t *testing.T) {
 	const withSuffix = `{"model":"gpt-4o","prompt":"cached prompt","suffix":"tail","max_tokens":16,"temperature":0,"n":2}`
 	const twoMessages = `{"model":"gpt-4o","messages":[{"role":"user","content":"cached prompt"},{"role":"user","content":"tail"}],"max_tokens":16,"temperature":0,"n":2}`
