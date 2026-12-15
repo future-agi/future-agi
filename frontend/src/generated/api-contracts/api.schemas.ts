@@ -2852,6 +2852,14 @@ export interface AgentccAPIKeyApi {
   readonly updated_at?: string;
 }
 
+export type APIKeyBulkItemApiKeyType =
+  (typeof APIKeyBulkItemApiKeyType)[keyof typeof APIKeyBulkItemApiKeyType];
+
+export const APIKeyBulkItemApiKeyType = {
+  byok: "byok",
+  internal: "internal",
+} as const;
+
 export type APIKeyBulkItemApiMetadataEnforcement =
   (typeof APIKeyBulkItemApiMetadataEnforcement)[keyof typeof APIKeyBulkItemApiMetadataEnforcement];
 
@@ -2864,6 +2872,7 @@ export const APIKeyBulkItemApiMetadataEnforcement = {
 export type APIKeyBulkItemApiMetadata = { [key: string]: string };
 
 export interface APIKeyBulkItemApi {
+  key_type?: APIKeyBulkItemApiKeyType;
   /** @minLength 1 */
   id: string;
   /** @minLength 1 */
@@ -6585,6 +6594,8 @@ export interface SkillListResponseApi {
   results: SkillListApi[];
 }
 
+export type SkillCreateApiExampleTrajectoriesItem = { [key: string]: string };
+
 export interface SkillCreateApi {
   /**
    * @minLength 1
@@ -6600,6 +6611,7 @@ export interface SkillCreateApi {
   /** @minLength 1 */
   instructions: string;
   tool_names?: string[];
+  example_trajectories?: SkillCreateApiExampleTrajectoriesItem[];
   /** @minItems 1 */
   trigger_phrases: string[];
 }
@@ -7269,6 +7281,7 @@ export interface MCPUsageTimelineApi {
   timestamp: string;
   call_count: number;
   error_count?: number;
+  rate_limited_count?: number;
   avg_latency_ms?: number;
 }
 
@@ -7280,6 +7293,7 @@ export interface MCPUsageSummaryApi {
   p95_latency_ms: number;
   error_count: number;
   error_rate: number;
+  rate_limited_count?: number;
   active_sessions: number;
   buckets: MCPUsageTimelineApi[];
 }
@@ -7334,6 +7348,7 @@ export interface MCPUsageToolBreakdownApi {
   call_count: number;
   avg_latency_ms: number;
   error_rate: number;
+  rate_limited_count?: number;
 }
 
 export interface MCPAnalyticsToolsResponseApi {

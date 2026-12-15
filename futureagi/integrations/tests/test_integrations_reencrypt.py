@@ -443,6 +443,7 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.provider_credential import AgentccProviderCredential
         from simulate.models.agent_definition import ProviderCredentials
+        from simulate.models.harness_authoring_meter import HarnessAuthoringKey
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
             HarnessEnvironmentCredentials,
@@ -467,6 +468,7 @@ class TestIntegrationsReencryptLifecycle:
             (HostedHarnessSecret, ("encrypted_value",)),
             (HarnessAgentVersionRuntime, ("credential_blob",)),
             (RlSession, ("sandbox_token",)),
+            (HarnessAuthoringKey, ("encrypted_key",)),
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
             (ProjectOtlpForwarding, ("headers_encrypted",)),

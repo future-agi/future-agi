@@ -5125,6 +5125,7 @@ export const AgentccApiKeysBulkListResponse = zod.object({
   status: zod.boolean(),
   result: zod.array(
     zod.object({
+      key_type: zod.enum(["byok", "internal"]).optional(),
       id: zod.string().min(1),
       name: zod.string().min(1),
       owner: zod.string(),
@@ -13282,6 +13283,7 @@ export const falconAiSkillsCreateBodyIconDefault = `mdi:star`;
 export const falconAiSkillsCreateBodyIconMax = 50;
 
 export const falconAiSkillsCreateBodyToolNamesDefault = [];
+export const falconAiSkillsCreateBodyExampleTrajectoriesDefault = [];
 
 export const FalconAiSkillsCreateBody = zod.object({
   name: zod.string().min(1).max(falconAiSkillsCreateBodyNameMax),
@@ -13295,6 +13297,9 @@ export const FalconAiSkillsCreateBody = zod.object({
   tool_names: zod
     .array(zod.string().min(1))
     .default(falconAiSkillsCreateBodyToolNamesDefault),
+  example_trajectories: zod
+    .array(zod.record(zod.string(), zod.string()))
+    .default(falconAiSkillsCreateBodyExampleTrajectoriesDefault),
   trigger_phrases: zod.array(zod.string().min(1)).min(1),
 });
 
@@ -14672,7 +14677,9 @@ export const IntegrationsSyncLogsReadResponse = zod.object({
  * Usage summary (total calls, sessions, latency).
  */
 export const mcpAnalyticsSummaryListResponseStatusDefault = true;
+export const mcpAnalyticsSummaryListResponseResultRateLimitedCountDefault = 0;
 export const mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault = 0;
+export const mcpAnalyticsSummaryListResponseResultBucketsItemRateLimitedCountDefault = 0;
 export const mcpAnalyticsSummaryListResponseResultBucketsItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsSummaryListResponse = zod.object({
@@ -14685,6 +14692,9 @@ export const McpAnalyticsSummaryListResponse = zod.object({
     p95_latency_ms: zod.number(),
     error_count: zod.number(),
     error_rate: zod.number(),
+    rate_limited_count: zod
+      .number()
+      .default(mcpAnalyticsSummaryListResponseResultRateLimitedCountDefault),
     active_sessions: zod.number(),
     buckets: zod.array(
       zod.object({
@@ -14694,6 +14704,11 @@ export const McpAnalyticsSummaryListResponse = zod.object({
           .number()
           .default(
             mcpAnalyticsSummaryListResponseResultBucketsItemErrorCountDefault,
+          ),
+        rate_limited_count: zod
+          .number()
+          .default(
+            mcpAnalyticsSummaryListResponseResultBucketsItemRateLimitedCountDefault,
           ),
         avg_latency_ms: zod
           .number()
@@ -14710,6 +14725,7 @@ export const McpAnalyticsSummaryListResponse = zod.object({
  */
 export const mcpAnalyticsTimelineListResponseStatusDefault = true;
 export const mcpAnalyticsTimelineListResponseResultItemErrorCountDefault = 0;
+export const mcpAnalyticsTimelineListResponseResultItemRateLimitedCountDefault = 0;
 export const mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault = 0;
 
 export const McpAnalyticsTimelineListResponse = zod.object({
@@ -14721,6 +14737,11 @@ export const McpAnalyticsTimelineListResponse = zod.object({
       error_count: zod
         .number()
         .default(mcpAnalyticsTimelineListResponseResultItemErrorCountDefault),
+      rate_limited_count: zod
+        .number()
+        .default(
+          mcpAnalyticsTimelineListResponseResultItemRateLimitedCountDefault,
+        ),
       avg_latency_ms: zod
         .number()
         .default(mcpAnalyticsTimelineListResponseResultItemAvgLatencyMsDefault),
@@ -14732,6 +14753,7 @@ export const McpAnalyticsTimelineListResponse = zod.object({
  * Per-tool usage breakdown.
  */
 export const mcpAnalyticsToolsListResponseStatusDefault = true;
+export const mcpAnalyticsToolsListResponseResultItemRateLimitedCountDefault = 0;
 
 export const McpAnalyticsToolsListResponse = zod.object({
   status: zod.boolean().default(mcpAnalyticsToolsListResponseStatusDefault),
@@ -14741,6 +14763,11 @@ export const McpAnalyticsToolsListResponse = zod.object({
       call_count: zod.number(),
       avg_latency_ms: zod.number(),
       error_rate: zod.number(),
+      rate_limited_count: zod
+        .number()
+        .default(
+          mcpAnalyticsToolsListResponseResultItemRateLimitedCountDefault,
+        ),
     }),
   ),
 });
