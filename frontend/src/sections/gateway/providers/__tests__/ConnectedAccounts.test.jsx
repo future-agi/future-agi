@@ -1,54 +1,76 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { HelmetProvider } from "react-helmet-async";
 import { MemoryRouter } from "react-router-dom";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { ThemeProvider } from "@mui/material/styles";
 import axios from "src/utils/axios";
 import ConnectedAccountsPage from "../ConnectedAccountsPage";
+import { faTestTheme } from "../../__tests__/faTheme";
 
-const mockNavigate = vi.fn();
-vi.mock("react-router-dom", async () => {
-  const actual = await vi.importActual("react-router-dom");
-  return { ...actual, useNavigate: () => mockNavigate };
+vi.mock("src/utils/axios", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: vi.fn(),
+      post: vi.fn(),
+      patch: vi.fn(),
+      delete: vi.fn(),
+    },
+  };
 });
 
-vi.mock("src/utils/axios", () => ({
-  default: {
-    get: vi.fn(),
-    post: vi.fn(),
-    patch: vi.fn(),
-    delete: vi.fn(),
-  },
+vi.mock("notistack", async (importOriginal) => ({
+  ...(await importOriginal()),
+  enqueueSnackbar: vi.fn(),
 }));
+
+vi.mock("../../hooks/useGatewayAdmin", async (importOriginal) => ({
+  ...(await importOriginal()),
+  useGatewayAdmin: () => ({ canEdit: true, isLoading: false }),
+}));
+
+const renderPage = (initialEntry = "/dashboard/gateway/accounts") => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <HelmetProvider>
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <QueryClientProvider client={client}>
+          <ThemeProvider theme={faTestTheme("light")}>
+            <ConnectedAccountsPage />
+          </ThemeProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    </HelmetProvider>,
+  );
+};
 
 describe("ConnectedAccountsPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     axios.get.mockImplementation((url) => {
       const normalized = String(url || "").replace(/\/+$/, "");
-      if (normalized === "/agentcc/account-pools") {
+      if (normalized.endsWith("/agentcc/account-pools/analytics")) {
         return Promise.resolve({
           data: {
-            accounts: [
-              {
-                id: "acc_codex_1",
-                label: "Team Codex",
-                provider: "openai-codex",
-                scope: "workspace",
-                paused: false,
-              },
-            ],
-          },
-        });
-      }
-      if (normalized === "/agentcc/account-pools/analytics") {
-        return Promise.resolve({
-          data: {
+            source: "live",
+            range: "7d",
+            scope: "all",
             summary: {
               total_requests: 12,
               total_tokens: 4500,
+              cached_tokens: 1200,
+              cache_hit_rate: 26.7,
               total_cost_usd: 0.042,
+              error_count: 0,
+              error_rate: 0,
+              avg_latency_ms: 210,
               unique_users: 2,
               unique_api_keys: 1,
+              active_accounts: 1,
             },
             by_account: [
               {
@@ -56,28 +78,51 @@ describe("ConnectedAccountsPage", () => {
                 label: "Team Codex",
                 provider: "openai-codex",
                 requests: 12,
-                tokens: 4500,
+                total_tokens: 4500,
                 cost_usd: 0.042,
               },
             ],
             by_user: [
               {
                 user_id: "u1",
-                email: "alice@example.com",
+                user_email: "alice@example.com",
                 requests: 12,
-                tokens: 4500,
+                total_tokens: 4500,
                 cost_usd: 0.042,
               },
             ],
             by_api_key: [
               {
                 api_key_id: "gw_key_1",
-                name: "Prod Key",
+                api_key_name: "Prod Key",
                 requests: 12,
-                tokens: 4500,
+                total_tokens: 4500,
                 cost_usd: 0.042,
               },
             ],
+            recent_logs: [],
+          },
+        });
+      }
+      if (normalized.endsWith("/agentcc/account-pools/models")) {
+        return Promise.resolve({ data: { models: [] } });
+      }
+      if (normalized.endsWith("/agentcc/account-pools")) {
+        return Promise.resolve({
+          data: {
+            accounts: [
+              {
+                id: "acc_codex_1",
+                label: "Team Codex",
+                provider: "openai-codex",
+                auth_type: "oauth",
+                scope: "workspace_pool",
+                paused: false,
+                status: "active",
+              },
+            ],
+            policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
+            health: { total_accounts: 1, active_accounts: 1 },
           },
         });
       }
@@ -85,40 +130,36 @@ describe("ConnectedAccountsPage", () => {
     });
   });
 
-  it("renders OAuth connected accounts and supports logs drilldown", async () => {
-    render(
-      <MemoryRouter>
-        <ConnectedAccountsPage />
-      </MemoryRouter>,
-    );
+  it("renders OAuth connected accounts and supports usage and logs drilldown", async () => {
+    renderPage();
 
     expect(await screen.findByText("Team Codex")).toBeTruthy();
-    expect(screen.getByText("openai-codex")).toBeTruthy();
-    expect(screen.getByText("Connect OAuth Account")).toBeTruthy();
-
-    fireEvent.click(screen.getByText("Logs"));
-    expect(mockNavigate).toHaveBeenCalledWith(
+    fireEvent.click(screen.getByTestId("pool-usage-btn-acc_codex_1"));
+    expect(await screen.findByTestId("account-pools-analytics-tab")).toBeTruthy();
+    expect(screen.getByTestId("account-analytics-open-logs-link")).toHaveAttribute(
+      "href",
       "/dashboard/gateway/logs?account_pool_id=acc_codex_1",
     );
   });
 
   it("renders per-user and per-API-key analytics tab with logs drilldown", async () => {
-    render(
-      <MemoryRouter>
-        <ConnectedAccountsPage />
-      </MemoryRouter>,
-    );
+    renderPage();
 
-    fireEvent.click(screen.getByRole("tab", { name: "Analytics" }));
+    fireEvent.click(screen.getByTestId("connected-accounts-tab-usage"));
 
     await waitFor(() => {
       expect(screen.getByText("alice@example.com")).toBeTruthy();
-      expect(screen.getByText("Prod Key")).toBeTruthy();
     });
+    expect(screen.getByTestId("account-analytics-view-logs-user-u1")).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/logs?user_id=u1",
+    );
 
-    fireEvent.click(screen.getByText("View logs"));
-    expect(mockNavigate).toHaveBeenCalledWith(
-      "/dashboard/gateway/logs?account_pool_id=acc_codex_1",
+    fireEvent.click(screen.getByTestId("account-analytics-subtab-api_key"));
+    expect(screen.getByText("Prod Key")).toBeTruthy();
+    expect(screen.getByTestId("account-analytics-view-logs-api_key-gw_key_1")).toHaveAttribute(
+      "href",
+      "/dashboard/gateway/logs?api_key_id=gw_key_1",
     );
   });
 
@@ -127,75 +168,68 @@ describe("ConnectedAccountsPage", () => {
       const base = axios.get.getMockImplementation();
       axios.get.mockImplementation((url) => {
         const normalized = String(url || "").replace(/\/+$/, "");
-        if (normalized === "/agentcc/account-pools") {
-          return Promise.resolve({ data: { accounts } });
-        }
-        if (normalized === "/agentcc/account-pools/policy") {
+        if (normalized.endsWith("/agentcc/account-pools")) {
           return Promise.resolve({
-            data: { allow_shared_codex_subscriptions: false },
+            data: {
+              accounts,
+              policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
+              health: { total_accounts: accounts.length, active_accounts: accounts.length },
+            },
           });
         }
         return base(url);
       });
     };
 
-    const renderPage = () =>
-      render(
-        <MemoryRouter>
-          <ConnectedAccountsPage />
-        </MemoryRouter>,
-      );
-
-    it("shows owner names and limits, never raw user ids", async () => {
+    it("shows owner email and status, never raw user ids", async () => {
       const uuid = "9f46c1d2-0000-4000-8000-123456789abc";
       accountsResponse([
         {
           id: "pool_9f46",
           label: "Team Codex",
           provider: "openai-codex",
-          scope: "workspace",
+          auth_type: "oauth",
+          scope: "workspace_pool",
           owner_user_id: uuid,
-          owner_name: "Ann Admin",
-          daily_token_cap: 5000,
-          monthly_usd_cap: 20,
+          owner_email: "ann@example.com",
+          status: "active",
+          quota: { rpm_limit: 100, rpm_remaining: 80, headroom_pct: 80 },
         },
       ]);
-      renderPage();
-      expect(await screen.findByText("Ann Admin")).toBeTruthy();
-      expect(screen.queryByText(uuid)).toBeNull();
-      expect(screen.getByText("5,000 tokens/day · $20/month")).toBeTruthy();
+      const { container } = renderPage();
+      expect(await screen.findByText("ann@example.com")).toBeTruthy();
+      expect(container.textContent).not.toContain(uuid);
+      expect(screen.getByText("80/100 RPM")).toBeTruthy();
     });
 
-    it("changes scope and pauses via PATCH", async () => {
+    it("toggles scope and pauses via PATCH", async () => {
       accountsResponse([
-        { id: "acc_1", label: "Mine", provider: "anthropic", scope: "personal", paused: false },
+        {
+          id: "acc_1",
+          label: "Mine",
+          provider: "openai-codex",
+          auth_type: "oauth",
+          scope: "personal",
+          paused: false,
+          status: "active",
+        },
       ]);
       axios.patch.mockResolvedValue({ data: {} });
       renderPage();
-      fireEvent.click(await screen.findByText("Pause"));
+      fireEvent.click(await screen.findByTestId("pool-pause-toggle-acc_1"));
       await waitFor(() =>
         expect(axios.patch).toHaveBeenCalledWith(
           expect.stringContaining("/agentcc/account-pools/acc_1"),
           { paused: true },
+          expect.any(Object),
         ),
       );
-    });
-
-    it("saves caps from the limits dialog", async () => {
-      accountsResponse([
-        { id: "acc_1", label: "Mine", provider: "anthropic", scope: "personal" },
-      ]);
-      axios.patch.mockResolvedValue({ data: {} });
-      renderPage();
-      fireEvent.click(await screen.findByText("Limits", { selector: "button" }));
-      fireEvent.change(await screen.findByLabelText("Daily token limit"), {
-        target: { value: "1000" },
-      });
-      fireEvent.click(screen.getByText("Save limits"));
+      fireEvent.click(screen.getByTestId("pool-scope-toggle-acc_1"));
       await waitFor(() =>
         expect(axios.patch).toHaveBeenCalledWith(
           expect.stringContaining("/agentcc/account-pools/acc_1"),
-          { daily_token_cap: 1000, monthly_usd_cap: 0 },
+          { scope: "workspace_pool" },
+          expect.any(Object),
         ),
       );
     });
@@ -205,15 +239,18 @@ describe("ConnectedAccountsPage", () => {
         {
           id: "acc_lost",
           label: "Lost",
-          provider: "anthropic",
+          provider: "openai",
+          auth_type: "oauth",
           scope: "personal",
-          needs_reconnect: true,
+          status: "reauth_required",
         },
       ]);
       renderPage();
-      expect(await screen.findByText("Reconnect needed")).toBeTruthy();
-      expect(screen.getByText("Reconnect")).toBeTruthy();
-      expect(screen.queryByText("Refresh")).toBeNull();
+      expect(await screen.findByText("Re-auth needed")).toBeTruthy();
+      expect(screen.getByTestId("pool-refresh-oauth-btn-acc_lost")).toHaveTextContent(
+        "Reconnect",
+      );
+      expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     });
 
     it("opens the OAuth client form when the provider has no client app", async () => {
@@ -225,67 +262,24 @@ describe("ConnectedAccountsPage", () => {
         },
       });
       renderPage();
-      fireEvent.click(await screen.findByText("Connect OAuth Account"));
-      fireEvent.click(screen.getByText("Continue with OAuth"));
-      expect(await screen.findByLabelText("Client ID")).toBeTruthy();
-      expect(
-        screen.getByText("No OAuth client app is configured for this provider yet."),
-      ).toBeTruthy();
+      fireEvent.click(await screen.findByTestId("featured-oauth-btn-openai"));
+      fireEvent.click(await screen.findByTestId("pool-start-oauth-btn"));
+      expect(await screen.findByTestId("pool-oauth-client-id-input")).toBeTruthy();
     });
 
-    it("explains the HTTPS requirement up front on plain http installs", async () => {
+    it("updates policy toggle for BYOK & Credits fallback", async () => {
       accountsResponse([]);
+      axios.post.mockResolvedValue({ data: {} });
       renderPage();
-      fireEvent.click(await screen.findByText("Connect OAuth Account"));
-      fireEvent.mouseDown(screen.getByLabelText("OAuth Provider"));
-      fireEvent.click(await screen.findByText("Google Gemini (OAuth)"));
-      expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
-      expect(
-        screen.getByText("Continue with OAuth").closest("button").disabled,
-      ).toBe(true);
-    });
-
-    it("toggles workspace sharing of Codex subscriptions", async () => {
-      accountsResponse([]);
-      axios.put = vi.fn().mockResolvedValue({ data: {} });
-      renderPage();
-      fireEvent.click(await screen.findByRole("checkbox"));
+      const checkbox = await screen.findByRole("checkbox");
+      fireEvent.click(checkbox);
       await waitFor(() =>
-        expect(axios.put).toHaveBeenCalledWith(
+        expect(axios.post).toHaveBeenCalledWith(
           expect.stringContaining("/agentcc/account-pools/policy"),
-          { allow_shared_codex_subscriptions: true },
+          { fallback_to_byok: false },
+          expect.any(Object),
         ),
       );
-    });
-
-    it("displays explicit 'Models unverified' state and dismissible OAuth-only owner notice", async () => {
-      window.localStorage.removeItem("agentcc_oauth_only_notice_dismissed");
-      accountsResponse([
-        {
-          id: "acc_unverified_1",
-          label: "Unverified Codex",
-          provider: "openai-codex",
-          scope: "personal",
-          paused: false,
-          models: ["custom-model-1"],
-          user_models: ["custom-model-1"],
-          discovered_models: [],
-          models_verified: false,
-          models_status: "unverified",
-        },
-      ]);
-      renderPage();
-
-      expect(await screen.findByText("Unverified Codex")).toBeTruthy();
-      expect(screen.getByTestId("models-unverified-chip")).toBeTruthy();
-      expect(screen.getByText("Models unverified")).toBeTruthy();
-
-      const notice = screen.getByTestId("oauth-only-owner-notice");
-      expect(notice).toBeTruthy();
-      expect(notice.textContent).toMatch(/OAuth-only/i);
-      const closeBtn = notice.querySelector("button");
-      fireEvent.click(closeBtn);
-      expect(screen.queryByTestId("oauth-only-owner-notice")).toBeNull();
     });
   });
 });

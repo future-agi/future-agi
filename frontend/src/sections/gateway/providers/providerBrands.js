@@ -226,8 +226,11 @@ export const OFFICIAL_16_PROVIDERS = [
     id: "anthropic",
     name: "Anthropic",
     shortName: "Anthropic",
-    authModes: ["api_key"],
-    authBadge: "API Key",
+    authModes: ["oauth2", "api_key"],
+    oauthProvider: "anthropic-oauth",
+    oauthCta: "Continue with Anthropic OAuth",
+    cliCommand: "claude setup-token",
+    authBadge: "OAuth · API Key",
     placeholder: "sk-ant-...",
     defaultBase: "https://api.anthropic.com/v1",
     models: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514"],
@@ -417,6 +420,18 @@ export const OFFICIAL_16_PROVIDERS = [
 ];
 
 export const OAUTH_SUBSCRIPTION_PROVIDERS = [
+  {
+    id: "anthropic",
+    name: "Claude (Pro / Max)",
+    shortName: "Claude",
+    subtitle: "Claude Opus & Sonnet subscriptions",
+    tier: "featured",
+    oauthProvider: "anthropic-oauth",
+    oauthCta: "Sign in with Claude",
+    continueLabel: "Continue to Claude Sign-In ↗",
+    cliCommand: "omega login claude",
+    models: ["claude-opus-4-5", "claude-sonnet-4-5", "claude-sonnet-4-20250514"],
+  },
   {
     id: "openai",
     name: "OpenAI Codex (ChatGPT Plus / Pro)",
