@@ -1,0 +1,676 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.canny.io",
+    "sha256": "4ae8503f72da59e550c23e8440d4b2b1a199ca0bc257958ae2216344a0a62c63"
+  },
+  "tools": [
+    {
+      "name": "list_canny_posts",
+      "title": "List Canny canny posts",
+      "description": "Retrieve a paginated list of canny posts from Canny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canny posts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canny_post",
+      "title": "Get Canny canny post",
+      "description": "Fetch full details for one Canny canny post by canny_post_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/posts/{canny_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canny_post_id": {
+            "type": "string",
+            "description": "Canny canny post identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "canny_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canny_post",
+      "title": "Create Canny canny post",
+      "description": "Create a new canny post record in Canny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/posts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "board_id": {
+            "type": "string",
+            "description": "Board ID"
+          },
+          "author_id": {
+            "type": "string",
+            "description": "Author user ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Feature request title"
+          },
+          "details": {
+            "type": "string",
+            "description": "Request description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "board_id",
+          "author_id",
+          "title",
+          "details"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_canny_post",
+      "title": "Update Canny canny post",
+      "description": "Update fields on an existing Canny canny post.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/posts/{canny_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canny_post_id": {
+            "type": "string",
+            "description": "Canny canny post identifier"
+          },
+          "board_id": {
+            "type": "string",
+            "description": "Board ID"
+          },
+          "author_id": {
+            "type": "string",
+            "description": "Author user ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Feature request title"
+          },
+          "details": {
+            "type": "string",
+            "description": "Request description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "canny_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_canny_post",
+      "title": "Delete Canny canny post",
+      "description": "Permanently delete a canny post from Canny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/posts/{canny_post_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canny_post_id": {
+            "type": "string",
+            "description": "Canny canny post identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "canny_post_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canny_boards",
+      "title": "List Canny canny boards",
+      "description": "Retrieve a paginated list of canny boards from Canny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/boards"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canny boards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canny_board",
+      "title": "Get Canny canny board",
+      "description": "Fetch full details for one Canny canny board by canny_board_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/boards/{canny_board_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canny_board_id": {
+            "type": "string",
+            "description": "Canny canny board identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "canny_board_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_canny_boards",
+      "title": "Search Canny canny boards",
+      "description": "Search and filter Canny canny boards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/boards/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for canny boards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_canny_votes",
+      "title": "List Canny canny votes",
+      "description": "Retrieve a paginated list of canny votes from Canny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/votes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum canny votes per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_canny_vote",
+      "title": "Get Canny canny vote",
+      "description": "Fetch full details for one Canny canny vote by canny_vote_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/votes/{canny_vote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canny_vote_id": {
+            "type": "string",
+            "description": "Canny canny vote identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "canny_vote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_canny_vote",
+      "title": "Create Canny canny vote",
+      "description": "Create a new canny vote record in Canny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/votes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "voter_id": {
+            "type": "string",
+            "description": "Voter user ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "post_id",
+          "voter_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_canny_vote",
+      "title": "Delete Canny canny vote",
+      "description": "Permanently delete a canny vote from Canny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/votes/{canny_vote_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "canny_vote_id": {
+            "type": "string",
+            "description": "Canny canny vote identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "canny_vote_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_changelog_entries",
+      "title": "List Canny changelog entries",
+      "description": "Retrieve a paginated list of changelog entries from Canny.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum changelog entries per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_changelog_entry",
+      "title": "Get Canny changelog entry",
+      "description": "Fetch full details for one Canny changelog entry by changelog_entry_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/entries/{changelog_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "changelog_entry_id": {
+            "type": "string",
+            "description": "Canny changelog entry identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "changelog_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_changelog_entry",
+      "title": "Create Canny changelog entry",
+      "description": "Create a new changelog entry record in Canny.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/entries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Release note title"
+          },
+          "details": {
+            "type": "string",
+            "description": "Markdown release summary"
+          },
+          "type": {
+            "type": "string",
+            "description": "new, improved, or fixed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "title",
+          "details",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_changelog_entry",
+      "title": "Update Canny changelog entry",
+      "description": "Update fields on an existing Canny changelog entry.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/entries/{changelog_entry_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "changelog_entry_id": {
+            "type": "string",
+            "description": "Canny changelog entry identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Release note title"
+          },
+          "details": {
+            "type": "string",
+            "description": "Markdown release summary"
+          },
+          "type": {
+            "type": "string",
+            "description": "new, improved, or fixed"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "changelog_entry_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "change_canny_post_status",
+      "title": "Change Canny post status",
+      "description": "Move a feature request to planned, in progress, or complete.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/posts/change_status"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "post_id": {
+            "type": "string",
+            "description": "Post ID"
+          },
+          "changer_id": {
+            "type": "string",
+            "description": "Admin user ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "planned, in progress, or complete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "post_id",
+          "changer_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "find_or_create_canny_user",
+      "title": "Sync Canny customer user",
+      "description": "Upsert an end-user profile with company MRR for vote weighting.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/users/find_or_create"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "description": "External user ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "User name"
+          },
+          "email": {
+            "type": "string",
+            "description": "User email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://canny.io",
+        "required": [
+          "user_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

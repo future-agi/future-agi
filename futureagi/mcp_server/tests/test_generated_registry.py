@@ -5,10 +5,12 @@ from django.test import override_settings
 from django.urls import path, re_path
 
 from mcp_server.generated_registry import (
+    DEFAULT_MANIFEST_PATH,
     GeneratedTool,
     GeneratedToolRegistry,
     GeneratedToolRegistryError,
 )
+from tfc.ee_gating import EE_FEATURES_OSS
 
 
 def test_committed_generated_registry_loads_all_tools():
@@ -225,6 +227,32 @@ def test_registry_rejects_incorrect_manifest_count(tmp_path):
 
     with pytest.raises(GeneratedToolRegistryError, match="declares 1 tools"):
         GeneratedToolRegistry.from_manifest(path)
+
+
+def _committed_tools():
+    manifest = json.loads(DEFAULT_MANIFEST_PATH.read_text(encoding="utf-8"))
+    return manifest["tools"]
+
+
+def test_every_catalog_entitlement_is_a_gated_feature():
+    entitlements = {t["entitlement"] for t in _committed_tools() if "entitlement" in t}
+
+    assert entitlements
+    assert entitlements <= EE_FEATURES_OSS
+
+
+@pytest.mark.parametrize("entitlement", ["no_such_feature", "Fix_My_Agent", 7])
+def test_a_tool_with_an_unknown_entitlement_is_rejected(entitlement):
+    tool = dict(_committed_tools()[0], entitlement=entitlement)
+
+    with pytest.raises(GeneratedToolRegistryError, match="Unknown tool entitlement"):
+        GeneratedTool.from_dict(tool)
+
+
+def test_a_tool_with_a_gated_entitlement_keeps_it():
+    tool = dict(_committed_tools()[0], entitlement="fix_my_agent")
+
+    assert GeneratedTool.from_dict(tool).entitlement == "fix_my_agent"
 
 
 CLOUD_ONLY_TOOLS = {"get_usage_overview"}

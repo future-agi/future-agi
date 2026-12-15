@@ -347,7 +347,7 @@ const ALL_CATALOG_ITEMS = [
     id: "phone",
     tab: "other",
     name: "Phone number",
-    next: "Enter its number. We call it, or it calls our test number",
+    next: "Enter your agent's number so we can call it",
     icon: "solar:phone-calling-rounded-linear",
     keywords: "call telephone pstn voice",
     channels: ["voice"],
@@ -421,7 +421,6 @@ const ALL_CATALOG_ITEMS = [
 // The SDK rows on their own, for pages that list them without the drawer.
 export const FRAMEWORK_ITEMS = FRAMEWORKS;
 
-// chat_endpoint stays out until a backend run path for it is on this branch.
 const LIVE_IN_PROD = new Set([
   "github",
   "upload",
@@ -429,6 +428,7 @@ const LIVE_IN_PROD = new Set([
   "retell",
   "livekit",
   "phone",
+  "chat_endpoint",
   "cua_endpoint",
   "url_to_gym",
 ]);

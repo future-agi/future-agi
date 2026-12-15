@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "auditboard"
+version: "1.0.0"
+name: "AuditBoard"
+description: "Connected risk platform unifying SOX compliance, internal audit, IT risk, and ESG governance."
+vendor:
+  name: "AuditBoard"
+  domains:
+    - "auditboard.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "grc"
+  - "internal-audit"
+  - "sox"
+tags:
+  - "auditboard"
+  - "sox-404"
+  - "erm"
+  - "issues"
+  - "controls"
+docsUrl: "https://help.auditboard.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.auditboard.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

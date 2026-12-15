@@ -53,8 +53,16 @@ from simulate.services.alk_simulate_ingestion import (
 )
 from simulate.services.harness_releases import (
     HOSTED_AGENT,
+    _chain,
+    _run_measurable,
+    canonical_agent_binding,
+    create_composition,
     hosted_agent_binding,
     owned_by_organization,
+    resolve_adaptation_agent,
+)
+from simulate.services.harness_releases import (
+    is_public_benchmark_suite as is_public_benchmark_suite,
 )
 from simulate.services.harness_versioning.release_versions import land_release_pair
 from simulate.services.hosted_harness import (
@@ -1559,23 +1567,43 @@ def _task_split_map_from_sealed(
     return split_map
 
 
+def _first_not_none(*values: Any, default: Any = None) -> Any:
+    """Return the first value that is not ``None``, else ``default``."""
+    for value in values:
+        if value is not None:
+            return value
+    return default
+
+
 def _assign_locked_splits(
-    spec: BenchmarkSpec,
+    spec: BenchmarkSpec | None,
     scenarios: list[HostedHarnessScenario],
     *,
     locked_version: HarnessLockedVersion,
     task_splits: Mapping[str, str] | None = None,
+    test_only: bool | None = None,
 ) -> tuple[int, int]:
     """Assign splits strictly by task pool: official test tasks NEVER enter TRAIN."""
     split_lookup = dict(task_splits or {})
+    resolved_test_only = bool(
+        _first_not_none(
+            spec.test_only if spec is not None else None,
+            test_only,
+            default=True,
+        )
+    )
     per_scenario: list[tuple[HostedHarnessScenario, str]] = []
     train_actual = 0
     test_actual = 0
     for row in scenarios:
         declared = split_lookup.get(row.scenario_key)
-        is_train = not spec.test_only and (
+        is_train = (not resolved_test_only) and (
             declared == "train"
-            or (declared is None and _is_train_task_id(spec, row.scenario_key))
+            or (
+                declared is None
+                and spec is not None
+                and _is_train_task_id(spec, row.scenario_key)
+            )
         )
         if is_train:
             per_scenario.append((row, TaskSplit.TRAIN))
@@ -1605,6 +1633,549 @@ def _assign_locked_splits(
         ]
     )
     return train_actual, test_actual
+
+
+def benchmark_release_metadata_for_suite(
+    organization: Any,
+    suite: HarnessSuiteRelease,
+    *,
+    workspace: Any = None,
+) -> tuple[
+    dict[str, Any],
+    dict[str, Any],
+    str,
+    BenchmarkSpec | None,
+    dict[str, str],
+]:
+    """Build complete ``benchmark_release`` metadata, ``runtime_config``, ``domain``,
+    ``spec``, and ``task_splits`` for a sealed public benchmark suite release."""
+    from simulate.services.voice_binding import workspace_scope_q
+
+    env_release = suite.environment
+    env_manifest: Mapping[str, Any] = (
+        env_release.manifest if isinstance(env_release.manifest, Mapping) else {}
+    )
+    suite_manifest: Mapping[str, Any] = (
+        suite.manifest if isinstance(suite.manifest, Mapping) else {}
+    )
+    benchmark_import = (
+        HarnessBenchmarkImport.no_workspace_objects.filter(
+            workspace_scope_q(workspace, organization.id),
+            organization=organization,
+            locked_suite_release=suite,
+            deleted=False,
+        )
+        .select_related("environment_job")
+        .order_by("-locked_at", "-created_at")
+        .first()
+    )
+    existing_job_meta = (
+        benchmark_release_metadata(benchmark_import.environment_job)
+        if benchmark_import is not None and benchmark_import.environment_job_id
+        else None
+    ) or {}
+
+    benchmark_id = str(
+        suite_manifest.get("benchmark_id")
+        or env_manifest.get("benchmark_id")
+        or (benchmark_import.benchmark_id if benchmark_import is not None else "")
+        or existing_job_meta.get("benchmark_id")
+        or ""
+    ).strip()
+    if not benchmark_id:
+        raise HostedHarnessError(
+            "benchmark_release_invalid",
+            "Public benchmark release is missing benchmark_id.",
+            status_code=422,
+        )
+    spec = _resolve_public_benchmark_spec(benchmark_id)
+    if spec is None and organization is not None:
+        for private_spec in _org_private_benchmark_specs(organization):
+            if private_spec.id == benchmark_id:
+                spec = private_spec
+                break
+
+    personas = list(suite.personas or [])
+    selected_tasks = [
+        str(entry["key"])
+        for entry in (suite_manifest.get("scenarios") or ())
+        if isinstance(entry, Mapping) and entry.get("key")
+    ]
+    if not selected_tasks and benchmark_import is not None:
+        selected_tasks = list(benchmark_import.selected_task_ids or [])
+    if not selected_tasks:
+        selected_tasks = [
+            str(p.get("scenario_key") or p.get("name") or "")
+            for p in personas
+            if isinstance(p, Mapping) and (p.get("scenario_key") or p.get("name"))
+        ]
+
+    task_splits = _task_split_map_from_sealed(suite_manifest, personas)
+    spec_test_only = bool(
+        _first_not_none(
+            spec.test_only if spec is not None else None,
+            env_manifest.get("test_only"),
+            benchmark_import.test_only if benchmark_import is not None else None,
+            existing_job_meta.get("test_only"),
+            default=True,
+        )
+    )
+    actual_train_count = 0
+    actual_val_count = 0
+    for tid in selected_tasks:
+        if spec_test_only:
+            continue
+        declared = task_splits.get(tid)
+        if declared == "train" or (
+            declared is None and spec is not None and _is_train_task_id(spec, tid)
+        ):
+            actual_train_count += 1
+        elif declared == "validation" or (
+            declared is None and spec is not None and _is_validation_task_id(spec, tid)
+        ):
+            actual_val_count += 1
+    actual_test_count = max(
+        0, len(selected_tasks) - actual_train_count - actual_val_count
+    )
+    actual_splits: dict[str, int] = {
+        "train": actual_train_count,
+        "test": actual_test_count,
+    }
+    if actual_val_count > 0:
+        actual_splits["validation"] = actual_val_count
+    actual_test_only = spec_test_only or actual_train_count == 0
+    actual_rl_allowed = not actual_test_only
+
+    repeats = int(
+        env_manifest.get("repeats")
+        or (benchmark_import.repeats if benchmark_import is not None else 0)
+        or existing_job_meta.get("repeats")
+        or (spec.default_repeats if spec is not None else 1)
+        or 1
+    )
+    upstream_revision = str(
+        suite_manifest.get("upstream_revision")
+        or env_manifest.get("upstream_revision")
+        or (benchmark_import.upstream_revision if benchmark_import is not None else "")
+        or existing_job_meta.get("upstream_revision")
+        or (spec.default_revision if spec is not None else "")
+    )
+    release_id = str(
+        suite_manifest.get("release_id")
+        or env_manifest.get("release_id")
+        or (benchmark_import.release_id if benchmark_import is not None else "")
+        or existing_job_meta.get("release_id")
+        or env_release.name
+    )
+    raw_parity = (
+        env_manifest.get("parity")
+        or (benchmark_import.parity_report if benchmark_import is not None else None)
+        or existing_job_meta.get("parity")
+    )
+    parity_summary: dict[str, Any] = (
+        dict(raw_parity) if isinstance(raw_parity, Mapping) else {}
+    )
+    source_mode = (
+        parity_summary.get("source_mode")
+        or env_manifest.get("source_mode")
+        or suite_manifest.get("source_mode")
+        or existing_job_meta.get("source_mode")
+        or (
+            _default_source_mode(spec)
+            if spec is not None
+            else SOURCE_MODE_PINNED_ARCHIVE
+        )
+    )
+    world_runtime = (
+        parity_summary.get("world_runtime")
+        or env_manifest.get("world_runtime")
+        or suite_manifest.get("world_runtime")
+        or existing_job_meta.get("world_runtime")
+        or (_default_world_runtime(spec) if spec is not None else None)
+    )
+    raw_runtime_cfg = (
+        (benchmark_import.runtime_config if benchmark_import is not None else None)
+        or existing_job_meta.get("runtime_config")
+        or env_manifest.get("runtime_config")
+        or (spec.default_runtime_config if spec is not None else None)
+        or {}
+    )
+    runtime_cfg = dict(raw_runtime_cfg) if isinstance(raw_runtime_cfg, Mapping) else {}
+
+    is_subset = bool(
+        _first_not_none(
+            suite_manifest.get("is_subset"),
+            env_manifest.get("is_subset"),
+            benchmark_import.is_subset if benchmark_import is not None else None,
+            existing_job_meta.get("is_subset"),
+            default=False,
+        )
+    )
+    subset_label = (
+        suite_manifest.get("subset_label")
+        or env_manifest.get("subset_label")
+        or (benchmark_import.subset_label if benchmark_import is not None else None)
+        or existing_job_meta.get("subset_label")
+        or None
+    )
+    upstream_total_tasks = int(
+        (
+            actual_test_count
+            if not is_subset and actual_test_count > 0
+            else (
+                env_manifest.get("upstream_total_tasks")
+                or (
+                    benchmark_import.upstream_total_tasks
+                    if benchmark_import is not None
+                    else 0
+                )
+                or existing_job_meta.get("upstream_total_tasks")
+                or (
+                    spec.upstream_total_tasks
+                    if spec is not None
+                    else len(selected_tasks)
+                )
+            )
+        )
+        or len(selected_tasks)
+    )
+    task_selection_mode = str(
+        (benchmark_import.task_selection_mode if benchmark_import is not None else "")
+        or existing_job_meta.get("task_selection_mode")
+        or (
+            BenchmarkTaskSelectionMode.SUBSET
+            if is_subset
+            else BenchmarkTaskSelectionMode.ALL
+        )
+    )
+    benchmark_name = str(
+        env_manifest.get("benchmark_name")
+        or existing_job_meta.get("benchmark_name")
+        or (spec.name if spec is not None else env_release.name)
+    )
+    grader_kind = str(
+        env_manifest.get("grader_kind")
+        or existing_job_meta.get("grader_kind")
+        or (spec.grader_kind if spec is not None else "")
+    )
+    grader_label = str(
+        env_manifest.get("grader_label")
+        or existing_job_meta.get("grader_label")
+        or (spec.grader_label if spec is not None else grader_kind)
+    )
+    metric_name = str(
+        env_manifest.get("metric_name")
+        or existing_job_meta.get("metric_name")
+        or (spec.metric_name if spec is not None else "pass@1")
+    )
+    upstream = str(
+        env_manifest.get("upstream")
+        or existing_job_meta.get("upstream")
+        or (spec.upstream if spec is not None else "")
+    )
+    upstream_url = str(
+        env_manifest.get("upstream_url")
+        or existing_job_meta.get("upstream_url")
+        or (spec.upstream_url if spec is not None else "")
+    )
+    license_name = str(
+        env_manifest.get("license")
+        or existing_job_meta.get("license")
+        or (spec.license if spec is not None else "")
+    )
+    domain = str(
+        (spec.domain if spec is not None else "")
+        or env_manifest.get("domain")
+        or "benchmark"
+    )
+    determinism_meta = (
+        spec.determinism_metadata(repeats=repeats)
+        if spec is not None
+        else {
+            "determinism": str(
+                env_manifest.get("determinism")
+                or existing_job_meta.get("determinism")
+                or "deterministic"
+            ),
+            "deterministic_checks": list(
+                env_manifest.get("deterministic_checks")
+                or existing_job_meta.get("deterministic_checks")
+                or ()
+            ),
+            "llm_judged_checks": list(
+                env_manifest.get("llm_judged_checks")
+                or existing_job_meta.get("llm_judged_checks")
+                or ()
+            ),
+            "determinism_note": str(
+                env_manifest.get("determinism_note")
+                or existing_job_meta.get("determinism_note")
+                or _DETERMINISTIC_NOTE
+            ),
+            "non_deterministic_pinning": (
+                env_manifest.get("non_deterministic_pinning")
+                or existing_job_meta.get("non_deterministic_pinning")
+            ),
+        }
+    )
+    frozen_summary = str(
+        existing_job_meta.get("frozen_summary")
+        or (
+            f"Locked release: tasks, splits, upstream pin ({upstream_revision}), "
+            f"grader ({grader_label}), repeats ({repeats}), and license "
+            f"({license_name}) cannot change so scores stay comparable with upstream. "
+            "Copy it to edit; the copy isn't comparable."
+        )
+    )
+    locked_at = (
+        benchmark_import.locked_at.isoformat()
+        if benchmark_import is not None and benchmark_import.locked_at is not None
+        else str(existing_job_meta.get("locked_at") or timezone.now().isoformat())
+    )
+    benchmark_metadata: dict[str, Any] = {
+        "source": "public_benchmark",
+        "category": str(
+            env_manifest.get("category")
+            or existing_job_meta.get("category")
+            or (spec.category if spec is not None else "")
+        ),
+        "runner_kind": str(
+            env_manifest.get("runner_kind")
+            or existing_job_meta.get("runner_kind")
+            or (spec.runner_kind if spec is not None else "")
+        ),
+        "source_mode": source_mode,
+        "world_runtime": world_runtime,
+        "import_id": str(benchmark_import.id) if benchmark_import is not None else None,
+        "benchmark_id": benchmark_id,
+        "benchmark_name": benchmark_name,
+        "release_id": release_id,
+        "upstream": upstream,
+        "upstream_url": upstream_url,
+        "upstream_revision": upstream_revision,
+        "license": license_name,
+        "grader_kind": grader_kind,
+        "grader_label": grader_label,
+        "metric_name": metric_name,
+        "repeats": repeats,
+        "task_count": len(selected_tasks),
+        "upstream_total_tasks": upstream_total_tasks,
+        "task_selection_mode": task_selection_mode,
+        "is_subset": is_subset,
+        "subset_label": subset_label,
+        "splits": actual_splits,
+        "test_only": actual_test_only,
+        "rl_allowed": actual_rl_allowed,
+        "rl_message": (
+            TEST_ONLY_RL_MESSAGE if actual_test_only else RL_TRAIN_SPLIT_MESSAGE
+        ),
+        "agent_type": str(
+            env_manifest.get("agent_type")
+            or existing_job_meta.get("agent_type")
+            or (spec.agent_type if spec is not None else "tool_agent")
+        ),
+        "is_locked": True,
+        "immutable": True,
+        "runtime_config": runtime_cfg,
+        **determinism_meta,
+        "parity": parity_summary or None,
+        "environment_release_id": str(env_release.id),
+        "environment_release_digest": env_release.digest,
+        "suite_release_id": str(suite.id),
+        "suite_release_digest": suite.digest,
+        "supersedes_environment_id": (
+            str(benchmark_import.supersedes_environment_id)
+            if benchmark_import is not None
+            and benchmark_import.supersedes_environment_id
+            else None
+        ),
+        "locked_at": locked_at,
+        "frozen_summary": frozen_summary,
+    }
+    return benchmark_metadata, runtime_cfg, domain, spec, task_splits
+
+
+def create_public_benchmark_adaptation(
+    organization: Any,
+    workspace: Any,
+    *,
+    suite: HarnessSuiteRelease,
+    agent_version: AgentVersion,
+    name: str,
+    idempotency_key: str,
+    request_digest: str,
+    agent: dict[str, Any] | None = None,
+    credential_values: Mapping[str, str] | None = None,
+    parallelism: int | None = None,
+    mode: str = "review",
+    user: Any = None,
+) -> HostedHarnessJob:
+    """Compose a user's real agent directly onto a locked public benchmark suite.
+
+    Public benchmarks hold ground-truth solutions in ``verifier/`` and never run E2B
+    ``fi.alk.harness.adaptation hosted``; they compose synchronously with a canonical
+    binding, full locked ``benchmark_release`` metadata, and ``HarnessLockedVersion``
+    split enforcement. For ``mode == "run"``, immediately starts the run with
+    ``trials == repeats`` and records ``metadata.adaptation_result``.
+    """
+    from simulate.services import harness_fit
+    from simulate.services.harness_agent_versions import advisory_xact_lock
+    from simulate.services.harness_credentials import mint_secret_refs
+    from simulate.services.harness_provider import _validate_secret_refs_hosted
+    from simulate.services.harness_versioning.versions import default_pair
+    from simulate.services.hosted_harness import (
+        find_replayed_job,
+        idempotency_lock_name,
+    )
+
+    chain = _chain(suite)
+    world_tools = harness_fit._world_tools(suite)
+    allow_empty_tools = True
+
+    resolved = resolve_adaptation_agent(
+        organization,
+        agent_version,
+        agent=agent,
+        credential_values=credential_values,
+        allow_empty_tools=allow_empty_tools,
+    )
+    resolved_agent = resolved.agent
+    secret_values = resolved.secret_values
+    source = resolved.source
+    code_agent = resolved.code_agent
+    read = resolved.read
+
+    _validate_secret_refs_hosted(resolved_agent.get("secret_refs") or {})
+
+    connector = str(resolved_agent.get("connector") or "")
+    config = dict(resolved_agent.get("config") or {})
+    binding = canonical_agent_binding(
+        agent_version,
+        connector,
+        config,
+        chain[-1].digest,
+        provider_digest=str(read.get("digest") or "") or None,
+    )
+    alignment = {
+        "mode": "canonical",
+        "admission": [],
+        "mapped": [
+            {"agent_tool": tool["name"], "steps": [tool["name"]]}
+            for tool in world_tools
+        ],
+        "unsupported": [],
+        "extension_candidates": [],
+        "unscorable": [],
+        "conflicts": [],
+    }
+    benchmark_metadata, runtime_cfg, domain, spec, task_splits = (
+        benchmark_release_metadata_for_suite(organization, suite, workspace=workspace)
+    )
+    resolved_name = (
+        str(name or "").strip()[:255]
+        or str(benchmark_metadata.get("benchmark_name") or suite.name)[:255]
+    )
+
+    with transaction.atomic():
+        advisory_xact_lock(idempotency_lock_name(organization, idempotency_key))
+        existing = find_replayed_job(
+            organization,
+            {},
+            idempotency_key=idempotency_key,
+            workspace=workspace,
+            lock=True,
+            request_digest=request_digest,
+        )
+        if existing is not None:
+            composition = existing
+        else:
+            bound_agent = dict(resolved_agent)
+            if secret_values:
+                minted = mint_secret_refs(organization, secret_values)
+                bound_agent["secret_refs"] = {
+                    **(bound_agent.get("secret_refs") or {}),
+                    **minted,
+                }
+            _validate_secret_refs_hosted(bound_agent.get("secret_refs") or {})
+            composition = create_composition(
+                organization,
+                workspace,
+                suite=suite,
+                agent=bound_agent,
+                agent_version=agent_version,
+                name=resolved_name,
+                idempotency_key=idempotency_key,
+                request_digest=request_digest,
+                binding=binding,
+                alignment=alignment,
+                parallelism=parallelism,
+                source=source,
+                code_agent=code_agent,
+                extra_metadata={
+                    "domain": domain,
+                    "runtime_config": runtime_cfg,
+                    "benchmark_release": benchmark_metadata,
+                },
+            )
+            composition.name = resolved_name
+            update_fields = ["name", "updated_at"]
+            if mode == "run":
+                payload = dict(composition.payload)
+                metadata = dict(payload.get("metadata") or {})
+                metadata["adaptation_result"] = {
+                    "composition_id": str(composition.id),
+                    "suite_digest": suite.digest,
+                    "binding_digest": binding["digest"],
+                    "mode": binding["mode"],
+                }
+                payload["metadata"] = metadata
+                composition.payload = payload
+                update_fields.append("payload")
+            composition.save(update_fields=update_fields)
+
+            pair = default_pair(composition)
+            if (
+                pair is not None
+                and not HarnessLockedVersion.no_workspace_objects.filter(
+                    environment_version=pair.environment,
+                    suite_version=pair.suite,
+                ).exists()
+            ):
+                scenario_rows = list(
+                    HostedHarnessScenario.no_workspace_objects.filter(
+                        job=composition, deleted=False
+                    ).order_by("number", "id")
+                )
+                splits_counts = benchmark_metadata.get("splits") or {}
+                train_count = int(splits_counts.get("train") or 0)
+                held_out_count = max(0, len(scenario_rows) - train_count)
+                locked_version = HarnessLockedVersion.no_workspace_objects.create(
+                    environment=composition,
+                    environment_version=pair.environment,
+                    suite_version=pair.suite,
+                    label=str(benchmark_metadata.get("release_id") or suite.name)[:32],
+                    locked_at=timezone.now(),
+                    locked_by=(
+                        user if getattr(user, "is_authenticated", False) else None
+                    ),
+                    train_count=train_count,
+                    test_count=held_out_count,
+                )
+                _assign_locked_splits(
+                    spec,
+                    scenario_rows,
+                    locked_version=locked_version,
+                    task_splits=task_splits,
+                    test_only=bool(benchmark_metadata.get("test_only", True)),
+                )
+
+    if mode == "run":
+        result = (composition.payload.get("metadata") or {}).get(
+            "adaptation_result"
+        ) or {}
+        if not ({"run", "run_failure"} & set(result)):
+            composition = _run_measurable(composition, str(composition.id))
+    return composition
 
 
 def assert_import_ready_to_lock(
@@ -2476,16 +3047,13 @@ def compute_run_official_benchmark_score(
             passed_tasks += 1
 
     excluded_tasks = max(0, total_tasks - graded_tasks)
-    user_sim_disclosure = (
-        "Hosted runs use Future AGI's user simulator and are not directly "
-        "comparable to official leaderboard scores."
-    )
+    leaderboard_disclosure = "Not comparable to official leaderboard scores."
 
     if graded_tasks == 0:
         score: float | None = None
         grading_status = "ungraded"
         note = (
-            f"No {grader_label} verdicts recorded yet for this run. "
+            f"No {grader_label} verdicts recorded yet. "
             "Official benchmark scores never fall back to Future AGI evaluations."
         )
     elif graded_tasks < total_tasks:
@@ -2494,9 +3062,9 @@ def compute_run_official_benchmark_score(
         score = None
         grading_status = "partial"
         note = (
-            f"Official {meta['benchmark_name']} {metric_name} (k={k}) score is withheld "
-            f"because {excluded_tasks} of {total_tasks} tasks lack {k} graded trial(s) "
-            f"({graded_tasks} of {total_tasks} tasks graded). {user_sim_disclosure}"
+            f"Score withheld ({graded_tasks}/{total_tasks} tasks graded by "
+            f"{grader_label}, {excluded_tasks} missing {k} trial(s)). "
+            f"{leaderboard_disclosure}"
         )
     else:
         score = round(sum(task_scores) / total_tasks, 6)
@@ -2504,9 +3072,8 @@ def compute_run_official_benchmark_score(
             "graded" if ungraded_trials == 0 and errored_trials == 0 else "partial"
         )
         note = (
-            f"Official {meta['benchmark_name']} {metric_name} (k={k}) score computed "
-            f"exclusively by {grader_label}, kept separate from Future AGI evaluations. "
-            f"{user_sim_disclosure}"
+            f"Scored only by {grader_label}, separate from Future AGI evaluations. "
+            f"{leaderboard_disclosure}"
         )
 
     is_subset = bool(meta.get("is_subset"))

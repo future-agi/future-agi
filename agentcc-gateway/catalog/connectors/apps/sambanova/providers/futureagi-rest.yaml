@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "sambanova"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/sambanova/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "SambaNova Cloud API key"
+      help: "API credential from your SambaNova Cloud developer settings."
+      helpUrl: "https://community.sambanova.ai"
+  verify:
+    tool: "list_sn_models"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://community.sambanova.ai"
+    format: "openapi-3"
+    sha256: "c071f2c556abaa58e8f068860105e636874054922e60cabb2e57bbc3e7de52c0"
+    licence: "Vendor API specification at sambanova.ai"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://community.sambanova.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

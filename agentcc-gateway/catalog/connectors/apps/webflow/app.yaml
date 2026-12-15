@@ -1,0 +1,28 @@
+schema: "connector-manifest/v1#app"
+id: webflow
+version: 1.0.1
+name: Webflow
+description: "Sites, CMS content and designs in Webflow."
+vendor:
+  name: Webflow
+  domains: [webflow.com]
+eeCategory: productivity
+group: other
+categories: [productivity, cms]
+tags: [websites, cms, design]
+docsUrl: https://developers.webflow.com/mcp/reference/getting-started
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#146EF5" d="m24 4.515-7.658 14.97H9.149l3.205-6.204h-.144C9.566 16.713 5.621 18.973 0 19.485v-6.118s3.596-.213 5.71-2.435H0V4.515h6.417v5.278l.144-.001 2.622-5.277h4.854v5.244h.144l2.72-5.244H24Z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="m24 4.515-7.658 14.97H9.149l3.205-6.204h-.144C9.566 16.713 5.621 18.973 0 19.485v-6.118s3.596-.213 5.71-2.435H0V4.515h6.417v5.278l.144-.001 2.622-5.277h4.854v5.244h.144l2.72-5.244H24Z"/></svg>'
+  color: '#146EF5'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/webflow.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developers.webflow.com/mcp/reference/getting-started
+    fetchedAt: 2026-11-20

@@ -62,7 +62,7 @@ func selectorFamilies() []selectorFamily {
 		{"pii", "entities", "email", func(c map[string]interface{}) guardrails.Guardrail { return pii.New(c) }, map[string]string{
 			"email": "person@example.test", "phone": "555-123-4567", "ssn": "123-45-6789",
 			"credit_card": "4111 1111 1111 1111", "ipv4": "192.168.1.1", "ipv6": "2001:0db8:0000:0000:0000:0000:0000:0001",
-			"dob": "2000-01-01", "passport": "passport: 123456789", "drivers_license": "DL: A1234567",
+			"dob": "dob: 2000-01-01", "passport": "passport: 123456789", "drivers_license": "DL: A1234567",
 			"iban": "GB82WEST12345698765432", "zip_code": "12345-6789", "aws_key": "AKIA1234567890ABCDEF",
 			"api_key": "key_abcdefghijklmnopqrst", "url_credentials": "https://example:fixture@example.test",
 			"mac_address": "aa:bb:cc:dd:ee:ff", "ein": "12-3456789", "mrn": "MRN123456", "bitcoin": "1BoatSLRHtKNngkdXEeobR76b53LETtpyT",

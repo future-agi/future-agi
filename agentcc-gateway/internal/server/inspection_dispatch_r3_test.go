@@ -50,7 +50,7 @@ func TestInspectionR3ForgottenRouteHTTP(t *testing.T) {
 				if stage == "pre" {
 					name, check = "custom-pre", map[string]interface{}{"expression": "false"}
 				}
-				cfg := &tenant.GuardrailConfig{FailOpen: failOpen, KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy(name, "enforce", "block", true, check)}}
+				cfg := &tenant.GuardrailConfig{FailOpen: boolPtr(failOpen), KeyPolicies: []*tenant.KeyGuardrailPolicy{runtimePolicy(name, "enforce", "block", true, check)}}
 				up := httptest.NewServer(&dialectUpstream{reply: "unused"})
 				defer up.Close()
 				srv, _ := runtimePolicyServer(t, up.URL, cfg, nil)

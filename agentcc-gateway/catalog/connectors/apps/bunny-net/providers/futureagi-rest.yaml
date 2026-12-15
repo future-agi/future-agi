@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "bunny-net"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bunny-net/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "AccessKey"
+      secret: true
+      label: "Bunny.net API key"
+      help: "API credential from your Bunny.net developer settings."
+      helpUrl: "https://docs.bunny.net/reference/bunnynet-api-overview"
+  verify:
+    tool: "list_bunny_pull_zones"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.bunny.net/reference/bunnynet-api-overview"
+    format: "openapi-3"
+    sha256: "a3af34ebc21fade0bf9fc8a48b4f3dd7c8c7adfb1c5532748f0c60720d703d4f"
+    licence: "Vendor API specification at bunny.net"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.bunny.net/reference/bunnynet-api-overview"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

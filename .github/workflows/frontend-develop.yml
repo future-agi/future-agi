@@ -207,7 +207,7 @@ jobs:
   quality-and-tests:
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -321,7 +321,7 @@ jobs:
     name: vitest-shard-${{ matrix.shard }}
     needs: changes
     if: needs.changes.outputs.frontend == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -347,7 +347,7 @@ jobs:
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           COVERAGE: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}
           CI_VITEST_INVENTORY: ci-vitest/inventory.json
-          NODE_OPTIONS: --max-old-space-size=4096
+          NODE_OPTIONS: --max-old-space-size=6144
         run: |
           set -euo pipefail
           mkdir -p ci-vitest
@@ -429,7 +429,7 @@ jobs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
       artifact_digest: ${{ steps.upload.outputs.artifact-digest }}
       attempt: ${{ steps.identity.outputs.attempt }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     defaults:
       run:
         working-directory: frontend
@@ -544,7 +544,7 @@ jobs:
 
   # Summary for develop branch
   develop-summary:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     needs:
       [quality-and-tests, vitest, vitest-count, build-check, performance-tests]
     if: always() && github.event_name != 'merge_group'

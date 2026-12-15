@@ -112,5 +112,10 @@ export const envValuesNote = ({ found, withCredentialFile }) =>
     ? `We found these keys in your agent's code. If your agent needs other keys to run, add them with ${envActions(withCredentialFile)}.`
     : `We didn't find any keys in your agent's code. If your agent needs keys to run, add them with ${envActions(withCredentialFile)}.`;
 
+export const LIVEKIT_NAME = /^LIVEKIT_/;
+
+export const livekitValuesNote =
+  "Your agent's code connects to a LiveKit server, not where the agent is hosted. Find these values in your LiveKit Cloud project's Settings.";
+
 export const NAME_FIRST_REASON =
   "Name the agent, then preflight checks it and its values.";

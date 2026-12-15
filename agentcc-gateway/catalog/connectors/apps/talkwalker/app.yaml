@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "talkwalker"
+version: "1.0.0"
+name: "Talkwalker"
+description: "Enterprise social and visual listening platform monitoring brand topics, logos, and crises."
+vendor:
+  name: "Hootsuite"
+  domains:
+    - "talkwalker.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "social-listening"
+  - "consumer-intelligence"
+  - "media-monitoring"
+tags:
+  - "social-listening"
+  - "visual-listening"
+  - "topics"
+  - "sentiment"
+docsUrl: "https://api.talkwalker.com/api/v1/doc"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.talkwalker.com/api/v1/doc"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

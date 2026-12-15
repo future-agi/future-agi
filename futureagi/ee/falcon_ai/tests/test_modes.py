@@ -1,10 +1,12 @@
 """Falcon tool routing over the generated MCP catalog plus native tools."""
 
+import uuid
+from types import SimpleNamespace
+
 import pytest
+
 from ai_tools.generated import GeneratedAPITool, register_generated_tools
 from ai_tools.registry import ToolRegistry, registry
-from tfc.ee_loader import has_ee
-
 from ee.falcon_ai.agent import _extract_primary_entity_id
 from ee.falcon_ai.modes import (
     ALL_CATEGORIES,
@@ -13,9 +15,12 @@ from ee.falcon_ai.modes import (
     MODES,
     PAGE_TO_MODE,
     detect_mode,
+    drop_unentitled_tools,
     filter_tools_for_message,
     load_tools_for_mode,
 )
+from tfc.ee_gating import FeatureUnavailable
+from tfc.ee_loader import has_ee
 
 pytestmark = pytest.mark.django_db
 
@@ -67,7 +72,8 @@ def test_general_mode_mixes_catalog_and_native_tools():
     # ALL_CATEGORIES and general chat must not offer it.
     assert "render_widget" not in names
     assert registry.get("render_widget") is not None
-    assert {"list_users", "create_api_key", "create_workspace"} <= names
+    assert {"list_users", "list_api_keys", "create_workspace"} <= names
+    assert "create_api_key" not in names
     assert {"explore_trace_legacy", "read_trace_span", "analyze_error_cluster"} <= names
     # Nothing left from the retired proxy tools
     assert not {"add_columns", "get_cost_breakdown", "list_alert_monitors"} & names
@@ -152,6 +158,63 @@ def test_added_catalog_tools_are_reachable_in_general_mode():
     } <= names
 
 
+CATALOG_ASKS = [
+    ("List the Epochs for this environment", "list_epochs"),
+    ("List the published skills in this workspace", "list_skills"),
+]
+
+
+def test_general_mode_offers_epoch_and_skills_tools():
+    """General chat is auto mode: an Epoch or skills ask needs no connector, so
+    both catalog groups reach ranking and each ask ranks its tool in."""
+    tools = load_tools_for_mode("general")
+    assert {
+        "list_epochs",
+        "launch_epoch",
+        "list_evidence_imports",
+        "get_debug_failures",
+        "list_skills",
+        "get_skill",
+    } <= _names(tools)
+    for ask, name in CATALOG_ASKS:
+        assert detect_mode("", ask) == "general", ask
+        assert name in _names(filter_tools_for_message(tools, ask)), ask
+
+
+@pytest.mark.parametrize("entitled", [True, False])
+def test_epoch_tools_follow_the_plan_entitlement(monkeypatch, entitled):
+    checked = []
+
+    def check(feature, *, org_id=None, **_):
+        checked.append((feature, org_id))
+        if not entitled:
+            raise FeatureUnavailable(feature)
+
+    monkeypatch.setattr("ee.falcon_ai.modes.check_ee_feature", check)
+    organization = SimpleNamespace(id=uuid.uuid4())
+    names = _names(drop_unentitled_tools(load_tools_for_mode("general"), organization))
+
+    assert ("list_epochs" in names) is entitled
+    assert ("launch_epoch" in names) is entitled
+    # Debug failures, evidence imports and skills need no plan feature.
+    assert {
+        "get_debug_failures",
+        "list_evidence_imports",
+        "list_skills",
+        "list_datasets",
+    } <= names
+    # One check per load, for the caller's organization.
+    assert checked == [("fix_my_agent", str(organization.id))]
+
+
+def test_entitled_tools_are_hidden_without_an_organization(monkeypatch):
+    monkeypatch.setattr("ee.falcon_ai.modes.check_ee_feature", lambda *_, **__: None)
+    names = _names(drop_unentitled_tools(load_tools_for_mode("general"), None))
+
+    assert "list_epochs" not in names
+    assert {"list_evidence_imports", "list_skills"} <= names
+
+
 def test_builtin_skills_only_reference_registered_tools():
     from ee.falcon_ai.builtin_skills_loader import load_builtin_skills
 
@@ -205,3 +268,8 @@ def test_usage_tools_follow_cloud_availability(monkeypatch, cloud_available):
     skill = next(s for s in load_builtin_skills() if s["slug"] == "analyze-costs")
     assert all(target.get(name) for name in skill["tool_names"])
     assert "get_usage_overview" not in skill["instructions"]
+
+
+def test_datasets_mode_offers_eval_template_tools():
+    names = _names(load_tools_for_mode("datasets"))
+    assert {"create_eval_template", "get_eval_template"} <= names

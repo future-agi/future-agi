@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.upcloud.com/1.3/",
+    "sha256": "c698e5a1502c4e80d31d3cf1b31651fc75e94f6b6aa85c22702349e420b11fde"
+  },
+  "tools": [
+    {
+      "name": "list_upcloud_servers",
+      "title": "List UpCloud upcloud servers",
+      "description": "Retrieve a paginated list of upcloud servers from UpCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/server"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upcloud servers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upcloud_server",
+      "title": "Get UpCloud upcloud server",
+      "description": "Fetch full details for one UpCloud upcloud server by server_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/server/{server_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud server identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upcloud_server",
+      "title": "Create UpCloud upcloud server",
+      "description": "Create a new upcloud server record in UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.3/server"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "description": "Datacenter zone (e.g. fi-hel1)"
+          },
+          "title": {
+            "type": "string",
+            "description": "Server title"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "FQDN hostname"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Server plan"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "zone",
+          "title",
+          "hostname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_upcloud_server",
+      "title": "Update UpCloud upcloud server",
+      "description": "Update fields on an existing UpCloud upcloud server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/1.3/server/{server_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud server identifier"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Datacenter zone (e.g. fi-hel1)"
+          },
+          "title": {
+            "type": "string",
+            "description": "Server title"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "FQDN hostname"
+          },
+          "plan": {
+            "type": "string",
+            "description": "Server plan"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upcloud_server",
+      "title": "Delete UpCloud upcloud server",
+      "description": "Permanently delete a upcloud server from UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.3/server/{server_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud server identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upcloud_storages",
+      "title": "List UpCloud upcloud storages",
+      "description": "Retrieve a paginated list of upcloud storages from UpCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/storage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upcloud storages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upcloud_storage",
+      "title": "Get UpCloud upcloud storage",
+      "description": "Fetch full details for one UpCloud upcloud storage by storage_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/storage/{storage_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud storage identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "storage_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upcloud_storage",
+      "title": "Create UpCloud upcloud storage",
+      "description": "Create a new upcloud storage record in UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.3/storage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "size": {
+            "type": "integer",
+            "description": "Storage size in GB"
+          },
+          "tier": {
+            "type": "string",
+            "description": "maxiops or hdd"
+          },
+          "title": {
+            "type": "string",
+            "description": "Storage title"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "size",
+          "tier",
+          "title",
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upcloud_storage",
+      "title": "Delete UpCloud upcloud storage",
+      "description": "Permanently delete a upcloud storage from UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.3/storage/{storage_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud storage identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "storage_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upcloud_networks",
+      "title": "List UpCloud upcloud networks",
+      "description": "Retrieve a paginated list of upcloud networks from UpCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/network"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upcloud networks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upcloud_network",
+      "title": "Get UpCloud upcloud network",
+      "description": "Fetch full details for one UpCloud upcloud network by network_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/network/{network_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud network identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "network_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upcloud_network",
+      "title": "Create UpCloud upcloud network",
+      "description": "Create a new upcloud network record in UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.3/network"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SDN private network name"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone slug"
+          },
+          "ip_networks": {
+            "type": "object",
+            "description": "Subnet definitions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "name",
+          "zone",
+          "ip_networks"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upcloud_network",
+      "title": "Delete UpCloud upcloud network",
+      "description": "Permanently delete a upcloud network from UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.3/network/{network_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "network_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud network identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "network_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upcloud_lbs",
+      "title": "List UpCloud upcloud lbs",
+      "description": "Retrieve a paginated list of upcloud lbs from UpCloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/load-balancer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upcloud lbs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upcloud_lb",
+      "title": "Get UpCloud upcloud lb",
+      "description": "Fetch full details for one UpCloud upcloud lb by lb_uuid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/1.3/load-balancer/{lb_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lb_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud lb identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "lb_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upcloud_lb",
+      "title": "Create UpCloud upcloud lb",
+      "description": "Create a new upcloud lb record in UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.3/load-balancer"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Load balancer name"
+          },
+          "plan": {
+            "type": "string",
+            "description": "LB plan tier"
+          },
+          "zone": {
+            "type": "string",
+            "description": "Zone slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "name",
+          "plan",
+          "zone"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upcloud_lb",
+      "title": "Delete UpCloud upcloud lb",
+      "description": "Permanently delete a upcloud lb from UpCloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/1.3/load-balancer/{lb_uuid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lb_uuid": {
+            "type": "string",
+            "description": "UpCloud upcloud lb identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "lb_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_upcloud_server",
+      "title": "Restart UpCloud server",
+      "description": "Perform a soft or hard restart on an UpCloud compute server.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.3/server/{server_uuid}/restart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "server_uuid": {
+            "type": "string",
+            "description": "UpCloud server UUID"
+          },
+          "stop_type": {
+            "type": "string",
+            "description": "soft or hard"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "server_uuid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "backup_upcloud_storage",
+      "title": "Snapshot UpCloud MaxIOPS disk",
+      "description": "Create an instant crash-consistent backup of an UpCloud storage volume.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/1.3/storage/{storage_uuid}/backup"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "storage_uuid": {
+            "type": "string",
+            "description": "Storage UUID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Backup label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upcloud.com",
+        "required": [
+          "storage_uuid",
+          "title"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
