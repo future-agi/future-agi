@@ -33481,6 +33481,8 @@ export const modelHubRunPromptCreateBodyModelMax = 255;
 export const modelHubRunPromptCreateBodyNameMax = 255;
 
 export const modelHubRunPromptCreateBodyConcurrencyDefault = 5;
+export const modelHubRunPromptCreateBodyConcurrencyMax = 10;
+
 export const modelHubRunPromptCreateBodyOutputFormatDefault = `string`;
 export const modelHubRunPromptCreateBodyTemperatureMin = 0;
 export const modelHubRunPromptCreateBodyTemperatureMax = 1;
@@ -33502,6 +33504,8 @@ export const ModelHubRunPromptCreateBody = zod.object({
   name: zod.string().min(1).max(modelHubRunPromptCreateBodyNameMax),
   concurrency: zod
     .number()
+    .min(1)
+    .max(modelHubRunPromptCreateBodyConcurrencyMax)
     .default(modelHubRunPromptCreateBodyConcurrencyDefault),
   messages: zod
     .array(zod.record(zod.string(), zod.string().min(1)))

@@ -16539,6 +16539,10 @@ export interface LitellmApi {
    * @maxLength 255
    */
   name: string;
+  /**
+   * @minimum 1
+   * @maximum 10
+   */
   concurrency?: number;
   /** List of messages with format [{'role': 'user/assistant', 'content': 'text'}] */
   messages: LitellmApiMessagesItem[];
