@@ -1,6 +1,5 @@
 import { styled } from "@mui/material/styles";
 import { isDevelopEndpointOffered } from "src/sections/develop-detail/DataTab/dataAccessGate";
-import { endpoints } from "src/utils/axios";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
 import {
