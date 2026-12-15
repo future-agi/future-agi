@@ -4533,6 +4533,11 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         if not column_mapping:
             return self._gm.bad_request("Select at least one export column.")
 
+        from typing import Any
+
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from rest_framework.exceptions import ValidationError as DRFValidationError
+
         from model_hub.validators.dataset_validators import (
             validate_dataset_name_unique,
         )
@@ -4545,24 +4550,28 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
             APICallTypeChoices,
         )
 
+        row_limit_message: str | None = None
+        log_resource_request: Any = None
         try:
             from ee.usage.utils.usage_entries import (
                 ROW_LIMIT_REACHED_MESSAGE,
                 log_and_deduct_cost_for_resource_request,
             )
+
+            row_limit_message = ROW_LIMIT_REACHED_MESSAGE
+            log_resource_request = log_and_deduct_cost_for_resource_request
         except ImportError:
-            ROW_LIMIT_REACHED_MESSAGE = None
-            log_and_deduct_cost_for_resource_request = None
+            pass
 
         if not dataset_id:
             try:
                 validate_dataset_name_unique(dataset_name, request.organization)
-            except Exception as validation_err:
-                detail = getattr(validation_err, "detail", None)
+            except (DjangoValidationError, DRFValidationError, ValueError) as err:
+                detail = getattr(err, "detail", None)
                 msg = (
                     str(detail[0])
                     if isinstance(detail, (list, tuple)) and detail
-                    else str(validation_err)
+                    else str(err)
                 )
                 return self._gm.bad_request(msg)
 
@@ -4576,12 +4585,12 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
         call_log_dataset_add = None
         call_log_row_add = None
         if (
-            log_and_deduct_cost_for_resource_request is not None
+            log_resource_request is not None
             and APICallTypeChoices is not None
             and APICallStatusChoices is not None
         ):
             if not dataset_id:
-                call_log_dataset_add = log_and_deduct_cost_for_resource_request(
+                call_log_dataset_add = log_resource_request(
                     organization=request.organization,
                     api_call_type=APICallTypeChoices.DATASET_ADD.value,
                     workspace=export_workspace,
@@ -4591,7 +4600,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     return refusal
 
             if items_list:
-                call_log_row_add = log_and_deduct_cost_for_resource_request(
+                call_log_row_add = log_resource_request(
                     organization=request.organization,
                     api_call_type=APICallTypeChoices.ROW_ADD.value,
                     config={"total_rows": total_rows_after_export},
@@ -4602,7 +4611,7 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                     or call_log_row_add.status
                     == APICallStatusChoices.RESOURCE_LIMIT.value
                 ):
-                    return dataset_row_limit_reached_response(ROW_LIMIT_REACHED_MESSAGE)
+                    return dataset_row_limit_reached_response(row_limit_message)
 
         if not dataset_id:
             dataset = Dataset.objects.create(
