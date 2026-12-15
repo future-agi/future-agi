@@ -173,25 +173,40 @@ collect:
 }
 
 func (u *UsageEmitter) flushIngestCounters(ctx context.Context, totals map[string]int64) {
+	type counterCmds struct {
+		bytes  int64
+		incr   *redis.IntCmd
+		expire *redis.BoolCmd
+	}
+	cmds := make(map[string]counterCmds, len(totals))
 	cpipe := u.rdb.Pipeline()
 	for key, bytes := range totals {
 		if bytes <= 0 {
 			continue
 		}
-		cpipe.IncrBy(ctx, key, bytes)
-		cpipe.ExpireNX(ctx, key, observeIngestCounterTTL)
+		cmds[key] = counterCmds{
+			bytes:  bytes,
+			incr:   cpipe.IncrBy(ctx, key, bytes),
+			expire: cpipe.ExpireNX(ctx, key, observeIngestCounterTTL),
+		}
 	}
-	if _, err := cpipe.Exec(ctx); err != nil {
-		// Fallback for older Redis/miniredis without EXPIRE NX support:
-		// still record INCRBY and apply standard EXPIRE.
-		fallback := u.rdb.Pipeline()
-		for key, bytes := range totals {
-			if bytes <= 0 {
-				continue
-			}
+	if _, err := cpipe.Exec(ctx); err == nil {
+		return
+	}
+	// Retry only what failed, so a counter is never added twice: an INCRBY
+	// that did not run is sent again, and an EXPIRE NX the server rejected
+	// (older Redis) becomes a plain EXPIRE.
+	fallback := u.rdb.Pipeline()
+	for key, c := range cmds {
+		if c.incr.Err() != nil {
+			fallback.IncrBy(ctx, key, c.bytes)
+			fallback.Expire(ctx, key, observeIngestCounterTTL)
+		} else if c.expire.Err() != nil {
 			fallback.Expire(ctx, key, observeIngestCounterTTL)
 		}
-		_, _ = fallback.Exec(ctx)
+	}
+	if _, err := fallback.Exec(ctx); err != nil {
+		u.log.Warn("observe ingest counter write failed", "err", err)
 	}
 }
 

@@ -42,7 +42,7 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 
 			// 1 byte over 1 GB (999,999,500 + 501) is refused with FREE_TIER_LIMIT.
 			res := m.CheckIngestBytes(ctx, orgID, 501)
-			if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "observe_ingest_gb" {
+			if res.Allowed || res.ErrorCode != "FREE_TIER_LIMIT" || res.Dimension != "observe_ingest_bytes" {
 				t.Fatalf("plan=%s over 1GB must be refused with FREE_TIER_LIMIT, got %+v", plan, res)
 			}
 
@@ -68,7 +68,7 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 		t.Fatalf("paid plan must allow ingestion beyond 1GB, got %+v", res)
 	}
 
-	// Both storage and events modes increment usage:{org}:observe_ingest_gb:{period}
+	// Both storage and events modes increment usage:{org}:observe_ingest_bytes:{period}
 	// and events-mode tracing_event carries accurate byte telemetry in properties.
 	mr.FlushAll()
 	setTracingMode(t, rdb, "org-storage", "storage")
@@ -80,18 +80,18 @@ func TestDeveloperObserveIngestByteCapAndCounterAcrossModes(t *testing.T) {
 
 	storageCountStr, err := mr.Get(ObserveIngestKey("org-storage", time.Now().UTC()))
 	if err != nil {
-		t.Fatalf("missing storage observe_ingest_gb counter: %v", err)
+		t.Fatalf("missing storage observe_ingest_bytes counter: %v", err)
 	}
 	if storageCountStr != "1200" {
-		t.Fatalf("storage observe_ingest_gb counter = %s, want 1200", storageCountStr)
+		t.Fatalf("storage observe_ingest_bytes counter = %s, want 1200", storageCountStr)
 	}
 
 	eventsCountStr, err := mr.Get(ObserveIngestKey("org-events", time.Now().UTC()))
 	if err != nil {
-		t.Fatalf("missing events observe_ingest_gb counter: %v", err)
+		t.Fatalf("missing events observe_ingest_bytes counter: %v", err)
 	}
 	if eventsCountStr != "2400" {
-		t.Fatalf("events observe_ingest_gb counter = %s, want 2400", eventsCountStr)
+		t.Fatalf("events observe_ingest_bytes counter = %s, want 2400", eventsCountStr)
 	}
 
 	evs := usageStreamEvents(t, rdb)
@@ -150,5 +150,39 @@ func TestObserveIngestCounterEnforcesCapEndToEnd(t *testing.T) {
 	}
 	if denied := m.CheckIngestBytes(context.Background(), orgID, 2_000); denied.Allowed || denied.ErrorCode != "FREE_TIER_LIMIT" {
 		t.Fatalf("2000 bytes over 1GB must be denied, got %+v", denied)
+	}
+}
+
+// The billing consumer writes GB (as a float) to usage:{org}:observe_ingest_gb:{period}.
+// The byte counter must not share that key: bytes there would be billed as GB, and a
+// float value there would make INCRBY fail.
+func TestObserveIngestByteCounterIsSeparateFromBilledGBKey(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	defer rdb.Close()
+
+	m := NewMetering(rdb, nil, slog.Default())
+	u := NewUsageEmitter(rdb, nil, slog.Default(), 0)
+
+	orgID := "org-gb-key"
+	period := time.Now().UTC().Format("2006-01")
+	gbKey := "usage:" + orgID + ":observe_ingest_gb:" + period
+	_ = mr.Set("plan:"+orgID, "free")
+	_ = mr.Set(gbKey, "0.75")
+	setTracingMode(t, rdb, orgID, "storage")
+
+	u.EmitIngestion(orgID, 1, 1, 4096, "gb-key-1")
+
+	if got, _ := mr.Get(gbKey); got != "0.75" {
+		t.Fatalf("billed GB key changed to %q, want 0.75", got)
+	}
+	if got, _ := mr.Get(ObserveIngestKey(orgID, time.Now().UTC())); got != "4096" {
+		t.Fatalf("byte counter = %q, want 4096", got)
+	}
+	if ttl := mr.TTL(ObserveIngestKey(orgID, time.Now().UTC())); ttl <= 0 {
+		t.Fatalf("byte counter has no expiry (ttl=%v)", ttl)
+	}
+	if res := m.CheckIngestBytes(context.Background(), orgID, 1024); !res.Allowed {
+		t.Fatalf("byte check under the cap must be allowed, got %+v", res)
 	}
 }

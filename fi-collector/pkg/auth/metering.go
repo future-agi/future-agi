@@ -29,9 +29,12 @@ return current
 var checkQuota = redis.NewScript(checkQuotaLua)
 
 var freeTierAllowances = map[string]int64{
-	"tracing_events":    50_000,
-	"storage":           50 * 1024 * 1024 * 1024,
-	"observe_ingest_gb": 1_000_000_000, // Developer 1 GB/month cap
+	"tracing_events": 50_000,
+	"storage":        50 * 1024 * 1024 * 1024,
+	// Developer 1 GB/month Observe ingest cap, in bytes. The counter is
+	// usage:{org}:observe_ingest_bytes:{period}, kept apart from the GB-valued
+	// usage:{org}:observe_ingest_gb:{period} key the billing consumer writes.
+	"observe_ingest_bytes": 1_000_000_000,
 }
 
 var hardCapPlans = map[string]bool{
@@ -42,7 +45,7 @@ var hardCapPlans = map[string]bool{
 var eventTypeToDimension = map[string]string{
 	"tracing_event":        "tracing_events",
 	"observe_add":          "storage",
-	"observe_ingest_bytes": "observe_ingest_gb",
+	"observe_ingest_bytes": "observe_ingest_bytes",
 	"observe_ingest_gb":    "observe_ingest_gb",
 }
 
@@ -213,11 +216,11 @@ func (m *Metering) CheckIngestPayload(ctx context.Context, orgID string, tracing
 }
 
 // CheckIngestBytes enforces the Developer 1 GB/month byte-based admission cap
-// against usage:{org}:observe_ingest_gb:{period} (and total_spend / dimension
+// against usage:{org}:observe_ingest_bytes:{period} (and total_spend / dimension
 // budget pause flags) for both storage and events tracing modes.
 func (m *Metering) CheckIngestBytes(ctx context.Context, orgID string, payloadBytes int64) CheckResult {
 	if payloadBytes <= 0 {
-		return CheckResult{Allowed: true, Dimension: "observe_ingest_gb"}
+		return CheckResult{Allowed: true, Dimension: "observe_ingest_bytes"}
 	}
 	return m.CheckUsage(ctx, orgID, "observe_ingest_bytes", payloadBytes)
 }
@@ -272,7 +275,7 @@ func (m *Metering) getCachedTracingBillingMode(ctx context.Context, orgID string
 // ObserveIngestKey returns the monthly Redis byte-counter key read by
 // CheckIngestBytes and incremented by UsageEmitter.
 func ObserveIngestKey(orgID string, at time.Time) string {
-	return fmt.Sprintf("usage:%s:observe_ingest_gb:%s", orgID, at.UTC().Format("2006-01"))
+	return fmt.Sprintf("usage:%s:observe_ingest_bytes:%s", orgID, at.UTC().Format("2006-01"))
 }
 
 // getCachedPlan returns the org's billing plan from the Redis cache, reading
