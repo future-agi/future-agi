@@ -1067,6 +1067,24 @@ DEPLOYMENT_TELEMETRY_SLACK_WEBHOOK = os.getenv(
 )
 ERROR_LOGS_WEBHOOK = os.getenv("ERROR_LOGS_WEBHOOK", "").strip()
 
+
+def _launch_waitlist_enabled() -> bool:
+    """Off unless explicitly on. A typo refuses to start instead of opening the gate."""
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv("LAUNCH_WAITLIST_ENABLED", "").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"", "0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured("LAUNCH_WAITLIST_ENABLED must be true or false")
+
+
+# Launch waitlist (Future AGI Cloud only). Off: today's behaviour exactly.
+LAUNCH_WAITLIST_ENABLED = _launch_waitlist_enabled()
+# Secret: incoming webhook for #waitlist-priority. Empty: no alert is posted.
+WAITLIST_SLACK_WEBHOOK_URL = os.getenv("WAITLIST_SLACK_WEBHOOK_URL", "").strip()
+
 AIRBYTE_HEADERS = {
     "Content-Type": "application/json",
     "Authorization": "Basic YWlyYnl0ZTpwYXNzd29yZA==",

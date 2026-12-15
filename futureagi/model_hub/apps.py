@@ -101,6 +101,9 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "erase_metric_data",
         # Cloud receiver only: records one telemetry activation step.
         "telemetry_record_act_step",
+        # Launch waitlist: deploy reconcile after migrate, and the operator switch.
+        "waitlist",
+        "waitlist_reconcile",
     }
 )
 # Developer tools that only the explicit local mode (./bin/dev manage) may run:

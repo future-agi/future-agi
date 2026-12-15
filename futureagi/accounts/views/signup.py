@@ -724,7 +724,11 @@ def user_signup(request):
         sanitized_data = {k: v for k, v in data.items() if k in allowed_fields}
 
         try:
-            user = first_signup(sanitized_data)
+            # Off OSS the password is emailed, never set here, so only the
+            # inbox owner can sign in: the address counts as verified.
+            user = first_signup(
+                sanitized_data, self_serve=True, email_verified=not is_oss()
+            )
         except Exception:
             # No account was created, so this signup does not count.
             _refund_signup_slots(reserved_slots)

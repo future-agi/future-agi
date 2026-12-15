@@ -33,6 +33,7 @@ from tfc.temporal.schedules.saml import SAML_SCHEDULES
 from tfc.temporal.schedules.simulate import SIMULATE_SCHEDULES
 from tfc.temporal.schedules.sql_workbench import SQL_WORKBENCH_SCHEDULES
 from tfc.temporal.schedules.tracer import TRACER_SCHEDULES
+from tfc.temporal.schedules.waitlist import WAITLIST_SCHEDULES
 from tfc.temporal.schedules.webhooks import (
     WEBHOOKS_SCHEDULE_IDS,
     WEBHOOKS_SCHEDULES,
@@ -57,6 +58,7 @@ ALL_SCHEDULES = [
     *OUTBOX_CDC_SCHEDULES,
     *SAML_SCHEDULES,
     *SQL_WORKBENCH_SCHEDULES,
+    *WAITLIST_SCHEDULES,
     # Workflow schedules on the ``webhooks`` queue, which the embedded and
     # all-queues workers poll; on hosted, opt in via WEBHOOKS_SCHEDULES_ENABLED=true.
     *webhooks_schedules(),
@@ -144,6 +146,7 @@ __all__ = [
     "ALL_SCHEDULES",
     "SAML_SCHEDULES",
     "SQL_WORKBENCH_SCHEDULES",
+    "WAITLIST_SCHEDULES",
     # Async functions (a_ prefix)
     "a_schedule_exists",
     "a_create_schedule",

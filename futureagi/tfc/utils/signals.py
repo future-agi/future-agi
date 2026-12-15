@@ -45,12 +45,19 @@ def auto_assign_workspace(sender, instance, **kwargs):
                 f"Auto-assigned workspace {getattr(current_workspace, 'id', None)} to new {instance.__class__.__name__}"
             )
 
-    if hasattr(instance, "organization") and hasattr(instance, "organization_id"):
-        if not instance.pk and not instance.organization_id and current_organization:
-            instance.organization = current_organization
-            logger.debug(
-                f"Auto-assigned organization {getattr(current_organization, 'id', None)} to new {instance.__class__.__name__}"
-            )
+    # Read organization_id before the descriptor: with an id set, the descriptor
+    # loads the full Organization row, which fails on a pre-migration schema.
+    if (
+        hasattr(instance, "organization_id")
+        and not instance.pk
+        and not instance.organization_id
+        and current_organization
+        and hasattr(instance, "organization")
+    ):
+        instance.organization = current_organization
+        logger.debug(
+            f"Auto-assigned organization {getattr(current_organization, 'id', None)} to new {instance.__class__.__name__}"
+        )
 
 
 @receiver(post_save)
@@ -69,9 +76,9 @@ def ensure_workspace_after_save(sender, instance, created, **kwargs):
     )
 
     needs_organization = (
-        hasattr(instance, "organization")
-        and hasattr(instance, "organization_id")
+        hasattr(instance, "organization_id")
         and not instance.organization_id
+        and hasattr(instance, "organization")
     )
 
     if not (needs_workspace or needs_organization):

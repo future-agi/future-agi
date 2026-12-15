@@ -114,6 +114,11 @@ err_dict = {
         "Viewers can't make changes in this workspace. "
         "Ask a workspace admin for the Member role."
     ],
+    "WAITLISTED": [
+        "You're on the early-access list. We'll email you when your spot is ready."
+    ],
+    "WAITLIST_RELEASE_PENDING": ["Your access is being set up. Try again in a minute."],
+    "WAITLIST_POST_NOT_ALLOWED": ["You can't share a post right now."],
     "DATASET_NAME_MISSING": ["Dataset name is required for Hugging Face datasets."],
     "DATASET_EXIST_IN_ORG": [
         "A dataset with this name already exists in your organization."

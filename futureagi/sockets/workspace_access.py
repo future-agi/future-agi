@@ -24,6 +24,7 @@ from django.core.exceptions import ValidationError
 
 from accounts.authentication import WORKSPACE_WRITE_DENIED
 from accounts.models import Workspace
+from accounts.waitlist.gate import org_is_gated, waitlist_env_enabled
 
 NOT_FOUND = "not_found"
 PERMISSION_DENIED = "permission_denied"
@@ -121,6 +122,15 @@ class WorkspaceAccessGate:
                     reason=PERMISSION_DENIED,
                     message=WORKSPACE_WRITE_DENIED,
                 )
+
+        if waitlist_env_enabled() and await database_sync_to_async(org_is_gated)(
+            workspace.organization_id
+        ):
+            return WorkspaceAccessResult(
+                workspace=None,
+                reason=PERMISSION_DENIED,
+                message="You're on the early-access list.",
+            )
 
         return WorkspaceAccessResult(
             workspace=workspace, org_id=workspace.organization_id

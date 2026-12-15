@@ -1380,6 +1380,18 @@ matters in an image built with a PostHog key.
     text = "Slack incoming webhook for new-signup notices."
 
     [[part.section.row]]
+    keys = ["LAUNCH_WAITLIST_ENABLED"]
+    default = "false"
+    setups = ["S"]
+    text = "Gates new self-serve signups behind the launch waitlist (Cloud only). Set it in the shared config that every Django role reads (backend, grpc, ASGI, temporal-worker, migration job). true or false (1/yes/on and 0/no/off also read); any other value stops startup. Turning it on gates nobody until staff turn the waitlist on in admin (or manage.py waitlist on). Turning it off releases everyone waiting within minutes (the waitlist-sweep schedule)."
+
+    [[part.section.row]]
+    keys = ["WAITLIST_SLACK_WEBHOOK_URL"]
+    default = "empty: skipped"
+    setups = ["S"]
+    text = "Slack incoming webhook for #waitlist-priority alerts."
+
+    [[part.section.row]]
     keys = ["ERROR_LOGS_WEBHOOK"]
     default = "empty"
     setups = ["S", "D", "H"]

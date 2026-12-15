@@ -1,5 +1,11 @@
 from rest_framework import serializers
 
+from accounts.models.waitlist import (
+    WaitlistNeededBy,
+    WaitlistRejectionReason,
+    WaitlistStage,
+    WaitlistStatus,
+)
 from tfc.utils.api_serializers import ApiErrorResponseSerializer, EmptyRequestSerializer
 from tfc.utils.email_fields import IDNAEmailField
 
@@ -230,7 +236,25 @@ class UserChecksResponseSerializer(serializers.Serializer):
     result = UserChecksResultSerializer()
 
 
-class UserOnboardingResultSerializer(serializers.Serializer):
+class WaitlistBuildFieldsMixin(serializers.Serializer):
+    """Present only for a user's own waitlist entry (launch waitlist on)."""
+
+    building = serializers.CharField(required=False, allow_null=True, allow_blank=True)
+    stage = serializers.ChoiceField(
+        choices=WaitlistStage.choices,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+    needed_by = serializers.ChoiceField(
+        choices=WaitlistNeededBy.choices,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+    )
+
+
+class UserOnboardingResultSerializer(WaitlistBuildFieldsMixin):
     role = serializers.CharField(allow_blank=True)
     goals = serializers.ListField(child=serializers.CharField())
     completed = serializers.BooleanField()
@@ -241,7 +265,7 @@ class UserOnboardingResponseSerializer(serializers.Serializer):
     result = UserOnboardingResultSerializer()
 
 
-class UserOnboardingDataSerializer(serializers.Serializer):
+class UserOnboardingDataSerializer(WaitlistBuildFieldsMixin):
     role = serializers.CharField()
     goals = serializers.ListField(child=serializers.CharField())
 
@@ -742,6 +766,32 @@ class UserInfoResponseSerializer(serializers.Serializer):
     org_2fa_required = serializers.BooleanField(required=False)
     org_2fa_grace_ends_at = serializers.DateTimeField(required=False)
     restrict_simulate_to_environments = serializers.BooleanField()
+    waitlist_status = serializers.ChoiceField(
+        choices=WaitlistStatus.choices, allow_null=True
+    )
+    profiling_step = serializers.ChoiceField(
+        choices=["role", "goals", "building", "done"]
+    )
+    org_setup_pending = serializers.BooleanField(allow_null=True)
+
+
+class WaitlistStateSerializer(serializers.Serializer):
+    status = serializers.ChoiceField(choices=WaitlistStatus.choices)
+    post_url = serializers.CharField(allow_null=True)
+    rejection_reason = serializers.ChoiceField(
+        choices=WaitlistRejectionReason.choices, allow_null=True
+    )
+    call_url = serializers.CharField(allow_null=True)
+    building = serializers.CharField(allow_blank=True)
+
+
+class WaitlistStateResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = WaitlistStateSerializer()
+
+
+class WaitlistPostRequestSerializer(serializers.Serializer):
+    url = serializers.CharField(max_length=512, trim_whitespace=True)
 
 
 class AccountOrganizationDetailSerializer(serializers.Serializer):

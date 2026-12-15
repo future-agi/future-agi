@@ -72,6 +72,7 @@ def resolve_system_emit_credentials(
     from django.db import IntegrityError
 
     from accounts.models.user import OrgApiKey
+    from accounts.waitlist.gate import org_is_gated
 
     own_workspace_id = _workspace_of_organization(organization_id, workspace_id)
     if workspace_id and own_workspace_id is None:
@@ -90,7 +91,12 @@ def resolve_system_emit_credentials(
     }
     try:
         key, _ = OrgApiKey.no_workspace_objects.get_or_create(
-            defaults={"workspace_id": own_workspace_id, "name": _SYSTEM_KEY_NAME},
+            defaults={
+                "workspace_id": own_workspace_id,
+                "name": _SYSTEM_KEY_NAME,
+                # Never mint an enabled key for a waitlisted org (checked on create only).
+                "enabled": lambda: not org_is_gated(organization_id),
+            },
             **lookup,
         )
     except IntegrityError:

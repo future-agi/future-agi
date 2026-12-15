@@ -73,7 +73,9 @@ def normalize_domain_separators(domain: str) -> str:
     return domain.translate(_IDNA_DOTS)
 
 
-def normalize_email_domain(domain: str) -> str:
+def normalize_email_domain(domain_or_email: str) -> str:
+    """The lowercased domain (from a bare domain or email); IDN as punycode."""
+    domain = domain_or_email.rsplit("@", 1)[-1]
     try:
         return domain.encode("idna").decode("ascii").lower()
     except UnicodeError:

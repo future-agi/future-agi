@@ -58,6 +58,7 @@ from accounts.services.scope_selection import (
     selection_denied,
 )
 from accounts.services.workspace_membership import create_workspace_membership
+from accounts.waitlist.gate import enforce_waitlist_gate
 from tfc.constants.levels import Level
 from tfc.constants.roles import RolePermissions
 from tfc.ee_gating import is_oss
@@ -563,6 +564,10 @@ class APIKeyAuthentication(BaseAuthentication):
             if not org_api_key.organization:
                 raise AuthenticationFailed("API key has no organization")
 
+            # Before the enabled check: a gated org's disabled system key answers
+            # 403 waitlisted, and a key enabled by mistake is still refused.
+            enforce_waitlist_gate(request, org_api_key.organization)
+
             # Validate that the API key is enabled
             if not org_api_key.enabled:
                 raise AuthenticationFailed("API key is disabled")
@@ -658,6 +663,10 @@ class APIKeyAuthentication(BaseAuthentication):
         from accounts.middleware.require_2fa import enforce_org_2fa_for_request
 
         enforce_org_2fa_for_request(user, organization, request=request)
+
+        # Launch waitlist: the one gate for every auth class that calls this.
+        # Before workspace resolution, so a refused request writes nothing.
+        enforce_waitlist_gate(request, organization)
 
         # --- Step 2: Resolve workspace within that org ---
         workspace = self._get_requested_workspace(request, user, organization)
@@ -1253,6 +1262,8 @@ class LangfuseBasicAuthentication(APIKeyAuthentication):
 
         if not org_api_key.organization:
             raise AuthenticationFailed("API key has no organization")
+
+        enforce_waitlist_gate(request, org_api_key.organization)
 
         if not org_api_key.enabled:
             raise AuthenticationFailed("API key is disabled")

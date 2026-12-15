@@ -2923,6 +2923,72 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/accounts/waitlist/": {
+      get: {
+        operationId: "accounts_waitlist_list",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WaitlistStateResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/accounts/waitlist/post/": {
+      post: {
+        operationId: "accounts_waitlist_post_create",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/WaitlistPostRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WaitlistStateResponse",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          429: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/accounts/workspace/invite/": {
       post: {
         operationId: "accounts_workspace_invite_create",
@@ -136680,6 +136746,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "ws_level",
         "effective_level",
         "restrict_simulate_to_environments",
+        "waitlist_status",
+        "profiling_step",
+        "org_setup_pending",
       ],
       type: "object",
       properties: {
@@ -136805,6 +136874,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Restrict simulate to environments",
           type: "boolean",
         },
+        waitlist_status: {
+          title: "Waitlist status",
+          type: "string",
+          enum: ["waitlisted", "priority_review", "granted"],
+          "x-nullable": true,
+        },
+        profiling_step: {
+          title: "Profiling step",
+          type: "string",
+          enum: ["role", "goals", "building", "done"],
+        },
+        org_setup_pending: {
+          title: "Org setup pending",
+          type: "boolean",
+          "x-nullable": true,
+        },
       },
     },
     UserListPaginatedResponse: {
@@ -136851,7 +136936,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
       },
     },
     UserOnboarding: {
-      required: ["role", "goals"],
+      required: ["role"],
       type: "object",
       properties: {
         role: {
@@ -136867,6 +136952,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
             maxLength: 255,
             minLength: 1,
           },
+        },
+        building: {
+          title: "Building",
+          type: "string",
+          maxLength: 200,
+          minLength: 1,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          enum: ["exploring", "prototype", "production"],
+        },
+        needed_by: {
+          title: "Needed by",
+          type: "string",
+          enum: ["this_week", "this_month", "exploring"],
         },
       },
     },
@@ -137407,6 +137508,31 @@ export const OPENAPI_CONTRACT = Object.freeze({
         action: {
           title: "Action",
           type: "string",
+        },
+      },
+    },
+    WaitlistPostRequest: {
+      required: ["url"],
+      type: "object",
+      properties: {
+        url: {
+          title: "Url",
+          type: "string",
+          maxLength: 512,
+          minLength: 1,
+        },
+      },
+    },
+    WaitlistStateResponse: {
+      required: ["status", "result"],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "boolean",
+        },
+        result: {
+          $ref: "#/definitions/WaitlistState",
         },
       },
     },
@@ -191506,6 +191632,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["role", "goals", "completed"],
       type: "object",
       properties: {
+        building: {
+          title: "Building",
+          type: "string",
+          "x-nullable": true,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          enum: ["exploring", "prototype", "production"],
+          "x-nullable": true,
+        },
+        needed_by: {
+          title: "Needed by",
+          type: "string",
+          enum: ["this_week", "this_month", "exploring"],
+          "x-nullable": true,
+        },
         role: {
           title: "Role",
           type: "string",
@@ -191684,6 +191827,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         error: {
           title: "Error",
+          type: "string",
+        },
+      },
+    },
+    WaitlistState: {
+      required: [
+        "status",
+        "post_url",
+        "rejection_reason",
+        "call_url",
+        "building",
+      ],
+      type: "object",
+      properties: {
+        status: {
+          title: "Status",
+          type: "string",
+          enum: ["waitlisted", "priority_review", "granted"],
+        },
+        post_url: {
+          title: "Post url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        rejection_reason: {
+          title: "Rejection reason",
+          type: "string",
+          enum: ["post_unavailable", "off_topic", "other"],
+          "x-nullable": true,
+        },
+        call_url: {
+          title: "Call url",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        building: {
+          title: "Building",
           type: "string",
         },
       },
@@ -219355,6 +219537,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
       required: ["role", "goals"],
       type: "object",
       properties: {
+        building: {
+          title: "Building",
+          type: "string",
+          "x-nullable": true,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          enum: ["exploring", "prototype", "production"],
+          "x-nullable": true,
+        },
+        needed_by: {
+          title: "Needed by",
+          type: "string",
+          enum: ["this_week", "this_month", "exploring"],
+          "x-nullable": true,
+        },
         role: {
           title: "Role",
           type: "string",

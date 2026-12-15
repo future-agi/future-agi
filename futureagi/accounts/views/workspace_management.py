@@ -2771,7 +2771,8 @@ class ManageTeamView(APIView):
                     user_id=user.id,
                 )
             organization.is_new = False
-            organization.save()
+            # Column-scoped so a stale instance cannot re-gate a released org.
+            organization.save(update_fields=["is_new", "display_name"])
 
             # Handle workspace creation/management
             workspace_data = validated_data.get("workspace", {})

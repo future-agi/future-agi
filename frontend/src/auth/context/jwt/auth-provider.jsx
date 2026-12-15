@@ -451,6 +451,16 @@ export function AuthProvider({ children }) {
     }
   }, []);
 
+  // Re-reads user-info into context. Unlike initialize(), a failure rejects
+  // and leaves the current user in place.
+  const refreshUser = useCallback(async () => {
+    const { data } = await axios.get(endpoints.auth.me);
+    // Signed out while the request was in flight: do not revive the user.
+    if (!localStorage.getItem(STORAGE_KEY)) return data;
+    dispatch({ type: "UPDATE", payload: { user: data } });
+    return data;
+  }, []);
+
   // ----------------------------------------------------------------------
 
   const { user, loading } = state;
@@ -476,6 +486,7 @@ export function AuthProvider({ children }) {
       logout,
       initialize,
       updateUserData,
+      refreshUser,
       marketplaceRegister,
     }),
     [
@@ -486,6 +497,7 @@ export function AuthProvider({ children }) {
       logout,
       initialize,
       updateUserData,
+      refreshUser,
       marketplaceRegister,
     ],
   );

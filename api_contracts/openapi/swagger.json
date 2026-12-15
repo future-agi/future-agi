@@ -5497,6 +5497,125 @@
             },
             "parameters": []
         },
+        "/accounts/waitlist/": {
+            "get": {
+                "operationId": "accounts_waitlist_list",
+                "description": "The caller's waitlist screen state.",
+                "parameters": [],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistStateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ]
+            },
+            "parameters": []
+        },
+        "/accounts/waitlist/post/": {
+            "post": {
+                "operationId": "accounts_waitlist_post_create",
+                "description": "Share a post on X to move up to priority review. The link is never fetched.",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistPostRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/WaitlistStateResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/AccountsErrorResponse"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "accounts"
+                ]
+            },
+            "parameters": []
+        },
         "/accounts/workspace/invite/": {
             "post": {
                 "operationId": "accounts_workspace_invite_create",
@@ -133130,6 +133249,31 @@
             ],
             "type": "object",
             "properties": {
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ],
+                    "x-nullable": true
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ],
+                    "x-nullable": true
+                },
                 "role": {
                     "title": "Role",
                     "type": "string"
@@ -133165,8 +133309,7 @@
         },
         "UserOnboarding": {
             "required": [
-                "role",
-                "goals"
+                "role"
             ],
             "type": "object",
             "properties": {
@@ -133183,6 +133326,30 @@
                         "maxLength": 255,
                         "minLength": 1
                     }
+                },
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "maxLength": 200,
+                    "minLength": 1
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ]
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ]
                 }
             }
         },
@@ -133193,6 +133360,31 @@
             ],
             "type": "object",
             "properties": {
+                "building": {
+                    "title": "Building",
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "stage": {
+                    "title": "Stage",
+                    "type": "string",
+                    "enum": [
+                        "exploring",
+                        "prototype",
+                        "production"
+                    ],
+                    "x-nullable": true
+                },
+                "needed_by": {
+                    "title": "Needed by",
+                    "type": "string",
+                    "enum": [
+                        "this_week",
+                        "this_month",
+                        "exploring"
+                    ],
+                    "x-nullable": true
+                },
                 "role": {
                     "title": "Role",
                     "type": "string",
@@ -135260,7 +135452,10 @@
                 "org_level",
                 "ws_level",
                 "effective_level",
-                "restrict_simulate_to_environments"
+                "restrict_simulate_to_environments",
+                "waitlist_status",
+                "profiling_step",
+                "org_setup_pending"
             ],
             "type": "object",
             "properties": {
@@ -135385,6 +135580,31 @@
                 "restrict_simulate_to_environments": {
                     "title": "Restrict simulate to environments",
                     "type": "boolean"
+                },
+                "waitlist_status": {
+                    "title": "Waitlist status",
+                    "type": "string",
+                    "enum": [
+                        "waitlisted",
+                        "priority_review",
+                        "granted"
+                    ],
+                    "x-nullable": true
+                },
+                "profiling_step": {
+                    "title": "Profiling step",
+                    "type": "string",
+                    "enum": [
+                        "role",
+                        "goals",
+                        "building",
+                        "done"
+                    ]
+                },
+                "org_setup_pending": {
+                    "title": "Org setup pending",
+                    "type": "boolean",
+                    "x-nullable": true
                 }
             }
         },
@@ -135757,6 +135977,83 @@
                 },
                 "result": {
                     "$ref": "#/definitions/UserRoleUpdateResult"
+                }
+            }
+        },
+        "WaitlistState": {
+            "required": [
+                "status",
+                "post_url",
+                "rejection_reason",
+                "call_url",
+                "building"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "waitlisted",
+                        "priority_review",
+                        "granted"
+                    ]
+                },
+                "post_url": {
+                    "title": "Post url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "rejection_reason": {
+                    "title": "Rejection reason",
+                    "type": "string",
+                    "enum": [
+                        "post_unavailable",
+                        "off_topic",
+                        "other"
+                    ],
+                    "x-nullable": true
+                },
+                "call_url": {
+                    "title": "Call url",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "building": {
+                    "title": "Building",
+                    "type": "string"
+                }
+            }
+        },
+        "WaitlistStateResponse": {
+            "required": [
+                "status",
+                "result"
+            ],
+            "type": "object",
+            "properties": {
+                "status": {
+                    "title": "Status",
+                    "type": "boolean"
+                },
+                "result": {
+                    "$ref": "#/definitions/WaitlistState"
+                }
+            }
+        },
+        "WaitlistPostRequest": {
+            "required": [
+                "url"
+            ],
+            "type": "object",
+            "properties": {
+                "url": {
+                    "title": "Url",
+                    "type": "string",
+                    "maxLength": 512,
+                    "minLength": 1
                 }
             }
         },

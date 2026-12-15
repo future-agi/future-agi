@@ -5,9 +5,10 @@ from django.contrib import admin, messages
 from django.contrib.auth.admin import UserAdmin
 from django.contrib.auth.forms import AdminPasswordChangeForm, UserChangeForm
 from django.core.cache import caches
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.validators import URLValidator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Case, IntegerField, Q, Value, When
 from django.http import HttpResponseNotAllowed, HttpResponseRedirect, JsonResponse
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -22,8 +23,17 @@ from accounts.models.gcp_marketplace import (
 )
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
+from accounts.models.waitlist import (
+    WaitlistEntry,
+    WaitlistRejectionReason,
+    WaitlistSettings,
+    WaitlistStatus,
+)
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.services.sos_service import build_sos_handoff_url
+from accounts.waitlist import services as waitlist_services
+from accounts.waitlist.gate import waitlist_env_enabled
+from tfc.constants.email import normalize_email_domain
 from tfc.constants.levels import Level
 
 from .models import (
@@ -138,9 +148,10 @@ class OrganizationAdmin(admin.ModelAdmin):
         "ws_enabled",
         "id",
     ]
-    list_filter = ["is_new", "created_at", "ws_enabled", "id"]
+    list_filter = ["is_new", "created_at", "ws_enabled", "waitlist_gated", "id"]
     search_fields = ["name", "display_name", "id"]
-    readonly_fields = ["id", "created_at"]
+    # Only the waitlist actions change the gate, with an audit row.
+    readonly_fields = ["id", "created_at", "waitlist_gated"]
     ordering = ["-created_at"]
 
     def member_count(self, obj):
@@ -1086,3 +1097,304 @@ class GCPMarketplaceUsageCheckpointAdmin(admin.ModelAdmin):
                 f"Skipped {skipped} not pending; only an unknown outcome settles here.",
                 messages.WARNING,
             )
+
+
+class _WaitlistAdminMixin(admin.ModelAdmin):
+    """Hidden with the env switch off; actions need ``accounts.manage_waitlist``."""
+
+    def has_module_permission(self, request) -> bool:
+        return waitlist_env_enabled() and super().has_module_permission(request)
+
+    def has_view_permission(self, request, obj=None) -> bool:
+        return waitlist_env_enabled() and super().has_view_permission(request, obj)
+
+    def has_delete_permission(self, request, obj=None) -> bool:
+        return False
+
+    def has_manage_waitlist_permission(self, request) -> bool:
+        return bool(request.user.has_perm("accounts.manage_waitlist"))
+
+
+@admin.register(WaitlistEntry)
+class WaitlistEntryAdmin(_WaitlistAdminMixin, admin.ModelAdmin):
+    list_display = [
+        "user_email",
+        "work_email",
+        "user_role",
+        "user_goals",
+        "building_short",
+        "stage",
+        "needed_by",
+        "status",
+        "post_link",
+        "joined",
+    ]
+    list_filter = ["status", "work_email", "stage", "needed_by", "user__role"]
+    search_fields = ["user__email", "building"]
+    list_select_related = ("user",)
+    readonly_fields = [field.name for field in WaitlistEntry._meta.fields]
+    actions = [
+        "grant_access",
+        "reject_post_unavailable",
+        "reject_post_off_topic",
+        "reject_post_other",
+    ]
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .annotate(
+                queue_rank=Case(
+                    When(status=WaitlistStatus.PRIORITY_REVIEW, then=Value(0)),
+                    default=Value(1),
+                    output_field=IntegerField(),
+                )
+            )
+            .order_by("queue_rank", "-fit_score", "created_at")
+        )
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        # Read-only; status changes only through the actions (audited).
+        return False
+
+    def get_urls(self):
+        return [
+            path(
+                "<path:object_id>/run/<str:action>/",
+                self.admin_site.admin_view(self.run_entry_action_view),
+                name="accounts_waitlistentry_run_action",
+            ),
+            *super().get_urls(),
+        ]
+
+    def change_view(self, request, object_id, form_url="", extra_context=None):
+        entry = self.get_object(request, object_id)
+        extra_context = {
+            **(extra_context or {}),
+            "entry_actions": self._entry_actions(request, entry),
+        }
+        return super().change_view(request, object_id, form_url, extra_context)
+
+    def _entry_actions(self, request, entry: WaitlistEntry | None) -> list[tuple]:
+        """(name, label) of the list actions that apply to this entry's status."""
+        if entry is None or entry.status == WaitlistStatus.GRANTED:
+            return []
+        applicable = (
+            set(self.actions)
+            if entry.status == WaitlistStatus.PRIORITY_REVIEW
+            else {"grant_access"}
+        )
+        return [
+            (name, entry_action[2])
+            for name, entry_action in self.get_actions(request).items()
+            if entry_action is not None and name in applicable
+        ]
+
+    def run_entry_action_view(self, request, object_id: str, action: str):
+        """Run one list action on a single entry from its change page."""
+        from django.http import Http404
+        from django.urls import reverse
+
+        if request.method != "POST":
+            return HttpResponseNotAllowed(["POST"])
+        if not self.has_view_permission(request):
+            raise PermissionDenied
+        # get_actions only holds the actions this user may run.
+        actions = self.get_actions(request)
+        action_entry = actions.get(action)
+        if action not in self.actions or action_entry is None:
+            raise PermissionDenied
+        entry = self.get_object(request, object_id)
+        if entry is None:
+            raise Http404
+        func = action_entry[0]
+        func(self, request, self.get_queryset(request).filter(pk=entry.pk))
+        return HttpResponseRedirect(
+            reverse(
+                "admin:accounts_waitlistentry_change",
+                args=[entry.pk],
+                current_app=self.admin_site.name,
+            )
+        )
+
+    @admin.display(description="Email", ordering="user__email")
+    def user_email(self, obj: WaitlistEntry) -> str:
+        return obj.user.email
+
+    @admin.display(description="Role", ordering="user__role")
+    def user_role(self, obj: WaitlistEntry) -> str:
+        return obj.user.role or "-"
+
+    @admin.display(description="Goals")
+    def user_goals(self, obj: WaitlistEntry) -> str:
+        return ", ".join(str(goal) for goal in obj.user.goals or []) or "-"
+
+    @admin.display(description="Building")
+    def building_short(self, obj: WaitlistEntry) -> str:
+        return obj.building[:80] or "-"
+
+    @admin.display(description="Post")
+    def post_link(self, obj: WaitlistEntry) -> str:
+        if not obj.post_url:
+            return "-"
+        return format_html(
+            '<a href="{}" target="_blank" rel="noopener noreferrer">{}</a>',
+            obj.post_url,
+            obj.post_url,
+        )
+
+    @admin.display(description="Joined", ordering="created_at")
+    def joined(self, obj: WaitlistEntry):
+        return obj.created_at
+
+    @admin.action(description="Grant access", permissions=["manage_waitlist"])
+    def grant_access(self, request, queryset) -> None:
+        done = sum(
+            waitlist_services.grant_entry(entry, actor=request.user)
+            for entry in queryset
+        )
+        self._report(request, "Granted", done, len(queryset) - done)
+
+    @admin.action(
+        description="Reject post: deleted or not public",
+        permissions=["manage_waitlist"],
+    )
+    def reject_post_unavailable(self, request, queryset) -> None:
+        self._reject(request, queryset, WaitlistRejectionReason.POST_UNAVAILABLE)
+
+    @admin.action(
+        description="Reject post: not about what they're building",
+        permissions=["manage_waitlist"],
+    )
+    def reject_post_off_topic(self, request, queryset) -> None:
+        self._reject(request, queryset, WaitlistRejectionReason.OFF_TOPIC)
+
+    @admin.action(description="Reject post: other", permissions=["manage_waitlist"])
+    def reject_post_other(self, request, queryset) -> None:
+        self._reject(request, queryset, WaitlistRejectionReason.OTHER)
+
+    def _reject(self, request, queryset, reason: str) -> None:
+        done = sum(
+            waitlist_services.reject_entry(entry, actor=request.user, reason=reason)
+            for entry in queryset
+        )
+        self._report(request, "Rejected", done, len(queryset) - done)
+
+    def _report(self, request, verb: str, done: int, skipped: int) -> None:
+        self.message_user(request, f"{verb} {done}.", messages.SUCCESS)
+        if skipped:
+            self.message_user(
+                request,
+                f"Skipped {skipped} (already granted, or not in priority review).",
+                messages.WARNING,
+            )
+
+
+_https_only = URLValidator(schemes=["https"])
+
+
+def normalize_allowed_domains(raw: str) -> list[str]:
+    """One domain per line: strip, drop a leading ``@``, lowercase + IDNA."""
+    domains: list[str] = []
+    for line in raw.splitlines():
+        entry = line.strip().removeprefix("@")
+        if not entry:
+            continue
+        if any(ch in entry for ch in "/:@") or any(ch.isspace() for ch in entry):
+            raise ValidationError(f"Not a domain: {entry}")
+        domain = normalize_email_domain("@" + entry)
+        if domain not in domains:
+            domains.append(domain)
+    return domains
+
+
+class WaitlistSettingsForm(forms.ModelForm):
+    allowed_domains = forms.CharField(
+        widget=forms.Textarea(attrs={"rows": 6}),
+        required=False,
+        help_text="One domain per line, exact match (acme.com is not sub.acme.com).",
+    )
+
+    class Meta:
+        model = WaitlistSettings
+        fields = ["book_call_url", "allowed_domains"]
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.initial["allowed_domains"] = "\n".join(self.instance.allowed_domains or [])
+
+    def clean_book_call_url(self) -> str:
+        url: str = self.cleaned_data.get("book_call_url", "")
+        if url:
+            _https_only(url)
+        return url
+
+    def clean_allowed_domains(self) -> list[str]:
+        return normalize_allowed_domains(self.cleaned_data.get("allowed_domains", ""))
+
+
+@admin.register(WaitlistSettings)
+class WaitlistSettingsAdmin(_WaitlistAdminMixin, admin.ModelAdmin):
+    form = WaitlistSettingsForm
+    list_display = ["__str__", "enabled", "updated_at", "updated_by"]
+    fields = ["enabled", "book_call_url", "allowed_domains", "updated_at", "updated_by"]
+    readonly_fields = ["enabled", "updated_at", "updated_by"]
+    actions = ["turn_waitlist_off", "turn_waitlist_on"]
+
+    def has_add_permission(self, request) -> bool:
+        return False
+
+    def has_change_permission(self, request, obj=None) -> bool:
+        return waitlist_env_enabled() and super().has_change_permission(request, obj)
+
+    def changelist_view(self, request, extra_context=None):
+        WaitlistSettings.load()  # the single row exists, so the actions can select it
+        return super().changelist_view(request, extra_context)
+
+    def save_model(self, request, obj, form, change) -> None:
+        # Only the form's fields: a stale ``enabled`` must never undo the kill switch.
+        obj.updated_by = request.user
+        obj.save(
+            update_fields=[
+                "book_call_url",
+                "allowed_domains",
+                "updated_by",
+                "updated_at",
+            ]
+        )
+
+    @admin.action(
+        description="Turn waitlist off and give everyone access",
+        permissions=["manage_waitlist"],
+    )
+    def turn_waitlist_off(self, request, queryset) -> None:
+        with transaction.atomic():
+            released = waitlist_services.set_waitlist_enabled(False, request.user)
+            self.log_change(
+                request,
+                WaitlistSettings.objects.get(pk=1),
+                f"Turned the waitlist off; released {released}.",
+            )
+        self.message_user(
+            request,
+            f"Waitlist off. Gave access to {released} waiting.",
+            messages.SUCCESS,
+        )
+
+    @admin.action(
+        description="Turn waitlist on (new signups only)",
+        permissions=["manage_waitlist"],
+    )
+    def turn_waitlist_on(self, request, queryset) -> None:
+        with transaction.atomic():
+            waitlist_services.set_waitlist_enabled(True, request.user)
+            self.log_change(
+                request,
+                WaitlistSettings.objects.get(pk=1),
+                "Turned the waitlist on (new signups only).",
+            )
+        self.message_user(request, "Waitlist on for new signups.", messages.SUCCESS)

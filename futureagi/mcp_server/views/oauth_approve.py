@@ -17,6 +17,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import RequiresIndependentAuth, RequiresUserSignIn
+from accounts.waitlist.gate import Waitlisted, org_is_gated
 from mcp_server.constants import TOOL_GROUPS
 from mcp_server.models.connection import MCPConnection
 from mcp_server.oauth_provider import (
@@ -185,6 +186,16 @@ class MCPOAuthApproveView(APIView):
         if not organization:
             return Response(
                 build_error_envelope("No organization context", status_code=403),
+                status=403,
+            )
+        # Defence in depth (auth already refuses); before the approval is consumed.
+        if org_is_gated(organization):
+            return Response(
+                build_error_envelope(
+                    Waitlisted.default_detail,
+                    status_code=403,
+                    code=Waitlisted.default_code,
+                ),
                 status=403,
             )
 

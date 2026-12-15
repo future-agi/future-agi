@@ -30,6 +30,9 @@ const ResetPassword = lazyWithRetry(
 );
 const SSOLogin = lazyWithRetry(() => import("src/sections/auth/jwt/sso-login"));
 const SetupOrg = lazyWithRetry(() => import("src/sections/auth/jwt/setup-org"));
+const Waitlist = lazyWithRetry(
+  () => import("src/sections/auth/jwt/waitlist-view"),
+);
 const OrgRemoved = lazyWithRetry(
   () => import("src/sections/auth/jwt/org-removed"),
 );
@@ -127,6 +130,16 @@ const authJwt = {
         <AuthClassicLayout>
           <AuthGuard>
             <SetupOrg />
+          </AuthGuard>
+        </AuthClassicLayout>
+      ),
+    },
+    {
+      path: "waitlist",
+      element: (
+        <AuthClassicLayout>
+          <AuthGuard>
+            <Waitlist />
           </AuthGuard>
         </AuthClassicLayout>
       ),

@@ -18,6 +18,7 @@ import { alpha, useTheme } from "@mui/material/styles";
 import axios from "src/utils/axios";
 import { endpoints } from "src/utils/axios";
 import { paths } from "src/routes/paths";
+import { safeOAuthRedirectUrl } from "src/utils/oauth-redirect";
 
 // ---------------------------------------------------------------------------
 
@@ -213,7 +214,13 @@ export default function OAuthConsent() {
 
       const redirectUrl = response.data?.result?.redirect_url;
       if (response.data?.status && redirectUrl) {
-        window.location.href = redirectUrl;
+        const safeUrl = safeOAuthRedirectUrl(redirectUrl);
+        if (!safeUrl) {
+          setError("The application's redirect address is not allowed.");
+          setSubmitting(false);
+          return;
+        }
+        window.location.href = safeUrl.href;
       } else {
         setError("Unexpected response from server.");
         setSubmitting(false);

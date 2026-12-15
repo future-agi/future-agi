@@ -1,0 +1,21 @@
+{% extends "billing/base_billing.html" %}
+{% block title %}We got your post{% endblock %}
+{% block preheader %}Our team will look at your post within a day.{% endblock %}
+{% block txid %}◦ EARLY ACCESS / FAST-TRACKED{% endblock %}
+{% block content %}
+  <h1 class="hx" style="font-family:'Inter',sans-serif; font-size:28px; line-height:1.22; font-weight:600; color:#fafafa; letter-spacing:-0.015em; margin:16px 0 14px 0;">
+    Thanks for sharing! You're on the fast track.
+  </h1>
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:#d4d4d8; margin:0 0 20px 0;">
+    Hi{% if name %} {{ name }}{% endif %}, our team will look at your post within a day. We'll email you as soon as your workspace is ready.
+  </p>
+  {% if post_url %}<p class="px" style="font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:#d4d4d8; margin:0 0 20px 0;">
+    Your post: <a href="{{ post_url }}" target="_blank" rel="noopener noreferrer" style="color:#fafafa; text-decoration:underline; text-underline-offset:3px; text-decoration-color:#52525b; font-weight:500;">{{ post_url }}</a>
+  </p>{% endif %}
+  <p class="px" style="font-family:'Inter',sans-serif; font-size:16px; line-height:1.65; color:#d4d4d8; margin:0 0 20px 0;">
+    Tip: keep your post public so our team can see it.
+  </p>
+  <p style="font-family:'Inter',sans-serif; font-size:13px; line-height:1.6; color:#a1a1aa; margin:24px 0 0 0;">
+    You get this email because you signed up for early access to Future AGI.
+  </p>
+{% endblock %}

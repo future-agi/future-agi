@@ -72,6 +72,7 @@ from accounts.views.user import (
     get_user_info,
     user_onboarding,
 )
+from accounts.views.waitlist import waitlist_post_view, waitlist_status_view
 from accounts.views.webauthn_views import (
     PasskeyAuthenticateOptionsView,
     PasskeyAuthenticateVerifyView,
@@ -147,6 +148,8 @@ user_urls = [
     path("user-info/", get_user_info, name="user-info"),
     path("first-checks/", FirstChecksView.as_view(), name="first-checks"),
     path("onboarding/", user_onboarding, name="user-onboarding"),
+    path("waitlist/", waitlist_status_view, name="waitlist"),
+    path("waitlist/post/", waitlist_post_view, name="waitlist-post"),
     path(
         "me/timezone/",
         __import__(
