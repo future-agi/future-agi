@@ -1,12 +1,5 @@
 import React, { useMemo, useState } from "react";
-import {
-  Box,
-  Divider,
-  Drawer,
-  IconButton,
-  Skeleton,
-  Typography,
-} from "@mui/material";
+import { Box, Divider, IconButton, Skeleton, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import SvgColor from "src/components/svg-color";
@@ -22,7 +15,7 @@ import ImageDatapointCard from "src/sections/common/ImageDatapointCard";
 import { AudioPlaybackProvider } from "src/components/custom-audio/context-provider/AudioPlaybackContext";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import AddEvalsFeedbackDrawer from "./../EvalsFeedback/AddEvalsFeedbackDrawer";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const LogsDrawerChild = ({
   onClose,
@@ -286,23 +279,17 @@ const LogsDrawer = ({
     staleTime: 1000,
   });
 
-  const covered = useDrawerCovered(open);
-
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
+      size="lg"
       PaperProps={{
         sx: {
           height: "100vh",
-          width: "70%",
           position: "fixed",
           zIndex: 10,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -323,7 +310,7 @@ const LogsDrawer = ({
           evalOutputTypes={evalOutputTypes}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

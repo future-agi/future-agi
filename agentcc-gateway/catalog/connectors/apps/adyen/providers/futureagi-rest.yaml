@@ -1,0 +1,54 @@
+# FutureAGI's own Adyen Capital connector: the agentcc-connectors runtime
+# serves these tools over MCP and calls Adyen's Capital API with the user's
+# Adyen API key. Read-only. The tools are generated from Adyen's own OpenAPI
+# description, pinned at a commit of Adyen/adyen-openapi, and the curated
+# overlay beside this file. The spec lists the test Balance Platform host
+# first, so the overlay names the live host (server: in tools.yaml) and every
+# tool calls it: a live API key reaches live data.
+schema: "connector-manifest/v1#provider"
+app: adyen
+id: futureagi-rest
+version: 1.0.1
+kind: rest
+publisher: futureagi
+vendorStatus:
+  label: ga
+  source: https://docs.adyen.com/api-explorer/capital/1/overview
+transport:
+  kind: http
+  url: "https://{connectorsHost}/adyen/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: X-API-Key
+      secret: true
+      label: API key
+      help: "A live Adyen API key for a web service user that can call the Capital API."
+      helpUrl: https://docs.adyen.com/development-resources/api-credentials/
+  verify: { tool: list_grants }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: vendor_plan }
+upstream:
+  spec:
+    url: https://raw.githubusercontent.com/Adyen/adyen-openapi/63f87f80250b7c5c0f006fbb123fb49c9e84a93b/json/CapitalService-v1.json
+    format: openapi-3
+    sha256: 03969223d168d12c64c77dae327ea08a0c914a3104a77caf3ccb968ee61af0d7
+    licence: MIT (Adyen/adyen-openapi)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://docs.adyen.com/development-resources/api-authentication/
+    fetchedAt: 2026-11-19
+  - fact: auth.credentialParts
+    url: https://docs.adyen.com/development-resources/api-authentication/
+    fetchedAt: 2026-11-19
+x-omega: { ee: exclude, oss: exclude }

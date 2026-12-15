@@ -29,7 +29,7 @@ def test_project_fence_permits_fk_insert_but_serializes_epoch_and_delete(
         project_deletion, "_pause_eval_task_workflows", lambda ids: None
     )
     monkeypatch.setattr(
-        project_deletion, "publish_project_invalidation", lambda ids: None
+        project_deletion, "publish_project_invalidation", lambda ids, **_kw: None
     )
     now = timezone.now()
     _, run, unit = report(observe_project, now, status="pending")

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "robin-workplace"
+version: "1.0.0"
+name: "Robin Workplace"
+description: "Manage hybrid office room bookings, hot desks, floor occupancy analytics, and campus zones in Robin."
+vendor:
+  name: "Robin Powered"
+  domains:
+    - "robinpowered.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "workplace"
+  - "desk-booking"
+  - "hybrid-office"
+tags:
+  - "robin"
+  - "rooms"
+  - "desks"
+  - "occupancy"
+docsUrl: "https://docs.robinpowered.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.robinpowered.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

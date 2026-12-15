@@ -128,6 +128,17 @@ module.exports = {
       },
     },
     {
+      // Screens carried to dev from the release line before these checks
+      // applied to them. Each is removed from the list once migrated; the
+      // import warnings still apply.
+      files: require("./scripts/eslint-rules/ds-release-carryover.cjs"),
+      rules: {
+        "ds-no-bare-dialog": "off",
+        "ds-no-bare-right-drawer": "off",
+        "no-restricted-syntax": "off",
+      },
+    },
+    {
       // The shared side drawers are built on MUI Drawer. Style checks still apply.
       files: require("./scripts/eslint-rules/drawer-wrappers.cjs"),
       rules: {

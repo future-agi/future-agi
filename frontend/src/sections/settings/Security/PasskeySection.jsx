@@ -3,7 +3,6 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -13,6 +12,7 @@ import {
   useTheme,
 } from "@mui/material";
 import { LoadingButton } from "@mui/lab";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import { browserSupportsWebAuthn } from "@simplewebauthn/browser";
@@ -294,11 +294,12 @@ const PasskeySection = ({ passkey: _passkey, onStatusChange }) => {
             setRecoveryCodes([]);
           }}
           codes={recoveryCodes}
+          reason="passkey"
         />
       )}
 
       {/* Delete Confirmation Dialog */}
-      <Dialog
+      <ClosableDialog
         open={deleteOpen}
         onClose={handleDeleteClose}
         maxWidth={false}
@@ -346,7 +347,7 @@ const PasskeySection = ({ passkey: _passkey, onStatusChange }) => {
             </Typography>
           </LoadingButton>
         </DialogActions>
-      </Dialog>
+      </ClosableDialog>
     </>
   );
 };

@@ -74,6 +74,11 @@ def list_workspace_members(
     limit=20,
     viewer_org_level=0,
 ):
+    if workspace is None or organization is None:
+        raise ValueError("workspace and organization are required")
+    if workspace.organization_id != organization.id:
+        raise ValueError("workspace does not belong to organization")
+
     rows, explicit_user_ids = _explicit_members(workspace, organization)
     rows.extend(_auto_access_admins(organization, explicit_user_ids))
     rows = _merge_pending_invites(rows, organization, workspace, viewer_org_level)
@@ -154,7 +159,10 @@ def _seats_with_org_membership(ws_memberships, organization):
 
 
 def _explicit_members(workspace, organization):
-    ws_memberships = WorkspaceMembership.objects.filter(
+    # The workspace is already authorized by the caller; the ambient request
+    # workspace must not narrow it further. This manager also leaves out
+    # soft-deleted rows.
+    ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
         workspace=workspace,
         is_active=True,
         deleted=False,
