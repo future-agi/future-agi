@@ -15,10 +15,14 @@ workspace.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 from django.db.models import Q
 
 from ai_tools.base import ToolContext, ToolResult
+
+if TYPE_CHECKING:
+    from tracer.models.project import Project
 
 
 def caller_reads_organization_without_workspace(context: ToolContext | None) -> bool:
@@ -84,9 +88,9 @@ def resolve_ch_trace_project(
     trace_id: object,
     context: ToolContext,
     *,
-    reader: object | None = None,
+    reader: Any | None = None,
     preferred_project_id: str | None = None,
-) -> tuple[object | None, str | None]:
+) -> tuple[Project | None, str | None]:
     """Resolve a ClickHouse-only trace's authorized PG ``Project``.
 
     Collector traces write spans directly to ClickHouse without creating a

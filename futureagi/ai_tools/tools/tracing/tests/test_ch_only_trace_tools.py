@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+
 from ai_tools.base import ToolContext
 from ai_tools.tools.tracing.explore_trace import ExploreTraceInput, ExploreTraceTool
 from ai_tools.tools.tracing.read_trace_span import (
