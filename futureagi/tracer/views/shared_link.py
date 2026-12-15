@@ -242,7 +242,7 @@ def _creator_has_live_access(user, link) -> bool:
             return True
         if OrganizationMembership.all_objects.filter(user_id=user.id).exists():
             return False
-        return getattr(user, "organization_id", None) == link.organization_id
+        return bool(getattr(user, "organization_id", None) == link.organization_id)
 
 
 def _check_shared_link_access(request, token):
