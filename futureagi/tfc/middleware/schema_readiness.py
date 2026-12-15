@@ -13,29 +13,38 @@ from tfc.utils.api_errors import build_error_envelope
 # database as a post-install hook, which `helm install --wait` starts only once
 # the gateway is ready.
 GATEWAY_KEY_SYNC_PATH = "/agentcc/api-keys/bulk/"
-# The answer the gateway reads as "the database has no key table yet, so the
-# app has made no key", and counts as a loaded key list
+# The answer the gateway reads as "the app's migrations have not finished and
+# it has made no key", and counts as a loaded key list
 # (agentcc-gateway internal/auth/sync.go MigrationsPendingCode).
 MIGRATIONS_PENDING_CODE = "migrations_pending"
 INITIALIZING_MESSAGE = "The platform is still initializing; retry shortly."
 MIGRATIONS_PENDING_MESSAGE = (
-    "The database has no gateway key table yet: its migrations have not run."
+    "The database holds no gateway key yet: its migrations have not finished."
 )
 
 
-def _gateway_key_table_missing() -> bool:
-    """Whether the default database has no gateway key table.
+def _app_has_no_gateway_key() -> bool:
+    """Whether the default database holds no gateway key.
 
-    False when the database cannot say: only a table known to be missing tells
-    the gateway that no key exists.
+    True with no key table yet, and with a key table that has no row (the
+    bootstrap job is still migrating a new install: the gateway must stay
+    ready until the job ends, or a `helm test` right after it fails). False
+    when the database cannot say: only a known absence tells the gateway that
+    no key exists.
     """
     from agentcc.models.api_key import AgentccAPIKey
 
+    connection = connections[DEFAULT_DB_ALIAS]
+    table = AgentccAPIKey._meta.db_table
     try:
-        tables = connections[DEFAULT_DB_ALIAS].introspection.table_names()
+        if table not in connection.introspection.table_names():
+            return True
+        with connection.cursor() as cursor:
+            # Plain SQL: later migrations may not have added every column yet.
+            cursor.execute(f"SELECT 1 FROM {connection.ops.quote_name(table)} LIMIT 1")
+            return cursor.fetchone() is None
     except (DatabaseError, InterfaceError):
         return False
-    return AgentccAPIKey._meta.db_table not in tables
 
 
 class SchemaReadinessMiddleware:
@@ -52,12 +61,12 @@ class SchemaReadinessMiddleware:
             and schema_readiness.check() is SchemaState.PENDING
         ):
             # The gateway's readiness waits for its key sync, so that sync is
-            # told when the key table does not exist yet. A pending schema that
-            # has the table may hold keys: it stays "initializing".
+            # told when the database holds no key yet. A pending schema with a
+            # key in it stays "initializing".
             if (
                 request.method == "GET"
                 and request.path_info == GATEWAY_KEY_SYNC_PATH
-                and _gateway_key_table_missing()
+                and _app_has_no_gateway_key()
             ):
                 code, message = MIGRATIONS_PENDING_CODE, MIGRATIONS_PENDING_MESSAGE
             else:
