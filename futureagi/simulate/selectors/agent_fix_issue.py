@@ -522,11 +522,12 @@ def issue_status_page(
     return result
 
 
-def _status_epochs(jobs: list[AgentFixIssueJob]) -> dict[UUID, AgentFixRun]:
+def _status_epochs(jobs: Iterable[AgentFixIssueJob]) -> dict[UUID, AgentFixRun]:
     newest: dict[UUID, UUID] = {
         job.fix_run_id: job.fix_run_id for job in jobs if job.fix_run_id is not None
     }
     frontier = set(newest)
+    seen = set(frontier)
     while frontier:
         children = dict(
             AgentFixRun.no_workspace_objects.filter(retried_from_id__in=frontier)
@@ -535,7 +536,8 @@ def _status_epochs(jobs: list[AgentFixIssueJob]) -> dict[UUID, AgentFixRun]:
             .values_list("retried_from_id", "pk")
         )
         newest = {root: children.get(pk, pk) for root, pk in newest.items()}
-        frontier = set(children.values())
+        frontier = set(children.values()) - seen
+        seen.update(frontier)
     numbers = (
         AgentFixRun.no_workspace_objects.filter(
             environment_id=OuterRef("environment_id"),
