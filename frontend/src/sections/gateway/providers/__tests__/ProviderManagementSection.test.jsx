@@ -320,7 +320,7 @@ describe("Providers page", () => {
 
   it("is one FA page: an 18 px semibold title over one provider list", () => {
     renderPage();
-    const title = screen.getByRole("heading", { level: 1, name: "Providers · Bring Your Own Key (BYOK)" });
+    const title = screen.getByRole("heading", { level: 1, name: "Providers" });
     expect(window.getComputedStyle(title).fontSize).toBe("0.9375rem");
     expect(window.getComputedStyle(title).fontWeight).toBe("600");
     expect(screen.getAllByTestId("ag-row")).toHaveLength(2);
@@ -495,7 +495,8 @@ describe("Providers page", () => {
   it("reports a reload the gateway took as done", async () => {
     const user = userEvent.setup();
     renderPage();
-    await user.click(screen.getByRole("button", { name: "Reload config" }));
+    await user.click(screen.getByRole("button", { name: "More provider actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reload config" }));
     expect(state.snackbars).toEqual([
       { message: "Configuration reloaded", variant: "success" },
     ]);
@@ -503,7 +504,8 @@ describe("Providers page", () => {
 
   // The write controls, Reload config among them, show disabled with
   // "Owner or Admin only" below Admin; every read stays open.
-  it("shows a member Add provider, Reload config and row edits disabled", () => {
+  it("shows a member Add provider, Reload config and row edits disabled", async () => {
+    const user = userEvent.setup();
     state.role = "Member";
     state.orgLevel = 3;
     renderPage();
@@ -514,7 +516,10 @@ describe("Providers page", () => {
     expectAdminOnly(
       screen.getByRole("button", { name: "Remove provider openai" }),
     );
-    expectAdminOnly(screen.getByRole("button", { name: "Reload config" }));
+    await user.click(
+      screen.getByRole("button", { name: "More provider actions" }),
+    );
+    expectAdminOnly(screen.getByRole("menuitem", { name: "Reload config" }));
   });
 
   it("lets an admin add, edit and remove", () => {

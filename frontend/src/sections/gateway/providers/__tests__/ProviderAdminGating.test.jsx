@@ -2,6 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { HelmetProvider } from "react-helmet-async";
 import { render, screen } from "src/utils/test-utils";
+import userEvent from "@testing-library/user-event";
 
 import ProviderManagementSection from "../ProviderManagementSection";
 import {
@@ -85,22 +86,30 @@ beforeEach(() => {
 describe("Providers", () => {
   it.each(NOT_ADMIN_LEVELS)(
     "%s sees Add provider and Reload config disabled, with the role they need",
-    (_who, level) => {
+    async (_who, level) => {
+      const user = userEvent.setup();
       mockOrgLevel = level;
       renderPage();
       expect(screen.getByText("api.openai.com/v1")).toBeInTheDocument();
       expectAdminOnly(screen.getByRole("button", { name: "Add provider key" }));
-      expectAdminOnly(screen.getByRole("button", { name: "Reload config" }));
+      await user.click(
+        screen.getByRole("button", { name: "More provider actions" }),
+      );
+      expectAdminOnly(screen.getByRole("menuitem", { name: "Reload config" }));
     },
   );
 
   it.each(ADMIN_LEVELS)(
     "%s can add a provider and reload the config",
-    (_who, level) => {
+    async (_who, level) => {
+      const user = userEvent.setup();
       mockOrgLevel = level;
       renderPage();
       expectEditable(screen.getByRole("button", { name: "Add provider key" }));
-      expectEditable(screen.getByRole("button", { name: "Reload config" }));
+      await user.click(
+        screen.getByRole("button", { name: "More provider actions" }),
+      );
+      expectEditable(screen.getByRole("menuitem", { name: "Reload config" }));
     },
   );
 
