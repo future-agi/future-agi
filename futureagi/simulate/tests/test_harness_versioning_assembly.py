@@ -1071,6 +1071,60 @@ class TestCast:
 
         opened.assert_not_called()
 
+    def test_recertifying_for_cast_keeps_provider_metadata_manifest_only(
+        self, user, workspace, storage, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        provider_import = {
+            "type": "vapi",
+            "source_target_id": "asst_123",
+            "public_capability": "http",
+            "environment_tools": [],
+        }
+        provider_manifest = {
+            **MANIFEST,
+            "digest": BUNDLE_DIGEST,
+            "metadata": {"provider_import": provider_import},
+        }
+        environment = _environment(
+            user,
+            workspace,
+            "asm-cast-provider-import",
+            storage,
+            body=_sealed_authoring(
+                **{
+                    "actors.json": CAST,
+                    "environment-bundle/manifest.json": json.dumps(provider_manifest),
+                }
+            ),
+        )
+        run = _run(environment)
+
+        assert assembly.prepare_launch(run).outcome == "miss"
+        assert _row(environment).state == "pending"
+        assembled = _files(
+            storage.objects[run.payload["metadata"]["authoring_object_key"]]
+        )
+        assert json.loads(assembled["environment-bundle/manifest.json"]) == (
+            provider_manifest
+        )
+        assert "runtime-validation.json" not in assembled
+        assert "generic-harness/certification.json" not in assembled
+        assert "environment-bundle/actors.json" not in assembled
+
+    def test_recertifying_for_cast_omits_manifest_without_provider_metadata(
+        self, user, workspace, storage, settings
+    ):
+        settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
+        environment = self._uncast(user, workspace, storage, settings, "asm-cast-plain")
+        run = _run(environment)
+
+        assert assembly.prepare_launch(run).outcome == "miss"
+        assembled = _files(
+            storage.objects[run.payload["metadata"]["authoring_object_key"]]
+        )
+        assert "environment-bundle/manifest.json" not in assembled
+
 
 class TestTodaysPath:
     def _unassembled(self, setup, user, workspace, storage, settings):
@@ -3104,3 +3158,24 @@ class TestSingleFlightCertification:
         _launch(gateway, r1)
 
         assert renewed == [str(r1.id), str(r1.id)]
+
+
+def test_predates_cast_recertify_preserves_provider_import_metadata():
+    provider_import = {"provider": "vapi", "source_target_id": "src-1"}
+    provider_lifecycle = {"mode": "clone_per_run"}
+    prior_manifest = {
+        "metadata": {
+            "provider_import": provider_import,
+            "provider_lifecycle": provider_lifecycle,
+        }
+    }
+    raw = json.dumps(prior_manifest).encode("utf-8")
+
+    assert assembly._preserved_provider_manifest({assembly.SEALED_MANIFEST: raw}) == raw
+    assert (
+        assembly._preserved_provider_manifest(
+            {assembly.SEALED_MANIFEST: json.dumps({"metadata": {}}).encode("utf-8")}
+        )
+        is None
+    )
+    assert assembly._preserved_provider_manifest(None) is None
