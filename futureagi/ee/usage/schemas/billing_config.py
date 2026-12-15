@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 
 # All valid plan keys — must match PlanChoices enum
 VALID_PLANS = frozenset(
-    {"free", "payg", "startup", "boost", "scale", "enterprise", "custom"}
+    {"free", "payg", "boost", "scale", "startup", "enterprise", "custom"}
 )
 ALL_PLANS_SHORTHAND = "_all"
 
