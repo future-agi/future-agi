@@ -42,6 +42,7 @@ from accounts.utils import (
     is_disposable_email_domain,
     process_post_registration,
 )
+from tfc.constants.email import normalize_email_domain
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 
@@ -538,7 +539,7 @@ def process_signup(onboarding_token: str, email: str, full_name: str) -> User:
     # check below misses case variants and two users differ only in casing.
     email = (email or "").strip().lower()
 
-    if is_disposable_email_domain(email.split("@")[-1]):
+    if is_disposable_email_domain(normalize_email_domain(email.rsplit("@", 1)[-1])):
         raise ValueError("Disposable email addresses are not accepted")
 
     gcp_account = GCPMarketplaceAccount.objects.filter(

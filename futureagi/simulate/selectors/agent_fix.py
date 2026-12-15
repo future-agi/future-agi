@@ -761,16 +761,14 @@ def ran_at(run: HostedHarnessJob, trials: int | None = None) -> int:
 
 # A plan's limit, or an allowlist block, is the user's to lift even though the platform/agent reports it.
 _USER_FAILURE_CODES = frozenset({"usage_exhausted", EGRESS_BLOCKED})
-# Certification reports every failure as the environment's. A chat that timed out waiting
-# for the agent's reply, or an agent slower to come up than the wait (infrastructure on any
-# other run), says nothing about the agent. A reply that failed, or a connection the
-# agent's own process refused or never accepted, stays the user's.
+# Certification reports every failure as the environment's. Ownership is decided
+# strictly from the closed failure.cause stored at exit 78 rather than from the
+# free-text message (which may include guest log output).
 _CERTIFY_FAILED = "authoring_runtime_validation_failed"
-_CERTIFY_TIMED_OUT = re.compile(
-    r"chat_target_failed: (?!Connect|[^;\n]*\bConnection timed out\b)"
-    r"(?:\w*Timeout\w*|\w+: [^;\n]*\btimed out\b)"
-    r"|depends_on/depends_on_timeout"
+_CERTIFY_PLATFORM_CAUSES = frozenset(
+    {"dependency_not_ready_in_time", "chat_target_timeout"}
 )
+_CERTIFY_USER_CAUSES = frozenset({"chat_target_refused"})
 
 
 def check_failure(failure: Mapping[str, Any] | None) -> CheckFailure | None:
@@ -785,8 +783,12 @@ def check_failure(failure: Mapping[str, Any] | None) -> CheckFailure | None:
         else str(failure.get("message") or "")
     )
     user = failure.get("domain") == "environment" or code in _USER_FAILURE_CODES
-    if code == _CERTIFY_FAILED and _CERTIFY_TIMED_OUT.search(message):
-        user = False
+    if code == _CERTIFY_FAILED:
+        cause = str(failure.get("cause") or "")
+        if cause in _CERTIFY_PLATFORM_CAUSES:
+            user = False
+        elif cause in _CERTIFY_USER_CAUSES or cause.startswith("agent_"):
+            user = True
     return CheckFailure(
         owner=FailureOwner.USER if user else FailureOwner.OURS,
         code=code,

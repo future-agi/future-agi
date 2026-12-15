@@ -369,14 +369,15 @@ def test_nonfinite_key_is_not_a_score_bucket(chat_run, value):
 def test_ungrouped_calls_keep_newest_updated_order(auth_client, chat_run, params):
     execution, add = chat_run
     first, second = add(), add()
-    # The first-created call was updated most recently.
+    # Even when an older call is updated more recently (e.g. an eval-only rerun),
+    # ungrouped pagination keeps stable creation-time order (-created_at, -id).
     CallExecution.objects.filter(pk=first.pk).update(
         updated_at=second.updated_at + timedelta(minutes=1)
     )
     data = _detail(auth_client, execution, **params)
     assert data["column_order"] == DEFAULT_CHAT_SIM_COL
     assert data["count"] == 2
-    assert [row["id"] for row in data["results"]] == [str(first.id), str(second.id)]
+    assert [row["id"] for row in data["results"]] == [str(second.id), str(first.id)]
 
 
 @pytest.mark.parametrize(

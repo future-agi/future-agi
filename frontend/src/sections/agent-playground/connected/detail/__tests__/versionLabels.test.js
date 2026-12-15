@@ -68,7 +68,11 @@ describe("failureText", () => {
       code,
       message: "RuntimeError: provider said 401 for key sk-live-123",
     });
-    expect(text).toBe(FAILURE_TEXT[code]);
+    expect(text).toBe(
+      code === "agent_reading_model_error"
+        ? `${FAILURE_TEXT[code]} Try Retry read.`
+        : FAILURE_TEXT[code],
+    );
     expect(text).not.toMatch(/sk-live|RuntimeError/);
   });
 

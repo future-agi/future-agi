@@ -764,6 +764,12 @@ def create_selected_harness_run(
             )
 
     with transaction.atomic():
+        from simulate.services.harness_usage import (
+            admit_harness_call_run,
+            lock_org_usage_admission,
+        )
+
+        lock_org_usage_admission(str(environment.organization_id))
         try:
             environment = HostedHarnessJob.no_workspace_objects.select_for_update().get(
                 id=environment.id
@@ -793,6 +799,9 @@ def create_selected_harness_run(
         existing = same_key.first()
         if existing is not None and _replayed_run(existing, environment, request):
             return existing, False
+        admit_harness_call_run(
+            environment, as_harness_error=True, lock_already_held=True
+        )
         idempotency_digest = hashlib.sha256(idempotency_key.encode()).hexdigest()
         resolved = resolve_run_pins(
             environment,
@@ -3116,7 +3125,18 @@ def rerun_calls_in_run(
         # The re-run keeps its run's versions, so this needs no lock.
         values_gate(effective_runtime(pinned, _side_row(pinned.agent_version_id)))
     with transaction.atomic():
-        job = HostedHarnessJob.no_workspace_objects.select_for_update().get(id=job_id)
+        from simulate.services.harness_usage import (
+            admit_harness_call_run,
+            is_cloud_billing_active,
+            lock_org_usage_admission,
+        )
+
+        lock_org_usage_admission(str(test_execution.run_test.organization_id))
+        job = (
+            HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
+            .select_related("environment")
+            .get(id=job_id)
+        )
         execution = TestExecution.no_workspace_objects.select_for_update().get(
             id=test_execution.id
         )
@@ -3132,7 +3152,12 @@ def rerun_calls_in_run(
                 "this run is still running or grading; re-run its calls once it finishes",
                 status_code=409,
             )
-        from simulate.services.harness_usage import is_cloud_billing_active
+        admit_harness_call_run(
+            job.environment or job,
+            as_harness_error=True,
+            exclude_job_id=job.id,
+            lock_already_held=True,
+        )
 
         # An in-run rerun of chosen calls at or over the limit is refused.
         if job.max_credits is not None and is_cloud_billing_active():
@@ -3371,9 +3396,16 @@ def resume_run(
         )
 
     with transaction.atomic():
+        from simulate.services.harness_usage import (
+            admit_harness_call_run,
+            lock_org_usage_admission,
+        )
+
+        lock_org_usage_admission(str(initial_job.organization_id))
         job = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))
             .select_related(
+                "environment",
                 "agent_version",
                 "environment_version",
                 "suite_version",
@@ -3387,6 +3419,12 @@ def resume_run(
         check = check_resume(execution, job)
         if isinstance(check, ResumeRefused):
             raise HostedHarnessError(check.code, check.message, status_code=409)
+        admit_harness_call_run(
+            job.environment or job,
+            as_harness_error=True,
+            exclude_job_id=job.id,
+            lock_already_held=True,
+        )
 
         # A resume runs on the versions the run used, never on others.
         gone = [

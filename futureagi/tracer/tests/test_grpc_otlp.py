@@ -421,7 +421,15 @@ class TestGRPCOtlpOrganizationScope:
             patch.object(grpc_settings, "GRPC_ASYNC", True),
             patch.dict(
                 sys.modules,
-                {"ee.usage.services.rate_limiter": SimpleNamespace(RateLimiter=None)},
+                {
+                    "ee.usage.services.rate_limiter": SimpleNamespace(
+                        RateLimiter=SimpleNamespace(
+                            check=lambda *args, **kwargs: SimpleNamespace(
+                                allowed=True, reason=None, retry_after=0
+                            )
+                        )
+                    )
+                },
             ),
             patch(
                 "tracer.services.grpc.payload_storage.store",
@@ -473,7 +481,15 @@ class TestGRPCOtlpOrganizationScope:
         with (
             patch.dict(
                 sys.modules,
-                {"ee.usage.services.rate_limiter": SimpleNamespace(RateLimiter=None)},
+                {
+                    "ee.usage.services.rate_limiter": SimpleNamespace(
+                        RateLimiter=SimpleNamespace(
+                            check=lambda *args, **kwargs: SimpleNamespace(
+                                allowed=True, reason=None, retry_after=0
+                            )
+                        )
+                    )
+                },
             ),
             patch(
                 "tracer.services.grpc.payload_storage.store",
@@ -523,7 +539,15 @@ class TestGRPCOtlpOrganizationScope:
         with (
             patch.dict(
                 sys.modules,
-                {"ee.usage.services.rate_limiter": SimpleNamespace(RateLimiter=None)},
+                {
+                    "ee.usage.services.rate_limiter": SimpleNamespace(
+                        RateLimiter=SimpleNamespace(
+                            check=lambda *args, **kwargs: SimpleNamespace(
+                                allowed=True, reason=None, retry_after=0
+                            )
+                        )
+                    )
+                },
             ),
             patch("tracer.services.grpc.payload_storage.store") as mock_store,
             patch(

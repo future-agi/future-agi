@@ -181,15 +181,29 @@ def call_errored(call: CallExecution) -> bool:
     return outcome in HARNESS_ERROR
 
 
+def _attempt_matches_locked(call_execution_id: Any, expected_reset: str | None) -> bool:
+    """Verify under an existing CallExecution row lock that no rerun reset occurred."""
+    if expected_reset is None:
+        return True
+    from simulate.services.harness_workers import current_reset_token
+
+    return current_reset_token(call_execution_id) == expected_reset
+
+
 def locked_call_metadata_update(
-    call_execution_id: Any, mutate: Callable[[dict[str, Any]], bool | None]
+    call_execution_id: Any,
+    mutate: Callable[[dict[str, Any]], bool | None],
+    *,
+    expected_reset: str | None = None,
 ) -> dict[str, Any] | None:
     """Apply ``mutate`` to the call's stored metadata under a row lock.
 
     A caller's in-memory copy can be stale, and saving it whole would drop a
     stamp or CSAT state another worker wrote meanwhile. ``mutate`` returning
-    ``False`` declines the write (a latch already closed). Returns the
-    metadata as written, or ``None`` when declined.
+    ``False`` declines the write (a latch already closed). When
+    ``expected_reset`` is supplied, the write is also declined if a call rerun
+    has advanced the call's reset token. Returns the metadata as written, or
+    ``None`` when declined.
     """
     with transaction.atomic():
         locked = (
@@ -197,6 +211,8 @@ def locked_call_metadata_update(
             .only("id", "call_metadata")
             .get(id=call_execution_id)
         )
+        if not _attempt_matches_locked(call_execution_id, expected_reset):
+            return None
         metadata = (
             dict(locked.call_metadata) if isinstance(locked.call_metadata, dict) else {}
         )
@@ -207,8 +223,31 @@ def locked_call_metadata_update(
     return metadata
 
 
+def locked_call_fields_update(
+    call_execution_id: Any,
+    mutate: Callable[[CallExecution], bool | None],
+    *,
+    update_fields: Iterable[str],
+    expected_reset: str | None = None,
+) -> CallExecution | None:
+    """Apply ``mutate`` to a locked ``CallExecution`` row when its reset token still matches."""
+    fields = list(update_fields)
+    with transaction.atomic():
+        locked = CallExecution.objects.select_for_update().get(id=call_execution_id)
+        if not _attempt_matches_locked(call_execution_id, expected_reset):
+            return None
+        if mutate(locked) is False:
+            return None
+        locked.save(update_fields=fields)
+    return locked
+
+
 def locked_store_eval_row(
-    call_execution: Any, eval_config_id: str, row: dict[str, Any]
+    call_execution: Any,
+    eval_config_id: str,
+    row: dict[str, Any],
+    *,
+    expected_reset: str | None = None,
 ) -> bool:
     """Merge one eval row into ``call_execution.eval_outputs`` under a row lock."""
     key = str(eval_config_id)
@@ -223,6 +262,8 @@ def locked_store_eval_row(
                 .only("id", "eval_outputs")
                 .get(id=call_execution.pk)
             )
+            if not _attempt_matches_locked(call_execution.pk, expected_reset):
+                return False
             outputs = (
                 dict(locked.eval_outputs)
                 if isinstance(locked.eval_outputs, dict)
@@ -477,7 +518,9 @@ def scoring_input_from_call(
     )
 
 
-def mark_eval_progress(call_execution: CallExecution) -> None:
+def mark_eval_progress(
+    call_execution: CallExecution, *, expected_reset: str | None = None
+) -> None:
     """Record that the eval job on this call just started a step.
 
     The job clock times a call out 10 minutes after its last progress, so a
@@ -492,7 +535,9 @@ def mark_eval_progress(call_execution: CallExecution) -> None:
         def _stamp(metadata: dict[str, Any]) -> None:
             metadata[EVAL_PROGRESS_KEY] = stamped_at
 
-        written = locked_call_metadata_update(call_execution.id, _stamp)
+        written = locked_call_metadata_update(
+            call_execution.id, _stamp, expected_reset=expected_reset
+        )
         if written is not None:
             call_execution.call_metadata = written
     except Exception:  # noqa: BLE001 - a lost stamp must never stop grading
@@ -503,36 +548,56 @@ def mark_eval_progress(call_execution: CallExecution) -> None:
         )
 
 
-def mark_eval_started(call_execution: Any) -> None:
-    """Record ``eval_started=True`` under a row lock without aborting grading."""
+def mark_eval_started(
+    call_execution: Any, *, expected_reset: str | None = None
+) -> bool:
+    """Record ``eval_started=True`` under a row lock without aborting grading.
+
+    Returns ``False`` when ``expected_reset`` no longer matches the locked call
+    row (indicating a call rerun replaced this attempt), and ``True`` otherwise.
+    """
     if (
-        isinstance(call_execution.call_metadata, dict)
+        expected_reset is None
+        and isinstance(call_execution.call_metadata, dict)
         and call_execution.call_metadata.get("eval_started") is True
     ):
-        return
+        return True
     if (
         isinstance(call_execution, CallExecution)
         and call_execution.pk is not None
         and not call_execution._state.adding
     ):
         try:
+            attempt_matched = False
 
             def _mark_started(metadata: dict[str, Any]) -> bool | None:
+                nonlocal attempt_matched
+                attempt_matched = True
                 if metadata.get("eval_started") is True:
                     return False
                 metadata["eval_started"] = True
                 return None
 
-            written = locked_call_metadata_update(call_execution.id, _mark_started)
+            written = (
+                locked_call_metadata_update(
+                    call_execution.id,
+                    _mark_started,
+                    expected_reset=expected_reset,
+                )
+                if expected_reset is not None
+                else locked_call_metadata_update(call_execution.id, _mark_started)
+            )
             if written is not None:
                 call_execution.call_metadata = written
+                return True
+            return attempt_matched
         except Exception:  # noqa: BLE001 - a missed start stamp must never stop grading
             logger.warning(
                 "simulate_eval_started_stamp_failed",
                 call_execution_id=str(call_execution.id),
                 exc_info=True,
             )
-        return
+            return True
 
     if not isinstance(call_execution.call_metadata, dict):
         call_execution.call_metadata = {}
@@ -541,6 +606,7 @@ def mark_eval_started(call_execution: Any) -> None:
         call_execution, "save"
     ):
         call_execution.save(update_fields=["call_metadata"])
+    return True
 
 
 def settle_run(test_execution_id: Any, *, strict: bool = False) -> bool:
