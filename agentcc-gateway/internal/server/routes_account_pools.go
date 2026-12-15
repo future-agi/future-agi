@@ -725,12 +725,18 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		}
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
+			if status == http.StatusUnauthorized {
+				h.accountPoolMgr.MarkReauthRequired(accountID, true)
+			}
 		}
 		return
 	}
 
 	if explicitStatus >= 400 {
 		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
+		if explicitStatus == http.StatusUnauthorized {
+			h.accountPoolMgr.MarkReauthRequired(accountID, true)
+		}
 		return
 	}
 

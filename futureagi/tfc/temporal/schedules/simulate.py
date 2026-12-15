@@ -57,6 +57,13 @@ SIMULATE_SCHEDULES: list[ScheduleConfig] = [
         description="Time out stuck eval/CSAT scoring in evaluating/cancelling simulate runs",
     ),
     ScheduleConfig(
+        schedule_id="sweep-orphaned-execution-reservations",
+        activity_name="sweep_orphaned_execution_reservations",
+        interval_seconds=300,  # Every 5 minutes
+        queue="tasks_s",
+        description="Terminalize stale simulation execution reservations left active without a running workflow or valid lease",
+    ),
+    ScheduleConfig(
         schedule_id="process-prompt-based-chat-simulations",
         activity_name="process_prompt_based_chat_simulations",
         interval_seconds=30,  # Every 30 seconds
