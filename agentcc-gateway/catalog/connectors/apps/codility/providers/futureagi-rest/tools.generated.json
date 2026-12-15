@@ -1,0 +1,667 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.codility.com/api",
+    "sha256": "3cad276293e67693e1d651ab931d6c7cc6c479c3da081015180a8fe07917d7ad"
+  },
+  "tools": [
+    {
+      "name": "list_codility_tests",
+      "title": "List Codility codility tests",
+      "description": "Retrieve a paginated list of codility tests from Codility.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum codility tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_codility_test",
+      "title": "Get Codility codility test",
+      "description": "Fetch full details for one Codility codility test by codility_test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tests/{codility_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "codility_test_id": {
+            "type": "string",
+            "description": "Codility codility test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "codility_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_codility_test",
+      "title": "Create Codility codility test",
+      "description": "Create a new codility test record in Codility.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Coding test name"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "description": "Archived state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_codility_test",
+      "title": "Update Codility codility test",
+      "description": "Update fields on an existing Codility codility test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/tests/{codility_test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "codility_test_id": {
+            "type": "string",
+            "description": "Codility codility test identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Coding test name"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "description": "Archived state"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "codility_test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_test_sessions",
+      "title": "List Codility test sessions",
+      "description": "Retrieve a paginated list of test sessions from Codility.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum test sessions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_test_session",
+      "title": "Get Codility test session",
+      "description": "Fetch full details for one Codility test session by test_session_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/{test_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_session_id": {
+            "type": "string",
+            "description": "Codility test session identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "test_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_test_session",
+      "title": "Create Codility test session",
+      "description": "Create a new test session record in Codility.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "integer",
+            "description": "Test ID"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "test_id",
+          "candidate_email",
+          "first_name",
+          "last_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_test_session",
+      "title": "Update Codility test session",
+      "description": "Update fields on an existing Codility test session.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/sessions/{test_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_session_id": {
+            "type": "string",
+            "description": "Codility test session identifier"
+          },
+          "test_id": {
+            "type": "integer",
+            "description": "Test ID"
+          },
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "First name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Last name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "test_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_test_session",
+      "title": "Delete Codility test session",
+      "description": "Permanently delete a test session from Codility.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/sessions/{test_session_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_session_id": {
+            "type": "string",
+            "description": "Codility test session identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "test_session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_codelive_rooms",
+      "title": "List Codility codelive rooms",
+      "description": "Retrieve a paginated list of codelive rooms from Codility.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/codelive/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum codelive rooms per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_codelive_room",
+      "title": "Get Codility codelive room",
+      "description": "Fetch full details for one Codility codelive room by codelive_room_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/codelive/sessions/{codelive_room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "codelive_room_id": {
+            "type": "string",
+            "description": "Codility codelive room identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "codelive_room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_codelive_room",
+      "title": "Create Codility codelive room",
+      "description": "Create a new codelive room record in Codility.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/codelive/sessions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Live interview title"
+          },
+          "candidate_name": {
+            "type": "string",
+            "description": "Candidate name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "title",
+          "candidate_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_codelive_room",
+      "title": "Delete Codility codelive room",
+      "description": "Permanently delete a codelive room from Codility.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/codelive/sessions/{codelive_room_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "codelive_room_id": {
+            "type": "string",
+            "description": "Codility codelive room identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "codelive_room_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_coding_tasks",
+      "title": "List Codility coding tasks",
+      "description": "Retrieve a paginated list of coding tasks from Codility.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "difficulty": {
+            "type": "string",
+            "description": "easy, medium, or hard"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum coding tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_coding_task",
+      "title": "Get Codility coding task",
+      "description": "Fetch full details for one Codility coding task by coding_task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks/{coding_task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "difficulty": {
+            "type": "string",
+            "description": "easy, medium, or hard"
+          },
+          "coding_task_id": {
+            "type": "string",
+            "description": "Codility coding task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "coding_task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_coding_tasks",
+      "title": "Search Codility coding tasks",
+      "description": "Search and filter Codility coding tasks by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/tasks/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "difficulty": {
+            "type": "string",
+            "description": "easy, medium, or hard"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for coding tasks"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "invite_codility_candidate",
+      "title": "Invite candidate to Codility test",
+      "description": "Generate and email a unique CodeCheck assessment invite URL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/tests/{test_id}/invite"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "integer",
+            "description": "Test ID"
+          },
+          "candidates": {
+            "type": "array",
+            "description": "Candidate name and email list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "test_id",
+          "candidates"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_codility_report",
+      "title": "Fetch Codility evaluation report",
+      "description": "Retrieve correctness, performance score, and similarity check results.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sessions/{session_id}/report"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "Session ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.codility.com",
+        "required": [
+          "session_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

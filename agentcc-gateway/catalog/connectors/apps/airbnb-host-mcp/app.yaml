@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "airbnb-host-mcp"
+version: "1.0.0"
+name: "Airbnb Partner MCP"
+description: "Search listings, manage verified partner availability calendars, and guest messages via Airbnb MCP."
+vendor:
+  name: "Airbnb"
+  domains:
+    - "airbnb.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hospitality"
+  - "short-term-rentals"
+  - "mcp"
+tags:
+  - "airbnb"
+  - "listings"
+  - "stays"
+  - "mcp"
+docsUrl: "https://developer.airbnb.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.airbnb.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

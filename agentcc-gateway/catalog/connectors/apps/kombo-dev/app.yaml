@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "kombo-dev"
+version: "1.0.0"
+name: "Kombo"
+description: "Unified API infrastructure for integrating customer HRIS, ATS, and assessments."
+vendor:
+  name: "Kombo Technologies"
+  domains:
+    - "kombo.dev"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "unified-api"
+  - "hr-integrations"
+  - "embedded-ipaas"
+tags:
+  - "kombo"
+  - "unified-api"
+  - "integrations"
+  - "sync"
+docsUrl: "https://docs.kombo.dev"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.kombo.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

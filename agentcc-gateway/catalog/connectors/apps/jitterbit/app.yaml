@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "jitterbit"
+version: "1.0.0"
+name: "Jitterbit"
+description: "Harmony integration platform orchestrating operations, agents, and API proxies."
+vendor:
+  name: "Jitterbit"
+  domains:
+    - "jitterbit.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "enterprise-ipaas"
+  - "api-integration"
+  - "workflow"
+tags:
+  - "jitterbit"
+  - "harmony"
+  - "operations"
+  - "ipaas"
+docsUrl: "https://docs.jitterbit.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.jitterbit.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

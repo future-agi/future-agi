@@ -16,12 +16,17 @@ pure slot manager. Phone DB operations (acquire/release) are handled by the
 batch activity and the calling workflow respectively.
 """
 
-from datetime import datetime, timedelta, timezone
-from typing import Optional
+from datetime import UTC, datetime, timedelta
 
 from temporalio import workflow
 from temporalio.exceptions import ActivityError
 
+from ee.voice.temporal.types.phone_number_dispatcher import (
+    ActivePhoneNumber,
+    PhoneNumberDispatcherState,
+    PhoneNumberReleaseSignal,
+    PhoneNumberRequest,
+)
 from simulate.temporal.constants import (
     DEFAULT_PHONE_ORG_LIMIT,
     PHONE_NUMBER_DISPATCHER_CONTINUE_AS_NEW_THRESHOLD,
@@ -37,12 +42,6 @@ from simulate.temporal.types.activities import (
     AcquireAndSignalPhoneNumbersBatchOutput,
     ReleasePhoneInput,
     ReportErrorInput,
-)
-from ee.voice.temporal.types.phone_number_dispatcher import (
-    ActivePhoneNumber,
-    PhoneNumberDispatcherState,
-    PhoneNumberReleaseSignal,
-    PhoneNumberRequest,
 )
 
 
@@ -81,8 +80,8 @@ class PhoneNumberDispatcherWorkflow:
         self._pending_grants: list[dict] = []
 
         # Time-based tracking for periodic tasks (None = run immediately)
-        self._last_sync_time: Optional[datetime] = None
-        self._last_reap_time: Optional[datetime] = None
+        self._last_sync_time: datetime | None = None
+        self._last_reap_time: datetime | None = None
 
         # Flag set by signal handlers to wake the main loop.
         # Cleared at the start of each iteration so the loop only wakes
@@ -94,7 +93,7 @@ class PhoneNumberDispatcherWorkflow:
         self._reload_requested = False
 
     @workflow.run
-    async def run(self, state: Optional[PhoneNumberDispatcherState] = None) -> None:
+    async def run(self, state: PhoneNumberDispatcherState | None = None) -> None:
         """Main dispatcher loop."""
         if state:
             self._state = state
@@ -443,7 +442,7 @@ class PhoneNumberDispatcherWorkflow:
             try:
                 granted_at = datetime.fromisoformat(active_phone_number.granted_at)
                 if granted_at.tzinfo is None:
-                    granted_at = granted_at.replace(tzinfo=timezone.utc)
+                    granted_at = granted_at.replace(tzinfo=UTC)
                 elapsed = (workflow.now() - granted_at).total_seconds()
                 if elapsed > STALE_PHONE_NUMBER_THRESHOLD_SECONDS:
                     stale_call_ids.append(call_id)
@@ -563,9 +562,11 @@ class PhoneNumberDispatcherWorkflow:
                 else:
                     orphan_phone_ids.append(phone_id)
 
-            # Release slots for failed grants (phone was not acquired or
-            # signal failed — slot is in active_phone_numbers but no workflow
-            # will ever release it, so clean up here).
+            # Release slots for failed grants and return them to the head of
+            # pending_queue so waiting calls are retried instead of stranded.
+            grants_by_call = {g["call_id"]: g for g in self._pending_grants}
+            existing_queued = {r.call_id for r in self._state.pending_queue}
+            requeue_requests: list[PhoneNumberRequest] = []
             for call_id in result.failed_call_ids:
                 if call_id in self._state.active_phone_numbers:
                     active = self._state.active_phone_numbers.pop(call_id)
@@ -577,6 +578,23 @@ class PhoneNumberDispatcherWorkflow:
                     if self._state.org_phone_number_counts.get(org_id, 0) <= 0:
                         self._state.org_phone_number_counts.pop(org_id, None)
                     self._state.total_released += 1
+                    grant_info = grants_by_call.get(call_id)
+                    if grant_info and call_id not in existing_queued:
+                        requeue_requests.append(
+                            PhoneNumberRequest(
+                                call_id=call_id,
+                                org_id=grant_info.get("org_id", org_id),
+                                workflow_id=grant_info["workflow_id"],
+                                call_direction=grant_info.get(
+                                    "call_direction", "outbound"
+                                ),
+                                requested_at=workflow.now().isoformat(),
+                            )
+                        )
+                        existing_queued.add(call_id)
+            if requeue_requests:
+                self._state.pending_queue = requeue_requests + self._state.pending_queue
+                self._state.pending_count = len(self._state.pending_queue)
 
             self._pending_grants.clear()
 
@@ -617,8 +635,10 @@ class PhoneNumberDispatcherWorkflow:
                 start_to_close_timeout=timedelta(seconds=10),
                 task_queue=QUEUE_S,
             )
-            # On total failure, release all pending grant slots since
-            # NO_RETRY_POLICY means Temporal won't retry the activity.
+            # On total failure, release active slots and return pending grants
+            # to the head of pending_queue so waiting calls are retried.
+            existing_queued = {r.call_id for r in self._state.pending_queue}
+            requeue_batch: list[PhoneNumberRequest] = []
             for grant in self._pending_grants:
                 call_id = grant["call_id"]
                 if call_id in self._state.active_phone_numbers:
@@ -631,6 +651,20 @@ class PhoneNumberDispatcherWorkflow:
                     if self._state.org_phone_number_counts.get(org_id, 0) <= 0:
                         self._state.org_phone_number_counts.pop(org_id, None)
                     self._state.total_released += 1
+                    if call_id not in existing_queued:
+                        requeue_batch.append(
+                            PhoneNumberRequest(
+                                call_id=call_id,
+                                org_id=grant.get("org_id", org_id),
+                                workflow_id=grant["workflow_id"],
+                                call_direction=grant.get("call_direction", "outbound"),
+                                requested_at=workflow.now().isoformat(),
+                            )
+                        )
+                        existing_queued.add(call_id)
+            if requeue_batch:
+                self._state.pending_queue = requeue_batch + self._state.pending_queue
+                self._state.pending_count = len(self._state.pending_queue)
             self._pending_grants.clear()
 
     # ========================================

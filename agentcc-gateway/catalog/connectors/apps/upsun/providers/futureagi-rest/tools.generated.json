@@ -1,0 +1,704 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.upsun.com/api.html",
+    "sha256": "979c7aa0bbb74c138ba2a828e0a9a99bccd360cb9ead7eb02c6a883703a587e8"
+  },
+  "tools": [
+    {
+      "name": "list_upsun_projects",
+      "title": "List Upsun upsun projects",
+      "description": "Retrieve a paginated list of upsun projects from Upsun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upsun projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upsun_project",
+      "title": "Get Upsun upsun project",
+      "description": "Fetch full details for one Upsun upsun project by project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun upsun project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_upsun_project",
+      "title": "Update Upsun upsun project",
+      "description": "Update fields on an existing Upsun upsun project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun upsun project identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Project title"
+          },
+          "timezone": {
+            "type": "string",
+            "description": "IANA timezone"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upsun_branches",
+      "title": "List Upsun upsun branches",
+      "description": "Retrieve a paginated list of upsun branches from Upsun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/environments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upsun branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upsun_branch",
+      "title": "Get Upsun upsun branch",
+      "description": "Fetch full details for one Upsun upsun branch by branch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/environments/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Upsun upsun branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_upsun_branch",
+      "title": "Update Upsun upsun branch",
+      "description": "Update fields on an existing Upsun upsun branch.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/projects/{project_id}/environments/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Upsun upsun branch identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Environment display title"
+          },
+          "status": {
+            "type": "string",
+            "description": "active or inactive"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upsun_branch",
+      "title": "Delete Upsun upsun branch",
+      "description": "Permanently delete a upsun branch from Upsun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/environments/{branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Upsun upsun branch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upsun_integrations",
+      "title": "List Upsun upsun integrations",
+      "description": "Retrieve a paginated list of upsun integrations from Upsun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upsun integrations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upsun_integration",
+      "title": "Get Upsun upsun integration",
+      "description": "Fetch full details for one Upsun upsun integration by integration_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/integrations/{integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Upsun upsun integration identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upsun_integration",
+      "title": "Create Upsun upsun integration",
+      "description": "Create a new upsun integration record in Upsun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/integrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "github, gitlab, or webhook"
+          },
+          "repository": {
+            "type": "string",
+            "description": "Repository slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upsun_integration",
+      "title": "Delete Upsun upsun integration",
+      "description": "Permanently delete a upsun integration from Upsun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/integrations/{integration_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "integration_id": {
+            "type": "string",
+            "description": "Upsun upsun integration identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "integration_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upsun_domains",
+      "title": "List Upsun upsun domains",
+      "description": "Retrieve a paginated list of upsun domains from Upsun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum upsun domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_upsun_domain",
+      "title": "Get Upsun upsun domain",
+      "description": "Fetch full details for one Upsun upsun domain by domain_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Upsun upsun domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_upsun_domain",
+      "title": "Create Upsun upsun domain",
+      "description": "Create a new upsun domain record in Upsun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/domains"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Custom domain name"
+          },
+          "is_default": {
+            "type": "boolean",
+            "description": "Set as primary domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_upsun_domain",
+      "title": "Delete Upsun upsun domain",
+      "description": "Permanently delete a upsun domain from Upsun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/projects/{project_id}/domains/{domain_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Upsun project ID"
+          },
+          "domain_name": {
+            "type": "string",
+            "description": "Upsun upsun domain identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "domain_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scale_upsun_resources",
+      "title": "Scale Upsun container resources",
+      "description": "Update CPU, RAM, and horizontal instance counts for Upsun services.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/environments/{branch_id}/deployments/current/resources"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch env ID"
+          },
+          "webapps": {
+            "type": "object",
+            "description": "Per-app sizing overrides"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "branch_id",
+          "webapps"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "redeploy_upsun_branch",
+      "title": "Redeploy Upsun environment",
+      "description": "Trigger an immutable redeployment of an Upsun environment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/projects/{project_id}/environments/{branch_id}/redeploy"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          },
+          "branch_id": {
+            "type": "string",
+            "description": "Branch env ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id",
+          "branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_upsun_activities",
+      "title": "List Upsun project activities",
+      "description": "Inspect recent builds, merges, and backups on an Upsun project.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/projects/{project_id}/activities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "description": "Project ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.upsun.com",
+        "required": [
+          "project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

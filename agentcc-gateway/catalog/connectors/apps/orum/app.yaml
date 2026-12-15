@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "orum"
+version: "1.0.0"
+name: "Orum"
+description: "AI live conversation and parallel dialing platform connecting sales reps with prospects."
+vendor:
+  name: "Orum"
+  domains:
+    - "orum.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-dialer"
+  - "ai-sales"
+  - "outbound"
+tags:
+  - "parallel-dialer"
+  - "sdr"
+  - "salesfloor"
+  - "voice"
+docsUrl: "https://docs.orum.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.orum.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

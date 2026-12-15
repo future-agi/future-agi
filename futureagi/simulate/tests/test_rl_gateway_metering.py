@@ -45,7 +45,16 @@ class FakeGatewayAdmin:
         self.revoke_down = False
         self._ids = itertools.count(1)
 
-    def create_key(self, name, owner="", models=None, providers=None, metadata=None):
+    def create_key(
+        self,
+        name,
+        owner="",
+        models=None,
+        providers=None,
+        metadata=None,
+        metadata_enforcement="off",
+        expires_at=None,
+    ):
         n = next(self._ids)
         call = {
             "name": name,
@@ -368,7 +377,7 @@ def test_a_sandbox_amount_of_one_is_charged_the_metered_tokens(
     # Nothing at once: the settle waits for the log flush.
     assert charges == []
     [start] = scheduled
-    assert start["args"] == [str(session.id), _tampered(), False, 1]
+    assert start["args"] == [str(session.id), _tampered(), False, 1, 0]
     assert start["start_delay"] == timedelta(seconds=120)
     assert start["task_id"] == f"rl-metering-settle-{session.id}-1"
 
@@ -478,8 +487,12 @@ def test_a_session_header_alone_never_counts(
     "hint, billable, expected",
     [
         (_record(150), False, [("text_call", 150)]),
-        # Today's rules: a platform failure charges nothing ...
-        (_record(1, outcome="failed", failure_domain=PLATFORM_DOMAIN), True, []),
+        # A platform failure the sandbox claims never waives the charge ...
+        (
+            _record(1, outcome="failed", failure_domain=PLATFORM_DOMAIN),
+            True,
+            [("text_call", 1)],
+        ),
         # ... and a graded episode with no record charges one.
         (None, True, [("text_call", 1)]),
     ],
@@ -501,7 +514,7 @@ def test_no_logs_retries_once_then_falls_back_to_the_sandbox_record(
         == "retry"
     )
     [retry] = scheduled
-    assert retry["args"] == [str(session.id), hint, billable, 2]
+    assert retry["args"] == [str(session.id), hint, billable, 2, 0]
     assert retry["start_delay"] == timedelta(seconds=240)
     assert retry["task_id"] == f"rl-metering-settle-{session.id}-2"
     assert _text_charges(charges) == []

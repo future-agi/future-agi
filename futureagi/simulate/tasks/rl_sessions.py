@@ -7,6 +7,7 @@ from tfc.temporal.drop_in import temporal_activity
 __all__ = [
     "boot_rl_session",
     "discover_rl_tools",
+    "fetch_rl_episode_log",
     "settle_rl_episode_usage",
     "sweep_rl_sessions",
 ]
@@ -53,14 +54,18 @@ def discover_rl_tools(
 # is idempotent (one charge per session), and a lost one would leave the episode unbilled.
 @temporal_activity(time_limit=120, max_retries=3, queue="default")
 def settle_rl_episode_usage(
-    session_id: str, hint, billable: bool, attempt: int = 1
+    session_id: str, hint, billable: bool, attempt: int = 1, server_move_count: int = 0
 ) -> str:
     from simulate.services.rl_gateway_metering import settle_episode_usage
 
     close_old_connections()
     try:
         return settle_episode_usage(
-            session_id, hint, billable=billable, attempt=attempt
+            session_id,
+            hint,
+            billable=billable,
+            attempt=attempt,
+            server_move_count=server_move_count,
         )
     finally:
         close_old_connections()
@@ -84,5 +89,17 @@ def sweep_rl_sessions() -> dict[str, int]:
             "runs_stopped_unlocked": stopped["rl_unlocked"],
             "policy_keys_deleted": forget_ended_policy_keys(),
         }
+    finally:
+        close_old_connections()
+
+
+@temporal_activity(time_limit=60, max_retries=0, queue="default")
+def fetch_rl_episode_log(session_id: str) -> bool:
+    """Fetch the episode log and failure sentences from the session's sandbox."""
+    from simulate.services.rl_sessions import fetch_episode_log
+
+    close_old_connections()
+    try:
+        return fetch_episode_log(session_id)
     finally:
         close_old_connections()

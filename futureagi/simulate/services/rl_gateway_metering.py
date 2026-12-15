@@ -290,7 +290,14 @@ def settle_delay_seconds() -> int:
     return max(delay, 0)
 
 
-def schedule_settle(session_id, hint: Any, *, billable: bool, attempt: int = 1) -> None:
+def schedule_settle(
+    session_id,
+    hint: Any,
+    *,
+    billable: bool,
+    attempt: int = 1,
+    server_move_count: int = 0,
+) -> None:
     """Settle the episode once the gateway has flushed its logs: after the delay, and the
     retry after twice it."""
     from temporalio.common import WorkflowIDConflictPolicy
@@ -299,21 +306,31 @@ def schedule_settle(session_id, hint: Any, *, billable: bool, attempt: int = 1) 
 
     delay = settle_delay_seconds() * attempt
     settle_rl_episode_usage.apply_async(
-        args=[str(session_id), _jsonable(hint), bool(billable), int(attempt)],
+        args=[
+            str(session_id),
+            _jsonable(hint),
+            bool(billable),
+            int(attempt),
+            int(server_move_count),
+        ],
         task_id=f"rl-metering-settle-{session_id}-{attempt}",
         id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
         start_delay=timedelta(seconds=delay),
     )
 
 
-def schedule_or_charge_now(session_id, hint: Any, *, billable: bool) -> None:
+def schedule_or_charge_now(
+    session_id, hint: Any, *, billable: bool, server_move_count: int = 0
+) -> None:
     """Schedule the settle; if the workflow cannot be started, charge the sandbox's record
     now rather than never, and mark the session settled so a settle that did start (a
     dispatch that timed out after starting) charges nothing more."""
     from simulate.services import rl_sessions
 
     try:
-        schedule_settle(session_id, hint, billable=billable)
+        schedule_settle(
+            session_id, hint, billable=billable, server_move_count=server_move_count
+        )
         return
     except Exception as exc:
         logger.warning(
@@ -325,7 +342,9 @@ def schedule_or_charge_now(session_id, hint: Any, *, billable: bool) -> None:
         id=session_id, metering_settled_at__isnull=True
     ).update(metering_settled_at=timezone.now()):
         session = RlSession.no_workspace_objects.get(id=session_id)
-        rl_sessions._emit_episode_usage(session, hint, billable=billable)
+        rl_sessions._emit_episode_usage(
+            session, hint, billable=billable, server_move_count=server_move_count
+        )
 
 
 def _jsonable(hint: Any) -> Any:
@@ -348,7 +367,12 @@ def metered_tokens(key_id: str) -> tuple[int, int]:
 
 
 def settle_episode_usage(
-    session_id, hint: Any, *, billable: bool, attempt: int = 1
+    session_id,
+    hint: Any,
+    *,
+    billable: bool,
+    attempt: int = 1,
+    server_move_count: int = 0,
 ) -> str:
     """Charge a finished episode once, on the session's usage event id. Returns what was done:
     ``metered``, ``retry``, ``fallback`` or ``settled`` (already)."""
@@ -367,7 +391,11 @@ def settle_episode_usage(
         if not rows and attempt < _LAST_ATTEMPT:
             transaction.on_commit(
                 lambda: schedule_settle(
-                    session_id, hint, billable=billable, attempt=attempt + 1
+                    session_id,
+                    hint,
+                    billable=billable,
+                    attempt=attempt + 1,
+                    server_move_count=server_move_count,
                 )
             )
             return "retry"
@@ -381,9 +409,11 @@ def settle_episode_usage(
                 metering_key_id=key_id,
                 attempts=attempt,
             )
-            rl_sessions._emit_episode_usage(session, hint, billable=billable)
+            rl_sessions._emit_episode_usage(
+                session, hint, billable=billable, server_move_count=server_move_count
+            )
             return "fallback"
-        amount = max(tokens, 1)
+        amount = max(tokens, int(server_move_count), 1)
         hinted = hint.get("amount") if isinstance(hint, Mapping) else None
         record = rl_sessions._valid_usage_record(
             session, {**rl_sessions._judge_usage_record(session), "amount": amount}
