@@ -15,13 +15,13 @@ import { seedHarnessEnvironment } from '../../lib/simulate-seed';
 const UI_READY = 60_000;
 
 // The way to the run, by clicks after sign-in, pinned as flows/simulate/run-ask-ticked-calls.spec.ts pins it:
-// frontend/src/layouts/dashboard/config-navigation.jsx:297 (the sidebar's "Environment" link);
+// frontend/src/layouts/dashboard/config-navigation.jsx (the sidebar's "Environments" link);
 // sections/simulate/environments/components/EnvironmentFilters.jsx:170 (the list's search box; the worker's org is
 // shared with other specs, so the list is searched by the seeded name); workspace/workspace.constants.js:31-35 (the
 // Runs tab, "Runs" and a count badge); workspace/runs/summary/SummaryTable.jsx:222,254,295 (a run's row opens the run;
 // its box is "Select <run label>", and the label's text is clicked). The run page's route, only read to confirm where
 // the clicks landed: frontend/src/routes/sections/dashboard.jsx (environments/:envId, runs/:testId/:executionId).
-const NAV_ENVIRONMENT = 'Environment';
+const NAV_ENVIRONMENT = 'Environments';
 const ENV_SEARCH = 'Search by environment name, repository or exact ID';
 const RUNS_TAB = /^Runs\b/;
 const RUN_BOX_PREFIX = 'Select ';
@@ -68,7 +68,7 @@ test(
         'seed a finished run of three chat calls graded by one minted eval (lib/simulate-seed.ts, seedHarnessEnvironment with chatCalls and chatEval): a passed it, b failed it, c\'s input was missing',
         'read each call\'s stored result for the eval from Postgres',
         'sign in through the sign-in page',
-        'reach the run by clicks: Environment in the sidebar, a search for the seeded environment, its Runs tab and the run',
+        'reach the run by clicks: Environments in the sidebar, a search for the seeded environment, its Runs tab and the run',
         'click the run\'s Analytics tab',
         'read the Evaluations table',
       ],

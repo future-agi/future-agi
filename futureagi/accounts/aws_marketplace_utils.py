@@ -148,10 +148,41 @@ def create_onboarding_token(aws_customer, customer_identifier, product_code):
 
 
 def has_user_in_organization(aws_customer):
-    has_user = bool(
-        aws_customer.organization and aws_customer.organization.members.exists()
+    organization = aws_customer.organization
+    if not organization:
+        return False
+
+    from django.db.models import Q
+
+    from accounts.models.organization_membership import OrganizationMembership
+    from tfc.constants.levels import Level
+    from tfc.constants.roles import OrganizationRoles
+
+    has_membership_owner = (
+        OrganizationMembership.no_workspace_objects.filter(
+            organization=organization,
+            is_active=True,
+            deleted=False,
+            user__is_active=True,
+        )
+        .filter(
+            Q(level__gte=Level.OWNER)
+            | Q(level__isnull=True, role=OrganizationRoles.OWNER)
+        )
+        .exists()
     )
-    return has_user
+    if has_membership_owner:
+        return True
+
+    return (
+        User.objects.filter(
+            organization=organization,
+            is_active=True,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        .exclude(organization_memberships__organization=organization)
+        .exists()
+    )
 
 
 def onboard_aws_customer(
@@ -767,10 +798,8 @@ def process_aws_launch_software(registration_token):
         except AWSMarketplaceCustomer.DoesNotExist:
             return None, "AWS Marketplace customer not found. Please sign up first."
 
-        # Check if user exists
-        has_user = bool(
-            aws_customer.organization and aws_customer.organization.members.exists()
-        )
+        # Check if an active organization Owner exists
+        has_user = has_user_in_organization(aws_customer)
 
         if not has_user:
             onboarding_token = _create_onboarding_token_for_launch(

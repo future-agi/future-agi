@@ -4,6 +4,7 @@ import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
   useEffect,
+  useRef,
   forwardRef,
   useCallback,
   useImperativeHandle,
@@ -98,6 +99,13 @@ const ObserveListView = forwardRef(
     }));
 
     const debouncedSearch = useDebounce(searchQuery.trim(), 500);
+    const prevSearchRef = useRef(debouncedSearch);
+    useEffect(() => {
+      if (prevSearchRef.current !== debouncedSearch) {
+        prevSearchRef.current = debouncedSearch;
+        setPage(0);
+      }
+    }, [debouncedSearch]);
 
     const sortBy = sorting[0]
       ? SORT_FIELD_MAP[sorting[0].id] || "updated_at"

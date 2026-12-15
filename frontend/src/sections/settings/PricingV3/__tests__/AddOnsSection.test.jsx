@@ -12,6 +12,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
         plan="team"
         securityPackActive={false}
         warmPools={0}
+        warmPoolPurchaseEnabled
         onRequest={onRequest}
       />,
     );
@@ -77,6 +78,7 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
             },
           ],
         }}
+        warmPoolPurchaseEnabled
         onRequest={vi.fn()}
       />,
     );
@@ -129,5 +131,98 @@ describe("AddOnsSection — Pricing V2 Dedicated Warm Pool copy (C0897)", () => 
     expect(removeDialog).toHaveTextContent("1 pool (50 warm-pool microVMs, $200.00/mo)");
     expect(removeDialog.textContent).not.toMatch(/concurrent sandboxes/i);
     expect(removeDialog.textContent).not.toMatch(/concurrency limit/i);
+  });
+});
+
+describe("AddOnsSection — warm pool is not sold until reservations work (OME-1592)", () => {
+  const UNAVAILABLE =
+    "Dedicated Warm Pool reservations are temporarily unavailable. Elastic burst concurrency is included on your plan ($0 slot fee).";
+
+  it("fails closed: with no purchase flag the warm pool cannot be added", () => {
+    const onRequest = vi.fn();
+    render(
+      <AddOnsSection
+        plan="team"
+        securityPackActive={false}
+        warmPools={0}
+        onRequest={onRequest}
+      />,
+    );
+
+    const card = screen.getByTestId("burst-pack-card");
+    expect(
+      within(card).queryByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(card).getByRole("button", { name: "Unavailable" }),
+    ).toBeDisabled();
+    expect(card).toHaveTextContent(UNAVAILABLE);
+    expect(onRequest).not.toHaveBeenCalled();
+  });
+
+  it("follows the live catalog entry's purchase_enabled flag", () => {
+    const liveCatalog = (purchaseEnabled) => ({
+      addons: [
+        {
+          key: "sandbox_burst",
+          display_name: "Dedicated Warm Pool",
+          features: { purchase_enabled: purchaseEnabled },
+        },
+      ],
+    });
+    const { rerender } = render(
+      <AddOnsSection
+        plan="business"
+        securityPackActive={false}
+        warmPools={0}
+        pricingV2={liveCatalog(false)}
+        onRequest={vi.fn()}
+      />,
+    );
+    let card = screen.getByTestId("burst-pack-card");
+    expect(
+      within(card).queryByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).not.toBeInTheDocument();
+    expect(card).toHaveTextContent(UNAVAILABLE);
+
+    rerender(
+      <AddOnsSection
+        plan="business"
+        securityPackActive={false}
+        warmPools={0}
+        pricingV2={liveCatalog(true)}
+        onRequest={vi.fn()}
+      />,
+    );
+    card = screen.getByTestId("burst-pack-card");
+    expect(
+      within(card).getByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).toBeEnabled();
+    expect(card.textContent).not.toContain(UNAVAILABLE);
+  });
+
+  it("keeps Remove working for an active pool but offers no Add another while purchase is off", () => {
+    const onRequest = vi.fn();
+    render(
+      <AddOnsSection
+        plan="business"
+        securityPackActive={false}
+        warmPools={2}
+        warmPoolPurchaseEnabled={false}
+        onRequest={onRequest}
+      />,
+    );
+
+    const card = screen.getByTestId("burst-pack-card");
+    expect(
+      within(card).queryByRole("button", { name: "Add Dedicated Warm Pool" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      within(card).getByRole("button", { name: "Remove Dedicated Warm Pool" }),
+    );
+    expect(onRequest).toHaveBeenCalledWith({
+      addon: "concurrency_burst_pack",
+      action: "remove",
+    });
   });
 });
