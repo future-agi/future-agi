@@ -349,9 +349,21 @@ class CallExecutionWorkflow:
                     self._phone_requested = True
 
                     # Wait for phone_number_granted signal or cancellation
-                    await workflow.wait_condition(
-                        lambda: self._phone_granted or self._cancelled
-                    )
+                    if workflow.patched("phone-wait-timeout"):
+                        try:
+                            await workflow.wait_condition(
+                                lambda: self._phone_granted or self._cancelled,
+                                timeout=timedelta(minutes=30),
+                            )
+                        except TimeoutError:
+                            return await self._fail(
+                                input,
+                                "Timed out waiting for an outbound phone number to become available.",
+                            )
+                    else:
+                        await workflow.wait_condition(
+                            lambda: self._phone_granted or self._cancelled
+                        )
 
                     if self._cancelled:
                         raise asyncio.CancelledError()
