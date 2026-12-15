@@ -261,6 +261,60 @@ def reset_text_call_billed_watermark(call_execution) -> bool:
     return bool(updated)
 
 
+def _call_attempt_key(call_execution) -> str:
+    """Stable per-attempt key derived from ``call_execution.started_at``."""
+    from datetime import UTC, datetime, timedelta
+
+    started_at = getattr(call_execution, "started_at", None)
+    if not isinstance(started_at, datetime):
+        return _TEXT_CALL_NO_START_MARKER
+    if started_at.utcoffset() is None:
+        started_at = started_at.replace(tzinfo=UTC)
+    epoch = datetime(1970, 1, 1, tzinfo=UTC)
+    return str((started_at - epoch) // timedelta(microseconds=1))
+
+
+def voice_call_usage_event_id(call_execution) -> str:
+    """Deterministic VOICE_CALL usage event id for one attempt of a voice call."""
+    attempt_key = _call_attempt_key(call_execution)
+    return str(
+        uuid5(
+            _TEXT_CALL_EVENT_NAMESPACE,
+            f"simulate:{call_execution.id}:voice_call:{attempt_key}",
+        )
+    )
+
+
+def claim_voice_call_charge(call_execution) -> bool:
+    """Atomically claim the once-per-attempt billing slot for a voice call.
+
+    Returns True only for the first caller that bills this attempt (keyed by
+    ``started_at``). Retries and re-finalizations of the same attempt see the
+    persisted attempt marker and return False; a genuine rerun with a new
+    ``started_at`` gets a new attempt key and claims cleanly.
+    """
+    call_id = getattr(call_execution, "id", None)
+    if not call_id:
+        return True
+    attempt_key = _call_attempt_key(call_execution)
+    with transaction.atomic():
+        locked = (
+            CallExecution.no_workspace_objects.select_for_update()
+            .filter(id=call_id)
+            .first()
+        )
+        if locked is None:
+            return False
+        metadata = dict(locked.call_metadata or {})
+        if metadata.get("voice_cost_charged_attempt") == attempt_key:
+            return False
+        metadata["voice_cost_charged_attempt"] = attempt_key
+        locked.call_metadata = metadata
+        locked.save(update_fields=["call_metadata"])
+    call_execution.call_metadata = metadata
+    return True
+
+
 @contextlib.contextmanager
 def text_call_emission_scope():
     """Record, for the code run inside it, which calls had their TEXT_CALL
@@ -3930,7 +3984,7 @@ class TestExecutor:
                 # Store metadata if available, stripping backend-owned control keys
                 if call_data.metadata:
                     from simulate.services.alk_simulate_ingestion import (
-                        _RESERVED_CALL_METADATA_KEYS,
+                        is_reserved_call_metadata_key,
                     )
 
                     existing_metadata = dict(call_execution.call_metadata or {})
@@ -3939,7 +3993,7 @@ class TestExecutor:
                         {
                             k: v
                             for k, v in provider_meta.items()
-                            if k not in _RESERVED_CALL_METADATA_KEYS
+                            if not is_reserved_call_metadata_key(k)
                         }
                         if isinstance(provider_meta, dict)
                         else None
@@ -3948,7 +4002,7 @@ class TestExecutor:
                         existing_metadata |= filtered_provider_meta
                     top_level = {}
                     for k, v in call_data.metadata.items():
-                        if k in _RESERVED_CALL_METADATA_KEYS:
+                        if is_reserved_call_metadata_key(k):
                             continue
                         if k == provider_key and filtered_provider_meta is not None:
                             top_level[k] = filtered_provider_meta
@@ -4214,6 +4268,15 @@ class TestExecutor:
 
                 return
 
+            # Charge-once guard for native voice calls: retried or re-finalized
+            # attempts must not double-bill.
+            if not claim_voice_call_charge(call_execution):
+                logger.info(
+                    "voice_call_charge_already_claimed",
+                    call_execution_id=str(call_execution.id),
+                )
+                return
+
             # Calculate cost: $0.25 per minute
             cost_per_minute = Decimal("0.25")
             duration_minutes = Decimal(str(call_execution.duration_seconds)) / Decimal(
@@ -4279,6 +4342,7 @@ class TestExecutor:
 
                 emit(
                     UsageEvent(
+                        event_id=voice_call_usage_event_id(call_execution),
                         org_id=str(organization.id),
                         event_type=BillingEventType.VOICE_CALL,
                         amount=float(

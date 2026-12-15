@@ -1003,8 +1003,38 @@ class MCPConnectorProxy:
             headers["Authorization"] = f"Bearer {access_token}"
         return headers
 
+    _MAX_TOOL_SCHEMA_BYTES = 16_384
+    _MAX_CATALOG_BYTES = 262_144
+
+    @classmethod
+    def _validate_discovered_tools_catalog(
+        cls, tools: list[Any] | None
+    ) -> list[dict[str, Any]]:
+        """Enforce per-tool and aggregate serialized catalog size limits."""
+        validated: list[dict[str, Any]] = []
+        total_bytes = 0
+        for tool in tools or []:
+            if not isinstance(tool, dict):
+                continue
+            tool_bytes = len(json.dumps(tool, default=str).encode("utf-8"))
+            if tool_bytes > cls._MAX_TOOL_SCHEMA_BYTES:
+                tool_name = tool.get("name", "unknown")
+                raise ValueError(
+                    f"Discovered tool '{tool_name}' exceeds maximum schema size "
+                    f"({tool_bytes} > {cls._MAX_TOOL_SCHEMA_BYTES} bytes)"
+                )
+            total_bytes += tool_bytes
+            if total_bytes > cls._MAX_CATALOG_BYTES:
+                raise ValueError(
+                    f"Discovered tool catalog exceeds maximum aggregate size "
+                    f"({total_bytes} > {cls._MAX_CATALOG_BYTES} bytes)"
+                )
+            validated.append(tool)
+        return validated
+
     def _save_discovery(self, connector, tools):
         """Save discovered tools to the connector model."""
+        tools = self._validate_discovered_tools_catalog(tools)
         save_connector(
             connector,
             {

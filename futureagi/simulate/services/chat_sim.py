@@ -706,14 +706,21 @@ def send_message_to_chat(
         if not send_result.success:
             raise Exception(f"Failed to send message: {send_result.error}")
 
-        # Extract usage metrics from send_result if available
-        if metrics is None and send_result.usage:
+        # Always preserve measured simulator usage when available, merging
+        # caller-supplied metrics only for latency so caller latency dicts
+        # never discard provider token counts.
+        if send_result.usage:
             usage = send_result.usage
+            caller_metrics = metrics if isinstance(metrics, dict) else {}
+            caller_latency = caller_metrics.get(
+                "latency_ms", caller_metrics.get("latency")
+            )
             metrics = {
+                **caller_metrics,
                 "input_tokens": usage.input_tokens or 0,
                 "output_tokens": usage.output_tokens or 0,
                 "total_tokens": usage.total_tokens or 0,
-                "latency_ms": None,
+                "latency_ms": caller_latency,
             }
 
         # Lazy import to avoid circular dependency

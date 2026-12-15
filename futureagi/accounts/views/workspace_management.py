@@ -87,6 +87,7 @@ from accounts.services.workspace_membership import (
 from accounts.utils import (
     generate_password,
     invite_resend_skip_event,
+    lock_account_and_membership,
     persist_pending_org_invite,
     refresh_pending_invite_expiration,
     removed_membership_refusal,
@@ -1460,14 +1461,15 @@ class UserRoleUpdateAPIView(APIView):
                     current_ws_id = (
                         str(current_workspace.id) if current_workspace else None
                     )
+                    locked_invite_ids = list(locked.checked_invite_levels)
                     for invite in (
-                        OrganizationInvite.objects.select_for_update()
-                        .filter(
+                        OrganizationInvite.objects.filter(
+                            pk__in=locked_invite_ids,
                             organization=organization,
-                            target_email__iexact=target_user.email,
                             status=InviteStatus.PENDING,
-                        )
-                        .order_by("pk")
+                        ).order_by("pk")
+                        if locked_invite_ids
+                        else ()
                     ):
                         old_invite_level = invite.level or 0
                         clamp_other_entries = (
@@ -1668,14 +1670,15 @@ class UserRoleUpdateAPIView(APIView):
 
                     # A pending invite would otherwise restore its old level for
                     # this workspace when accepted. Other workspaces keep theirs.
+                    locked_invite_ids = list(locked.checked_invite_levels)
                     for invite in (
-                        OrganizationInvite.objects.select_for_update()
-                        .filter(
+                        OrganizationInvite.objects.filter(
+                            pk__in=locked_invite_ids,
                             organization=organization,
-                            target_email__iexact=target_user.email,
                             status=InviteStatus.PENDING,
-                        )
-                        .order_by("pk")
+                        ).order_by("pk")
+                        if locked_invite_ids
+                        else ()
                     ):
                         invite.workspace_access = _merge_invite_workspace_access(
                             existing=invite.workspace_access,
@@ -1949,16 +1952,37 @@ class DeleteUserAPIView(APIView):
 
             if current_workspace:
                 # Workspace-level deletion - remove from current workspace only
-                if not _actor_outranks_target_for_org_action(
-                    user, target_user, organization
-                ):
-                    return self._gm.forbidden_response(
-                        "Only organization owners can remove another owner or admin"
+                with transaction.atomic():
+                    lock_account_and_membership(organization, target_user)
+                    if not _actor_outranks_target_for_org_action(
+                        user, target_user, organization
+                    ):
+                        return self._gm.forbidden_response(
+                            "Only organization owners can remove another owner or admin"
+                        )
+                    active_rows = list(
+                        WorkspaceMembership.no_workspace_objects.select_for_update(
+                            of=("self",)
+                        )
+                        .filter(
+                            user=target_user,
+                            workspace__organization=organization,
+                            is_active=True,
+                        )
+                        .order_by("pk")
                     )
-                try:
-                    workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                        workspace=current_workspace, user=target_user, is_active=True
+                    workspace_membership = next(
+                        (
+                            row
+                            for row in active_rows
+                            if row.workspace_id == current_workspace.pk
+                        ),
+                        None,
                     )
+                    if workspace_membership is None:
+                        return self._gm.bad_request(
+                            "User is not a member of the current workspace"
+                        )
 
                     # Check if user has permission to remove this user
                     if (
@@ -1967,6 +1991,13 @@ class DeleteUserAPIView(APIView):
                     ):
                         return self._gm.forbidden_response(
                             "Only organization owners can remove workspace admins"
+                        )
+
+                    # Every active below-Admin org member keeps at least one workspace.
+                    target_rank = _effective_org_rank_level(target_user, organization)
+                    if target_rank < Level.ADMIN and len(active_rows) <= 1:
+                        return self._gm.bad_request(
+                            get_error_message("CANNOT_REMOVE_LAST_WS")
                         )
 
                     workspace_membership.is_active = False
@@ -1980,11 +2011,6 @@ class DeleteUserAPIView(APIView):
                             "workspace": current_workspace.name,
                             "level": "workspace",
                         }
-                    )
-
-                except WorkspaceMembership.DoesNotExist:
-                    return self._gm.bad_request(
-                        "User is not a member of the current workspace"
                     )
             else:
                 # Organization-level deletion - remove from all workspaces and delete user
@@ -2358,7 +2384,9 @@ class ManageTeamView(APIView):
             if user_obj:
                 # Determine user status
 
-                if user_obj.invited_by and not user_obj.is_active:
+                if (
+                    user_obj.invited_by and not user_obj.is_active
+                ) or _has_pending_invite(organization, user_obj.id):
                     user["status"] = "Request Pending"
                 elif not user_obj.is_active:
                     user["status"] = "Inactive"
@@ -2407,6 +2435,10 @@ class ManageTeamView(APIView):
                         user["role"] = membership.role
                     except OrganizationMembership.DoesNotExist:
                         user["role"] = "Unknown"
+
+                # Keep organization_role scoped to this organization rather than
+                # leaking the member's legacy home-organization role text.
+                user["organization_role"] = user.get("role")
 
                 # Add workspace membership information
                 if workspace:
@@ -2953,10 +2985,36 @@ class ManageTeamView(APIView):
             # Primary member - remove from organization (this will delete the user entirely)
             if workspace:
                 # Remove from specific workspace only
-                try:
-                    workspace_membership = WorkspaceMembership.no_workspace_objects.get(
-                        workspace=workspace, user=member, is_active=True
+                with transaction.atomic():
+                    lock_account_and_membership(organization, member)
+                    active_rows = list(
+                        WorkspaceMembership.no_workspace_objects.select_for_update(
+                            of=("self",)
+                        )
+                        .filter(
+                            user=member,
+                            workspace__organization=organization,
+                            is_active=True,
+                        )
+                        .order_by("pk")
                     )
+                    workspace_membership = next(
+                        (
+                            row
+                            for row in active_rows
+                            if row.workspace_id == workspace.pk
+                        ),
+                        None,
+                    )
+                    if workspace_membership is None:
+                        return self._gm.bad_request(
+                            f"Member is not part of workspace '{workspace.name}'"
+                        )
+                    target_rank = _effective_org_rank_level(member, organization)
+                    if target_rank < Level.ADMIN and len(active_rows) <= 1:
+                        return self._gm.bad_request(
+                            get_error_message("CANNOT_REMOVE_LAST_WS")
+                        )
                     workspace_membership.is_active = False
                     workspace_membership.save()
                     from accounts.models.user import OrgApiKey
@@ -2964,20 +3022,18 @@ class ManageTeamView(APIView):
                     OrgApiKey.no_workspace_objects.filter(
                         user=member, workspace=workspace, enabled=True
                     ).update(enabled=False)
-                    return self._gm.success_response(
-                        {
-                            "message": f"Member removed from workspace '{workspace.name}' successfully.",
-                            "removed_from": "workspace_only",
-                        }
-                    )
-                except WorkspaceMembership.DoesNotExist:
-                    return self._gm.bad_request(
-                        f"Member is not part of workspace '{workspace.name}'"
-                    )
+                return self._gm.success_response(
+                    {
+                        "message": f"Member removed from workspace '{workspace.name}' successfully.",
+                        "removed_from": "workspace_only",
+                    }
+                )
             else:
                 # Remove from all workspaces and organization (full removal)
                 try:
                     with transaction.atomic():
+                        # Lock account row before membership rows in canonical order.
+                        lock_account_and_membership(organization, member)
                         WorkspaceMembership.no_workspace_objects.filter(
                             user=member, workspace__organization=organization
                         ).update(is_active=False)
@@ -3005,67 +3061,91 @@ class ManageTeamView(APIView):
 
         elif member.invited_organizations.filter(id=organization.id).exists():
             # Invited member - remove from organization membership
-            try:
-                membership = OrganizationMembership.objects.get(
-                    user=member, organization=organization, is_active=True
-                )
-
-                if workspace:
-                    # Remove from specific workspace only
-                    try:
-                        workspace_membership = (
-                            WorkspaceMembership.no_workspace_objects.get(
-                                workspace=workspace, user=member, is_active=True
-                            )
+            if workspace:
+                # Remove from specific workspace only
+                with transaction.atomic():
+                    locked_membership = lock_account_and_membership(
+                        organization, member
+                    )
+                    if locked_membership is None or not locked_membership.is_active:
+                        return self._gm.bad_request("Member not found in organization")
+                    active_rows = list(
+                        WorkspaceMembership.no_workspace_objects.select_for_update(
+                            of=("self",)
                         )
-                        workspace_membership.is_active = False
-                        workspace_membership.save()
-                        from accounts.models.user import OrgApiKey
-
-                        OrgApiKey.no_workspace_objects.filter(
-                            user=member, workspace=workspace, enabled=True
-                        ).update(enabled=False)
-                        return self._gm.success_response(
-                            {
-                                "message": f"Invited member removed from workspace '{workspace.name}' successfully.",
-                                "removed_from": "workspace_only",
-                            }
+                        .filter(
+                            user=member,
+                            workspace__organization=organization,
+                            is_active=True,
                         )
-                    except WorkspaceMembership.DoesNotExist:
+                        .order_by("pk")
+                    )
+                    workspace_membership = next(
+                        (
+                            row
+                            for row in active_rows
+                            if row.workspace_id == workspace.pk
+                        ),
+                        None,
+                    )
+                    if workspace_membership is None:
                         return self._gm.bad_request(
                             f"Invited member is not part of workspace '{workspace.name}'"
                         )
-                else:
-                    # Remove from all workspaces and organization invitation
-                    try:
-                        with transaction.atomic():
-                            WorkspaceMembership.no_workspace_objects.filter(
-                                user=member, workspace__organization=organization
-                            ).update(is_active=False)
-                            revoke_user_sessions_in_atomic(member.id)
-                            transaction.on_commit(
-                                lambda: clear_user_redis_cache(member.id)
-                            )
-                            membership.delete()
-                    except SessionCacheUnavailableError:
-                        return Response(
-                            {
-                                "status": False,
-                                "result": {
-                                    "error": "Session cache unavailable; please try again.",
-                                    "error_code": "SERVICE_UNAVAILABLE",
-                                },
-                            },
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    if (
+                        locked_membership.level_or_legacy < Level.ADMIN
+                        and len(active_rows) <= 1
+                    ):
+                        return self._gm.bad_request(
+                            get_error_message("CANNOT_REMOVE_LAST_WS")
                         )
-                    return self._gm.success_response(
-                        {
-                            "message": "Invited member removed from all workspaces and organization successfully.",
-                            "removed_from": "all_workspaces_and_organization",
-                        }
-                    )
+                    workspace_membership.is_active = False
+                    workspace_membership.save()
+                    from accounts.models.user import OrgApiKey
 
-            except OrganizationMembership.DoesNotExist:
-                return self._gm.bad_request("Member not found in organization")
+                    OrgApiKey.no_workspace_objects.filter(
+                        user=member, workspace=workspace, enabled=True
+                    ).update(enabled=False)
+                return self._gm.success_response(
+                    {
+                        "message": f"Invited member removed from workspace '{workspace.name}' successfully.",
+                        "removed_from": "workspace_only",
+                    }
+                )
+            else:
+                # Remove from all workspaces and organization invitation
+                try:
+                    with transaction.atomic():
+                        # Lock account row before membership rows in canonical order.
+                        locked_membership = lock_account_and_membership(
+                            organization, member
+                        )
+                        if locked_membership is None or not locked_membership.is_active:
+                            return self._gm.bad_request(
+                                "Member not found in organization"
+                            )
+                        WorkspaceMembership.no_workspace_objects.filter(
+                            user=member, workspace__organization=organization
+                        ).update(is_active=False)
+                        revoke_user_sessions_in_atomic(member.id)
+                        transaction.on_commit(lambda: clear_user_redis_cache(member.id))
+                        locked_membership.delete()
+                except SessionCacheUnavailableError:
+                    return Response(
+                        {
+                            "status": False,
+                            "result": {
+                                "error": "Session cache unavailable; please try again.",
+                                "error_code": "SERVICE_UNAVAILABLE",
+                            },
+                        },
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+                return self._gm.success_response(
+                    {
+                        "message": "Invited member removed from all workspaces and organization successfully.",
+                        "removed_from": "all_workspaces_and_organization",
+                    }
+                )
         else:
             return self._gm.bad_request("Member not found in organization")

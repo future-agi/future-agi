@@ -1183,6 +1183,18 @@ class ClusterAnalysisAgent:
             synthesis_is_last_resort=self._synthesis_is_last_resort,
         )
 
+    def _falcon_session_authenticated(self) -> bool:
+        """Whether an attached Falcon session carries an active authenticated user."""
+        tool_ctx = getattr(self, "_falcon_tool_context", None)
+        if tool_ctx is None or not hasattr(tool_ctx, "user"):
+            return True
+        actor = tool_ctx.user
+        return (
+            actor is not None
+            and bool(getattr(actor, "is_authenticated", True))
+            and bool(getattr(actor, "is_active", True))
+        )
+
     def _force_synthesis(self, messages: list[dict], turn: int) -> bool:
         """Force a terminal synthesis when the loop ended without one.
 
@@ -1199,7 +1211,9 @@ class ClusterAnalysisAgent:
         Returns False when the run was asked to end or the workspace check
         refused; ``run()`` then reports that reason instead of a forced one.
         """
-        if not self._workspace_allows():
+        if self._stop_requested():
+            return False
+        if not self._falcon_session_authenticated() or not self._workspace_allows():
             self._workspace_refused = True
             return False
         self.on_event(

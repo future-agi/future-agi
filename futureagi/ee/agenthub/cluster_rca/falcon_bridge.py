@@ -393,6 +393,19 @@ async def run_cluster_rca(
             return await _fail("No cluster was supplied to analyse.")
         return None
 
+    if hasattr(tool_context, "user"):
+        actor = tool_context.user
+        if (
+            actor is None
+            or not getattr(actor, "is_authenticated", True)
+            or not getattr(actor, "is_active", True)
+        ):
+            if is_cluster_request:
+                return await _fail(
+                    "Authentication is required to analyse this cluster."
+                )
+            return None
+
     def _empty_landing_allowed() -> bool:
         from ee.falcon_ai._compat import acts_in_organization
 
@@ -596,6 +609,9 @@ async def run_cluster_rca(
     def workspace_allows() -> bool:
         """Fail closed on lookup errors, but only a negative check revokes access."""
         nonlocal workspace_error
+        if _access_has_ended(access_ended, access_refused):
+            workspace_error = _WORKSPACE_REFUSAL
+            return False
         if workspace_check is None:
             return True
         pending = None
