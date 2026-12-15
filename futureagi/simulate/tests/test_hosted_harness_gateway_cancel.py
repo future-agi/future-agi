@@ -13,6 +13,7 @@ from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.hosted_harness import create_hosted_job, register_attempt
 from simulate.services.hosted_harness_gateway import HostedHarnessGateway
 from simulate.tests.hosted_job_payloads import hosted_job_payload
+from simulate.tests.sandbox_reads import answer_read, refuse_read
 
 
 class _InFlight:
@@ -103,7 +104,7 @@ class _Sandbox:
         self.polls = 0
         self.fs = SimpleNamespace(
             upload_file=lambda *_args, **_kwargs: None,
-            download_file=self._download,
+            download_file=refuse_read,
         )
         self.process = SimpleNamespace(
             exec=self._exec, get_session_command=self._session_command
@@ -111,12 +112,15 @@ class _Sandbox:
 
     def _exec(self, command, **kwargs):
         self.timeouts.append(kwargs.get("timeout"))
+        if (
+            read := answer_read(
+                {gateway_module._ENTRYPOINT_COMMAND_ID_FILE: b"command-1"}, command
+            )
+        ) is not None:
+            assert kwargs.get("timeout")
+            return read
         if "pkill -TERM" in command:
             self.order.append("sigterm")
-
-    def _download(self, path, timeout=None):
-        assert path == gateway_module._ENTRYPOINT_COMMAND_ID_FILE and timeout
-        return b"command-1"
 
     def _session_command(self, session_id, command_id, request_timeout=None):
         assert (session_id, command_id) == (
@@ -359,7 +363,7 @@ def test_the_stop_still_gets_its_window_when_the_cache_is_down(monkeypatch, cloc
 
 @pytest.mark.django_db
 def test_stop_closes_a_run_whose_sandbox_never_started_with_no_sandbox_provider_configured(
-    organization, monkeypatch
+    organization, monkeypatch, caplog
 ):
     from simulate.models import HostedHarnessJob
     from simulate.services.hosted_harness import HostedHarnessError
@@ -374,8 +378,15 @@ def test_stop_closes_a_run_whose_sandbox_never_started_with_no_sandbox_provider_
     )
 
     # Anything that needs a sandbox still refuses up front.
-    with pytest.raises(HostedHarnessError, match="DAYTONA_API_KEY"):
+    with (
+        caplog.at_level("WARNING", logger="simulate.hosted_harness_gateway"),
+        pytest.raises(HostedHarnessError) as raised,
+    ):
         HostedHarnessGateway()
+    assert raised.value.code == "sandbox_provider_not_configured"
+    assert raised.value.status_code == 503
+    assert "configured sandbox provider" in raised.value.message
+    assert "DAYTONA_API_KEY is required" in caplog.text
 
     canceled = HostedHarnessGateway(require_provider=False).cancel(
         job, reason="user_canceled"

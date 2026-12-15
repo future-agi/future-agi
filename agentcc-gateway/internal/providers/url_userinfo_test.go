@@ -131,7 +131,7 @@ func TestProviderProbeLogsOmitUnparseableUserinfo(t *testing.T) {
 			if got := autoDiscoverModels("custom", &config.ProviderConfig{APIFormat: "openai", BaseURL: v.url}); got != nil {
 				t.Fatalf("discovered %d models from a URL that does not parse", len(got))
 			}
-			connectivityCheck("custom", v.url, "")
+			connectivityCheck("custom", v.url, "", "")
 			out := logs.String()
 			if !strings.Contains(out, "auto-discover: failed to reach provider") || !strings.Contains(out, "connectivity check: provider unreachable") {
 				t.Fatal("the failed probes were not logged")

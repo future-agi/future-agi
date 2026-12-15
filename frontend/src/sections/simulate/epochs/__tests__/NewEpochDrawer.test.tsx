@@ -718,26 +718,21 @@ describe("NewEpochDrawer", () => {
     expect(runEpoch()).toBeDisabled();
   });
 
-  it("disables Run Epoch for a 0-environment hosted agent chosen from the workspace picker", async () => {
+  it("shows an agent outside Future AGI in the picker, disabled, with why", async () => {
     const user = userEvent.setup();
     show();
     await user.click(screen.getByRole("combobox", { name: "Agent" }));
-    await user.type(
-      screen.getByRole("combobox", { name: "Agent" }),
-      HOSTED_ZERO.name,
+    await user.type(screen.getByRole("combobox", { name: "Agent" }), "e");
+    const hosted = await screen.findByRole("option", {
+      name: new RegExp(HOSTED_ZERO.name),
+    });
+    expect(hosted).toHaveAttribute("aria-disabled", "true");
+    expect(hosted).toHaveTextContent(
+      "Voice · Vapi · Runs outside Future AGI, so an epoch can't change it yet",
     );
-    await user.click(
-      await screen.findByRole("option", { name: new RegExp(HOSTED_ZERO.name) }),
-    );
-
+    // Uploaded and GitHub agents pick as before.
     expect(
-      await screen.findByTestId("new-epoch-not-editable"),
-    ).toHaveTextContent(
-      "Voice Receptionist runs outside Future AGI, so an epoch can't change it yet.",
-    );
-    expect(
-      screen.queryByRole("button", { name: "Build environment" }),
-    ).toBeNull();
-    expect(runEpoch()).toBeDisabled();
+      screen.getByRole("option", { name: new RegExp(BOOKING.name) }),
+    ).not.toHaveAttribute("aria-disabled", "true");
   });
 });

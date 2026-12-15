@@ -189,3 +189,53 @@ def test_collector_pii_query_reads_a_hidden_project_on_when_either_source_is_on(
     result = read_effective(hidden)
 
     assert result[str(hidden.id)] is True
+
+
+def test_collector_pii_query_null_workspace_inherits_default_workspace_redaction(
+    organization, workspace
+):
+    from accounts.models.workspace import Workspace
+    from tracer.utils.create_otel_span import project_pii_redaction_enabled
+
+    Workspace.all_objects.filter(pk=workspace.pk).update(
+        is_default=True, is_active=True
+    )
+    other_workspace = Workspace.objects.create(
+        name=f"non-default-{uuid.uuid4().hex[:8]}",
+        organization=organization,
+        is_default=False,
+        is_active=True,
+    )
+
+    shared_name = f"pii-default-inherit-{uuid.uuid4().hex[:8]}"
+    null_proj = make_project(organization, workspace, name=shared_name)
+    execute_one(
+        "UPDATE tracer_project SET workspace_id = NULL WHERE id = %s",
+        [null_proj.id],
+    )
+    null_proj.refresh_from_db()
+    make_project(
+        organization, workspace, PII_ON, name=shared_name, trace_type="experiment"
+    )
+
+    non_default_name = f"pii-non-default-{uuid.uuid4().hex[:8]}"
+    null_non_default = make_project(organization, workspace, name=non_default_name)
+    execute_one(
+        "UPDATE tracer_project SET workspace_id = NULL WHERE id = %s",
+        [null_non_default.id],
+    )
+    null_non_default.refresh_from_db()
+    make_project(
+        organization,
+        other_workspace,
+        PII_ON,
+        name=non_default_name,
+        trace_type="experiment",
+    )
+
+    result = read_effective(null_proj, null_non_default)
+
+    assert result[str(null_proj.id)] is True
+    assert project_pii_redaction_enabled(null_proj) is True
+    assert result[str(null_non_default.id)] is False
+    assert project_pii_redaction_enabled(null_non_default) is False

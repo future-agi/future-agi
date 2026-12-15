@@ -323,7 +323,7 @@ def test_the_migration_puts_existing_design_releases_in_their_jobs_workspace(
     from django.apps import apps
 
     backfill = importlib.import_module(
-        "simulate.migrations.0175_backfill_harness_release_workspace"
+        "simulate.migrations.0187_backfill_harness_release_workspace"
     )._backfill
     first = _workspace(organization, user, "Workspace A")
     second = _workspace(organization, user, "Workspace B")

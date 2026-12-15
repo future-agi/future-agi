@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "bitrix24"
+version: "1.0.0"
+name: "Bitrix24"
+description: "All-in-one CRM platform with deal funnels, smart processes, and sales telephony."
+vendor:
+  name: "Bitrix"
+  domains:
+    - "bitrix24.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "crm"
+  - "sales"
+  - "collaboration"
+tags:
+  - "crm"
+  - "funnels"
+  - "smart-processes"
+  - "telephony"
+docsUrl: "https://apidocs.bitrix24.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.bitrix24.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

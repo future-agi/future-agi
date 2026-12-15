@@ -7,7 +7,14 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.authentication import viewer_denied
+from model_hub.selectors.error_localizer import (
+    list_error_localizer_tasks_for_call_executions,
+)
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.serializers.requests.agent_definition import (
+    stored_livekit_url,
+    validate_livekit_url_value,
+)
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
@@ -32,7 +39,7 @@ from simulate.services.agent_definition import (
     validate_agent_knowledge_base,
 )
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.harness_agent_versions import connected_agent, environment_owned
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -49,6 +56,7 @@ from simulate.utils.eval_summary import (
     _get_eval_config_for_agent_version,
 )
 from simulate.utils.recording_visibility import recordings_kept_context
+from simulate.utils.test_execution_utils import visible_transcripts_prefetch
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_errors import build_error_envelope
@@ -76,9 +84,21 @@ def _error_response(message, status_code, *, code=None):
     )
 
 
+def _managed_by_environment(agent):
+    # Its environment decides which version is in use; a change here would move or
+    # rewrite the environment's checked version.
+    if not environment_owned(agent.id):
+        return None
+    return _error_response(
+        "An environment manages this agent; change it from there",
+        status.HTTP_409_CONFLICT,
+        code="managed_by_environment",
+    )
+
+
 def _agents_page_only(agent):
     if not connected_agent(agent.id):
-        return None
+        return _managed_by_environment(agent)
     return Response(
         build_error_envelope(
             "This agent's versions are managed on its agent page",
@@ -181,6 +201,29 @@ class CreateAgentVersionView(APIView):
                 if refused is not None:
                     return refused
                 validated = dict(request.validated_data)
+                if "livekit_url" in validated:
+                    cleaned_url = str(validated.get("livekit_url") or "").strip()
+                    if cleaned_url:
+                        is_unchanged = cleaned_url == stored_livekit_url(agent)
+                        try:
+                            validated["livekit_url"] = validate_livekit_url_value(
+                                cleaned_url,
+                                allow_legacy_schemes=is_unchanged,
+                            )
+                        except serializers.ValidationError as exc:
+                            messages = (
+                                [str(item) for item in exc.detail]
+                                if isinstance(exc.detail, list)
+                                else [str(exc.detail)]
+                            )
+                            return Response(
+                                build_error_envelope(
+                                    "Invalid data for agent update",
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    details={"livekit_url": messages},
+                                ),
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
                 commit_message = validated.get("commit_message", "")
                 observability_enabled = validated.get("observability_enabled")
                 source = writer_source(
@@ -404,6 +447,7 @@ class RestoreAgentVersionView(APIView):
             200: AgentVersionRestoreResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -416,6 +460,9 @@ class RestoreAgentVersionView(APIView):
         try:
             with transaction.atomic():
                 agent, workspace = lock_request_agent(request, agent_id)
+                refused = _managed_by_environment(agent)
+                if refused is not None:
+                    return refused
                 version = AgentVersion.objects.get(
                     id=version_id, agent_definition=agent
                 )
@@ -528,9 +575,16 @@ class AgentVersionCallExecutionView(APIView):
                 deleted=False,
             )
 
-            call_executions = CallExecution.objects.filter(
-                agent_version=version, status="completed", eval_outputs__isnull=False
-            ).exclude(eval_outputs={})
+            call_executions = (
+                CallExecution.objects.filter(
+                    agent_version=version,
+                    status="completed",
+                    eval_outputs__isnull=False,
+                )
+                .exclude(eval_outputs={})
+                .select_related("scenario", "test_execution")
+                .prefetch_related(visible_transcripts_prefetch())
+            )
 
             paginator = ExtendedPageNumberPagination()
             # The call-log grid sends page_size, as it does to the trace lists;
@@ -540,10 +594,16 @@ class AgentVersionCallExecutionView(APIView):
             result_page = paginator.paginate_queryset(call_executions, request)
             # Whether each row's run keeps recordings, asked for the page at
             # once rather than once per row.
+            context = recordings_kept_context(result_page or [])
+            context["error_localizer_tasks_by_call"] = (
+                list_error_localizer_tasks_for_call_executions(
+                    [call.id for call in (result_page or ())], workspace=None
+                )
+            )
             serializer = CallExecutionSerializer(
                 result_page,
                 many=True,
-                context=recordings_kept_context(result_page or []),
+                context=context,
             )
 
             return paginator.get_paginated_response(serializer.data)

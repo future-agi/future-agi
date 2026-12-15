@@ -27,10 +27,13 @@ export const ONE_TIME_PARAMS = new Set([
   "oauth_code",
   "onboarding_token",
   "onboarding_gcp_token",
+  "aws_link_code",
   "code_challenge",
   "samlresponse",
   "samlrequest",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 // Every parameter whose name starts with one of these is one-time as well:
@@ -67,8 +70,11 @@ export const ONE_TIME_SECRET_PARAMS = new Set([
   "oauth_code",
   "onboarding_token",
   "onboarding_gcp_token",
+  "aws_link_code",
   "samlresponse",
   "relaystate",
+  "connect",
+  "t",
 ]);
 
 const BASE = "https://analytics-url.invalid";

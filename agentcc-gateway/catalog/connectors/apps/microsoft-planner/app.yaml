@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "microsoft-planner"
+version: "1.0.0"
+name: "Microsoft Planner"
+description: "Manage Microsoft 365 Planner plans, buckets, and tasks via the Microsoft Graph REST API v1.0."
+vendor:
+  name: "Microsoft Planner"
+  domains:
+    - "graph.microsoft.com"
+    - "microsoft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "project-management"
+  - "productivity"
+tags:
+  - "productivity"
+  - "project-management"
+docsUrl: "https://learn.microsoft.com/en-us/graph/api/resources/planner-overview"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/planner-overview"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://learn.microsoft.com/en-us/graph/api/resources/planner-overview"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

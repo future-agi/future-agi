@@ -556,6 +556,7 @@ EARLIER_PRIVATE_PREFIXES = (
 # around the agent.
 ADDED_PRIVATE_PREFIXES = (
     "code-archives/",
+    "falcon-ai/",
     "harness-environments/",
     "harness-authoring/",
     "harness-sealed/",
@@ -569,6 +570,10 @@ ADDED_PRIVATE_PREFIXES = (
     "environment-source-snapshots/",
     "harness-design-documents/",
     "harness-trial-media/",
+    "rl-logs/",
+    "environment-contracts/",
+    # Knowledge base files, read through short-lived signed URLs.
+    "knowledge-base/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {
