@@ -695,6 +695,8 @@ function SourceReviewEditor({
       .map((source) => ({ id: source.pin.source_id, kind: "table", source })),
   ]);
 
+  const acceptButtonVariant = changingTable ? "outlined" : "contained";
+
   return (
     <Stack spacing={2} sx={{ flex: 1 }}>
       {state === "reading" &&
@@ -967,8 +969,7 @@ function SourceReviewEditor({
             )}
             {!onAcceptable && (state === "ready" || state === "accepting") && (
               <Button
-                // eslint-disable-next-line no-restricted-syntax -- ds: primary vs secondary CTA priority
-                variant={changingTable ? "outlined" : "contained"}
+                variant={acceptButtonVariant}
                 size="small"
                 disabled={!editable || !canAccept}
                 onClick={doAccept}

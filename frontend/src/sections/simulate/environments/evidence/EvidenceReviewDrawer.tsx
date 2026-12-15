@@ -292,6 +292,7 @@ export default function EvidenceReviewDrawer({
         : data?.epoch_blocker?.message || tickOne);
 
   const kind = data?.source_kind ?? "session";
+  const addButtonVariant = showEpochButton ? "outlined" : "contained";
   return (
     <SideDrawer open={open} onClose={onClose} width={960}>
       <Stack sx={{ height: "100%" }} data-testid="evidence-review">
@@ -530,8 +531,7 @@ export default function EvidenceReviewDrawer({
                 <span>
                   <LoadingButton
                     size="small"
-                    // eslint-disable-next-line no-restricted-syntax -- ds: primary vs secondary CTA priority
-                    variant={showEpochButton ? "outlined" : "contained"}
+                    variant={addButtonVariant}
                     color="primary"
                     disabled={Boolean(addReason)}
                     loading={add.isPending}
