@@ -255,6 +255,7 @@ function RunTraceTableStub({
   rerunDisabledReason,
   onRerunScenarios,
   onRerunInRun,
+  onRerunEvalsInRun,
   onAskCalls,
   askDisabledReason,
 }) {
@@ -298,6 +299,7 @@ function RunTraceTableStub({
       )}
       <span>{`ask-off:${askDisabledReason ?? "-"}`}</span>
       {onRerunInRun && <span>rerun-in-run</span>}
+      {onRerunEvalsInRun && <span>rerun-evals-in-run</span>}
       <button
         type="button"
         onClick={() => onOpenCall({ id: "c1", simulationCallType: "voice" })}
@@ -319,6 +321,7 @@ RunTraceTableStub.propTypes = {
   rerunDisabledReason: PropTypes.string,
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
+  onRerunEvalsInRun: PropTypes.func,
   onAskCalls: PropTypes.func,
   askDisabledReason: PropTypes.string,
 };
@@ -920,6 +923,7 @@ describe("RunDetail", () => {
     expect(screen.queryByRole("button", { name: /Run again/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "rerun ticked" })).toBeNull();
     expect(screen.queryByText("rerun-in-run")).toBeNull();
+    expect(screen.queryByText("rerun-evals-in-run")).toBeNull();
     expect(screen.queryByRole("button", { name: "Debug failures" })).toBeNull();
     stubTickable = true;
   });
