@@ -1878,9 +1878,7 @@ class MemberRemoveAPIView(APIView):
             list_member_created_gateway_keys,
         )
 
-        created_gateway_keys = list_member_created_gateway_keys(
-            organization, user_id
-        )
+        created_gateway_keys = list_member_created_gateway_keys(organization, user_id)
 
         # Audit log (inline, since delete signals won't fire for soft-deactivate)
         log_audit(
