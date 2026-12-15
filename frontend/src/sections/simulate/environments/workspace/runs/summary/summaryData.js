@@ -41,6 +41,7 @@ export function buildSummaryRow(run, scores) {
     status: run?.status,
     lifecycleState: run?.runState ?? null,
     runState: run?.runState ?? run?.status,
+    capacityQueue: run?.capacityQueue ?? null,
     statusReason: run?.statusReason ?? null,
     stop: run?.stop ?? null,
     stoppable: !!run?.stoppable,
@@ -82,6 +83,7 @@ export function sameRunVersion(a, b, versionOf = versionKeyOf) {
 
 const NON_BASELINE_STATES = new Set([
   "queued",
+  "waiting_for_capacity",
   "booting",
   "running",
   "grading",

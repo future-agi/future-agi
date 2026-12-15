@@ -1,9 +1,17 @@
 """Who the user tools count as a member of an organization."""
 
-from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Subquery
 from django.db.models.functions import Coalesce
 
+from accounts.services.workspace_members import org_member_user_ids
 from ai_tools.base import ToolContext, ToolResult
+
+__all__ = [
+    "SUPPORT_SESSION_MESSAGE",
+    "org_member_user_ids",
+    "org_role_expression",
+    "refuse_support_session",
+]
 
 # The wording the REST routes that refuse a session support started for the
 # user (key minting, switching and deleting, and the sign-in routes) give it.
@@ -29,34 +37,6 @@ def refuse_support_session(context: ToolContext) -> ToolResult | None:
 
 def _organization_id(organization):
     return getattr(organization, "pk", organization)
-
-
-def org_member_user_ids(organization):
-    """Ids of the users who are members of ``organization`` (an instance or id).
-
-    The same rule as ``User.get_membership_level(organization) is not None``:
-    an active, non-deleted membership of the organization, or, for an account
-    with no membership row of any state (deleted rows included) for that
-    organization, the legacy ``User.organization`` link. A removed member, whose
-    row is inactive or deleted, is not a member whatever ``User.organization``
-    still says. No organization has no members: the legacy link counts only
-    when it names an organization.
-    """
-    from accounts.models.organization_membership import OrganizationMembership
-    from accounts.models.user import User
-
-    org_id = _organization_id(organization)
-    if org_id is None:
-        return User.objects.none().values("id")
-    active = OrganizationMembership.no_workspace_objects.filter(
-        organization_id=org_id, is_active=True
-    ).values("user_id")
-    with_any_row = OrganizationMembership._base_manager.filter(
-        organization_id=org_id
-    ).values("user_id")
-    return User.objects.filter(
-        Q(id__in=active) | (Q(organization_id=org_id) & ~Q(id__in=with_any_row))
-    ).values("id")
 
 
 def org_role_expression(organization):

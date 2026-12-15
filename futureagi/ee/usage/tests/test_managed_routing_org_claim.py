@@ -18,11 +18,18 @@ from structlog.testing import capture_logs
 from ee.licensing import activation_client
 from ee.usage.services import gateway_llm_client as gateway
 
-mr = pytest.importorskip("model_hub.services.model_route")
-
 PROFILE = "AGENTCC_DEPLOYMENT_PROFILE"
 LICENSED = "fa-org-licensed"
 OFF = "managed_routing_off"
+
+
+def _mr():
+    return pytest.importorskip("model_hub.services.model_route")
+
+
+@pytest.fixture(autouse=True)
+def _require_model_route():
+    _mr()
 
 
 @pytest.fixture
@@ -61,6 +68,7 @@ def self_hosted(monkeypatch, profile="self-hosted"):
 
 
 def admitted(port):
+    mr = _mr()
     gateway_route = port.authorize(
         organization_id="org-one",
         workspace_id="ws-one",
@@ -102,6 +110,7 @@ def eligible(port, org="org-one"):
 def test_self_hosted_with_a_claim_sends_the_licensed_org_on_the_completion(
     routing, monkeypatch, profile
 ):
+    mr = _mr()
     self_hosted(monkeypatch, profile)
     claim(monkeypatch, LICENSED)
     port = routing.CloudGatewayRouting()
@@ -141,6 +150,7 @@ def test_self_hosted_with_a_claim_reads_eligibility_for_the_licensed_org(
 def test_self_hosted_with_a_claim_refuses_an_answer_for_the_request_org(
     routing, monkeypatch
 ):
+    mr = _mr()
     self_hosted(monkeypatch)
     claim(monkeypatch, LICENSED)
     eligibility_post(monkeypatch, "org-one")
@@ -184,6 +194,7 @@ def refusals(monkeypatch):
 
 
 def assert_off(routing, monkeypatch, reason):
+    mr = _mr()
     sends = refusals(monkeypatch)
     port = routing.CloudGatewayRouting()
     assert routing._off_reason() == reason
@@ -315,6 +326,7 @@ def test_self_hosted_admission_refuses_without_a_bound_org_even_past_the_check(
 ):
     """A token that goes cold between the off check and admission refuses;
     it never falls back to the request organization."""
+    mr = _mr()
     self_hosted(monkeypatch)
     sends = refusals(monkeypatch)
 
@@ -337,6 +349,7 @@ def test_self_hosted_admission_refuses_without_a_bound_org_even_past_the_check(
 
 
 def test_self_hosted_turns_on_once_a_bound_token_is_cached(routing, monkeypatch):
+    mr = _mr()
     self_hosted(monkeypatch)
     cached(monkeypatch, None)
     port = routing.CloudGatewayRouting()
@@ -352,6 +365,7 @@ def test_self_hosted_turns_on_once_a_bound_token_is_cached(routing, monkeypatch)
 def test_self_hosted_registration_does_not_wait_for_the_token(routing, monkeypatch):
     """Startup installs the port on configuration alone: a cold token at
     startup turns each request off, never the whole process."""
+    mr = _mr()
     self_hosted(monkeypatch)
     read = cached(monkeypatch, None)
     monkeypatch.setattr(routing, "_LEDGER_FACTORY", "unittest.mock:Mock")
@@ -371,6 +385,7 @@ def test_self_hosted_registration_does_not_wait_for_the_token(routing, monkeypat
 
 
 def test_hosted_ignores_any_claim(routing, monkeypatch):
+    mr = _mr()
     self_hosted(monkeypatch, "hosted")
     accessor = Mock(side_effect=AssertionError("hosted must not read the license"))
     monkeypatch.setattr(activation_client, "cached_service_token", accessor)
@@ -392,6 +407,7 @@ def test_hosted_ignores_any_claim(routing, monkeypatch):
 
 
 def test_hosted_request_headers_are_unchanged(routing, monkeypatch):
+    mr = _mr()
     self_hosted(monkeypatch, "hosted")
     claim(monkeypatch, LICENSED)
     gateway_route, route = admitted(routing.CloudGatewayRouting())
@@ -409,6 +425,7 @@ def test_hosted_request_headers_are_unchanged(routing, monkeypatch):
 
 
 def _route_for(port):
+    mr = _mr()
     return mr.ModelRoute(
         mode=mr.MODE_MANAGED,
         provider="openai",
@@ -425,6 +442,8 @@ def _route_for(port):
     ["", " fa-org", "fa-org ", "_fa-org", "fa org", "fa\norg", "a" * 129, 42, True],
 )
 def test_the_adapter_revalidates_the_ports_billed_org(value):
+    mr = _mr()
+
     class Port(mr.UnavailableGatewayManagedRouting):
         def billed_organization_id(self, gateway_route):
             return value
@@ -443,6 +462,8 @@ def test_the_adapter_revalidates_the_ports_billed_org(value):
 
 
 def test_the_adapter_sends_a_valid_billed_org_and_none_keeps_the_request_org():
+    mr = _mr()
+
     class Port(mr.UnavailableGatewayManagedRouting):
         billed = None
 
@@ -458,6 +479,8 @@ def test_the_adapter_sends_a_valid_billed_org_and_none_keeps_the_request_org():
 
 
 def test_a_port_without_a_billed_org_keeps_the_request_org(monkeypatch):
+    mr = _mr()
+
     class Port(mr.UnavailableGatewayManagedRouting):
         def request_headers(self, gateway_route):
             return {"X-Org-Id": "spoofed"}

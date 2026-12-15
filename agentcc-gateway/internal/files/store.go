@@ -3,6 +3,7 @@ package files
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"sync"
 	"time"
 
@@ -12,6 +13,33 @@ import (
 
 // DefaultFileTTL is how long files are retained in a shared Redis store.
 const DefaultFileTTL = 7 * 24 * time.Hour
+
+// SharedLimits bounds what a Redis-backed store keeps. Every gateway replica
+// uses the same Redis, so one large file, or one organization's uploads, must
+// not be able to stall it or fill it for everyone else.
+type SharedLimits struct {
+	// MaxFileBytes is the largest file the shared store accepts.
+	MaxFileBytes int64
+	// MaxOrgBytes is the most file content one organization keeps in the
+	// shared store at once. Deleted and expired files no longer count.
+	MaxOrgBytes int64
+}
+
+// DefaultSharedLimits applies to NewRedisStore and NewRedisStoreWithTTL.
+var DefaultSharedLimits = SharedLimits{MaxFileBytes: 8 << 20, MaxOrgBytes: 64 << 20}
+
+// maxSharedMetadataBytes bounds the filename and purpose a shared store keeps
+// with a file, so no part of an upload reaches Redis unbounded. The stored
+// metadata also counts against the organization's quota.
+const maxSharedMetadataBytes = 4 << 10
+
+var (
+	// ErrFileTooLarge is returned for a file over the shared store's MaxFileBytes.
+	ErrFileTooLarge = errors.New("file is larger than the shared file store accepts")
+	// ErrOrgStorageFull is returned when storing a file would put its
+	// organization over the shared store's MaxOrgBytes. Nothing is stored.
+	ErrOrgStorageFull = errors.New("organization file storage is full")
+)
 
 // StoreError reports a shared file-store backend failure without naming Redis
 // keys, file IDs, file contents, or raw backend error text.
@@ -36,9 +64,10 @@ type StoredFile struct {
 
 // Store is a thread-safe file store backed by either process memory or Redis.
 type Store struct {
-	mu    sync.RWMutex
-	files map[string]*StoredFile
-	redis *redisBackend
+	mu     sync.RWMutex
+	files  map[string]*StoredFile
+	redis  *redisBackend
+	limits SharedLimits
 }
 
 // NewStore creates a new in-memory file store.
@@ -55,12 +84,19 @@ func NewRedisStore(client *redisstate.Client, prefix string) *Store {
 
 // NewRedisStoreWithTTL creates a Redis-backed file store with an explicit TTL.
 func NewRedisStoreWithTTL(client *redisstate.Client, prefix string, ttl time.Duration) *Store {
+	return NewRedisStoreWithLimits(client, prefix, ttl, DefaultSharedLimits)
+}
+
+// NewRedisStoreWithLimits creates a Redis-backed file store with an explicit
+// TTL and size limits. A zero limit is not enforced.
+func NewRedisStoreWithLimits(client *redisstate.Client, prefix string, ttl time.Duration, limits SharedLimits) *Store {
 	if ttl <= 0 {
 		ttl = DefaultFileTTL
 	}
 	return &Store{
-		files: make(map[string]*StoredFile),
-		redis: newRedisBackend(client, prefix, ttl),
+		files:  make(map[string]*StoredFile),
+		redis:  newRedisBackend(client, prefix, ttl),
+		limits: limits,
 	}
 }
 
@@ -69,25 +105,49 @@ func (s *Store) Shared() bool {
 	return s.redis != nil
 }
 
+// Limits returns the size limits a shared store enforces; an in-memory store
+// has none (zero values).
+func (s *Store) Limits() SharedLimits {
+	if s.redis == nil {
+		return SharedLimits{}
+	}
+	return s.limits
+}
+
 // Upload stores a file and returns its metadata.
 func (s *Store) Upload(orgID, filename, purpose string, content []byte) *models.FileObject {
 	meta, _ := s.UploadErr(orgID, filename, purpose, content)
 	return meta
 }
 
-// UploadErr stores a file and returns its metadata or a *StoreError on backend failure.
+// UploadErr stores a file and returns its metadata or a *StoreError on backend
+// failure. A shared store returns ErrFileTooLarge or ErrOrgStorageFull, and
+// stores nothing, when the file is over its limits.
 func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*models.FileObject, error) {
+	if s.redis != nil {
+		if s.limits.MaxFileBytes > 0 && int64(len(content)) > s.limits.MaxFileBytes {
+			return nil, ErrFileTooLarge
+		}
+		if len(filename)+len(purpose) > maxSharedMetadataBytes {
+			return nil, ErrFileTooLarge
+		}
+	}
 	id := generateFileID()
 	data := append([]byte(nil), content...)
+	now := time.Now()
 
 	meta := models.FileObject{
 		ID:        id,
 		Object:    "file",
 		Bytes:     len(data),
-		CreatedAt: time.Now().Unix(),
+		CreatedAt: now.Unix(),
 		Filename:  filename,
 		Purpose:   purpose,
 		Status:    "uploaded",
+	}
+	if s.redis != nil && s.redis.ttl > 0 {
+		exp := now.Add(s.redis.ttl).Unix()
+		meta.ExpiresAt = &exp
 	}
 
 	stored := &StoredFile{
@@ -97,7 +157,7 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 	}
 
 	if s.redis != nil {
-		if err := s.redis.upload(stored); err != nil {
+		if err := s.redis.upload(stored, s.limits.MaxOrgBytes); err != nil {
 			return nil, err
 		}
 		return &meta, nil
@@ -110,7 +170,20 @@ func (s *Store) UploadErr(orgID, filename, purpose string, content []byte) (*mod
 	return &meta, nil
 }
 
-// Get retrieves a file by ID with org isolation.
+// newFileID returns "file-" and 96 random bits in hex, as async job ids are.
+// An id carries nothing about other uploads: a process-wide counter told any
+// org how many files every org had uploaded before it, and made other orgs'
+// ids guessable.
+func newFileID() string {
+	b := make([]byte, 12)
+	if _, err := rand.Read(b); err != nil {
+		panic("crypto/rand.Read failed: " + err.Error())
+	}
+	return "file-" + hex.EncodeToString(b)
+}
+
+// Get retrieves a file by ID. It returns nil unless the file belongs to orgID
+// exactly: "" is the no-org tenant, not a wildcard.
 func (s *Store) Get(id, orgID string) *StoredFile {
 	f, _ := s.GetErr(id, orgID)
 	return f
@@ -129,13 +202,14 @@ func (s *Store) GetErr(id, orgID string) (*StoredFile, error) {
 	if f == nil {
 		return nil, nil
 	}
-	if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+	if f.OrgID != orgID {
 		return nil, nil
 	}
 	return f, nil
 }
 
-// List returns all files for an org.
+// List returns the files that belong to orgID exactly ("" lists only no-org
+// files, not every org's).
 func (s *Store) List(orgID, purpose string) []models.FileObject {
 	res, _ := s.ListErr(orgID, purpose)
 	return res
@@ -153,7 +227,7 @@ func (s *Store) ListErr(orgID, purpose string) ([]models.FileObject, error) {
 	var result []models.FileObject
 	for _, f := range s.files {
 		// Filter by org.
-		if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+		if f.OrgID != orgID {
 			continue
 		}
 		// Filter by purpose if specified.
@@ -165,7 +239,7 @@ func (s *Store) ListErr(orgID, purpose string) ([]models.FileObject, error) {
 	return result, nil
 }
 
-// Delete removes a file with org isolation. Returns true if deleted.
+// Delete removes a file that belongs to orgID exactly. Returns true if deleted.
 func (s *Store) Delete(id, orgID string) bool {
 	ok, _ := s.DeleteErr(id, orgID)
 	return ok
@@ -184,7 +258,7 @@ func (s *Store) DeleteErr(id, orgID string) (bool, error) {
 	if f == nil {
 		return false, nil
 	}
-	if f.OrgID != "" && orgID != "" && f.OrgID != orgID {
+	if f.OrgID != orgID {
 		return false, nil
 	}
 	delete(s.files, id)

@@ -75,6 +75,7 @@ def _model_hub_key_row(org_id, provider: str, api_key: str, workspace_id=None):
     )
 
 
+@pytest.mark.django_db
 def test_openrouter_gateway_byok_key_resolves_for_eval_judge_unpatched(monkeypatch):
     """Exercises real CredentialManager decrypt -> gateway_provider_keys ->
     provider_keys / LiteLLMModelManager / create_eval_instance without patching
@@ -111,6 +112,10 @@ def test_openrouter_gateway_byok_key_resolves_for_eval_judge_unpatched(monkeypat
             side_effect=__import__(
                 "model_hub.models.custom_models", fromlist=["CustomAIModel"]
             ).CustomAIModel.DoesNotExist,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.filter",
+            return_value=SimpleNamespace(values=lambda *a, **kw: []),
         ),
         patch.object(LiteLLMModelManager, "_find_api_key_entry", return_value=None),
     ):
@@ -164,6 +169,7 @@ def test_openrouter_gateway_byok_key_resolves_for_eval_judge_unpatched(monkeypat
         assert evaluator.org_id == str(org_id)
 
 
+@pytest.mark.django_db
 def test_openrouter_model_hub_key_and_binding_model_override_resolve(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     org_id = uuid4()
@@ -195,6 +201,10 @@ def test_openrouter_model_hub_key_and_binding_model_override_resolve(monkeypatch
             side_effect=__import__(
                 "model_hub.models.custom_models", fromlist=["CustomAIModel"]
             ).CustomAIModel.DoesNotExist,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.filter",
+            return_value=SimpleNamespace(values=lambda *a, **kw: []),
         ),
         patch.object(
             LiteLLMModelManager, "_find_api_key_entry", return_value=api_key_row
@@ -467,6 +477,7 @@ def test_eval_playground_missing_key_names_ai_gateway_providers(
     assert "Please retry." not in body_text
 
 
+@pytest.mark.django_db
 def test_plain_gpt_4o_mini_judge_falls_back_to_openrouter_byok_org(monkeypatch):
     """Under an OpenRouter-only org (no OpenAI key), plain 'gpt-4o-mini' resolves
     to OpenRouter BYOK credentials and rewrites the model to 'openrouter/openai/gpt-4o-mini'."""
@@ -502,6 +513,10 @@ def test_plain_gpt_4o_mini_judge_falls_back_to_openrouter_byok_org(monkeypatch):
             side_effect=__import__(
                 "model_hub.models.custom_models", fromlist=["CustomAIModel"]
             ).CustomAIModel.DoesNotExist,
+        ),
+        patch(
+            "agentic_eval.core_evals.run_prompt.litellm_models.CustomAIModel.objects.filter",
+            return_value=SimpleNamespace(values=lambda *a, **kw: []),
         ),
         patch.object(LiteLLMModelManager, "_find_api_key_entry", return_value=None),
     ):

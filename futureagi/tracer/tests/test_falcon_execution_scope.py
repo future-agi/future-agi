@@ -444,7 +444,7 @@ def test_socket_constructs_unassigned_foreground_context(
     assignment, monkeypatch, settings, saml
 ):
     from types import SimpleNamespace
-    from urllib.parse import urlencode
+    from urllib.parse import quote, urlencode
 
     from asgiref.sync import async_to_sync
 
@@ -464,7 +464,8 @@ def test_socket_constructs_unassigned_foreground_context(
     token = generate_encrypted_message(
         {"user_id": str(ctx.user_id), "id": str(token_id)}
     )
-    query = urlencode({"token": token, "workspace_id": str(ctx.workspace_id)})
+    query = urlencode({"workspace_id": str(ctx.workspace_id)})
+    subprotocols = ["fi.auth.v1", f"bearer.{quote(token, safe='')}"]
     conversation = Conversation.objects.create(
         organization=ctx.organization, workspace=ctx.workspace, user=ctx.user
     )
@@ -490,7 +491,9 @@ def test_socket_constructs_unassigned_foreground_context(
 
     async def chat():
         socket = WebsocketCommunicator(
-            JWTAuthMiddleware(observe_authenticated_socket), f"/ws/falcon-ai/?{query}"
+            JWTAuthMiddleware(observe_authenticated_socket),
+            f"/ws/falcon-ai/?{query}",
+            subprotocols=subprotocols,
         )
         try:
             connected, _ = await socket.connect(timeout=5)
@@ -526,6 +529,11 @@ def test_socket_constructs_unassigned_foreground_context(
     )
     assert delivered.auth_scope is None and delivered.background_execution_scope is None
     assert delivered.assigned_trace_id is None
+    # Only the bound organization's id reaches the tools, as a plain value.
+    if saml:
+        assert str(delivered.scoped_organization_id) == str(ctx.organization_id)
+    else:
+        assert delivered.scoped_organization_id is None
 
 
 @pytest.mark.requires_ee

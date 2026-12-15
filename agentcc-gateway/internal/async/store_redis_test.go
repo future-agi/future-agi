@@ -133,14 +133,17 @@ func TestRedisWorker_SingleLeaseCrossReplicaCancelAndReap(t *testing.T) {
 
 	// 1. Submit on storeA without a running worker on A; worker B claims and runs once.
 	var runs atomic.Int32
-	workerB := NewWorker(storeB, func(ctx context.Context, req *models.ChatCompletionRequest, meta map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
-		runs.Add(1)
-		keyID, orgID, hash, ok := SubmitterFromContext(ctx)
-		if !ok || keyID != "k-1" || orgID != "org-a" || hash != "h-1" {
-			return nil, nil, errors.New("missing submitter identity")
-		}
-		return &models.ChatCompletionResponse{ID: "resp-b", Model: req.Model}, nil, nil
-	}, 2)
+	workerB := NewWorker(storeB, WorkerConfig{
+		MaxWorkers: 2,
+		ProviderFn: func(ctx context.Context, req *models.ChatCompletionRequest, meta map[string]string) (*models.ChatCompletionResponse, map[string]string, error) {
+			runs.Add(1)
+			keyID, orgID, hash, ok := SubmitterFromContext(ctx)
+			if !ok || keyID != "k-1" || orgID != "org-a" || hash != "h-1" {
+				return nil, nil, errors.New("missing submitter identity")
+			}
+			return &models.ChatCompletionResponse{ID: "resp-b", Model: req.Model}, nil, nil
+		},
+	})
 	workerB.SetLeaseTiming(300*time.Millisecond, 25*time.Millisecond, 50*time.Millisecond)
 	workerB.Start()
 	defer workerB.Drain(context.Background())

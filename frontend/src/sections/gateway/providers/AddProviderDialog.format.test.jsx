@@ -281,6 +281,7 @@ describe("provider format transitions", () => {
         "Gemini",
         "Azure",
         "Bedrock",
+        "Deepgram",
         "System One (decision models)",
       ]);
       await userEvent.click(
@@ -298,6 +299,69 @@ describe("provider format transitions", () => {
         }),
         expect.any(Object),
       );
+    },
+  );
+});
+
+// Deepgram (native speech adapter), Telnyx and API Route are offered as their
+// own presets, with the base URL and path prefix the gateway's
+// provider_presets.go uses for them.
+describe("speech and router presets", () => {
+  const addListedProvider = async () => {
+    fireEvent.change(screen.getByLabelText(/^API key/), {
+      target: { value: "synthetic-provider-key" },
+    });
+    await waitFor(() => expect(fetchMutate).toHaveBeenCalled());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Select all" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Add provider" }),
+      ).toBeEnabled(),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    return updateMutate.mock.calls[0][0];
+  };
+
+  it("adds Deepgram on its host-root base URL with no OpenAI path prefix", async () => {
+    renderDialog();
+    await pickProvider("Deepgram");
+    expect(screen.getByLabelText(/^Base URL/)).toHaveValue(
+      "https://api.deepgram.com",
+    );
+    expect(await formatField()).toHaveTextContent("Deepgram");
+
+    const saved = await addListedProvider();
+    expect(saved.name).toBe("deepgram");
+    expect(saved.config).toMatchObject({
+      base_url: "https://api.deepgram.com",
+      api_format: "deepgram",
+      api_key: "synthetic-provider-key",
+      models: ["synthetic-model"],
+    });
+    expect(saved.config).not.toHaveProperty("api_path_prefix");
+  });
+
+  it.each([
+    ["Telnyx", "telnyx", "https://api.telnyx.com/v2/ai", "/openai"],
+    ["API Route", "api-route", "https://global.api-route.com", "/v1"],
+  ])(
+    "adds %s with the gateway's base URL and path prefix",
+    async (label, name, baseUrl, prefix) => {
+      renderDialog();
+      await pickProvider(label);
+      expect(screen.getByLabelText(/^Base URL/)).toHaveValue(baseUrl);
+
+      const saved = await addListedProvider();
+      expect(saved.name).toBe(name);
+      expect(saved.config).toMatchObject({
+        base_url: baseUrl,
+        api_format: "openai",
+        api_path_prefix: prefix,
+        api_key: "synthetic-provider-key",
+      });
     },
   );
 });

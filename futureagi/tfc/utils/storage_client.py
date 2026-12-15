@@ -367,10 +367,8 @@ def extract_object_key(file_url: str, bucket_name: str) -> str:
 
 ANONYMOUS_READ_ACTION = "s3:GetObject"
 
-# Everything the app reads only with its own keys is private; prefixes served by
-# public URL (get_object_url) are the exceptions: run recordings and artifacts
-# (alk-harness/, alk-sim/), Falcon attachments (falcon-ai/) and user uploads. A
-# new prefix read only with the app's keys goes here.
+# Prefixes the app reads only with its own keys or serves through short-lived
+# signed URLs. A new prefix read that way goes here.
 PRIVATE_PREFIXES = (
     # Agent code: fix runs, uploaded sources, connected repository checkouts,
     # chat workspaces and the contracts read from them.
@@ -397,6 +395,12 @@ PRIVATE_PREFIXES = (
     # Trial visual media (browser/desktop screenshots and replay videos) that may capture
     # authenticated portals and must only be served through short-lived presigned URLs.
     "harness-trial-media/",
+    # Knowledge base files: models read them through short-lived signed URLs,
+    # users through the authenticated download route.
+    "knowledge-base/",
+    # RL training/session logs and approved environment contracts.
+    "rl-logs/",
+    "environment-contracts/",
 )
 PRIVATE_OBJECTS_SID = "PrivateObjectsNotAnonymous"
 
@@ -557,7 +561,15 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
                 _private_objects_statement(bucket_name),
             ],
         }
-        client.set_bucket_policy(bucket_name, json.dumps(policy))
+        try:
+            client.set_bucket_policy(bucket_name, json.dumps(policy))
+        except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+            logger.warning(
+                "storage_bucket_policy_create_failed",
+                bucket=bucket_name,
+                error=str(exc),
+            )
+            return
         _checked_bucket_policies.add(bucket_name)
         return
     # MinIO only: an operator's own S3 bucket policy is theirs. Once per process,
@@ -568,3 +580,28 @@ def ensure_bucket(client: Minio, bucket_name: str) -> None:
         and _tighten_existing_bucket_policy(client, bucket_name)
     ):
         _checked_bucket_policies.add(bucket_name)
+
+
+def tighten_bundled_bucket_policy_on_startup(bucket_name: str | None = None) -> bool:
+    """Tighten the bundled MinIO upload bucket policy on app startup so upgraded
+    installs immediately protect newly added private prefixes without waiting for
+    the next upload. Never raises on startup."""
+    if not STORAGE_BUNDLED or STORAGE_BACKEND != "minio":
+        return False
+    target_bucket = bucket_name or os.getenv("S3_BUCKET", "futureagi")
+    if not target_bucket or target_bucket in _checked_bucket_policies:
+        return False
+    try:
+        client = get_storage_client()
+        if not client.bucket_exists(target_bucket):
+            return False
+        if _tighten_existing_bucket_policy(client, target_bucket):
+            _checked_bucket_policies.add(target_bucket)
+            return True
+    except (S3Error, OSError, RuntimeError, ValueError) as exc:  # noqa: BLE001
+        logger.warning(
+            "storage_bucket_policy_startup_tighten_failed",
+            bucket=target_bucket,
+            error=str(exc),
+        )
+    return False

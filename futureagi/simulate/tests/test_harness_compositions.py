@@ -47,8 +47,9 @@ from simulate.services.hosted_harness_gateway import (
 from simulate.services.hosted_harness_ingestion import receipt_outcome_status
 from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.services.run_results_v3 import call_outcome
+from simulate.tests.sandbox_reads import reading_exec
 from simulate.tests.test_hosted_harness_conversation import _payload
-from simulate.tests.test_hosted_harness_gateway import _Daytona
+from simulate.tests.test_hosted_harness_gateway import _Daytona, _exited_gateway
 
 JOBS = "/simulate/api/harness-jobs/"
 ENVIRONMENTS = "/simulate/api/harness-environments/"
@@ -1110,16 +1111,10 @@ class TestOutputArchive:
         attempt = _attempted(job)
         too_large = hosted_harness_gateway._ADAPTATION_TOO_LARGE_EXIT
 
-        class Files:
-            def download_file(self, path, timeout):
-                assert "adaptation.tar.gz" not in path
-                raise SandboxNotFoundError(path)
-
         sandbox = SimpleNamespace(
-            fs=Files(),
             process=SimpleNamespace(
-                exec=lambda *args, **kwargs: SimpleNamespace(
-                    exit_code=too_large, result=""
+                exec=reading_exec(
+                    {}, lambda *a, **kw: SimpleNamespace(exit_code=too_large, result="")
                 )
             ),
         )
@@ -1131,6 +1126,33 @@ class TestOutputArchive:
 
         assert settled.state == HostedHarnessJob.State.FAILED
         assert settled.failure["code"] == "adaptation_result_missing"
+
+    @pytest.mark.django_db
+    def test_one_streaming_past_the_limit_fails_and_its_sandbox_is_deleted(
+        self, organization, monkeypatch
+    ):
+        monkeypatch.setattr(hosted_harness_gateway, "_ADAPTATION_MAX_BYTES", 1024)
+        job = _adaptation(organization, mode="review")
+        attempt = _attempted(job)
+        client = _Daytona()
+        streamed = []
+
+        def download_file_stream(path, timeout=None):
+            # Larger than the size checked when it was packed.
+            streamed.append(path)
+            yield b"\0" * 1025
+
+        client.sandbox.fs.download_file_stream = download_file_stream
+
+        settled = _exited_gateway(client, monkeypatch).reconcile_completed(attempt)
+
+        assert streamed == ["/tmp/adaptation.tar.gz"]
+        assert settled.state == HostedHarnessJob.State.FAILED
+        assert settled.failure["code"] == "adaptation_result_missing"
+        attempt.refresh_from_db()
+        assert attempt.terminal_stage == HostedHarnessJob.State.FAILED
+        assert attempt.cleanup_verified_at is not None
+        assert client.lifecycle == ["delete"]
 
 
 # --- a suite edited in the chat -----------------------------------------------------------------
@@ -1311,3 +1333,186 @@ class TestModelCall:
             harness_fit._ask_model("task", {})
 
         assert time.monotonic() - began < 1.4
+
+
+def _compose_alerts(capture, organization, workspace, archives, keys, key, letter="a"):
+    from structlog.testing import capture_logs
+
+    suite = _suite(archives, _environment(organization), keys, letter=letter)
+    with capture_logs() as logs, capture(execute=True):
+        job = _hosted(organization, workspace, suite, key=key)
+    return job, [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+
+@pytest.mark.django_db
+class TestCompositionWidthAlert:
+    """Runs inherit the width a composition stores and ask for no more, so a composition
+    held to one world is where the team is told (TH-14737)."""
+
+    @pytest.fixture(autouse=True)
+    def _lane(self, settings):
+        settings.HARNESS_RESOURCE_PROFILES = []
+        settings.ALK_DAYTONA_DOCKERFILE = "/hosted/Dockerfile"
+
+    def test_flag_off_alerts_once_with_the_suite_width(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = False
+        job, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two", "three"],
+            "compose-alert-off",
+        )
+        assert len(alerts) == 1
+        assert alerts[0]["log_level"] == "error"
+        assert alerts[0]["reason"] == "flag_off"
+        assert alerts[0]["composition_id"] == str(job.id)
+        # What the suite could use, not the probe width.
+        assert alerts[0]["requested"] == 3
+        assert alerts[0]["admitted"] == 1
+
+    def test_flag_on_does_not_alert(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-on",
+        )
+        assert alerts == []
+
+    def test_uncertified_image_alerts_as_image_not_certified(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.ALK_DAYTONA_DOCKERFILE = ""
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+        settings.HARNESS_RESOURCE_PROFILES = [
+            {
+                "name": "p4",
+                "connectors": ["hosted_agent", "vapi", "retell_chat"],
+                "cpu_units": 4,
+                "memory_mb": 8192,
+                "disk_gb": 10,
+                "max_parallelism": 4,
+                "snapshot_name": "snap",
+                "snapshot_digest": "sha256:uncertified",
+            }
+        ]
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-image",
+        )
+        assert [a["reason"] for a in alerts] == ["image_not_certified"]
+
+    def test_a_slot_limit_of_one_alerts_as_slot_limit(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_MAX_WORLD_SLOTS = 1
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-slots",
+        )
+        assert [a["reason"] for a in alerts] == ["slot_limit"]
+
+    def test_a_one_world_sandbox_alerts_as_sandbox_capacity(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+    ):
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.ALK_DAYTONA_DOCKERFILE = ""
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["sha256:good"]
+        settings.HARNESS_RESOURCE_PROFILES = [
+            {
+                "name": "p2",
+                "connectors": ["hosted_agent", "vapi", "retell_chat"],
+                "cpu_units": 2,
+                "memory_mb": 2048,
+                "disk_gb": 10,
+                "max_parallelism": 1,
+                "snapshot_name": "snap",
+                "snapshot_digest": "sha256:good",
+            }
+        ]
+        _, alerts = _compose_alerts(
+            django_capture_on_commit_callbacks,
+            organization,
+            workspace,
+            archives,
+            ["one", "two"],
+            "compose-alert-small",
+        )
+        assert [a["reason"] for a in alerts] == ["sandbox_capacity"]
+
+    def test_a_replayed_or_refused_compose_does_not_alert(
+        self,
+        organization,
+        workspace,
+        archives,
+        settings,
+        django_capture_on_commit_callbacks,
+        monkeypatch,
+    ):
+        from structlog.testing import capture_logs
+
+        settings.HARNESS_PARALLELISM_ENABLED = False
+        suite = _suite(archives, _environment(organization), ["one", "two"])
+        with capture_logs(), django_capture_on_commit_callbacks(execute=True):
+            _hosted(organization, workspace, suite, key="compose-alert-replay")
+        # The same request again is a replay: no second alert.
+        with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+            _hosted(organization, workspace, suite, key="compose-alert-replay")
+        assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+        # A request refused after its width is worked out leaves no composition and no alert.
+        def refuse(*_args, **_kwargs):
+            raise releases._error("compose_unsupported", "refused for the test")
+
+        monkeypatch.setattr(releases, "_check_modality", refuse)
+        with (
+            capture_logs() as logs,
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError, match="refused for the test"),
+        ):
+            _hosted(organization, workspace, suite, key="compose-alert-refused")
+        assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]

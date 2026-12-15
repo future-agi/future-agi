@@ -28,10 +28,16 @@ const KeyLogContentRequestMetadata = "key_" + KeyLogContentMetadata
 // Org is the org's resolved privacy setting, tenant.OrgConfig.ContentMode(),
 // which already reads privacy.retention.store_bodies=false as metadata.
 type ContentModeSources struct {
-	Org     string // the org's privacy.content_mode
-	Key     string // the key's log_content metadata
-	Request string // the x-agentcc-log-content header
-	Default string // the global privacy.default_content_mode
+	Org                   string // the org's privacy.content_mode
+	Key                   string // the key's log_content metadata
+	Request               string // the x-agentcc-log-content header
+	Default               string // the global privacy.default_content_mode
+	GatewayLogStorageMode string // the org or global gateway_log_storage_mode ("off", "raw_050", "observe_100")
+}
+
+// LogStorageDisabled reports whether raw represents ZDR log storage OFF ("off").
+func LogStorageDisabled(raw string) bool {
+	return strings.EqualFold(strings.TrimSpace(raw), models.LogStorageModeOff)
 }
 
 var contentModeRank = map[models.ContentMode]int{
@@ -63,6 +69,18 @@ func ResolveContentMode(s ContentModeSources) models.Privacy {
 		if mode, ok := parseContentMode(src.raw); ok && contentModeRank[mode] > contentModeRank[won.ContentMode] {
 			won = models.Privacy{ContentMode: mode, Source: src.name}
 		}
+	}
+	storageMode := strings.TrimSpace(s.GatewayLogStorageMode)
+	if storageMode == "" {
+		storageMode = DefaultGatewayLogStorageMode()
+	}
+	if storageMode != "" {
+		won.GatewayLogStorageMode = strings.ToLower(storageMode)
+	}
+	if LogStorageDisabled(storageMode) {
+		won.ContentMode = models.ContentModeNone
+		won.Source = models.PrivacySourceOrg
+		won.GatewayLogStorageMode = models.LogStorageModeOff
 	}
 	return won
 }
@@ -110,6 +128,22 @@ func parseContentMode(raw string) (models.ContentMode, bool) {
 // defaultContentMode is the global privacy.default_content_mode, installed
 // once at startup by the gateway's wiring.
 var defaultContentMode atomic.Value // models.ContentMode
+
+// defaultLogStorageMode is the global privacy.gateway_log_storage_mode.
+var defaultLogStorageMode atomic.Value // string
+
+// SetDefaultGatewayLogStorageMode sets the global default gateway_log_storage_mode.
+func SetDefaultGatewayLogStorageMode(raw string) {
+	defaultLogStorageMode.Store(strings.ToLower(strings.TrimSpace(raw)))
+}
+
+// DefaultGatewayLogStorageMode returns the global default gateway_log_storage_mode.
+func DefaultGatewayLogStorageMode() string {
+	if mode, ok := defaultLogStorageMode.Load().(string); ok {
+		return mode
+	}
+	return ""
+}
 
 // DefaultContentMode is the global privacy.default_content_mode; full until
 // SetDefaultContentMode installs another.

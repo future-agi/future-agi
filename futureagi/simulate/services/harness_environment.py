@@ -21,11 +21,13 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 import structlog
 from django.db.models import (
+    BooleanField,
     Case,
     Count,
     Exists,
     F,
     Func,
+    IntegerField,
     JSONField,
     OuterRef,
     Prefetch,
@@ -50,13 +52,17 @@ from simulate.constants.harness_environment import (
     AGENT_TYPE_VOICE,
     RUN_KIND_ENVIRONMENT,
     RUN_KIND_SIMULATE,
+    STATUS_APPLYING_SOURCES,
     STATUS_AWAITING_APPROVAL,
     STATUS_BUILDING,
     STATUS_COMPLETED,
     STATUS_FAILED,
     STATUS_NEEDS_INPUT,
+    STATUS_NEEDS_REVIEW,
     STATUS_READING,
+    STATUS_READING_SOURCES,
     STATUS_RUNNING,
+    STATUS_SOURCE_FAILED,
     ActorsTab,
 )
 from simulate.constants.hosted_harness import WORKER_ENFORCEMENT_LABELS
@@ -192,15 +198,31 @@ def annotate_for_list(
         .annotate(n=Count("id", distinct=True))
         .values("n")
     )
+    sdk_runs = (
+        user_executions()
+        .filter(
+            run_test_id=OuterRef("run_test_id"),
+            hosted_harness_job__isnull=True,
+        )
+        .order_by()
+        .values("run_test_id")
+        .annotate(n=Count("id", distinct=True))
+        .values("n")
+    )
     return (
         annotate_design_phase(queryset)
         .annotate(
             registered_scenarios=Coalesce(Subquery(scenarios), 0),
-            simulation_run_count=Coalesce(Subquery(runs), 0),
+            simulation_run_count=Coalesce(Subquery(runs), 0)
+            + Coalesce(Subquery(sdk_runs), 0),
             approval_requested=Exists(
                 _asked_to_approve().filter(job_id=OuterRef("pk"))
             ),
-            sources_reading=Exists(_sources_reading()),
+            sources_reading=Exists(_sources_reading_only()),
+            sources_applying=Exists(_sources_applying()),
+            sources_failed=Exists(_sources_failed()),
+            sources_needs_review=Exists(_sources_needs_review()),
+            sources_accepting=Exists(_sources_accepting()),
             last_execution_id=Subquery(
                 user_executions()
                 .filter(run_test=OuterRef("run_test"))
@@ -228,6 +250,7 @@ def annotate_for_list(
                 queryset=HostedHarnessStageOutput.no_workspace_objects.filter(
                     kind__in=_ROW_STAGE_KINDS, deleted=False
                 )
+                .order_by("-created_at", "-id")
                 .annotate(
                     listed_contract=_contract_facts(F("data")),
                     listed_sub_goal_names=_sub_goal_names(F("data")),
@@ -324,29 +347,56 @@ def filter_for_list(
     return queryset
 
 
+def _strip_lower(expression: Any) -> Lower:
+    return Lower(
+        Func(
+            expression,
+            Value(r"^\s+|\s+$"),
+            Value(""),
+            Value("g"),
+            function="REGEXP_REPLACE",
+            output_field=TextField(),
+        )
+    )
+
+
+def _has_version_contract_q() -> Q:
+    """Whether ``version_contract`` is a non-empty JSON object."""
+    return (
+        Q(version_contract__isnull=False)
+        & Q(version_contract__contains={})
+        & ~Q(version_contract={})
+    )
+
+
 def _with_agent_type(
     queryset: QuerySet[HostedHarnessJob],
 ) -> QuerySet[HostedHarnessJob]:
     """Project the same nullable type as ``agent_type`` without fetching documents."""
     if "version_contract" not in queryset.query.annotations:
         queryset = with_version_contract(queryset)
+    latest_contract = HostedHarnessStageOutput.no_workspace_objects.filter(
+        job=OuterRef("pk"), kind="contract", deleted=False
+    ).order_by("-created_at", "-id")
     return queryset.alias(
         list_design_modality=KT("payload__metadata__design__modality"),
         list_connector=Coalesce(
-            Lower(Trim(KT("payload__agent__connector"))),
+            _strip_lower(KT("payload__agent__connector")),
             Value(""),
             output_field=TextField(),
         ),
-        list_version_modality=Lower(Trim(KT("version_contract__modality"))),
-        list_legacy_modality=Lower(
-            Func(
-                KeyTextTransform("modality", _live_output("contract")),
-                Value(r"^\s+|\s+$"),
-                Value(""),
-                Value("g"),
-                function="REGEXP_REPLACE",
-                output_field=TextField(),
-            )
+        list_version_modality=_strip_lower(KT("version_contract__modality")),
+        list_snapshot_contract=Subquery(
+            latest_contract.values("data")[:1], output_field=JSONField()
+        ),
+        list_snapshot_modality=Subquery(
+            latest_contract.annotate(
+                modality=_strip_lower(KT("data__modality"))
+            ).values("modality")[:1],
+            output_field=TextField(),
+        ),
+        list_legacy_modality=_strip_lower(
+            KeyTextTransform("modality", _live_output("contract"))
         ),
     ).annotate(
         list_agent_type=Case(
@@ -407,6 +457,10 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
     if in_flight == 0:
         return {
             STATUS_READING: 0,
+            STATUS_READING_SOURCES: 0,
+            STATUS_APPLYING_SOURCES: 0,
+            STATUS_SOURCE_FAILED: 0,
+            STATUS_NEEDS_REVIEW: 0,
             STATUS_AWAITING_APPROVAL: parked_approval_count,
             STATUS_NEEDS_INPUT: needs_input_count,
             STATUS_RUNNING: running,
@@ -420,19 +474,40 @@ def status_counts(queryset: QuerySet[HostedHarnessJob]) -> dict[str, int]:
         .order_by()
         .aggregate(
             reading=Count("id", filter=_status_q(STATUS_READING)),
+            reading_sources=Count("id", filter=_status_q(STATUS_READING_SOURCES)),
+            applying_sources=Count("id", filter=_status_q(STATUS_APPLYING_SOURCES)),
+            source_failed=Count("id", filter=_status_q(STATUS_SOURCE_FAILED)),
+            needs_review=Count("id", filter=_status_q(STATUS_NEEDS_REVIEW)),
             awaiting_approval=Count("id", filter=_status_q(STATUS_AWAITING_APPROVAL)),
         )
     )
     reading = in_flight_counts["reading"]
+    reading_sources = in_flight_counts["reading_sources"]
+    applying_sources = in_flight_counts["applying_sources"]
+    source_failed = in_flight_counts["source_failed"]
+    needs_review = in_flight_counts["needs_review"]
     awaiting_in_flight = in_flight_counts["awaiting_approval"]
     return {
         STATUS_READING: reading,
+        STATUS_READING_SOURCES: reading_sources,
+        STATUS_APPLYING_SOURCES: applying_sources,
+        STATUS_SOURCE_FAILED: source_failed,
+        STATUS_NEEDS_REVIEW: needs_review,
         STATUS_AWAITING_APPROVAL: parked_approval_count + awaiting_in_flight,
         STATUS_NEEDS_INPUT: needs_input_count,
         STATUS_RUNNING: running,
         STATUS_COMPLETED: completed,
         STATUS_FAILED: failed,
-        STATUS_BUILDING: in_flight - reading - awaiting_in_flight + automatic_building,
+        STATUS_BUILDING: (
+            in_flight
+            - reading
+            - reading_sources
+            - applying_sources
+            - source_failed
+            - needs_review
+            - awaiting_in_flight
+            + automatic_building
+        ),
     }
 
 
@@ -444,27 +519,338 @@ def _asked_to_approve() -> QuerySet[HostedHarnessConversation]:
     )
 
 
-def _sources_reading() -> QuerySet[HarnessSourceReview]:
-    """A build's picked sources still being read, while its design waits on the person."""
-    return HarnessSourceReview.objects.filter(
+_SOURCE_REVIEW_OWNERS = (
+    HarnessSourceReview.Owner.BUILD_JOB,
+    HarnessSourceReview.Owner.DESIGN,
+)
+
+
+class _Unset:
+    pass
+
+
+_UNSET = _Unset()
+
+
+def _active_source_review_in(state: str) -> QuerySet[HarnessSourceReview]:
+    """The outer job's active build/design source review when it is in ``state``.
+
+    Matches ``payload.metadata.source_review_id`` when present so an older superseded
+    review row cannot shadow the current one.
+    """
+    ref_id = NullIf(
+        KeyTextTransform(
+            "source_review_id", KeyTransform("metadata", OuterRef("payload"))
+        ),
+        Value(""),
+    )
+    return HarnessSourceReview.objects.annotate(pk_text=Cast("pk", TextField())).filter(
         owner_id=OuterRef("pk"),
-        owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
-        state=HarnessSourceReview.State.READING,
+        owner_kind__in=_SOURCE_REVIEW_OWNERS,
+        state=state,
+        pk_text=Coalesce(ref_id, F("pk_text")),
     )
 
 
-def _reads_sources(job: HostedHarnessJob, reading: bool | None = None) -> bool:
-    if job.state != HostedHarnessJob.State.RECEIVED:
+def _preview_sources_len() -> Func:
+    return Func(
+        F("preview"),
+        template=(
+            "(CASE WHEN jsonb_typeof((%(expressions)s) -> 'sources') = 'array' "
+            "THEN jsonb_array_length((%(expressions)s) -> 'sources') ELSE 0 END)"
+        ),
+        output_field=IntegerField(),
+    )
+
+
+def _has_failed_blocking_diagnostic() -> Func:
+    from simulate.services.harness_source_preview import REPAIRABLE_DIAGNOSTIC_CODES
+
+    repairable_sql = ", ".join(
+        f"'{code}'" for code in sorted(REPAIRABLE_DIAGNOSTIC_CODES)
+    )
+    return Func(
+        F("preview"),
+        template=(
+            "(CASE WHEN jsonb_typeof((%(expressions)s) -> 'diagnostics') = 'array' "
+            "THEN EXISTS ("
+            "SELECT 1 FROM jsonb_array_elements((%(expressions)s) -> 'diagnostics') AS d "
+            "WHERE jsonb_typeof(d) = 'object' "
+            "AND d ->> 'severity' = 'blocking' "
+            "AND COALESCE(d ->> 'code', '') <> '' "
+            f"AND (d ->> 'code') NOT IN ({repairable_sql})"
+            ") ELSE FALSE END)"
+        ),
+        output_field=BooleanField(),
+    )
+
+
+def _has_any_blocking_diagnostic() -> Func:
+    return Func(
+        F("preview"),
+        template=(
+            "(CASE WHEN jsonb_typeof((%(expressions)s) -> 'diagnostics') = 'array' "
+            "THEN EXISTS ("
+            "SELECT 1 FROM jsonb_array_elements((%(expressions)s) -> 'diagnostics') AS d "
+            "WHERE jsonb_typeof(d) = 'object' "
+            "AND d ->> 'severity' = 'blocking' "
+            "AND COALESCE(d ->> 'code', '') <> ''"
+            ") ELSE FALSE END)"
+        ),
+        output_field=BooleanField(),
+    )
+
+
+def _sources_reading() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources still in ``reading`` (initial read or applying)."""
+    return _active_source_review_in(HarnessSourceReview.State.READING)
+
+
+def _sources_applying() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources applying user changes (reprepare)."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.READING)
+        .annotate(_sources_len=_preview_sources_len())
+        .filter(~Q(draft_digest="") | Q(_sources_len__gt=0))
+    )
+
+
+def _sources_reading_only() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources on initial read or retry (no prior preview)."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.READING)
+        .annotate(_sources_len=_preview_sources_len())
+        .filter(Q(draft_digest=""), Q(_sources_len=0))
+    )
+
+
+def _sources_needs_repair() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources that failed to read or need repair choices."""
+    return _active_source_review_in(HarnessSourceReview.State.NEEDS_REPAIR)
+
+
+def _sources_failed() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources that failed to read (unrepairable)."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.NEEDS_REPAIR)
+        .annotate(
+            _has_failed_diag=_has_failed_blocking_diagnostic(),
+            _has_blocking_diag=_has_any_blocking_diagnostic(),
+        )
+        .filter(
+            Q(_has_failed_diag=True)
+            | (Q(_has_blocking_diag=False) & Q(draft_digest=""))
+        )
+    )
+
+
+def _sources_needs_review() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources waiting on actionable repair choices."""
+    return (
+        _active_source_review_in(HarnessSourceReview.State.NEEDS_REPAIR)
+        .annotate(
+            _has_failed_diag=_has_failed_blocking_diagnostic(),
+            _has_blocking_diag=_has_any_blocking_diagnostic(),
+        )
+        .filter(
+            Q(_has_failed_diag=False)
+            & (Q(_has_blocking_diag=True) | ~Q(draft_digest=""))
+        )
+    )
+
+
+def _sources_accepting() -> QuerySet[HarnessSourceReview]:
+    """A build's or design's picked sources currently being applied after approval."""
+    return _active_source_review_in(HarnessSourceReview.State.ACCEPTING)
+
+
+def _waiting_source_review_q() -> Q:
+    """Jobs paused at a design-review or source-review gate where a source review applies."""
+    from simulate.services.harness_design_review import AWAITING_STAGE
+    from simulate.services.harness_designs import AWAITING_REVIEW
+
+    return Q(current_stage__in=(AWAITING_STAGE, AWAITING_REVIEW))
+
+
+def _job_waits_on_source_review(job: HostedHarnessJob) -> bool:
+    from simulate.services.harness_design_review import AWAITING_STAGE
+    from simulate.services.harness_designs import AWAITING_REVIEW
+
+    if job.state in (
+        _TERMINAL_FAILED
+        | _RUN_STATES
+        | {HostedHarnessJob.State.COMPLETED, HostedHarnessJob.State.PARKED}
+    ):
         return False
-    if reading is None:
-        reading = getattr(job, "sources_reading", None)
-    if reading is None:
-        reading = HarnessSourceReview.objects.filter(
-            owner_id=job.pk,
-            owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
-            state=HarnessSourceReview.State.READING,
-        ).exists()
-    return bool(reading)
+    return job.current_stage in (AWAITING_STAGE, AWAITING_REVIEW)
+
+
+def _active_source_review(job: HostedHarnessJob) -> HarnessSourceReview | None:
+    """Return the active build/design source review gating ``job``, if any."""
+    if not _job_waits_on_source_review(job):
+        return None
+    metadata = (job.payload or {}).get("metadata") or {}
+    review_id = _parse_uuid(metadata.get("source_review_id"))
+    qs = HarnessSourceReview.objects.filter(
+        owner_id=job.pk,
+        owner_kind__in=_SOURCE_REVIEW_OWNERS,
+    ).only("id", "state", "draft_digest", "preview")
+    if review_id is not None:
+        return qs.filter(pk=review_id).first()
+    return qs.filter(
+        state__in=(
+            HarnessSourceReview.State.READING,
+            HarnessSourceReview.State.NEEDS_REPAIR,
+            HarnessSourceReview.State.ACCEPTING,
+        )
+    ).first()
+
+
+def _resolved_source_review(
+    job: HostedHarnessJob,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> HarnessSourceReview | None:
+    if not _job_waits_on_source_review(job):
+        return None
+    if not isinstance(source_review, _Unset):
+        return source_review
+    return _active_source_review(job)
+
+
+def _active_source_reviews_by_job(
+    jobs: Sequence[HostedHarnessJob],
+) -> dict[uuid.UUID, HarnessSourceReview]:
+    candidates = [job for job in jobs if _job_waits_on_source_review(job)]
+    if not candidates:
+        return {}
+    expected_ids = {
+        job.id: _parse_uuid(
+            ((job.payload or {}).get("metadata") or {}).get("source_review_id")
+        )
+        for job in candidates
+    }
+    rows = HarnessSourceReview.objects.filter(
+        owner_id__in=list(expected_ids),
+        owner_kind__in=_SOURCE_REVIEW_OWNERS,
+    ).only("id", "owner_id", "state", "draft_digest", "preview")
+    by_job: dict[uuid.UUID, HarnessSourceReview] = {}
+    for row in rows:
+        wanted = expected_ids.get(row.owner_id)
+        if wanted is not None:
+            if row.id == wanted:
+                by_job[row.owner_id] = row
+        elif row.state in (
+            HarnessSourceReview.State.READING,
+            HarnessSourceReview.State.NEEDS_REPAIR,
+            HarnessSourceReview.State.ACCEPTING,
+        ):
+            by_job.setdefault(row.owner_id, row)
+    return by_job
+
+
+def _source_review_status_for_job(
+    job: HostedHarnessJob,
+    *,
+    sources_reading: bool | None = None,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str | None:
+    """First-class status for an open source review blocking ``job``, else ``None``."""
+    from simulate.services.harness_source_preview import source_review_status
+
+    if not _job_waits_on_source_review(job):
+        return None
+    if not isinstance(source_review, _Unset):
+        if source_review is None:
+            return None
+        return source_review_status(
+            source_review.state, source_review.preview, source_review.draft_digest
+        )
+    if sources_reading is not None:
+        return STATUS_READING_SOURCES if sources_reading else None
+    if (
+        hasattr(job, "sources_applying")
+        or hasattr(job, "sources_reading")
+        or hasattr(job, "sources_failed")
+        or hasattr(job, "sources_needs_review")
+    ):
+        if getattr(job, "sources_applying", False):
+            return STATUS_APPLYING_SOURCES
+        if getattr(job, "sources_reading", False):
+            return STATUS_READING_SOURCES
+        if getattr(job, "sources_failed", False):
+            return STATUS_SOURCE_FAILED
+        if getattr(job, "sources_needs_review", False):
+            return STATUS_NEEDS_REVIEW
+        return None
+    review = _active_source_review(job)
+    if review is None:
+        return None
+    return source_review_status(review.state, review.preview, review.draft_digest)
+
+
+def _sources_are_accepting(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> bool:
+    from simulate.services.harness_designs import AWAITING_REVIEW
+
+    if job.current_stage != AWAITING_REVIEW or not _job_waits_on_source_review(job):
+        return False
+    if not isinstance(source_review, _Unset):
+        return (
+            source_review is not None
+            and source_review.state == HarnessSourceReview.State.ACCEPTING
+        )
+    annotated = getattr(job, "sources_accepting", None)
+    if annotated is not None:
+        return bool(annotated)
+    review = _active_source_review(job)
+    return review is not None and review.state == HarnessSourceReview.State.ACCEPTING
+
+
+def row_stage_for(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str:
+    """The stage reported on an environment row/overview, reflecting open source-review blockers."""
+    from simulate.services.harness_design_review import READING, stored_review
+    from simulate.services.harness_source_preview import source_review_stage
+
+    if (stored_review(job) or {}).get("status") == READING:
+        return job.current_stage
+    review = _resolved_source_review(job, source_review)
+    if review is not None:
+        if gated := source_review_stage(
+            review.state, review.preview, review.draft_digest
+        ):
+            return gated
+    return job.current_stage
+
+
+def job_stage_for(
+    job: HostedHarnessJob,
+    *,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str:
+    """The stage reported on ``serialize_job``, matching ``design_phase`` and open source blockers."""
+    from simulate.services.harness_design_review import READING, stored_review
+    from simulate.services.harness_designs import design_phase
+    from simulate.services.harness_source_preview import source_review_stage
+
+    if (stored_review(job) or {}).get("status") == READING:
+        return job.current_stage
+    review = _resolved_source_review(job, source_review)
+    if review is not None:
+        if gated := source_review_stage(
+            review.state, review.preview, review.draft_digest
+        ):
+            return gated
+    phase = design_phase(job, source_review=review)
+    if phase:
+        return phase
+    return job.current_stage
 
 
 def _status_q(status: str) -> Q:
@@ -485,7 +871,11 @@ def _normal_status_q(status: str) -> Q:
         Exists(_asked_to_approve().filter(job_id=OuterRef("pk"))),
         payload__metadata__adaptation__mode="review",
     )
-    from simulate.services.harness_design_review import AWAITING_STAGE, READING
+    from simulate.services.harness_design_review import (
+        APPROVED,
+        AWAITING_STAGE,
+        READING,
+    )
     from simulate.services.harness_designs import (
         AWAITING_REVIEW,
         DESIGN_JOBS,
@@ -493,22 +883,78 @@ def _normal_status_q(status: str) -> Q:
         _proposals,
     )
 
-    sources_reading = Q(Exists(_sources_reading())) & Q(
-        state=HostedHarnessJob.State.RECEIVED
+    sources_waiting = _waiting_source_review_q()
+    sources_applying = sources_waiting & Q(Exists(_sources_applying()))
+    sources_reading_only = sources_waiting & Q(Exists(_sources_reading_only()))
+    sources_failed = sources_waiting & Q(Exists(_sources_failed()))
+    sources_needs_review = sources_waiting & Q(Exists(_sources_needs_review()))
+    sources_reading_any = sources_applying | sources_reading_only
+    sources_blocked = sources_reading_any | sources_failed | sources_needs_review
+    sources_accepting = Q(current_stage=AWAITING_REVIEW) & Q(
+        Exists(_sources_accepting())
     )
-    # An unfinished design waits on the person while its sources are in review or its
-    # proposal is open, as `design_phase` reads it for the row.
-    reviewing = Q(current_stage=AWAITING_REVIEW)
+    agent_reading = Q(
+        Case(
+            When(payload__metadata__design_review__status=READING, then=True),
+            default=False,
+        )
+    )
+    design_approved_review = Q(
+        Case(
+            When(payload__metadata__design_review__status=APPROVED, then=True),
+            default=False,
+        )
+    )
+    # An unfinished design or sourced build waits on the person only when its sources
+    # are ready for approval (or its design proposal is open). Reading, applying,
+    # failed, needs-review, and already-accepting sources never report awaiting_approval.
+    reviewing = (
+        Q(current_stage=AWAITING_REVIEW)
+        & ~agent_reading
+        & ~sources_blocked
+        & ~sources_accepting
+        & ~design_approved_review
+    )
     dispatching = Q(current_stage=PENDING_DISPATCH)
     proposal_open = Q(Exists(_proposals(OuterRef("pk"))))
-    design_waits = DESIGN_JOBS & (reviewing | (proposal_open & ~dispatching))
+    design_waits = (
+        DESIGN_JOBS & proposal_open & ~dispatching & ~Q(current_stage=AWAITING_REVIEW)
+    )
     # CASE maps a missing JSON key to false, so negating `waits` keeps other jobs.
     design_asks = Q(Case(When(design_waits, then=True), default=False))
-    waits = (Q(current_stage=AWAITING_STAGE) & ~sources_reading) | design_asks
+    waits = (
+        (Q(current_stage=AWAITING_STAGE) & ~sources_blocked & ~agent_reading)
+        | reviewing
+        | design_asks
+    )
+    adaptation_awaiting = Q(Case(When(awaiting, then=True), default=False))
+    in_flight_base = ~Q(state__in=known) & ~adaptation_awaiting & ~design_asks
+    in_flight_source_base = in_flight_base & ~agent_reading
+    in_flight_applying = in_flight_source_base & sources_applying
+    in_flight_reading_sources = (
+        in_flight_source_base & ~sources_applying & sources_reading_only
+    )
+    in_flight_source_failed = (
+        in_flight_source_base & ~sources_reading_any & sources_failed
+    )
+    in_flight_needs_review = (
+        in_flight_source_base
+        & ~sources_reading_any
+        & ~sources_failed
+        & sources_needs_review
+    )
     from simulate.services.harness_build_checkpoint import AWAITING_USER_INPUT_STAGE
 
     if status == STATUS_NEEDS_INPUT:
         return Q(state=parked, current_stage=AWAITING_USER_INPUT_STAGE)
+    if status == STATUS_APPLYING_SOURCES:
+        return in_flight_applying
+    if status == STATUS_READING_SOURCES:
+        return in_flight_reading_sources
+    if status == STATUS_SOURCE_FAILED:
+        return in_flight_source_failed
+    if status == STATUS_NEEDS_REVIEW:
+        return in_flight_needs_review
     if status == STATUS_AWAITING_APPROVAL:
         return (Q(state=parked) & ~Q(current_stage=AWAITING_USER_INPUT_STAGE)) | (
             ~Q(state__in=known) & (awaiting | waits)
@@ -521,35 +967,27 @@ def _normal_status_q(status: str) -> Q:
         return Q(state__in=_RUN_STATES)
     # CASE maps a missing JSON key to false before negation.
     unasked = (
-        ~Q(state__in=known)
-        & ~Q(Case(When(awaiting, then=True), default=False))
+        in_flight_base
         & ~waits
-    )
-    reading = (
-        Q(
-            Case(
-                When(payload__metadata__design_review__status=READING, then=True),
-                default=False,
-            )
-        )
-        | sources_reading
+        & ~in_flight_applying
+        & ~in_flight_reading_sources
+        & ~in_flight_source_failed
+        & ~in_flight_needs_review
     )
     if status == STATUS_READING:
-        return unasked & reading
-    return unasked & ~reading
+        return unasked & agent_reading
+    return unasked & ~agent_reading
 
 
 def _voice_q() -> Q:
-    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
-        job=OuterRef("pk"), kind="contract", deleted=False
+    snapshot_says_voice = (
+        Q(list_snapshot_contract__isnull=False)
+        & Q(list_snapshot_modality=AGENT_TYPE_VOICE)
+    ) | (
+        Q(list_snapshot_contract__isnull=True)
+        & Q(list_legacy_modality=AGENT_TYPE_VOICE)
     )
-    voice_contract = contracts.annotate(
-        modality=Lower(Trim(KT("data__modality")))
-    ).filter(modality=AGENT_TYPE_VOICE)
-    snapshot_says_voice = Exists(voice_contract) | (
-        ~Exists(contracts) & Q(list_legacy_modality=AGENT_TYPE_VOICE)
-    )
-    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    has_version_contract = _has_version_contract_q()
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
@@ -566,14 +1004,14 @@ _NEEDS_COMPUTER = {"environment_needs": ["computer"]}
 
 def _contract_contains_q(need: dict[str, Any]) -> Q:
     """Whether the contract a row reports contains ``need``, read from the same contract ``_voice_q`` reads."""
-    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
-        job=OuterRef("pk"), kind="contract", deleted=False
-    )
-    snapshot_matches = Exists(contracts.filter(data__contains=need)) | (
-        ~Exists(contracts)
+    snapshot_matches = (
+        Q(list_snapshot_contract__isnull=False)
+        & Q(list_snapshot_contract__contains=need)
+    ) | (
+        Q(list_snapshot_contract__isnull=True)
         & Q(stage_outputs__contains=[{"kind": "contract", "data": need}])
     )
-    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    has_version_contract = _has_version_contract_q()
     return (has_version_contract & Q(version_contract__contains=need)) | (
         ~has_version_contract & snapshot_matches
     )
@@ -654,7 +1092,7 @@ def with_version_contract(
         qs = qs.annotate(
             listed_live_contract=Case(
                 When(
-                    Q(version_contract__isnull=False) & ~Q(version_contract={}),
+                    _has_version_contract_q(),
                     then=Value(None, output_field=JSONField()),
                 ),
                 default=_contract_facts(_live_output("contract")),
@@ -779,6 +1217,7 @@ def environment_row(
     registered_scenarios: int | None = None,
     runs_count: int | None = None,
     sources_reading: bool | None = None,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
     agent_source: dict[str, Any] | None = None,
     agent_versions: Mapping[Any, Any] | None = None,
     superseded_ids: set[uuid.UUID] | None = None,
@@ -806,8 +1245,22 @@ def environment_row(
         runs_count = getattr(job, "simulation_run_count", None)
     if runs_count is None:
         runs_count = user_environment_runs(job).count()
+        if job.run_test_id is not None:
+            runs_count += (
+                user_executions()
+                .filter(
+                    run_test_id=job.run_test_id,
+                    hosted_harness_job__isnull=True,
+                )
+                .count()
+            )
     if agent_versions is None:
         agent_versions = environment_agent_versions([job])
+    active_review: HarnessSourceReview | None | _Unset = (
+        _resolved_source_review(job, source_review)
+        if not isinstance(source_review, _Unset) or sources_reading is None
+        else _UNSET
+    )
     return {
         "id": str(job.id),
         "name": environment_name(job),
@@ -815,8 +1268,10 @@ def environment_row(
         "domain": _domain(job),
         "source_kind": _source_kind(job),
         "agent_type": agent_type(job, contract),
-        "status": status_for(job, sources_reading=sources_reading),
-        "stage": job.current_stage,
+        "status": status_for(
+            job, sources_reading=sources_reading, source_review=active_review
+        ),
+        "stage": row_stage_for(job, source_review=active_review),
         "scenario_count": scenario_count(job, registered_scenarios),
         "sub_goals_count": listed.sub_goals_count,
         "tools_count": listed.tools_count,
@@ -897,8 +1352,20 @@ def environment_rows(
         if ids
         else {}
     )
-    run_count_ids = [job.id for job in jobs if not hasattr(job, "simulation_run_count")]
-    run_counts = environment_run_counts(run_count_ids) if run_count_ids else {}
+    run_count_jobs = [job for job in jobs if not hasattr(job, "simulation_run_count")]
+    run_count_ids = [job.id for job in run_count_jobs]
+    run_counts = (
+        environment_run_counts(
+            run_count_ids,
+            run_test_by_env={
+                job.id: job.run_test_id
+                for job in run_count_jobs
+                if job.run_test_id is not None
+            },
+        )
+        if run_count_ids
+        else {}
+    )
     unannotated_pickable = [job for job in jobs if not hasattr(job, "epoch_pickable")]
     if unannotated_pickable:
         from simulate.services.agent_fix_agents import epoch_pickable_ids
@@ -906,23 +1373,7 @@ def environment_rows(
         pickable_ids = epoch_pickable_ids(unannotated_pickable)
     else:
         pickable_ids = set()
-    reading_ids = [
-        job.id
-        for job in jobs
-        if not hasattr(job, "sources_reading")
-        and job.state == HostedHarnessJob.State.RECEIVED
-    ]
-    reading = (
-        set(
-            HarnessSourceReview.objects.filter(
-                owner_id__in=reading_ids,
-                owner_kind=HarnessSourceReview.Owner.BUILD_JOB,
-                state=HarnessSourceReview.State.READING,
-            ).values_list("owner_id", flat=True)
-        )
-        if reading_ids
-        else set()
-    )
+    active_reviews = _active_source_reviews_by_job(jobs)
     from simulate.services.public_benchmarks import superseded_latest_environment_ids
 
     superseded_ids = superseded_latest_environment_ids(jobs)
@@ -936,7 +1387,7 @@ def environment_rows(
                 runs_count=getattr(
                     job, "simulation_run_count", run_counts.get(job.id, 0)
                 ),
-                sources_reading=getattr(job, "sources_reading", job.id in reading),
+                source_review=active_reviews.get(job.id),
                 agent_source=(
                     runtime_sources.get(resolved_version.id)
                     if (resolved_version := agent_versions.get(job.id)) is not None
@@ -953,9 +1404,13 @@ def environment_rows(
     ]
 
 
-def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
-    """Visible child runs per environment on this page; absent groups have no runs."""
-    return dict(
+def environment_run_counts(
+    ids: Sequence[uuid.UUID],
+    *,
+    run_test_by_env: Mapping[uuid.UUID, uuid.UUID] | None = None,
+) -> dict[uuid.UUID, int]:
+    """Visible runs per environment on this page (child hosted jobs + SDK executions)."""
+    counts = dict(
         HostedHarnessJob.no_workspace_objects.filter(
             user_runs(), execution_not_deleted(), environment_id__in=ids, deleted=False
         )
@@ -964,6 +1419,31 @@ def environment_run_counts(ids: Sequence[uuid.UUID]) -> dict[uuid.UUID, int]:
         .annotate(total=Count("pk"))
         .values_list("environment_id", "total")
     )
+    if run_test_by_env is None:
+        env_run_tests = dict(
+            HostedHarnessJob.no_workspace_objects.filter(
+                id__in=ids, run_test_id__isnull=False
+            ).values_list("id", "run_test_id")
+        )
+    else:
+        env_run_tests = dict(run_test_by_env)
+    if env_run_tests:
+        sdk_by_run_test = dict(
+            user_executions()
+            .filter(
+                run_test_id__in=set(env_run_tests.values()),
+                hosted_harness_job__isnull=True,
+            )
+            .order_by()
+            .values("run_test_id")
+            .annotate(total=Count("pk"))
+            .values_list("run_test_id", "total")
+        )
+        for env_id, rt_id in env_run_tests.items():
+            extra = sdk_by_run_test.get(rt_id, 0)
+            if extra:
+                counts[env_id] = counts.get(env_id, 0) + extra
+    return counts
 
 
 _RAW_SIMULATION_SLUG_RE = re.compile(r"^simulation-[0-9a-f]{6,}$", re.IGNORECASE)
@@ -1137,6 +1617,18 @@ def _row_agent(
             (job.organization_id, job.workspace_id, definition_id)
         )
     return None
+
+
+def resolve_environment_agent_id(job: HostedHarnessJob) -> uuid.UUID | None:
+    """Return the AgentDefinition UUID owned or tested by ``job``, if any."""
+    jobs = [job]
+    agents = _agents_by_run_test(jobs)
+    build_agents = _agents_by_version(jobs)
+    metadata_agents = _agents_by_metadata_definition(jobs, build_agents)
+    entry = _row_agent(job, agents, build_agents, metadata_agents)
+    if not entry:
+        return None
+    return _parse_uuid(entry.get("id"))
 
 
 def version_ref(
@@ -1315,13 +1807,19 @@ def _environment_name(
     return f"simulation-{str(job_id)[:8]}"
 
 
-def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) -> str:
-    """Collapse the lifecycle into the four states the list draws.
+def status_for(
+    job: HostedHarnessJob,
+    *,
+    sources_reading: bool | None = None,
+    source_review: HarnessSourceReview | None | _Unset = _UNSET,
+) -> str:
+    """Collapse the lifecycle into the status-pill states the list draws.
 
     Everything before the calls start is "building", because from the outside
     acquiring a source and seeding a world are the same activity: the
     environment is not ready yet. An unfinished design says instead whether it is
-    still being drafted or waiting on the person (`design_phase`).
+    still being drafted or waiting on the person (`design_phase`). An open source
+    review that is still reading or needs repair/failed blocks "awaiting_approval".
     """
     metadata = (job.payload or {}).get("metadata") or {}
     result = metadata.get("adaptation_result") or {}
@@ -1352,9 +1850,25 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
         # A copy paused on a question: it waits for the person, as an approval does. A copy
         # carries `metadata.design`, so this comes before the design's own phase.
         return STATUS_AWAITING_APPROVAL
-    from simulate.services.harness_designs import design_phase
+    from simulate.services.harness_designs import AWAITING_REVIEW, design_phase
 
-    phase = design_phase(job)
+    active_review: HarnessSourceReview | None | _Unset = (
+        source_review
+        if not isinstance(source_review, _Unset)
+        else _active_source_review(job)
+        if sources_reading is None
+        and not hasattr(job, "sources_reading")
+        and not hasattr(job, "sources_applying")
+        and not hasattr(job, "sources_failed")
+        and not hasattr(job, "sources_needs_review")
+        and not hasattr(job, "sources_accepting")
+        else _UNSET
+    )
+    phase = (
+        design_phase(job)
+        if isinstance(active_review, _Unset)
+        else design_phase(job, source_review=active_review)
+    )
     if phase:
         return phase
     adaptation = ((job.payload or {}).get("metadata") or {}).get("adaptation") or {}
@@ -1365,16 +1879,26 @@ def status_for(job: HostedHarnessJob, *, sources_reading: bool | None = None) ->
         if asked:
             return STATUS_AWAITING_APPROVAL
     from simulate.services.harness_design_review import (
+        APPROVED,
         AWAITING_STAGE,
         READING,
         stored_review,
     )
 
-    if (stored_review(job) or {}).get("status") == READING or _reads_sources(
-        job, sources_reading
-    ):
+    review_meta = stored_review(job) or {}
+    if review_meta.get("status") == READING:
         return STATUS_READING
+    if source_status := _source_review_status_for_job(
+        job, sources_reading=sources_reading, source_review=active_review
+    ):
+        return source_status
     if job.current_stage == AWAITING_STAGE:
+        return STATUS_AWAITING_APPROVAL
+    if (
+        job.current_stage == AWAITING_REVIEW
+        and review_meta.get("status") != APPROVED
+        and not _sources_are_accepting(job, source_review=active_review)
+    ):
         return STATUS_AWAITING_APPROVAL
     return STATUS_BUILDING
 

@@ -1,5 +1,7 @@
 import json
+import os
 
+from django.conf import settings
 from django.db import migrations
 
 from tracer.models.external_eval_config import ExternalEvalConfig
@@ -24,9 +26,33 @@ UPDATE_SAFETY = {
 TERMINAL_STATUSES = ("completed", "failed")
 
 
+def _is_ephemeral_encryption_key() -> bool:
+    explicit = getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", None)
+    if explicit is not None:
+        return bool(explicit)
+    if getattr(settings, "TESTING", False):
+        return False
+    env_type = (
+        str(getattr(settings, "ENV_TYPE", os.environ.get("ENV_TYPE", "local")))
+        .strip()
+        .lower()
+    )
+    has_persistent_key = bool(
+        os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+        or os.environ.get("INTEGRATION_ENCRYPTION_KEYS", "").strip()
+    )
+    return env_type == "local" and not has_persistent_key
+
+
 def encrypt_and_scrub_external_eval_credentials(apps, schema_editor):
-    """Scrub secrets on completed/failed rows and encrypt plaintext secrets on active rows."""
+    """Scrub secrets on completed/failed rows and encrypt plaintext secrets on active rows.
+
+    When running locally with an ephemeral per-process encryption key, active rows are
+    kept as legacy plaintext so they remain readable across restarts; terminal rows are
+    still scrubbed.
+    """
     connection = schema_editor.connection
+    ephemeral_key = _is_ephemeral_encryption_key()
     with connection.cursor() as read_cursor, connection.cursor() as write_cursor:
         read_cursor.execute(
             "SELECT id, status, credentials FROM tracer_external_eval_config ORDER BY id"
@@ -47,6 +73,8 @@ def encrypt_and_scrub_external_eval_credentials(apps, schema_editor):
                     continue
                 if status in TERMINAL_STATUSES:
                     updated = ExternalEvalConfig.scrub_credentials(creds)
+                elif ephemeral_key:
+                    continue
                 else:
                     updated = ExternalEvalConfig.encrypt_credentials(creds)
                 if updated != creds:

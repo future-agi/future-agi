@@ -106,10 +106,18 @@ def landing(state, user):
 
 def execute(context, tool, params=None, *, use_async=False):
     agent = SimpleNamespace(tool_context=context)
-    method = AgentLoop.__dict__["_execute_tool"]
+    db_method = AgentLoop.__dict__["_execute_db_tool"]
     if use_async:
+        for name in (
+            "_execute_db_tool",
+            "_prepare_non_db_tool_context",
+            "_run_non_db_tool",
+        ):
+            bound = AgentLoop.__dict__[name].__get__(agent, SimpleNamespace)
+            setattr(agent, name, bound)
+        method = AgentLoop.__dict__["_execute_tool"]
         return async_to_sync(method)(agent, tool, params or {})
-    return method.func(agent, tool, params or {})
+    return db_method.func(agent, tool, params or {})
 
 
 def membership_rows(state):
@@ -163,6 +171,7 @@ class ScopeProbe(BaseTool):
                     "user": get_current_user(),
                     "organization": get_current_organization(),
                     "objects": Dataset.objects.count(),
+                    "all_objects": Dataset.all_objects.count(),
                     "unscoped": Dataset.no_workspace_objects.count(),
                 },
             )
@@ -190,7 +199,8 @@ def test_native_scope_survives_nested_tools_and_restores_caller(
         "user": state.member,
         "organization": state.org,
         "objects": 0,
-        "unscoped": 0,
+        "all_objects": 0,
+        "unscoped": 2,
     }
     assert get_current_workspace() == ambient_workspace
     assert get_current_user() == state.owner
@@ -208,7 +218,7 @@ def test_native_scope_restores_caller_after_exception(scope_state, ambient_empty
 
         def run(self, params, context):
             observed.append(workspace_scope_is_empty())
-            raise RuntimeError("synthetic tool failure")
+            raise ValueError("synthetic tool failure")
 
     set_workspace_context(
         workspace=None,

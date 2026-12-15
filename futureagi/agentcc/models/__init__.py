@@ -9,6 +9,7 @@ from agentcc.models.custom_property import AgentccCustomPropertySchema
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_feedback import AgentccGuardrailFeedback
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.mcp_registry import AgentccMCPRegistryEntry
 from agentcc.models.org_config import AgentccOrgConfig
 from agentcc.models.project import AgentccProject
 from agentcc.models.provider_credential import AgentccProviderCredential
@@ -28,6 +29,7 @@ __all__ = [
     "AgentccRequestLog",
     "AgentccOrgConfig",
     "AgentccGuardrailPolicy",
+    "AgentccMCPRegistryEntry",
     "AgentccBlocklist",
     "AgentccGuardrailFeedback",
     "AgentccSession",

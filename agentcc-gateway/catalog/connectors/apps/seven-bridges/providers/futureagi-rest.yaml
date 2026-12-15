@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "seven-bridges"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/seven-bridges/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Seven Bridges API key"
+      help: "API credential from your Seven Bridges developer settings."
+      helpUrl: "https://docs.sevenbridges.com/docs/the-api"
+  verify:
+    tool: "list_sbg_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.sevenbridges.com/docs/the-api"
+    format: "openapi-3"
+    sha256: "cc3f794f98712115609a1a5f1be12b18e3b2ec515ffabb11f98b3d3e08799b3f"
+    licence: "Vendor API specification at sevenbridges.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.sevenbridges.com/docs/the-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

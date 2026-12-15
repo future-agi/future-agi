@@ -112,7 +112,7 @@ def test_trace_detail_tolerates_legacy_detail_read_without_unserved_attr():
         ),
         patch(
             "tracer.services.clickhouse.v2.query_builders.trace_detail._withhold_trace_recordings",
-            side_effect=lambda _req, _span_map, trace_data, **kw: trace_data,
+            side_effect=lambda _req, _span_map, trace_data, **kw: (trace_data, False),
         ),
         patch(
             "tracer.models.project.Project.no_workspace_objects.filter",
@@ -427,9 +427,42 @@ def test_api_key_list_includes_active_gateway_byok_providers_masked_and_deduped(
     assert len(response.data) == 2
     by_provider = {item["provider"]: item for item in response.data}
     assert set(by_provider.keys()) == {"openai", "openrouter"}
+    assert by_provider["openai"]["source"] == "model_hub"
     or_entry = by_provider["openrouter"]
+    assert or_entry["source"] == "gateway"
     assert or_entry["id"] == str(gw_openrouter.id)
     assert or_entry["organization"] == str(org.pk)
     assert "supersecretkey" not in str(or_entry["masked_actual_key"])
     assert or_entry["masked_actual_key"].startswith("sk-o")
     assert or_entry["masked_actual_key"].endswith("5678")
+
+
+@pytest.mark.unit
+def test_api_key_serializer_includes_model_hub_source_field():
+    from model_hub.serializers.run_prompt import (
+        ApiKeyResponseSerializer,
+        ApiKeySerializer,
+    )
+
+    fake_key = SimpleNamespace(
+        id=uuid.uuid4(),
+        provider="anthropic",
+        organization=None,
+        masked_actual_key="sk-a**********1234",
+        auth_failed_at=None,
+        auth_error_class=None,
+    )
+    serialized = ApiKeySerializer(fake_key).data
+    assert serialized["source"] == "model_hub"
+
+    resp_ser = ApiKeyResponseSerializer(
+        data={
+            "id": str(uuid.uuid4()),
+            "provider": "openrouter",
+            "organization": None,
+            "masked_actual_key": "sk-o**********5678",
+            "source": "gateway",
+        }
+    )
+    assert resp_ser.is_valid(), resp_ser.errors
+    assert resp_ser.validated_data["source"] == "gateway"

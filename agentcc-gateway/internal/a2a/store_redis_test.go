@@ -134,7 +134,7 @@ func TestRedisTasks_CrossReplicaReadCancelAndRestart(t *testing.T) {
 		CardConfig{Name: "replica-a2"},
 		NewRegistry(nil),
 		WithPipeline(pipeline.NewEngine(), &providers.Registry{}),
-		WithChatCompletionExecutor(func(ctx context.Context, _ Caller, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
+		WithChatCompletionExecutor(func(ctx context.Context, _ string, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, error) {
 			close(started)
 			select {
 			case <-ctx.Done():
@@ -154,7 +154,7 @@ func TestRedisTasks_CrossReplicaReadCancelAndRestart(t *testing.T) {
 	// Give pub/sub subscriber a moment to register.
 	time.Sleep(30 * time.Millisecond)
 
-	sent := sendReturnImmediately(t, replicaA2, `{"model":"gpt-4o"}`)
+	sent := sendReturnImmediately(t, replicaA2)
 	<-started
 
 	// Replica B sees working state before cancellation.
@@ -181,5 +181,64 @@ func TestRedisTasks_CrossReplicaReadCancelAndRestart(t *testing.T) {
 	finalC := callTaskMethod(t, replicaC, MethodTasksGet, sent.ID)
 	if finalC.Status.State != TaskStatusCanceled {
 		t.Fatalf("final state on replica C = %q, want %q", finalC.Status.State, TaskStatusCanceled)
+	}
+}
+
+func TestRedisTasks_AbandonedTaskFailsAndExpiredLeaseCannotPublish(t *testing.T) {
+	addr := os.Getenv("TEST_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("TEST_REDIS_ADDR not set")
+	}
+
+	client, prefix := batchtest.RedisNamespace(t, addr)
+	a2aPrefix := prefix + "a2a-lease:v1:"
+
+	store := &syncTaskStore{store: NewTaskStore(), redis: newRedisTaskStore(client, a2aPrefix)}
+	task := &Task{
+		ID: "task-abandoned-1",
+		Status: TaskStatus{
+			State: TaskStatusWorking,
+		},
+	}
+	lease, err := store.ClaimLease(task, "worker-crashed", 60*time.Millisecond)
+	if err != nil {
+		t.Fatalf("ClaimLease: %v", err)
+	}
+
+	// While lease is live, task reads as working.
+	gotLive, ok, err := store.GetErr(task.ID)
+	if err != nil || !ok || gotLive.Status.State != TaskStatusWorking {
+		t.Fatalf("live GetErr = (%+v, %v, %v), want working", gotLive, ok, err)
+	}
+
+	// Wait for lease to expire without heartbeats (simulating crashed worker).
+	time.Sleep(110 * time.Millisecond)
+
+	// A late worker holding the expired lease must NOT publish a completion.
+	late := cloneTask(task)
+	late.Status = TaskStatus{
+		State:   TaskStatusCompleted,
+		Message: []MessagePart{{Type: "text", Text: "stale completion"}},
+	}
+	if err := store.StoreUnlessCanceledErr(late, lease); err != ErrLeaseLost {
+		t.Fatalf("StoreUnlessCanceledErr with expired lease = %v, want ErrLeaseLost", err)
+	}
+
+	// Reading the abandoned task marks it failed.
+	gotFailed, ok, err := store.GetErr(task.ID)
+	if err != nil || !ok {
+		t.Fatalf("abandoned GetErr = (%+v, %v, %v)", gotFailed, ok, err)
+	}
+	if gotFailed.Status.State != TaskStatusFailed {
+		t.Fatalf("abandoned state = %q, want %q", gotFailed.Status.State, TaskStatusFailed)
+	}
+
+	// Subsequent late publish still fails and cannot overwrite failed state.
+	if err := store.StoreUnlessCanceledErr(late, lease); err != ErrLeaseLost {
+		t.Fatalf("second late StoreUnlessCanceledErr = %v, want ErrLeaseLost", err)
+	}
+	gotStillFailed, ok, err := store.GetErr(task.ID)
+	if err != nil || !ok || gotStillFailed.Status.State != TaskStatusFailed {
+		t.Fatalf("post-late GetErr = (%+v, %v, %v), want failed", gotStillFailed, ok, err)
 	}
 }

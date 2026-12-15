@@ -29,6 +29,7 @@ import {
 } from "src/api/develop/dataset-access";
 import { fToNow } from "src/utils/format-time";
 import AuditDrawer from "src/sections/common/Audit/AuditDrawer";
+import AccessUnavailableAlert from "./AccessUnavailableState";
 import StatusLine from "./StatusLine";
 import useStatusLine from "./useStatusLine";
 import {
@@ -143,7 +144,10 @@ export default function AccessSection({ datasetId }) {
     meId: view?.me?.user_id,
   });
 
-  if (isLoading || !view) return null;
+  if (isLoading) return null;
+  // No access route in this build, or the read failed: say so, never assume
+  // a permission and never offer an action that would have nowhere to go.
+  if (!view) return <AccessUnavailableAlert />;
 
   const save = (body, toast) =>
     update.mutate(body, {
@@ -231,7 +235,7 @@ export default function AccessSection({ datasetId }) {
                     aria-label={`Remove ${g.user.name}`}
                     onClick={() => setGrant(g.user, null)}
                   >
-                    <Iconify icon="mingcute:close-line" width={16} />
+                    <Iconify icon="solar:close-linear" width={16} />
                   </IconButton>
                 </>
               ) : (
@@ -309,7 +313,7 @@ export default function AccessSection({ datasetId }) {
           ) : (
             <Button
               size="small"
-              startIcon={<Iconify icon="mingcute:add-line" width={14} />}
+              startIcon={<Iconify icon="solar:add-linear" width={14} />}
               onClick={() => setAdding(true)}
             >
               {ACCESS_COPY.addPeople}
@@ -393,7 +397,7 @@ export default function AccessSection({ datasetId }) {
         <Button
           size="small"
           variant="text"
-          startIcon={<Iconify icon="mdi:history" width={14} />}
+          startIcon={<Iconify icon="solar:history-linear" width={14} />}
           onClick={() => setAuditOpen(true)}
           sx={{ px: 0.5 }}
         >

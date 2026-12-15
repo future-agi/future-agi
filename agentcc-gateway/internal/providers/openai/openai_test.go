@@ -377,15 +377,15 @@ func TestCreateSpeech_SemaphoreReleasedOnClose(t *testing.T) {
 
 	// Semaphore slot is held (not released via defer since speech streams).
 	// Verify by checking semaphore length.
-	if len(p.semaphore) != 1 {
-		t.Errorf("semaphore occupied = %d, want 1", len(p.semaphore))
+	if p.slots.InFlight() != 1 {
+		t.Errorf("semaphore occupied = %d, want 1", p.slots.InFlight())
 	}
 
 	body.Close()
 
 	// After close, semaphore should be released.
-	if len(p.semaphore) != 0 {
-		t.Errorf("semaphore after close = %d, want 0", len(p.semaphore))
+	if p.slots.InFlight() != 0 {
+		t.Errorf("semaphore after close = %d, want 0", p.slots.InFlight())
 	}
 }
 
@@ -407,8 +407,8 @@ func TestCreateSpeech_SemaphoreReleasedOnError(t *testing.T) {
 	}
 
 	// Semaphore should be released on error path.
-	if len(p.semaphore) != 0 {
-		t.Errorf("semaphore after error = %d, want 0", len(p.semaphore))
+	if p.slots.InFlight() != 0 {
+		t.Errorf("semaphore after error = %d, want 0", p.slots.InFlight())
 	}
 }
 
@@ -736,6 +736,32 @@ func TestChatCompletion_Success(t *testing.T) {
 	}
 }
 
+func TestChatCompletion_BaseURLWithVersionSuffix(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/chat/completions" {
+			t.Errorf("path = %s, want /v1/chat/completions", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(models.ChatCompletionResponse{
+			ID:      "chatcmpl-vllm",
+			Choices: []models.Choice{{Message: models.Message{Content: json.RawMessage(`"ok"`)}}},
+		})
+	}))
+	defer ts.Close()
+
+	p := newTestProvider(t, ts.URL+"/v1/")
+	resp, err := p.ChatCompletion(context.Background(), &models.ChatCompletionRequest{
+		Model:    "meta-llama/Llama-3.1-8B-Instruct",
+		Messages: []models.Message{{Role: "user", Content: json.RawMessage(`"Hi"`)}},
+	})
+	if err != nil {
+		t.Fatalf("ChatCompletion error: %v", err)
+	}
+	if resp.ID != "chatcmpl-vllm" {
+		t.Errorf("id = %q, want chatcmpl-vllm", resp.ID)
+	}
+}
+
 func TestChatCompletion_ModelPassedThrough(t *testing.T) {
 	// Upstream Groq, Together, Fireworks etc. use slash-prefixed model IDs
 	// natively (groq/compound-mini, meta-llama/…, accounts/fireworks/…), so
@@ -812,8 +838,8 @@ func TestNewProvider_Defaults(t *testing.T) {
 	if p.baseURL != "https://api.openai.com" {
 		t.Errorf("baseURL = %q, want https://api.openai.com", p.baseURL)
 	}
-	if cap(p.semaphore) != 100 {
-		t.Errorf("semaphore cap = %d, want 100", cap(p.semaphore))
+	if p.slots.Cap() != 1024 {
+		t.Errorf("semaphore cap = %d, want 1024", p.slots.Cap())
 	}
 }
 

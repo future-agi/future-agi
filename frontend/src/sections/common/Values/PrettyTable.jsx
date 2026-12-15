@@ -95,7 +95,7 @@ const Row = ({ label, value, steps, depth }) => {
           >
             {container && (
               <Iconify
-                icon={open ? "eva:chevron-down-fill" : "eva:chevron-right-fill"}
+                icon={open ? "solar:alt-arrow-down-linear" : "solar:alt-arrow-right-linear"}
                 width={14}
               />
             )}

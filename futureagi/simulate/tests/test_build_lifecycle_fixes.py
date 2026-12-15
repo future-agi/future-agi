@@ -122,8 +122,10 @@ from simulate.tests.test_hosted_harness_gateway import (
 )
 
 GATEWAY = "simulate.services.hosted_harness_gateway"
+GUEST_FILES = "simulate.services.hosted_sandbox.guest_files"
 CONVERSATION = "simulate.services.hosted_harness_conversation"
 START = "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+RUNNING = "simulate.temporal.client.hosted_harness_gateway_workflow_running"
 AUTHORING = "simulate.services.harness_usage.require_harness_authoring"
 READ = "simulate.services.agent_reading_sandbox.read_version_contract"
 ACTIVITY_INFO = "tfc.logging.temporal.context.try_activity_info"
@@ -133,6 +135,14 @@ VERSION_ID = uuid.uuid4()
 READ_KEY = f"agent-contracts/{ORG_ID}/{uuid.uuid4()}/{VERSION_ID}/read.json"
 EDITED_KEY = f"environment-contracts/{ORG_ID}/{ENV_ID}/approved.json"
 BASE_URL = "https://platform.example.com"
+
+
+@pytest.fixture(autouse=True)
+def old_workflow_closed():
+    """A stopped build's previous gateway workflow has returned unless a test says not."""
+    with patch(RUNNING, return_value=False) as running:
+        yield running
+
 
 run_reading = read_agent_for_design_review._original_func
 
@@ -3605,7 +3615,7 @@ def test_text_past_what_the_cap_can_print_as_is_never_decoded(monkeypatch):
         decoded.append(args)
         return USED_RECEIPT
 
-    monkeypatch.setattr(f"{GATEWAY}.base64", SimpleNamespace(b64decode=b64decode))
+    monkeypatch.setattr(f"{GUEST_FILES}.base64", SimpleNamespace(b64decode=b64decode))
     # Counted within the cap, followed by far more text than its cut prints as.
     answer = SimpleNamespace(exit_code=0, result=f"31\n{'A' * 100_000}")
 
@@ -3958,6 +3968,70 @@ class TestRetryAnUnapprovedDesign:
         start.assert_called_once()
         job.refresh_from_db()
         assert job.state == HostedHarnessJob.State.QUEUED
+
+    @pytest.mark.parametrize("stopped", ["canceled", "failed"])
+    @pytest.mark.parametrize(
+        ("lookup", "status", "code"),
+        [
+            ({"return_value": True}, 409, "build_still_stopping"),
+            (
+                {"side_effect": RuntimeError("temporal down")},
+                503,
+                "scheduler_unavailable",
+            ),
+            ({"return_value": False}, 202, None),
+        ],
+    )
+    def test_retry_waits_for_exiting_workflow_before_first_attempt(
+        self,
+        client,  # noqa: F811
+        user,
+        workspace,
+        stopped,
+        lookup,
+        status,
+        code,
+    ):
+        job = (
+            _canceled(user, workspace, review=APPROVED)
+            if stopped == "canceled"
+            else _failed_build(user, workspace, APPROVED)
+        )
+        assert job.current_attempt_number == 0
+        before = (
+            job.state,
+            job.current_stage,
+            job.failure,
+            job.terminal_at,
+            job.cancel_requested_at,
+            job.cancel_reason,
+        )
+
+        with (
+            patch(AUTHORING),
+            patch(RUNNING, **lookup) as running,
+            patch(START) as start,
+        ):
+            response = _retry(client, workspace, job)
+
+        assert response.status_code == status, response.content
+        running.assert_called_once_with(str(job.id))
+        job.refresh_from_db()
+        if code is None:
+            assert response.json()["resume_from"] == "start"
+            start.assert_called_once()
+            assert job.state == HostedHarnessJob.State.QUEUED
+            return
+        assert code.encode() in response.content
+        start.assert_not_called()
+        assert (
+            job.state,
+            job.current_stage,
+            job.failure,
+            job.terminal_at,
+            job.cancel_requested_at,
+            job.cancel_reason,
+        ) == before
 
 
 def _fail_the_reading(job):

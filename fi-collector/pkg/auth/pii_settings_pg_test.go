@@ -79,7 +79,8 @@ func readPII(t *testing.T, r *PGResolver, ids ...string) map[string]PIIRead {
 
 // The setting of a project is that of its name: on when any live project of
 // that name in the same organization and workspace, of any trace_type, has
-// it on. A NULL workspace matches only a NULL workspace.
+// it on. A NULL workspace matches a NULL workspace and the organization's
+// active default workspace.
 func TestPostgresPIINameWideAcrossTraceTypes(t *testing.T) {
 	pool := routingDatabase(t)
 	f := routingFixture{t: t, pool: pool}
@@ -101,13 +102,16 @@ func TestPostgresPIINameWideAcrossTraceTypes(t *testing.T) {
 	f.piiProject(org, &otherWS, "twins", "experiment", piiFlagOn, false, nil)
 	f.piiProject(uuid.NewString(), &ws, "twins", "experiment", piiFlagOn, false, nil)
 	f.piiProject(org, nil, "twins", "experiment", piiFlagOn, false, nil)
-	// A project with no workspace reads its own flag and that of its
-	// NULL-workspace twins, and not that of a twin in a workspace.
+	// A project with no workspace reads its own flag, that of its NULL-workspace
+	// twins, and that of same-name live projects in the organization's active
+	// default workspace, but not a twin in a non-default workspace.
 	want[f.piiProject(org, nil, "null-own", "observe", piiFlagOn, false, nil)] = true
 	want[f.piiProject(org, nil, "null-twin", "observe", piiFlagOff, false, nil)] = true
 	f.piiProject(org, nil, "null-twin", "experiment", piiFlagOn, false, nil)
+	want[f.piiProject(org, nil, "null-default", "observe", piiFlagOff, false, nil)] = true
+	f.piiProject(org, &ws, "null-default", "experiment", piiFlagOn, false, nil)
 	want[f.piiProject(org, nil, "null-off", "observe", piiFlagOff, false, nil)] = false
-	f.piiProject(org, &ws, "null-off", "experiment", piiFlagOn, false, nil)
+	f.piiProject(org, &otherWS, "null-off", "experiment", piiFlagOn, false, nil)
 
 	r := routingResolver(pool, columnsPresent)
 	ids := make([]string, 0, len(want))
@@ -183,8 +187,10 @@ func TestPostgresPIIHiddenProjectSources(t *testing.T) {
 	f.piiProject(org, &providerWS, "prov-twin", "experiment", piiFlagOn, false, nil)
 	deletedSource := f.piiProject(org, &ws, "deleted-source", "observe", piiFlagOn, true, nil)
 	nullOn := f.piiProject(org, nil, "null-source-on", "observe", piiFlagOn, false, nil)
+	nullDefaultOn := f.piiProject(org, nil, "null-source-default-on", "observe", piiFlagOff, false, nil)
+	f.piiProject(org, &ws, "null-source-default-on", "experiment", piiFlagOn, false, nil)
 	nullOff := f.piiProject(org, nil, "null-source-off", "observe", piiFlagOff, false, nil)
-	f.piiProject(org, &ws, "null-source-off", "experiment", piiFlagOn, false, nil)
+	f.piiProject(org, &providerWS, "null-source-off", "experiment", piiFlagOn, false, nil)
 
 	cases := []struct {
 		name       string
@@ -205,7 +211,8 @@ func TestPostgresPIIHiddenProjectSources(t *testing.T) {
 		{name: "production source on, provider source off", own: "{}", production: prodOn, provider: provOff, want: true},
 		{name: "deleted production source, provider source on", own: "{}", production: deletedSource, provider: provOn, want: true},
 		{name: "deleted source", own: "{}", production: deletedSource, want: false},
-		{name: "NULL-workspace source off, on in a workspace", own: "{}", production: nullOff, want: false},
+		{name: "NULL-workspace source off, on in default workspace", own: "{}", production: nullDefaultOn, want: true},
+		{name: "NULL-workspace source off, on in non-default workspace", own: "{}", production: nullOff, want: false},
 		{name: "no source", own: "{}", want: false},
 	}
 	ids := make([]string, len(cases))

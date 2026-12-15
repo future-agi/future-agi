@@ -1,17 +1,24 @@
 import structlog
 from django.http import Http404
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.permissions import RefusesSupportSession
 from agentcc.models import AgentccAPIKey, AgentccProject
+from agentcc.permissions import (
+    CanManageGatewayAPIKeys,
+    GatewaySettingsWritePermissionMixin,
+)
 from agentcc.serializers.api_key import (
     AgentccAPIKeyCreateSerializer,
     AgentccAPIKeySerializer,
     AgentccAPIKeyUpdateSerializer,
 )
 from agentcc.services import auth_bridge
+from agentcc.services.api_key_scope import scope_api_keys_for_request
 from agentcc.services.gateway_client import GatewayClientError
 from model_hub.utils.workspace_scope import request_workspace_filter
 from tfc.permissions.rbac import IsNotViewer
@@ -24,15 +31,17 @@ from tfc.utils.general_methods import GeneralMethods
 logger = structlog.get_logger(__name__)
 
 
-class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
-    permission_classes = [IsAuthenticated]
+class AgentccAPIKeyViewSet(
+    GatewaySettingsWritePermissionMixin, BaseModelViewSetMixinWithUserOrg, ModelViewSet
+):
+    permission_classes = [IsAuthenticated, CanManageGatewayAPIKeys]
     serializer_class = AgentccAPIKeySerializer
     queryset = AgentccAPIKey.no_workspace_objects.all()
     viewer_denied_action = "manage gateway API keys"
     _gm = GeneralMethods()
 
     def get_permissions(self):
-        permission_classes = list(self.permission_classes)
+        permissions = list(super().get_permissions())
         if self.action in (
             "create",
             "update",
@@ -41,22 +50,39 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             "revoke",
             "sync",
         ):
-            permission_classes.append(IsNotViewer)
-        if self.action == "create":
-            # A session support started for the user may not mint a gateway key.
-            permission_classes.append(RefusesSupportSession)
-        return [permission() for permission in permission_classes]
+            permissions.append(IsNotViewer())
+        if self.action in (
+            "create",
+            "update",
+            "partial_update",
+            "destroy",
+            "revoke",
+        ):
+            # A session support started for the user may not mint, change,
+            # revoke or delete a gateway key. Sync takes no input: it may
+            # retire, move, create or load keys, only to match stored state.
+            permissions.append(RefusesSupportSession())
+        return permissions
 
     def get_queryset(self):
+        """The organization's API keys visible to this request's workspace.
+
+        A key with no workspace (and no workspace-scoped project) is
+        organization-level and readable from any workspace in the organization.
+        A key tagged with a workspace, or linked to a workspace-scoped project,
+        is readable only from that workspace. A request with no workspace
+        follows the base viewset's no-workspace rule
+        (``_no_workspace_read_allowed``): an organization Admin or Owner reads
+        every key of the organization, and anyone else reads none.
         """
-        API keys are org-scoped, not workspace-scoped.  Keys created via
-        provision_key() intentionally have workspace=NULL so they're
-        visible across all workspaces in the org.  Override the default
-        workspace filter to include workspace-NULL keys when browsing
-        from a non-default workspace.
-        """
+        request = getattr(self, "request", None)
         qs = AgentccAPIKey.no_workspace_objects.filter(deleted=False)
-        qs = for_request_organization(qs, getattr(self, "request", None))
+        qs = for_request_organization(qs, request)
+        qs = scope_api_keys_for_request(
+            qs,
+            request,
+            no_workspace_read_allowed=self._no_workspace_read_allowed,
+        )
         return qs.select_related("project", "user")
 
     def list(self, request, *args, **kwargs):
@@ -72,6 +98,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
         try:
             instance = self.get_object()
             return self._gm.success_response(AgentccAPIKeySerializer(instance).data)
+        except Http404:
+            return self._gm.not_found("API key not found")
         except Exception as e:
             logger.exception("api_key_retrieve_error", error=str(e))
             return self._gm.not_found("API key not found")
@@ -190,6 +218,17 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             logger.exception("api_key_update_error", error=str(e))
             return self._gm.bad_request(str(e))
 
+    def destroy(self, request, *args, **kwargs):
+        # The gateway revokes the key first; if it cannot, the key is kept.
+        try:
+            auth_bridge.retire_key(self.get_object())
+        except Http404:
+            return self._gm.not_found("API key not found")
+        except GatewayClientError as e:
+            logger.exception("api_key_destroy_gateway_error", error=str(e))
+            return self._gm.bad_request(f"Gateway error: {e}")
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
     @action(detail=True, methods=["post"])
     def revoke(self, request, pk=None):
         try:
@@ -220,6 +259,8 @@ class AgentccAPIKeyViewSet(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                     "The gateway will be updated on next sync."
                 )
             return self._gm.success_response(data)
+        except Http404:
+            return self._gm.not_found("API key not found")
         except Exception as e:
             logger.exception("api_key_revoke_error", error=str(e))
             return self._gm.bad_request(str(e))

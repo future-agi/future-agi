@@ -10,12 +10,6 @@ import (
 // HierarchyScopes is shared by ordinary spend recording and video reservations.
 // Zero limits retain soft-budget accounting without imposing a hard ceiling.
 func HierarchyScopes(b *tenant.BudgetsConfig, rc *models.RequestContext) []video.BudgetReservation {
-	return hierarchyScopesForModel(b, rc, canonicalModel(rc.Model))
-}
-
-// hierarchyScopesForModel is HierarchyScopes with the per-model limits taken
-// for model rather than rc.Model.
-func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext, model string) []video.BudgetReservation {
 	if b == nil || !b.Enabled {
 		return nil
 	}
@@ -35,7 +29,7 @@ func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext,
 		}
 		scopes = append(scopes, video.BudgetReservation{Level: "org", Period: p, Limit: limit})
 	}
-	team, user, key, _ := extractIdentity(rc)
+	team, user, key, model := videoIdentity(rc)
 	add := func(level, key string, lc *tenant.BudgetLevelConfig) {
 		if key == "" || lc == nil {
 			return
@@ -44,8 +38,7 @@ func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext,
 		if p == "" {
 			p = period
 		}
-		limit := lc.Limit
-		ml, _ := perModelLimit(lc.PerModel, model)
+		limit, ml := lc.Limit, lc.PerModel[model]
 		if lc.Hard != nil && !*lc.Hard {
 			limit = 0
 			ml = 0
@@ -54,10 +47,7 @@ func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext,
 	}
 	add("team", team, b.Teams[team])
 	add("user", user, b.Users[user])
-	for _, keyID := range extractKeyIdentifiers(rc) {
-		add("key", keyID, b.Keys[keyID])
-	}
-	_ = key
+	add("key", key, b.Keys[key])
 	tags := extractTags(rc)
 	keys := make([]string, 0, len(tags))
 	for k, v := range tags {
@@ -73,11 +63,20 @@ func hierarchyScopesForModel(b *tenant.BudgetsConfig, rc *models.RequestContext,
 // videoScopes snapshots the same authenticated team/user/key/tag identity used
 // by CheckBudget. Global scopes have their own keys, never tenant counters.
 func (p *Plugin) videoScopes(rc *models.RequestContext) []video.BudgetReservation {
-	team, user, key, model := extractIdentity(rc)
+	team, user, key, model := videoIdentity(rc)
 	scopes := p.tracker.VideoScopes(team, user, key, model, extractTags(rc))
 	out := make([]video.BudgetReservation, 0, len(scopes))
 	for _, s := range scopes {
 		out = append(out, video.BudgetReservation{Global: true, Level: "global_" + s.Level, Key: s.Key, Period: s.Period, Limit: s.Limit, ModelLimit: s.ModelLimit})
 	}
 	return out
+}
+
+// videoIdentity is the identity video budgets reserve and settle against, as
+// the video design defines it: the key's team, the key's owner as the one
+// user, the key's name and the model. Ordinary spend is recorded for every
+// user extractIdentity names; a video reservation keeps this narrower set.
+func videoIdentity(rc *models.RequestContext) (team, user, key, model string) {
+	id := extractIdentity(rc)
+	return id.team, rc.Metadata["auth_key_owner"], id.keyName, id.model
 }

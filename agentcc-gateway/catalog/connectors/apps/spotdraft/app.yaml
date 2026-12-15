@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spotdraft"
+version: "1.0.0"
+name: "SpotDraft"
+description: "End-to-end AI contract lifecycle management for high-growth legal teams with clickthrough tracking."
+vendor:
+  name: "SpotDraft"
+  domains:
+    - "spotdraft.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "clm"
+  - "contracts"
+  - "legal-ai"
+tags:
+  - "spotdraft"
+  - "clickthrough"
+  - "legal-ops"
+  - "redlining"
+docsUrl: "https://docs.spotdraft.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.spotdraft.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

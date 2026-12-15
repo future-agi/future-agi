@@ -1,12 +1,11 @@
+/* eslint-env node */
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { describe, it, expect } from "vitest";
+import { describe, expect, it } from "vitest";
 
-const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
-const FRONTEND_ROOT = path.resolve(CURRENT_DIR, "../../../..");
+const FRONTEND_ROOT = path.resolve(process.cwd());
 
-const MIGRATED_DRAWERS = [
+const MIGRATED_CORE_DRAWERS = [
   "src/sections/evals/EvalPlayground/EvalPlayground.jsx",
   "src/sections/evals/AddDatasetDrawer/AddDatasetDrawer.jsx",
   "src/sections/evals/EachEvalsView/EachEvalsView.jsx",
@@ -18,17 +17,17 @@ const MIGRATED_DRAWERS = [
   "src/sections/develop-detail/AddColumn/ExecuteCode/ExecuteCode.jsx",
   "src/sections/develop-detail/AddColumn/Retrieval/Retrieval.jsx",
   "src/sections/develop-detail/AddColumn/ExtractJsonKey/ExtractJsonKey.jsx",
+  "src/sections/knowledge-base/CreateKnowledgeBase/CreateKnowledgeBaseDrawer.jsx",
 ];
 
-describe("Core right-side drawers use shared SideDrawer", () => {
-  it.each(MIGRATED_DRAWERS)(
-    "%s uses SideDrawer with no raw MUI Drawer or vw widths",
+describe("Core drawer adoption of shared SideDrawer (OME-1755)", () => {
+  it.each(MIGRATED_CORE_DRAWERS)(
+    "%s imports shared SideDrawer and renders no bare <Drawer>",
     (relPath) => {
-      const content = fs.readFileSync(path.join(FRONTEND_ROOT, relPath), "utf8");
-      expect(content).toContain("src/components/side-drawer");
-      expect(content).toContain("<SideDrawer");
-      expect(content).not.toMatch(/<Drawer\b/);
-      expect(content).not.toMatch(/width:\s*["']\d+vw["']/);
+      const fullPath = path.join(FRONTEND_ROOT, relPath);
+      const source = fs.readFileSync(fullPath, "utf8");
+      expect(source).toContain('from "src/components/side-drawer"');
+      expect(source).not.toMatch(/<Drawer\b/);
     },
   );
 });

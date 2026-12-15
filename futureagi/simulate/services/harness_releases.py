@@ -25,6 +25,7 @@ import uuid
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -70,6 +71,7 @@ from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.storage_client import ensure_bucket, get_storage_client
 
 if TYPE_CHECKING:
+    from simulate.services.harness_capacity import WidthLimit
     from simulate.services.harness_designs import DesignLaunch
 
 logger = structlog.get_logger(__name__)
@@ -973,13 +975,15 @@ def _environment_chain(
     return [parent, environment] if parent is not None else [environment]
 
 
-def _admitted_parallelism(payload: dict[str, Any]) -> int:
+def _composition_width(payload: dict[str, Any]) -> tuple[int, WidthLimit | None]:
     """The most worlds this deployment admits for a composition's runs: the parallelism flag,
     certified templates and the sandbox's resources, as admission would clamp a request for 8. A
     release world is a fresh database clone with no fixed ports, so its scenarios can always run
-    side by side; voice runs also stay within the sandbox's CPU units."""
+    side by side; voice runs also stay within the sandbox's CPU units. Returns the width and,
+    when a suite of several scenarios is held to one world, the reason. Runs copy this width
+    and ask for no more, so this is the only place such a hold can be reported."""
     from simulate.services.harness_capacity import configured_capacity
-    from simulate.services.hosted_harness import clamp_parallelism
+    from simulate.services.hosted_harness import guard_admission
     from simulate.services.hosted_sandbox import sandbox_runtime_policy
 
     runtime = payload["runtime"]
@@ -990,13 +994,19 @@ def _admitted_parallelism(payload: dict[str, Any]) -> int:
         capacity = configured_capacity(widest)
     except ValueError as exc:
         raise _error("composition_invalid", str(exc)) from exc
-    admitted, _ = clamp_parallelism(
+    admitted, reason = guard_admission(
         8, capacity.snapshot_digest or sandbox_runtime_policy().digest
     )
-    admitted = min(admitted, capacity.parallelism)
+    if capacity.parallelism < admitted:
+        admitted, reason = capacity.parallelism, capacity.limited_by
+    held = (
+        reason
+        if admitted == 1 and int(payload.get("scenario_count") or 1) > 1
+        else None
+    )
     if MODALITY.get(payload["agent"]["connector"]) == "voice":
         admitted = min(admitted, capacity.cpu_units)
-    return max(1, admitted)
+    return max(1, admitted), held
 
 
 # One transaction: a retried call must never find the idempotent job without its scenarios.
@@ -1067,8 +1077,9 @@ def create_composition(
     if not serializer.is_valid():
         raise _error("composition_invalid", json.dumps(serializer.errors, default=str))
     payload = serializer.validated_data
+    held_by = None
     if not parallelism:
-        payload["runtime"]["parallelism"] = _admitted_parallelism(payload)
+        payload["runtime"]["parallelism"], held_by = _composition_width(payload)
     connector = payload["agent"]["connector"]
     if (connector, payload["agent"].get("mode")) not in COMPOSABLE:
         raise _error(
@@ -1228,6 +1239,19 @@ def create_composition(
         from simulate.services.harness_release_locks import inherit_release_lock
 
         inherit_release_lock(job)
+    if held_by:
+        # Its runs inherit this width, so a composition held to one world is where the team
+        # is told; logged only once it is committed, never for a refused or replayed request.
+        transaction.on_commit(
+            partial(
+                logger.error,
+                "harness_parallelism_clamped",
+                composition_id=str(job.id),
+                requested=min(8, len(personas)),
+                admitted=1,
+                reason=held_by,
+            )
+        )
     return job
 
 
@@ -1832,10 +1856,42 @@ def connected_agent_connection(
 
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
+    agent_type = str(definition.agent_type or "").strip().lower()
+    if provider == "others" and agent_type == "text":
+        endpoint_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        if not endpoint_url.startswith(("http://", "https://")):
+            raise _error(
+                "adaptation_agent_unsupported",
+                "the chat endpoint agent needs an http:// or https:// endpoint URL; reconnect it on the Agents page",
+                409,
+            )
+        config: dict[str, Any] = {"url": endpoint_url}
+        model_name = str(getattr(definition, "model", "") or "").strip()
+        if model_name:
+            config["model"] = model_name
+        prompt_text = str(getattr(definition, "description", "") or "").strip()
+        if prompt_text:
+            config["target_system_prompt"] = prompt_text
+        secret_values: dict[str, str] = {}
+        stored = _version_values(organization.id, agent_version.id) or {}
+        if not stored:
+            stored = _row_values(_own_provider_row(agent_version.id))
+        api_key = str(
+            stored.get("ALK_RUNNER_TARGET_API_KEY")
+            or stored.get("API_KEY")
+            or stored.get("api_key")
+            or ""
+        ).strip()
+        if api_key:
+            secret_values["ALK_RUNNER_TARGET_API_KEY"] = api_key
+        return (
+            {"connector": "http", "mode": "connect_only", "config": config},
+            secret_values,
+        )
     if provider not in ("retell", "vapi"):
         raise _error(
             "adaptation_agent_unsupported",
-            "only Retell and Vapi agents can be adapted to a ready environment yet",
+            "only Retell, Vapi, and HTTP chat endpoint agents can be adapted to a ready environment yet",
             409,
         )
     target = str(definition.assistant_id or "").strip()
@@ -1858,7 +1914,7 @@ def connected_agent_connection(
     if provider == "vapi":
         connector, config = "vapi", {"assistant_id": target}
     else:
-        chat = str(definition.agent_type or "").lower() == "text"
+        chat = agent_type == "text"
         connector, config = ("retell_chat" if chat else "retell"), {"agent_id": target}
     return (
         {"connector": connector, "mode": "provider_import", "config": config},
@@ -1866,7 +1922,11 @@ def connected_agent_connection(
     )
 
 
-_PROVIDER_CONNECTORS = {"vapi": {"vapi"}, "retell": {"retell", "retell_chat"}}
+_PROVIDER_CONNECTORS = {
+    "vapi": {"vapi"},
+    "retell": {"retell", "retell_chat"},
+    "others": {"http", "chat_endpoint"},
+}
 
 
 def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
@@ -1875,10 +1935,28 @@ def check_agent_connection(agent_version: AgentVersion, agent: Any) -> None:
     reaches, while the composition and its results are recorded under the version."""
     definition = agent_version.agent_definition
     provider = str(definition.provider or "").strip().lower()
-    target = str(definition.assistant_id or "").strip()
     agent = agent if isinstance(agent, dict) else {}
     connector = str(agent.get("connector") or "").strip().lower()
     config = agent.get("config") if isinstance(agent.get("config"), dict) else {}
+    if (
+        provider == "others"
+        and str(definition.agent_type or "").strip().lower() == "text"
+    ):
+        expected_url = str(getattr(definition, "websocket_url", "") or "").strip()
+        given_url = str(config.get("url") or "").strip()
+        if (
+            connector not in _PROVIDER_CONNECTORS["others"]
+            or not expected_url
+            or given_url != expected_url
+        ):
+            raise _error(
+                "agent_connection_mismatch",
+                "the connection given does not reach the selected agent version's own chat "
+                "endpoint; leave it out to use the version's connection",
+                409,
+            )
+        return
+    target = str(definition.assistant_id or "").strip()
     given = str(
         config.get("assistant_id" if connector == "vapi" else "agent_id") or ""
     ).strip()
@@ -2895,14 +2973,13 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
     """Start the run an adaptation was asked to make: the composition's measurable cases, once.
     The run is recorded on the adaptation as `adaptation_result.run`, and why one can't start as
     `adaptation_result.run_failure`, which leaves the composition Ready to run by hand."""
-    from django.conf import settings
-
     from simulate.services.harness_usage import require_harness_call_usage
     from simulate.services.hosted_harness import (
         create_selected_harness_run,
         fail_unscheduled_run,
         run_idempotency_key,
     )
+    from simulate.services.hosted_harness_ingress import public_base_url
     from simulate.temporal.client import start_hosted_harness_gateway_workflow
 
     environment = HostedHarnessJob.no_workspace_objects.get(id=composition_id)
@@ -2943,6 +3020,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             benchmark_meta = benchmark_release_metadata(environment)
             trials = int((benchmark_meta or {}).get("repeats") or 1)
             require_harness_call_usage(environment)
+            public_base_url()
             run, _created = create_selected_harness_run(
                 environment,
                 scenario_keys=[
@@ -2958,7 +3036,7 @@ def _run_measurable(job: HostedHarnessJob, composition_id: str) -> HostedHarness
             retry = run.payload["retry"]
             start_hosted_harness_gateway_workflow(
                 str(run.id),
-                str(getattr(settings, "HARNESS_PUBLIC_BASE_URL", "") or "").rstrip("/"),
+                public_base_url(),
                 retry["max_infrastructure_attempts"],
                 retry["initial_backoff_seconds"],
                 retry["max_backoff_seconds"],

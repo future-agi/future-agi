@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "kommo"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kommo/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Kommo API key"
+      help: "API credential from your Kommo developer settings."
+      helpUrl: "https://developers.kommo.com/reference/kommo-api-reference"
+  verify:
+    tool: "list_kommo_leads"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.kommo.com/reference/kommo-api-reference"
+    format: "openapi-3"
+    sha256: "936221842cd06eb71e4c963674f68cf1c1ad6bd5d708bac5facc496a4aef49c8"
+    licence: "Vendor API specification at kommo.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.kommo.com/reference/kommo-api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -50,6 +50,7 @@ from simulate.services.harness_agent_versions import (
 )
 from simulate.services.harness_credential_probes import LIVEKIT_URL_REFUSED_MESSAGE
 from simulate.services.harness_credentials import AGENT_VERSION_FILE_KEY
+from simulate.services.harness_held_builds import HOLD_STAGE
 from simulate.services.harness_provider import _environment_agent_maker, serialize_job
 from simulate.services.harness_versioning import run_warnings
 from simulate.services.hosted_harness import (
@@ -1659,6 +1660,12 @@ OTHER_ENTRY = "billing/agent.py"
 EGRESS = "simulate.services.harness_provider._validate_known_hosted_egress"
 
 
+def _check_passed(version):
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=version.id
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
+
+
 def _make_production(version):
     """``version`` becomes its agent's production version, its check passed."""
     AgentVersion.no_workspace_objects.filter(
@@ -2146,7 +2153,7 @@ class TestOneAgentPerRepository:
         self, client, user, workspace, gates
     ):
         connected = _connected_from_agents_page(user, workspace)
-        assert _side(connected.version.id).preflight_status == "pending"
+        _check_passed(connected.version)
 
         job = _job(_post(client, workspace, _repo()))
 
@@ -2163,6 +2170,7 @@ class TestOneAgentPerRepository:
         self, client, user, workspace, gates
     ):
         connected = _connected_from_agents_page(user, workspace)
+        _check_passed(connected.version)
         assert "entry" not in _side(connected.version.id).agent_payload
 
         job = _job(_post(client, workspace, _repo(entry=ENTRY)))
@@ -2200,6 +2208,7 @@ class TestOneAgentPerRepository:
         self, client, user, workspace, gates
     ):
         connected = _connected_from_agents_page(user, workspace)
+        _check_passed(connected.version)
         jobs = HostedHarnessJob.no_workspace_objects.count()
 
         def claimed_meanwhile(*args, **kwargs):
@@ -2220,6 +2229,7 @@ class TestOneAgentPerRepository:
         self, client, user, workspace, gates
     ):
         connected = _connected_from_agents_page(user, workspace)
+        _check_passed(connected.version)
 
         first = _job(_post(client, workspace, _repo()))
 
@@ -2269,7 +2279,7 @@ class TestOneAgentPerRepository:
 
         self._refused_as_not_ready(client, workspace, body)
 
-    def test_a_named_build_of_a_pending_version_is_still_refused(
+    def test_a_named_build_of_a_pending_version_is_refused_unless_asked_to_hold(
         self, client, user, workspace, gates
     ):
         body = self._named_build_of(
@@ -2277,18 +2287,127 @@ class TestOneAgentPerRepository:
         )
 
         self._refused_as_not_ready(client, workspace, body)
+        gates.start.assert_not_called()
 
-    def test_an_admitted_reuse_of_a_pending_version_still_binds_it(
+    def test_a_named_build_of_a_pending_version_asked_to_hold_is_held(
+        self, client, user, workspace, gates
+    ):
+        body = self._named_build_of(
+            user, workspace, HarnessAgentVersionRuntime.PreflightStatus.PENDING
+        )
+        body["hold_until_checked"] = True
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.state == HostedHarnessJob.State.RECEIVED
+        assert job.current_stage == HOLD_STAGE
+        assert str(job.agent_version_id) == body["metadata"]["agent_version_id"]
+        gates.start.assert_not_called()
+
+    def test_an_admitted_reuse_of_a_version_still_being_checked_is_refused(
         self, client, user, workspace, gates
     ):
         connected = _connected_from_agents_page(user, workspace)
         pending = HarnessAgentVersionRuntime.PreflightStatus.PENDING
         assert _side(connected.version.id).preflight_status == pending
+        label = connected.version.version_name or f"v{connected.version.version_number}"
+        jobs = HostedHarnessJob.no_workspace_objects.count()
 
-        job = _job(_post(client, workspace, _repo()))
+        response = _post(client, workspace, _repo())
 
-        assert job.agent_version_id == connected.version.id
+        assert response.status_code == 409, response.content
+        refused = response.json()
+        assert refused["error"] == "version_not_ready"
+        assert refused["message"].startswith(f"{label} is still being")
+        assert "nothing was built" in refused["message"]
+        assert refused["preflight_status"] == pending
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
         assert _side(connected.version.id).preflight_status == pending
+        gates.start.assert_not_called()
+
+    def test_an_admitted_reuse_of_a_version_still_being_read_is_refused(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=connected.version.id
+        ).update(
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PENDING,
+            preflight_report={"step": "reading"},
+        )
+        label = connected.version.version_name or f"v{connected.version.version_number}"
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        response = _post(client, workspace, _repo())
+
+        assert response.status_code == 409, response.content
+        refused = response.json()
+        assert refused["error"] == "version_not_ready"
+        assert refused["message"].startswith(
+            f"{label} is still being read, so nothing was built."
+        )
+        assert refused["check_step"] == "reading"
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        gates.start.assert_not_called()
+
+    def test_an_admitted_reuse_of_a_version_another_environment_is_reading_is_refused(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        _check_passed(connected.version)
+        first = _job(_post(client, workspace, _repo()))
+        assert first.agent_version_id == connected.version.id
+        metadata = {
+            **first.payload["metadata"],
+            "design_review": {
+                "status": "reading",
+                "agent_version_id": str(connected.version.id),
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=first.id).update(
+            name="Support read",
+            state=HostedHarnessJob.State.RECEIVED,
+            current_stage="understanding_agent",
+            payload={**first.payload, "metadata": metadata},
+        )
+        label = connected.version.version_name or f"v{connected.version.version_number}"
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+        started = gates.start.call_count
+
+        response = _post(client, workspace, _repo())
+
+        assert response.status_code == 409, response.content
+        refused = response.json()
+        assert refused["error"] == "version_not_ready"
+        assert refused["message"].startswith(
+            f'{label} is still being read for the environment "Support read"'
+        )
+        assert refused["reading_environment"] == {
+            "id": str(first.id),
+            "name": "Support read",
+        }
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        assert gates.start.call_count == started
+
+    def test_an_admitted_reuse_of_a_failed_version_is_refused(
+        self, client, user, workspace, gates
+    ):
+        connected = _connected_from_agents_page(user, workspace)
+        failed = HarnessAgentVersionRuntime.PreflightStatus.FAILED
+        HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_version_id=connected.version.id
+        ).update(preflight_status=failed)
+        jobs = HostedHarnessJob.no_workspace_objects.count()
+
+        response = _post(client, workspace, _repo())
+
+        assert response.status_code == 409, response.content
+        refused = response.json()
+        assert refused["error"] == "version_not_ready"
+        assert "failed its check" in refused["message"]
+        assert refused["preflight_status"] == failed
+        assert HostedHarnessJob.no_workspace_objects.count() == jobs
+        gates.start.assert_not_called()
 
     def test_a_build_makes_the_agent_the_agents_page_then_finds(
         self, client, user, workspace, gates
@@ -2544,6 +2663,7 @@ class TestOneAgentPerRepository:
         from simulate.services.harness_credential_probes import ProbeResult
 
         connected = _connected_from_agents_page(user, workspace)
+        _check_passed(connected.version)
         jobs = HostedHarnessJob.no_workspace_objects.count()
 
         def dead_stored_key(values):
@@ -2653,6 +2773,9 @@ class TestOneAgentPerAssistant:
         self, auth_client, client, user, workspace, gates
     ):
         agent_id = _agents_page_vapi(auth_client).json()["agent"]["id"]
+        _check_passed(
+            AgentDefinition.no_workspace_objects.get(id=agent_id).latest_version
+        )
 
         job = _job(_post(client, workspace, _vapi()))
 
@@ -2738,6 +2861,7 @@ class TestOneAgentPerAssistant:
             page = [name for name in taken if name.startswith("harness-agent:")]
         definition = AgentDefinition.no_workspace_objects.get(id=agent_id)
         admitted = definition.active_version or definition.latest_version
+        _check_passed(admitted)
 
         newer = []
 
@@ -3012,6 +3136,7 @@ class TestAdmittedMatch:
 
         if change == "repository_agent_deleted":
             connected = _connected_from_agents_page(user, workspace)
+            _check_passed(connected.version)
             agent, body = connected.definition, _repo()
         else:
             agent, admitted = _hosted_vapi_agent(user.organization, workspace)

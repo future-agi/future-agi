@@ -46,6 +46,7 @@ type StateCodec interface {
 	Seal(string, []byte, time.Duration) (string, error)
 	Open(string, string) ([]byte, error)
 }
+
 const defaultReplayTTL = 24 * time.Hour
 const minReplayRetentionWindow = 10 * time.Minute
 
@@ -63,6 +64,7 @@ func (s *Service) replayTTL() time.Duration {
 	}
 	return defaultReplayTTL
 }
+
 type Subscription struct {
 	ID          string         `json:"id"`
 	ConnectorID string         `json:"connectorId"`
@@ -122,6 +124,7 @@ func isReplayKeyActiveEpoch(endpoints map[string]Endpoint, k string) bool {
 	ep, ok := endpoints[parts[2]]
 	return ok && ep.Account == parts[1] && ep.KeyEpoch == parts[3]
 }
+
 type jobPayload struct {
 	Org, SubscriptionID, DeliveryID string
 	Envelope                        []byte

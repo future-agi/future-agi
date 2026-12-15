@@ -10,7 +10,6 @@ import {
   Typography,
   useTheme,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { handleOnDocsClicked } from "src/utils/Mixpanel";
 
 const InfoWorkbenchModal = ({ open, onClose }) => {

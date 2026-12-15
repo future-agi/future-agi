@@ -8,7 +8,7 @@ import {
   Typography,
   Box,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 import EvalColumnChip from "../../Evaluation/EvalColumnChip";
 
 const ConfirmRunEvaluations = ({

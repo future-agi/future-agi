@@ -167,6 +167,7 @@ func (p *GuardrailPlugin) refuseKeyPolicyRoute(rc *models.RequestContext, pol *t
 	p.recordKeyOutcome(result, rc, pol, c, &CheckResult{Message: message}, false)
 	storeGuardrailResults(rc, result)
 	rc.Flags.GuardrailTriggered = true
+	rc.Flags.GuardrailRefused = true
 	rc.Metadata["guardrail_name"] = c.name
 	rc.Metadata["guardrail_action"] = "blocked"
 	return pipeline.ResultError(models.ErrGuardrailBlocked(unsupported.code, message))
@@ -207,6 +208,7 @@ func (p *GuardrailPlugin) checkKeyPolicyStreamAdmission(ctx context.Context, rc 
 			p.recordKeyOutcome(result, rc, entry.policy, c, &CheckResult{Message: message}, false)
 			storeGuardrailResults(rc, result)
 			rc.Flags.GuardrailTriggered = true
+			rc.Flags.GuardrailRefused = true
 			rc.Metadata["guardrail_name"] = c.name
 			rc.Metadata["guardrail_action"] = "blocked"
 			return pipeline.ResultError(models.ErrGuardrailBlocked("stream_guardrail_unsupported", message))

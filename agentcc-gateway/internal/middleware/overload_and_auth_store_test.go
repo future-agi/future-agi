@@ -21,7 +21,7 @@ func TestKeyAuth_RevocationStoreFailureReturns503WithRetryAfter(t *testing.T) {
 		return false, errors.New("redis timeout")
 	})
 
-	h := KeyAuth(ks, true)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	h := KeyAuth(ks, true, nil)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
@@ -60,7 +60,7 @@ func TestMaxInFlight_ShedsBeforeAuthWith503AndRetryAfter(t *testing.T) {
 		<-gate
 		w.WriteHeader(http.StatusOK)
 	})
-	handler = KeyAuth(ks, true)(handler)
+	handler = KeyAuth(ks, true, nil)(handler)
 	handler = MaxInFlight(2)(handler)
 
 	var wg sync.WaitGroup

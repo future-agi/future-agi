@@ -75,6 +75,9 @@ export function meLine(view) {
 }
 
 export const requestLabel = (perm) => `Request ${perm} access`;
+/** Why an action is off while the dataset's permissions can't be read. */
+export const ACCESS_UNAVAILABLE_REASON =
+  "Dataset permissions couldn't be confirmed, so this action is off.";
 export const REQUESTED_LINE = "Requested · an admin sees it under Access";
 
 /**

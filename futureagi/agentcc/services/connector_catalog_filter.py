@@ -368,6 +368,50 @@ def filter_app_providers(
     return result
 
 
+def is_sunset_app(app: Mapping[str, Any]) -> bool:
+    """Return True when an app record is sunset (a retired alias of another app)."""
+    lifecycle = app.get("lifecycle")
+    if isinstance(lifecycle, Mapping):
+        return str(lifecycle.get("status") or "").strip().lower() == "sunset"
+    return str(app.get("lifecycle_status") or "").strip().lower() == "sunset"
+
+
+def resolve_app_alias(
+    app_id: str,
+    apps_by_id: Mapping[str, Mapping[str, Any]],
+) -> tuple[Mapping[str, Any] | None, list[str]]:
+    """Resolve ``app_id``, following ``lifecycle.replacedBy`` for sunset apps.
+
+    Returns ``(resolved_app, alias_chain)``. Connections and links made under
+    a retired twin id (for example ``grafana-mcp``) resolve to the product
+    that replaced it (``grafana``). Cycles stop at the first repeated id.
+    """
+    cur = (app_id or "").strip()
+    if not cur:
+        return None, []
+    chain: list[str] = []
+    seen: set[str] = set()
+    while cur:
+        if cur in seen:
+            return apps_by_id.get(cur), chain
+        seen.add(cur)
+        app = apps_by_id.get(cur)
+        if app is None:
+            return None, chain
+        replaced_by = ""
+        lifecycle = app.get("lifecycle")
+        if isinstance(lifecycle, Mapping) and is_sunset_app(app):
+            replaced_by = str(
+                lifecycle.get("replacedBy") or lifecycle.get("replaced_by") or ""
+            ).strip()
+        if replaced_by and replaced_by in apps_by_id:
+            chain.append(cur)
+            cur = replaced_by
+            continue
+        return app, chain
+    return None, chain
+
+
 def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     """Compute honest dynamic catalog counts directly from live catalog records.
 
@@ -382,11 +426,18 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
     oauth_ready = 0
     oauth_own_app_required = 0
     oauth_not_built = 0
+    provider_count = 0
+    vendors: set[str] = set()
 
     for app in apps:
-        if not isinstance(app, Mapping):
+        if not isinstance(app, Mapping) or is_sunset_app(app):
             continue
         is_held = str(app.get("status") or "").lower() == "coming_soon"
+        vendor = app.get("vendor")
+        if isinstance(vendor, Mapping):
+            vendor_name = str(vendor.get("name") or "").strip().lower()
+            if vendor_name:
+                vendors.add(vendor_name)
         if is_held:
             coming_soon += 1
         else:
@@ -408,6 +459,7 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
         ):
             oauth_not_built += 1
 
+        provider_count += len(providers)
         for prov in providers:
             tools = prov.get("tools")
             if isinstance(tools, list):
@@ -424,6 +476,9 @@ def summarize_catalog_counts(apps: Sequence[Any]) -> dict[str, int]:
         "oauth_own_app_required": oauth_own_app_required,
         "oauth_not_built": oauth_not_built,
         "inline_tools": inline_tools,
+        "product_count": total,
+        "provider_count": provider_count,
+        "vendor_count": len(vendors),
     }
 
 
@@ -446,7 +501,9 @@ def search_and_paginate_catalog(
 
     normalized: list[dict[str, Any]] = []
     for raw in apps:
-        if not isinstance(raw, Mapping):
+        # A sunset app is a retired alias (for example grafana-mcp, replaced
+        # by grafana): the product's own card lists its auth methods.
+        if not isinstance(raw, Mapping) or is_sunset_app(raw):
             continue
         app = filter_app_providers(raw)
         if not include_unreachable and (

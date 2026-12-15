@@ -1,5 +1,7 @@
 import json
+import math
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
@@ -29,6 +31,7 @@ from tracer.serializers.filters import (
     filter_list_query_param_field,
 )
 from tracer.utils.monitor import uses_choice_threshold
+from tracer.validators import validate_slack_webhook_url
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
 
@@ -134,6 +137,9 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     class Meta:
         model = UserAlertMonitor
         fields = "__all__"
+        extra_kwargs = {
+            "slack_webhook_url": {"validators": [validate_slack_webhook_url]},
+        }
         read_only_fields = (
             "last_checked_at",
             "last_derived_run_id",
@@ -404,6 +410,15 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
                 full_data["organization"] = self.instance.organization
         else:
             full_data = validated_data
+
+        # Enabling a muted row can reuse a destination saved before validation.
+        if self.instance and self.instance.is_mute and data.get("is_mute") is False:
+            try:
+                validate_slack_webhook_url(full_data.get("slack_webhook_url"))
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    {"slack_webhook_url": exc.messages}
+                ) from None
 
         project = full_data.get("project")
         organization = full_data.get("organization")
@@ -903,3 +918,12 @@ class FetchGraphResponseSerializer(serializers.Serializer):
 
     status = serializers.BooleanField(default=True)
     result = FetchGraphResultField()
+
+
+def threshold_words(value):
+    """Return human-readable text for non-finite threshold floats, or None."""
+    if value is None or math.isfinite(value):
+        return None
+    if math.isnan(value):
+        return "Not a number"
+    return "Infinity" if value > 0 else "-Infinity"
