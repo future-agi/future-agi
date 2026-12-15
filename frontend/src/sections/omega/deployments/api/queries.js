@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import { OMEGA_STATE, OmegaError } from "src/sections/omega/shared";
 
-import { keepAccessToken } from "../lib/accessTokens";
+import { accessTokenSession, keepAccessToken } from "../lib/accessTokens";
 import { isBusy } from "../lib/format";
 import { isRateLimited, rateLimitDelay } from "../lib/rateLimit";
 import { useDeploymentsApi } from "./DeploymentsApiContext";
@@ -142,7 +142,10 @@ export function useDeployment(id) {
       // A malformed id is simply not a deployment of this workspace.
       if (!valid)
         throw new OmegaError({ state: OMEGA_STATE.NOT_FOUND, status: 404 });
-      return api.get(id).then(keepAccessToken);
+      const session = accessTokenSession();
+      return api
+        .get(id)
+        .then((detail) => keepAccessToken(detail, undefined, session));
     },
     enabled: Boolean(id),
     refetchInterval: detailPollInterval,
@@ -186,9 +189,11 @@ export function useDeploymentMutation(run, options = {}) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (variables) => {
+      // A reply that lands after sign-out keeps no token (accessTokens.js).
+      const session = accessTokenSession();
       const result = await run(api, variables);
       return result && typeof result === "object" && "schemaVersion" in result
-        ? keepAccessToken(result)
+        ? keepAccessToken(result, undefined, session)
         : result;
     },
     retry: false,

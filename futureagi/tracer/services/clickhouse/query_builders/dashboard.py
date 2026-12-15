@@ -2313,10 +2313,14 @@ class DashboardQueryBuilder:
             "true_rate": f"countIf({_is_pass}) / nullIf(count(), 0)",
         }
 
-        if aggregation in _EVAL_AGGREGATIONS:
+        if output_type in ("CHOICE", "CHOICES"):
+            agg_expr = (
+                "uniqExactIf(e.eval_output_str, e.eval_output_str != '')"
+                if aggregation == "count_distinct"
+                else "count()"
+            )
+        elif aggregation in _EVAL_AGGREGATIONS:
             agg_expr = _EVAL_AGGREGATIONS[aggregation]
-        elif output_type in ("CHOICE", "CHOICES"):
-            agg_expr = "count()"
         else:
             if output_type == "PASS_FAIL":
                 col_expr = _unified_score

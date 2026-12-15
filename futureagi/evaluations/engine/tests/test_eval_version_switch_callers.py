@@ -2278,6 +2278,7 @@ def test_preview_run_eval_view_respects_switch_state(
         ds_id,
         model=None,
         runtime_config=None,
+        organization=None,
     ):
         seen_row_calls.append(
             {
@@ -2408,6 +2409,7 @@ def test_compare_preview_run_eval_view_respects_switch_state(
         ds_id,
         model=None,
         runtime_config=None,
+        organization=None,
     ):
         seen_row_calls.append(
             {
