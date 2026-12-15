@@ -1888,8 +1888,11 @@ class ColumnConfigView(APIView):
         responses={200: ColumnConfigResponseSerializer, **MODEL_HUB_ERROR_RESPONSES}
     )
     def get(self, request, column_id):
+        from model_hub.utils.workspace_scope import request_workspace_filter
+
         column = get_object_or_404(
             Column,
+            request_workspace_filter(request, field_name="dataset__workspace"),
             id=column_id,
             dataset__organization=getattr(request, "organization", None)
             or request.user.organization,
@@ -4920,9 +4923,13 @@ class GetCellDataView(APIView):
             # Get dataset
             # dataset = get_object_or_404(Dataset, id=dataset_id, deleted=False)
 
+            from model_hub.utils.workspace_scope import request_workspace_filter
+
             # Get cells for specified rows and columns
             cells = Cell.objects.filter(
-                # dataset=dataset,
+                request_workspace_filter(
+                    request, field_name="column__dataset__workspace"
+                ),
                 row_id__in=row_ids,
                 column_id__in=column_ids,
                 deleted=False,
