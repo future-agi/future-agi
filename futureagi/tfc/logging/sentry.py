@@ -32,14 +32,11 @@ from urllib.parse import unquote
 
 from tfc.utils.path_redaction import redact_token_path
 
-from .credential_scrub import scrub_text as _mask_credentials
 from .ws_privacy import install_websocket_redaction, sanitize_websocket_text
 
 
 def _sanitize_text(value: str) -> str:
-    # Kept text still masks credential-shaped values (sk-proj-***, Bearer ***,
-    # cs_live_***) that carry no sensitive name of their own.
-    return _mask_credentials(redact_token_path(sanitize_websocket_text(value)))
+    return redact_token_path(sanitize_websocket_text(value))
 
 
 if TYPE_CHECKING:

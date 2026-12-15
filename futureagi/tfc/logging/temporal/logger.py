@@ -29,7 +29,6 @@ import structlog
 import temporalio.activity
 import temporalio.workflow
 
-from ..credential_scrub import scrub_credentials_processor
 from ..processors import add_otel_context, add_pid_and_tid
 from ..sentry import with_sentry_log_fields
 from ..ws_privacy import (
@@ -104,7 +103,6 @@ def configure_temporal_logging():
         add_otel_context,
         scrub_ws_arguments,
         scrub_ws_event,
-        scrub_credentials_processor,
     ]
 
     renderer = (

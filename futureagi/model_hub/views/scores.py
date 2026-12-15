@@ -369,12 +369,6 @@ def _auto_create_queue_items_for_default_queues(
         ).update(queue_item=item)
 
 
-class _ScorePagination(ExtendedPageNumberPagination):
-    """``ScoreListQuerySerializer`` accepts ``limit`` up to 1000; keep that cap."""
-
-    max_page_size = 1000
-
-
 class ScoreViewSet(viewsets.ModelViewSet):
     """
     Universal Score CRUD.
@@ -387,7 +381,7 @@ class ScoreViewSet(viewsets.ModelViewSet):
 
     permission_classes = [IsAuthenticated]
     serializer_class = ScoreSerializer
-    pagination_class = _ScorePagination
+    pagination_class = ExtendedPageNumberPagination
     _gm = GeneralMethods()
 
     def get_queryset(self):

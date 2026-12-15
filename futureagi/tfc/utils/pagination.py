@@ -1,15 +1,10 @@
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
-from common.utils.page_limits import API_MAX_PAGE_SIZE
-
 
 class ExtendedPageNumberPagination(PageNumberPagination):
     page_size = 10  # Default page size
     page_size_query_param = "limit"
-    # A larger ``limit`` is clamped to this cap, not refused. A subclass, or a
-    # view for its own paginator, may set a different cap explicitly.
-    max_page_size = API_MAX_PAGE_SIZE
 
     def get_paginated_response(self, data, total_queries=None) -> Response:
         response = super().get_paginated_response(data)

@@ -87,16 +87,10 @@ ERROR_RESPONSES = {
 }
 
 
-class _AnnotationListPagination(ExtendedPageNumberPagination):
-    """The query serializers accept ``limit`` up to 500; keep that cap."""
-
-    max_page_size = 500
-
-
 class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = AnnotationTaskSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = _AnnotationListPagination
+    pagination_class = ExtendedPageNumberPagination
 
     @swagger_auto_schema(
         manual_parameters=[
@@ -163,7 +157,7 @@ class AnnotationTaskViewSet(viewsets.ReadOnlyModelViewSet):
 class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsLabelsSerializer
     permission_classes = [IsAuthenticated]
-    pagination_class = _AnnotationListPagination
+    pagination_class = ExtendedPageNumberPagination
     _gm = GeneralMethods()
 
     def _get_validated_query_params(self):
