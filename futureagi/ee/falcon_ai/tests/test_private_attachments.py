@@ -64,7 +64,9 @@ class _InMemoryPolicyStorageSDK:
     def set_bucket_policy(self, bucket: str, policy_json: str) -> None:
         self.policy = json.loads(policy_json)
 
-    def put_object(self, bucket: str, object_key: str, data, size, content_type):
+    def put_object(
+        self, bucket: str, object_key: str, data, size, content_type, metadata=None
+    ):
         self.objects[(bucket, object_key)] = data.read()
 
     def get_object(self, bucket: str, object_key: str):

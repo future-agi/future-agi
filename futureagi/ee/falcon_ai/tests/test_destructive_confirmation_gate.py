@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 from pydantic import BaseModel
@@ -100,14 +100,7 @@ class _SequenceLLMClient:
             yield chunk
 
 
-def _make_agent(conversation, responses):
-    tool_context = MagicMock()
-    tool_context.user = SimpleNamespace(id="user-1", organization_id="org-1")
-    tool_context.organization = SimpleNamespace(id="org-1")
-    tool_context.workspace = SimpleNamespace(id="ws-1")
-    tool_context.background_analysis = None
-    tool_context.require_foreground_execution = MagicMock()
-
+def _make_agent(conversation, responses, tool_context):
     agent = AgentLoop(tool_context=tool_context, conversation=conversation)
     agent.llm_client = _SequenceLLMClient(responses)
     agent._load_memories = AsyncMock(return_value=[])
@@ -115,6 +108,7 @@ def _make_agent(conversation, responses):
     return agent
 
 
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("source_tool_name", "source_payload"),
@@ -147,12 +141,14 @@ def _make_agent(conversation, responses):
     ],
 )
 async def test_destructive_tool_gate_blocks_until_explicit_matching_confirmation(
-    source_tool_name, source_payload
+    falcon_context, source_tool_name, source_payload
 ):
     conversation = SimpleNamespace(
         id="conv-1",
         title="QA Session",
         metadata={},
+        context_summary="",
+        summary_up_to_message_id=None,
     )
     read_tool = _StubReadTool(source_tool_name, source_payload)
     delete_tool = _StubDeleteDatasetsTool()
@@ -173,6 +169,7 @@ async def test_destructive_tool_gate_blocks_until_explicit_matching_confirmation
                 "call_del_1", "delete_datasets", {"dataset_ids": ["ds-qa-1"]}
             ),
         ],
+        falcon_context,
     )
     res1 = await agent1.run(
         user_message="Summarize the QA dataset; do not change it.",
@@ -198,6 +195,7 @@ async def test_destructive_tool_gate_blocks_until_explicit_matching_confirmation
                 "call_del_cancel", "delete_datasets", {"dataset_ids": ["ds-qa-1"]}
             ),
         ],
+        falcon_context,
     )
     await agent_cancel.run(
         user_message="Cancel, do not delete it.",
@@ -216,6 +214,7 @@ async def test_destructive_tool_gate_blocks_until_explicit_matching_confirmation
                 "call_del_other", "delete_datasets", {"dataset_ids": ["ds-qa-2"]}
             ),
         ],
+        falcon_context,
     )
     res_mismatch = await agent_mismatch.run(
         user_message="Yes, confirm.",
@@ -240,6 +239,7 @@ async def test_destructive_tool_gate_blocks_until_explicit_matching_confirmation
             ),
             _text_stream("Deleted dataset ds-qa-2 as confirmed."),
         ],
+        falcon_context,
     )
     res_confirm = await agent_confirm.run(
         user_message="Yes, confirm.",
