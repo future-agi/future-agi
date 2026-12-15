@@ -2049,7 +2049,9 @@ def custom_code_eval(code, language=None, **kwargs):
 
     status = result.get("status")
     if status == "skip":
-        raise CodeEvalResultError("Code eval function returned None (no result produced)")
+        raise CodeEvalResultError(
+            "Code eval function returned None (no result produced)"
+        )
     if status != "success":
         error_msg = result.get("data", "Unknown error in code eval")
         # Only the sandbox's own texts: an eval script can print any result.
