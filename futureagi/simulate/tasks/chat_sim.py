@@ -246,43 +246,75 @@ def store_chat_messages(
             # Aggregate metrics from all chat messages for this call execution
             _aggregate_chat_metrics(call_execution)
 
-            # cut cost for chat sim: this attempt's messages only, as a rerun
-            # keeps the earlier attempts' messages
-            TestExecutor._deduct_call_cost(call_execution, attempt_messages_only=True)
-            logger.info(f"Successfully deducted cost for chat call {call_execution.id}")
-
-            # Update CallExecution status to COMPLETED
-            call_execution.status = CallExecution.CallStatus.COMPLETED
-            call_execution.ended_at = timezone.now()
-            if call_execution.started_at:
-                delta = call_execution.ended_at - call_execution.started_at
-                call_execution.duration_seconds = int(delta.total_seconds())
-            else:
-                logger.warning(
-                    "chat_call_missing_started_at",
-                    call_execution_id=str(call_execution.id),
-                )
-
-            # run evals for this call exec
-            call_metadata = call_execution.call_metadata or {}
             should_start_evals = False
-            eval_patch: dict = {}
+            completed_now = False
+            with transaction.atomic():
+                locked = (
+                    CallExecution.no_workspace_objects.select_for_update()
+                    .filter(id=call_execution.id)
+                    .first()
+                )
+                if (
+                    locked is None
+                    or locked.status == CallExecution.CallStatus.COMPLETED
+                ):
+                    logger.info(
+                        "chat_end_store_already_completed_under_lock",
+                        call_execution_id=str(call_execution.id),
+                    )
+                else:
+                    call_execution.call_metadata = locked.call_metadata
+                    # Cut cost and mark COMPLETED in one atomic transaction so a
+                    # worker stop or write failure cannot leave a completed call
+                    # unbilled or bill twice on retry.
+                    TestExecutor._deduct_call_cost(
+                        call_execution, attempt_messages_only=True
+                    )
+                    logger.info(
+                        f"Successfully deducted cost for chat call {call_execution.id}"
+                    )
 
-            if not call_metadata.get("eval_started"):
-                eval_patch["eval_started"] = True
-                should_start_evals = True
+                    call_execution.status = CallExecution.CallStatus.COMPLETED
+                    call_execution.ended_at = timezone.now()
+                    if call_execution.started_at:
+                        delta = call_execution.ended_at - call_execution.started_at
+                        call_execution.duration_seconds = int(delta.total_seconds())
+                    else:
+                        logger.warning(
+                            "chat_call_missing_started_at",
+                            call_execution_id=str(call_execution.id),
+                        )
 
-            merge_call_metadata_preserving_watermark(
-                call_execution,
-                eval_patch,
-                extra_fields={
-                    "status": call_execution.status,
-                    "ended_at": call_execution.ended_at,
-                    "duration_seconds": call_execution.duration_seconds,
-                    "conversation_metrics_data": call_execution.conversation_metrics_data,
-                    "overall_score": call_execution.overall_score,
-                },
-            )
+                    call_metadata = call_execution.call_metadata or {}
+                    eval_patch: dict = {}
+                    if not call_metadata.get("eval_started"):
+                        eval_patch["eval_started"] = True
+                        should_start_evals = True
+
+                    updated = merge_call_metadata_preserving_watermark(
+                        call_execution,
+                        eval_patch,
+                        fence={"status": locked.status},
+                        extra_fields={
+                            "status": call_execution.status,
+                            "ended_at": call_execution.ended_at,
+                            "duration_seconds": call_execution.duration_seconds,
+                            "conversation_metrics_data": call_execution.conversation_metrics_data,
+                            "overall_score": call_execution.overall_score,
+                        },
+                    )
+                    if updated:
+                        completed_now = True
+                    else:
+                        should_start_evals = False
+                        transaction.set_rollback(True)
+
+            if not completed_now:
+                return {
+                    "success": True,
+                    "messages_stored": len(chats_messages),
+                    "call_execution_id": str(call_execution.id),
+                }
 
             if should_start_evals:
                 try:

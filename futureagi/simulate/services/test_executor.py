@@ -326,6 +326,36 @@ def claim_voice_call_charge(call_execution) -> bool:
     return True
 
 
+def claim_text_call_charge(call_execution) -> bool:
+    """Atomically claim the once-per-attempt billing slot for a text call.
+
+    Mirrors ``claim_voice_call_charge``: returns True only for the first caller
+    that bills this attempt (keyed by ``started_at``). When invoked inside the
+    completion transaction, a failure rolls back both the completion status and
+    this claim marker so a retry can bill cleanly without double-charging.
+    """
+    call_id = getattr(call_execution, "id", None)
+    if not call_id:
+        return True
+    attempt_key = _call_attempt_key(call_execution)
+    with transaction.atomic():
+        locked = (
+            CallExecution.no_workspace_objects.select_for_update()
+            .filter(id=call_id)
+            .first()
+        )
+        if locked is None:
+            return False
+        metadata = dict(locked.call_metadata or {})
+        if metadata.get("text_cost_charged_attempt") == attempt_key:
+            return False
+        metadata["text_cost_charged_attempt"] = attempt_key
+        locked.call_metadata = metadata
+        locked.save(update_fields=["call_metadata"])
+    call_execution.call_metadata = metadata
+    return True
+
+
 @contextlib.contextmanager
 def text_call_emission_scope():
     """Record, for the code run inside it, which calls had their TEXT_CALL
@@ -4310,38 +4340,48 @@ class TestExecutor:
             organization = call_execution.test_execution.run_test.organization
 
             if call_execution.simulation_call_type == SimulationCallType.TEXT:
+                if not claim_text_call_charge(call_execution):
+                    logger.info(
+                        "text_call_charge_already_claimed",
+                        call_execution_id=str(call_execution.id),
+                    )
+                    return
+
                 no_of_fagi_agent_turns, total_tokens = text_call_usage_totals(
                     call_execution
                 )
 
                 # Legacy charge, kept apart from the usage event below: a
                 # failed legacy write must not drop the call's only TEXT_CALL
-                # event.
+                # event or poison an enclosing completion transaction.
                 try:
-                    api_call_type_instance, created = APICallType.objects.get_or_create(
-                        name="text_call",
-                        defaults={
-                            "description": "Text call charges based on number of turns"
-                        },
-                    )
-                    config = {
-                        "call_execution_id": str(call_execution.id),
-                        "no_of_agent_turns": no_of_fagi_agent_turns,
-                        "total_tokens": total_tokens,
-                        "default_value": "0.005",
-                        "reference_id": str(call_execution.id),
-                        "source": "text_call",
-                    }
-                    deduct_cost_for_request(
-                        organization=organization,
-                        api_call_type="text_call",
-                        api_call_type_instance=api_call_type_instance,
-                        input_tokens=1,  # Not applicable for text calls
-                        config=config,
-                        source="text_call",
-                        source_id=str(call_execution.id),
-                        workspace=call_execution.test_execution.run_test.workspace,
-                    )
+                    with transaction.atomic():
+                        api_call_type_instance, created = (
+                            APICallType.objects.get_or_create(
+                                name="text_call",
+                                defaults={
+                                    "description": "Text call charges based on number of turns"
+                                },
+                            )
+                        )
+                        config = {
+                            "call_execution_id": str(call_execution.id),
+                            "no_of_agent_turns": no_of_fagi_agent_turns,
+                            "total_tokens": total_tokens,
+                            "default_value": "0.005",
+                            "reference_id": str(call_execution.id),
+                            "source": "text_call",
+                        }
+                        deduct_cost_for_request(
+                            organization=organization,
+                            api_call_type="text_call",
+                            api_call_type_instance=api_call_type_instance,
+                            input_tokens=1,  # Not applicable for text calls
+                            config=config,
+                            source="text_call",
+                            source_id=str(call_execution.id),
+                            workspace=call_execution.test_execution.run_test.workspace,
+                        )
                     logger.info(
                         f"Successfully deducted cost for chat call {call_execution.id}"
                     )
@@ -4356,13 +4396,14 @@ class TestExecutor:
                 # partial-usage charge) carries the same event_id. No
                 # tokens, no event.
                 try:
-                    emit_text_call_usage(
-                        call_execution,
-                        org_id=str(organization.id),
-                        total_tokens=total_tokens,
-                        turns=no_of_fagi_agent_turns,
-                        outcome="completed",
-                    )
+                    with transaction.atomic():
+                        emit_text_call_usage(
+                            call_execution,
+                            org_id=str(organization.id),
+                            total_tokens=total_tokens,
+                            turns=no_of_fagi_agent_turns,
+                            outcome="completed",
+                        )
                 except Exception:
                     logger.exception(
                         "text_call_usage_event_failed",
