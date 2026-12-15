@@ -11837,6 +11837,8 @@ export type DatasetRowDataRequestApiFiltersItem = {
   filter_config: DatasetRowDataRequestApiFiltersItemFilterConfig;
 };
 
+export type DatasetRowDataRequestApiSearch = { [key: string]: unknown };
+
 export type DatasetRowDataRequestApiSortItemType =
   (typeof DatasetRowDataRequestApiSortItemType)[keyof typeof DatasetRowDataRequestApiSortItemType];
 
@@ -11852,6 +11854,7 @@ export type DatasetRowDataRequestApiSortItem = {
 
 export interface DatasetRowDataRequestApi {
   filters?: DatasetRowDataRequestApiFiltersItem[];
+  search?: DatasetRowDataRequestApiSearch;
   /** @maxItems 1 */
   sort?: DatasetRowDataRequestApiSortItem[];
   row_id: string;
@@ -25020,6 +25023,264 @@ export interface UploadedFileResultApi {
 export interface UploadFileResponseApi {
   status: boolean;
   result: UploadedFileResultApi[];
+}
+
+export type AuditEventApiBefore = { [key: string]: string };
+
+export type AuditEventApiAfter = { [key: string]: string };
+
+export type AuditEventApiCounts = { [key: string]: string };
+
+export interface AuditEventApi {
+  id: string;
+  /** @minLength 1 */
+  action: string;
+  /** @minLength 1 */
+  product: string;
+  actor: string;
+  organization_id: string;
+  workspace_id: string;
+  before: AuditEventApiBefore;
+  after: AuditEventApiAfter;
+  reason: string;
+  counts: AuditEventApiCounts;
+  epoch: number;
+  created_at: string;
+}
+
+export interface AuditListApi {
+  events: AuditEventApi[];
+}
+
+export type ProductStateApiProduct =
+  (typeof ProductStateApiProduct)[keyof typeof ProductStateApiProduct];
+
+export const ProductStateApiProduct = {
+  console: "console",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  studio_tab: "studio_tab",
+  hub: "hub",
+} as const;
+
+export type ProductStateApiStage =
+  (typeof ProductStateApiStage)[keyof typeof ProductStateApiStage];
+
+export const ProductStateApiStage = {
+  S0: "S0",
+  S1: "S1",
+  S2: "S2",
+  S3: "S3",
+} as const;
+
+export interface ProductStateApi {
+  product: ProductStateApiProduct;
+  /** @minLength 1 */
+  label: string;
+  stage: ProductStateApiStage;
+  percentage: number;
+  paused: boolean;
+  installs_paused: boolean;
+  epoch: number;
+  allowed_orgs: number;
+  denied_entries: number;
+  open_requests: number;
+}
+
+export interface ProductListApi {
+  epoch: number;
+  products: ProductStateApi[];
+}
+
+export type ProductChangeApiStage =
+  (typeof ProductChangeApiStage)[keyof typeof ProductChangeApiStage];
+
+export const ProductChangeApiStage = {
+  S0: "S0",
+  S1: "S1",
+  S2: "S2",
+  S3: "S3",
+} as const;
+
+export interface ProductChangeApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+  stage?: ProductChangeApiStage;
+  /**
+   * @minimum 0
+   * @maximum 100
+   */
+  percentage?: number;
+}
+
+export type AccessListApiProduct =
+  (typeof AccessListApiProduct)[keyof typeof AccessListApiProduct];
+
+export const AccessListApiProduct = {
+  console: "console",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  studio_tab: "studio_tab",
+  hub: "hub",
+} as const;
+
+export interface AccessEntryApi {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  workspace_id: string;
+  /** @minLength 1 */
+  effect: string;
+  /** @minLength 1 */
+  cohort: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface AccessListApi {
+  product: AccessListApiProduct;
+  entries: AccessEntryApi[];
+}
+
+export type AccessChangeApiEffect =
+  (typeof AccessChangeApiEffect)[keyof typeof AccessChangeApiEffect];
+
+export const AccessChangeApiEffect = {
+  allow: "allow",
+  deny: "deny",
+} as const;
+
+export type AccessChangeApiCohort =
+  (typeof AccessChangeApiCohort)[keyof typeof AccessChangeApiCohort];
+
+export const AccessChangeApiCohort = {
+  staff: "staff",
+  partner: "partner",
+  waitlist: "waitlist",
+} as const;
+
+export interface AccessChangeApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+  organization_id: string;
+  workspace_id?: string;
+  effect: AccessChangeApiEffect;
+  cohort?: AccessChangeApiCohort;
+}
+
+export interface AccessRemoveApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+  organization_id: string;
+  workspace_id?: string;
+}
+
+export interface KillApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+  pause_installs?: boolean;
+}
+
+export interface ReasonApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+}
+
+export type WaitlistEntryApiProduct =
+  (typeof WaitlistEntryApiProduct)[keyof typeof WaitlistEntryApiProduct];
+
+export const WaitlistEntryApiProduct = {
+  console: "console",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  studio_tab: "studio_tab",
+  hub: "hub",
+} as const;
+
+export interface WaitlistEntryApi {
+  id: string;
+  product: WaitlistEntryApiProduct;
+  organization_id: string;
+  organization_name: string;
+  requested_by: string;
+  note: string;
+  /** @minLength 1 */
+  status: string;
+  created_at: string;
+  decided_at: string;
+}
+
+export interface WaitlistListApi {
+  requests: WaitlistEntryApi[];
+}
+
+export interface WaitlistDecisionApi {
+  /**
+   * @minLength 1
+   * @maxLength 2000
+   */
+  reason: string;
+  invite: boolean;
+}
+
+export type EarlyAccessProductApiProduct =
+  (typeof EarlyAccessProductApiProduct)[keyof typeof EarlyAccessProductApiProduct];
+
+export const EarlyAccessProductApiProduct = {
+  console: "console",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  studio_tab: "studio_tab",
+  hub: "hub",
+} as const;
+
+export interface EarlyAccessProductApi {
+  product: EarlyAccessProductApiProduct;
+  /** @minLength 1 */
+  label: string;
+  admitted: boolean;
+  /** @minLength 1 */
+  state: string;
+  /** @minLength 1 */
+  request_status: string;
+  requested_at: string;
+}
+
+export interface EarlyAccessApi {
+  can_request: boolean;
+  products: EarlyAccessProductApi[];
+}
+
+export type EarlyAccessRequestApiProduct =
+  (typeof EarlyAccessRequestApiProduct)[keyof typeof EarlyAccessRequestApiProduct];
+
+export const EarlyAccessRequestApiProduct = {
+  console: "console",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  studio_tab: "studio_tab",
+  hub: "hub",
+} as const;
+
+export interface EarlyAccessRequestApi {
+  product: EarlyAccessRequestApiProduct;
+  /** @maxLength 1000 */
+  note?: string;
 }
 
 export interface SAMLErrorResponseApi {
@@ -71079,6 +71340,56 @@ export type OmegaHubV1SubmissionsCreateBody = {
 export type OmegaHubV1SubmissionsWithdrawCreateBody = {
   [key: string]: unknown;
 };
+
+export type OmegaRolloutAdminAuditListParams = {
+  product?: OmegaRolloutAdminAuditListProduct;
+  status?: OmegaRolloutAdminAuditListStatus;
+};
+
+export type OmegaRolloutAdminAuditListProduct =
+  (typeof OmegaRolloutAdminAuditListProduct)[keyof typeof OmegaRolloutAdminAuditListProduct];
+
+export const OmegaRolloutAdminAuditListProduct = {
+  console: "console",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  studio_tab: "studio_tab",
+  hub: "hub",
+} as const;
+
+export type OmegaRolloutAdminAuditListStatus =
+  (typeof OmegaRolloutAdminAuditListStatus)[keyof typeof OmegaRolloutAdminAuditListStatus];
+
+export const OmegaRolloutAdminAuditListStatus = {
+  requested: "requested",
+  invited: "invited",
+  declined: "declined",
+} as const;
+
+export type OmegaRolloutAdminWaitlistListParams = {
+  product?: OmegaRolloutAdminWaitlistListProduct;
+  status?: OmegaRolloutAdminWaitlistListStatus;
+};
+
+export type OmegaRolloutAdminWaitlistListProduct =
+  (typeof OmegaRolloutAdminWaitlistListProduct)[keyof typeof OmegaRolloutAdminWaitlistListProduct];
+
+export const OmegaRolloutAdminWaitlistListProduct = {
+  console: "console",
+  sandboxes: "sandboxes",
+  deployments: "deployments",
+  studio_tab: "studio_tab",
+  hub: "hub",
+} as const;
+
+export type OmegaRolloutAdminWaitlistListStatus =
+  (typeof OmegaRolloutAdminWaitlistListStatus)[keyof typeof OmegaRolloutAdminWaitlistListStatus];
+
+export const OmegaRolloutAdminWaitlistListStatus = {
+  requested: "requested",
+  invited: "invited",
+  declined: "declined",
+} as const;
 
 export type Saml2AuthAcsCreateBodyOne = {
   /** Base64-encoded SAML response from the identity provider. */

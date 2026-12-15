@@ -39187,6 +39187,478 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/omega-rollout/admin/audit/": {
+      get: {
+        operationId: "omega-rollout_admin_audit_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          product: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "console",
+                "sandboxes",
+                "deployments",
+                "studio_tab",
+                "hub",
+              ],
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["requested", "invited", "declined"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/AuditList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/": {
+      get: {
+        operationId: "omega-rollout_admin_products_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/": {
+      patch: {
+        operationId: "omega-rollout_admin_products_partial_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/ProductChange",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/access/": {
+      get: {
+        operationId: "omega-rollout_admin_products_access_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      put: {
+        operationId: "omega-rollout_admin_products_access_update",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccessChange",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/access/remove/": {
+      post: {
+        operationId: "omega-rollout_admin_products_access_remove_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/AccessRemove",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/AccessList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/kill/": {
+      post: {
+        operationId: "omega-rollout_admin_products_kill_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/Kill",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/products/{product}/restore/": {
+      post: {
+        operationId: "omega-rollout_admin_products_restore_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/Reason",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/ProductList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/waitlist/": {
+      get: {
+        operationId: "omega-rollout_admin_waitlist_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {
+          product: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: [
+                "console",
+                "sandboxes",
+                "deployments",
+                "studio_tab",
+                "hub",
+              ],
+            },
+          },
+          status: {
+            required: false,
+            schema: {
+              type: "string",
+              enum: ["requested", "invited", "declined"],
+            },
+          },
+        },
+        responses: {
+          200: {
+            $ref: "#/definitions/WaitlistList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/admin/waitlist/{request_id}/decision/": {
+      post: {
+        operationId: "omega-rollout_admin_waitlist_decision_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/WaitlistDecision",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/WaitlistList",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
+    "/omega-rollout/early-access/": {
+      get: {
+        operationId: "omega-rollout_early-access_list",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: null,
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EarlyAccess",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+      post: {
+        operationId: "omega-rollout_early-access_create",
+        runtimeRequestValidation: true,
+        runtimeResponseValidation: true,
+        requestBody: {
+          $ref: "#/definitions/EarlyAccessRequest",
+        },
+        queryParameters: {},
+        responses: {
+          200: {
+            $ref: "#/definitions/EarlyAccess",
+          },
+          400: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          401: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          403: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          404: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          409: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          503: {
+            $ref: "#/definitions/AccountsErrorResponse",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/saml2_auth/acs/": {
       post: {
         operationId: "saml2_auth_acs_create",
@@ -74321,6 +74793,80 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AccessChange: {
+      required: ["reason", "organization_id", "effect"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        effect: {
+          title: "Effect",
+          type: "string",
+          enum: ["allow", "deny"],
+        },
+        cohort: {
+          title: "Cohort",
+          type: "string",
+          enum: ["staff", "partner", "waitlist"],
+          default: "partner",
+        },
+      },
+    },
+    AccessList: {
+      required: ["product", "entries"],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        entries: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AccessEntry",
+          },
+        },
+      },
+    },
+    AccessRemove: {
+      required: ["reason", "organization_id"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+      },
+    },
     AccountPoolCreateRequest: {
       type: "object",
       properties: {
@@ -83470,6 +84016,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    AuditList: {
+      required: ["events"],
+      type: "object",
+      properties: {
+        events: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/AuditEvent",
+          },
+        },
+      },
+    },
     AutoReloadSettingsRequest: {
       required: [
         "autoreload_enabled",
@@ -90015,6 +90573,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        search: {
+          title: "Search",
+          type: "object",
+          default: {},
+          additionalProperties: true,
+        },
         sort: {
           type: "array",
           items: {
@@ -91833,6 +92397,39 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/DynamicColumnMessageResult",
+        },
+      },
+    },
+    EarlyAccess: {
+      required: ["can_request", "products"],
+      type: "object",
+      properties: {
+        can_request: {
+          title: "Can request",
+          type: "boolean",
+        },
+        products: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/EarlyAccessProduct",
+          },
+        },
+      },
+    },
+    EarlyAccessRequest: {
+      required: ["product"],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        note: {
+          title: "Note",
+          type: "string",
+          default: "",
+          maxLength: 1000,
         },
       },
     },
@@ -110581,6 +111178,23 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    Kill: {
+      required: ["reason"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        pause_installs: {
+          title: "Pause installs",
+          type: "boolean",
+          default: false,
+        },
+      },
+    },
     KnowledgeBase: {
       required: ["name", "chunk_size"],
       type: "object",
@@ -117425,6 +118039,45 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ProductChange: {
+      required: ["reason"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          enum: ["S0", "S1", "S2", "S3"],
+        },
+        percentage: {
+          title: "Percentage",
+          type: "integer",
+          maximum: 100,
+          minimum: 0,
+        },
+      },
+    },
+    ProductList: {
+      required: ["epoch", "products"],
+      type: "object",
+      properties: {
+        epoch: {
+          title: "Epoch",
+          type: "integer",
+        },
+        products: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/ProductState",
+          },
+        },
+      },
+    },
     ProductionProjectConflictResponse: {
       type: "object",
       properties: {
@@ -119610,6 +120263,18 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         result: {
           $ref: "#/definitions/RBACMessageResult",
+        },
+      },
+    },
+    Reason: {
+      required: ["reason"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
         },
       },
     },
@@ -137427,6 +138092,34 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    WaitlistDecision: {
+      required: ["reason", "invite"],
+      type: "object",
+      properties: {
+        reason: {
+          title: "Reason",
+          type: "string",
+          maxLength: 2000,
+          minLength: 1,
+        },
+        invite: {
+          title: "Invite",
+          type: "boolean",
+        },
+      },
+    },
+    WaitlistList: {
+      required: ["requests"],
+      type: "object",
+      properties: {
+        requests: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/WaitlistEntry",
+          },
+        },
+      },
+    },
     WalletBalanceResponse: {
       required: ["wallet_balance"],
       type: "object",
@@ -138932,6 +139625,60 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           format: "email",
           minLength: 1,
+        },
+      },
+    },
+    AccessEntry: {
+      required: [
+        "id",
+        "organization_id",
+        "organization_name",
+        "workspace_id",
+        "effect",
+        "cohort",
+        "reason",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        effect: {
+          title: "Effect",
+          type: "string",
+          minLength: 1,
+        },
+        cohort: {
+          title: "Cohort",
+          type: "string",
+          minLength: 1,
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -144987,6 +145734,93 @@ export const OPENAPI_CONTRACT = Object.freeze({
           items: {
             $ref: "#/definitions/AskQuestionSummary",
           },
+        },
+      },
+    },
+    AuditEvent: {
+      required: [
+        "id",
+        "action",
+        "product",
+        "actor",
+        "organization_id",
+        "workspace_id",
+        "before",
+        "after",
+        "reason",
+        "counts",
+        "epoch",
+        "created_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        action: {
+          title: "Action",
+          type: "string",
+          minLength: 1,
+        },
+        product: {
+          title: "Product",
+          type: "string",
+          minLength: 1,
+        },
+        actor: {
+          title: "Actor",
+          type: "string",
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        workspace_id: {
+          title: "Workspace id",
+          type: "string",
+          format: "uuid",
+          "x-nullable": true,
+        },
+        before: {
+          title: "Before",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        after: {
+          title: "After",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        reason: {
+          title: "Reason",
+          type: "string",
+        },
+        counts: {
+          title: "Counts",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+        },
+        epoch: {
+          title: "Epoch",
+          type: "integer",
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
         },
       },
     },
@@ -151489,6 +152323,51 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Message",
           type: "string",
           minLength: 1,
+        },
+      },
+    },
+    EarlyAccessProduct: {
+      required: [
+        "product",
+        "label",
+        "admitted",
+        "state",
+        "request_status",
+        "requested_at",
+      ],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        admitted: {
+          title: "Admitted",
+          type: "boolean",
+        },
+        state: {
+          title: "State",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        request_status: {
+          title: "Request status",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
+        requested_at: {
+          title: "Requested at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },
@@ -172520,6 +173399,66 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    ProductState: {
+      required: [
+        "product",
+        "label",
+        "stage",
+        "percentage",
+        "paused",
+        "installs_paused",
+        "epoch",
+        "allowed_orgs",
+        "denied_entries",
+        "open_requests",
+      ],
+      type: "object",
+      properties: {
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        label: {
+          title: "Label",
+          type: "string",
+          minLength: 1,
+        },
+        stage: {
+          title: "Stage",
+          type: "string",
+          enum: ["S0", "S1", "S2", "S3"],
+        },
+        percentage: {
+          title: "Percentage",
+          type: "integer",
+        },
+        paused: {
+          title: "Paused",
+          type: "boolean",
+        },
+        installs_paused: {
+          title: "Installs paused",
+          type: "boolean",
+        },
+        epoch: {
+          title: "Epoch",
+          type: "integer",
+        },
+        allowed_orgs: {
+          title: "Allowed orgs",
+          type: "integer",
+        },
+        denied_entries: {
+          title: "Denied entries",
+          type: "integer",
+        },
+        open_requests: {
+          title: "Open requests",
+          type: "integer",
+        },
+      },
+    },
     ProductionProjectLinkedAgent: {
       type: "object",
       properties: {
@@ -191717,6 +192656,65 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error: {
           title: "Error",
           type: "string",
+        },
+      },
+    },
+    WaitlistEntry: {
+      required: [
+        "id",
+        "product",
+        "organization_id",
+        "organization_name",
+        "requested_by",
+        "note",
+        "status",
+        "created_at",
+        "decided_at",
+      ],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        product: {
+          title: "Product",
+          type: "string",
+          enum: ["console", "sandboxes", "deployments", "studio_tab", "hub"],
+        },
+        organization_id: {
+          title: "Organization id",
+          type: "string",
+          format: "uuid",
+        },
+        organization_name: {
+          title: "Organization name",
+          type: "string",
+        },
+        requested_by: {
+          title: "Requested by",
+          type: "string",
+        },
+        note: {
+          title: "Note",
+          type: "string",
+        },
+        status: {
+          title: "Status",
+          type: "string",
+          minLength: 1,
+        },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+        },
+        decided_at: {
+          title: "Decided at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
         },
       },
     },

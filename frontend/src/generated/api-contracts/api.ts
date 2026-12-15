@@ -30,6 +30,9 @@ import type {
   AWSMarketplaceSignupResponseApi,
   AcceptInvitationPreviewResponseApi,
   AcceptInvitationRequestApi,
+  AccessChangeApi,
+  AccessListApi,
+  AccessRemoveApi,
   AccountPoolCreateRequestApi,
   AccountPoolMutationResponseApi,
   AccountPoolOAuthClientConfigRequestApi,
@@ -302,6 +305,7 @@ import type {
   AskLaunchResponseApi,
   AskListResponseApi,
   AssignItemsApi,
+  AuditListApi,
   AutoReloadSettingsRequestApi,
   AutoReloadSettingsResponseApi,
   AutoReloadUpdateResponseApi,
@@ -533,6 +537,8 @@ import type {
   DuplicateRowsResponseApi,
   DynamicColumnCreateResponseApi,
   DynamicColumnMessageResponseApi,
+  EarlyAccessApi,
+  EarlyAccessRequestApi,
   EditRunPromptColumnApi,
   EmailUnsubscribeRequestApi,
   EmbeddingProjectionApiResponseApi,
@@ -998,6 +1004,7 @@ import type {
   InviteResendApi,
   IssuedLicenseResponseApi,
   JudgeAgreementResponseApi,
+  KillApi,
   KnowledgeBaseApi,
   KnowledgeBaseCreateApi,
   KnowledgeBaseEmbeddingModelsResponseApi,
@@ -1334,6 +1341,8 @@ import type {
   OmegaHubV1ReviewVersionsYankCreateBody,
   OmegaHubV1SubmissionsCreateBody,
   OmegaHubV1SubmissionsWithdrawCreateBody,
+  OmegaRolloutAdminAuditListParams,
+  OmegaRolloutAdminWaitlistListParams,
   OperationConfigResponseApi,
   OptimiserAnalysisRefreshResponseApi,
   OptimiserAnalysisResponseApi,
@@ -1407,6 +1416,8 @@ import type {
   PreviewRunPromptApi,
   PricingCalculationResponseApi,
   PricingCardDetailsResponseApi,
+  ProductChangeApi,
+  ProductListApi,
   ProductionProjectConflictResponseApi,
   ProjectApi,
   ProjectDetailResponseApi,
@@ -1480,6 +1491,7 @@ import type {
   QuickAnalysisApi,
   QuickAnalysisResponseApi,
   RBACMessageResponseApi,
+  ReasonApi,
   RecordTraceNotificationsRequestApi,
   RecordTraceNotificationsResponseApi,
   RecoveryCodesRegenerateApi,
@@ -2396,6 +2408,8 @@ import type {
   VerifyAssistantIdRequestApi,
   VerifyResponseApi,
   ViewerReadOnlyErrorApi,
+  WaitlistDecisionApi,
+  WaitlistListApi,
   WalletBalanceResponseApi,
   WebAuthnCredentialApi,
   WebSocketTicketRequestApi,
@@ -82126,6 +82140,994 @@ export const omegaHubV1TagsList = async (
     ...options,
     method: "GET",
   });
+};
+
+export type omegaRolloutAdminAuditListResponse200 = {
+  data: AuditListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminAuditListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminAuditListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminAuditListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminAuditListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminAuditListResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminAuditListResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminAuditListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminAuditListResponseSuccess =
+  omegaRolloutAdminAuditListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminAuditListResponseError = (
+  | omegaRolloutAdminAuditListResponse400
+  | omegaRolloutAdminAuditListResponse401
+  | omegaRolloutAdminAuditListResponse403
+  | omegaRolloutAdminAuditListResponse404
+  | omegaRolloutAdminAuditListResponse409
+  | omegaRolloutAdminAuditListResponse503
+  | omegaRolloutAdminAuditListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminAuditListResponse =
+  | omegaRolloutAdminAuditListResponseSuccess
+  | omegaRolloutAdminAuditListResponseError;
+
+export const getOmegaRolloutAdminAuditListUrl = (
+  params?: OmegaRolloutAdminAuditListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/omega-rollout/admin/audit/?${stringifiedParams}`
+    : `/omega-rollout/admin/audit/`;
+};
+
+export const omegaRolloutAdminAuditList = async (
+  params?: OmegaRolloutAdminAuditListParams,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminAuditListResponse> => {
+  return apiMutator<omegaRolloutAdminAuditListResponse>(
+    getOmegaRolloutAdminAuditListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type omegaRolloutAdminProductsListResponse200 = {
+  data: ProductListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminProductsListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminProductsListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminProductsListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminProductsListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminProductsListResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminProductsListResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminProductsListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminProductsListResponseSuccess =
+  omegaRolloutAdminProductsListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminProductsListResponseError = (
+  | omegaRolloutAdminProductsListResponse400
+  | omegaRolloutAdminProductsListResponse401
+  | omegaRolloutAdminProductsListResponse403
+  | omegaRolloutAdminProductsListResponse404
+  | omegaRolloutAdminProductsListResponse409
+  | omegaRolloutAdminProductsListResponse503
+  | omegaRolloutAdminProductsListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminProductsListResponse =
+  | omegaRolloutAdminProductsListResponseSuccess
+  | omegaRolloutAdminProductsListResponseError;
+
+export const getOmegaRolloutAdminProductsListUrl = () => {
+  return `/omega-rollout/admin/products/`;
+};
+
+export const omegaRolloutAdminProductsList = async (
+  options?: RequestInit,
+): Promise<omegaRolloutAdminProductsListResponse> => {
+  return apiMutator<omegaRolloutAdminProductsListResponse>(
+    getOmegaRolloutAdminProductsListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse200 = {
+  data: ProductListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponseSuccess =
+  omegaRolloutAdminProductsPartialUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminProductsPartialUpdateResponseError = (
+  | omegaRolloutAdminProductsPartialUpdateResponse400
+  | omegaRolloutAdminProductsPartialUpdateResponse401
+  | omegaRolloutAdminProductsPartialUpdateResponse403
+  | omegaRolloutAdminProductsPartialUpdateResponse404
+  | omegaRolloutAdminProductsPartialUpdateResponse409
+  | omegaRolloutAdminProductsPartialUpdateResponse503
+  | omegaRolloutAdminProductsPartialUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminProductsPartialUpdateResponse =
+  | omegaRolloutAdminProductsPartialUpdateResponseSuccess
+  | omegaRolloutAdminProductsPartialUpdateResponseError;
+
+export const getOmegaRolloutAdminProductsPartialUpdateUrl = (
+  product: string,
+) => {
+  return `/omega-rollout/admin/products/${product}/`;
+};
+
+export const omegaRolloutAdminProductsPartialUpdate = async (
+  product: string,
+  productChangeApi: ProductChangeApi,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminProductsPartialUpdateResponse> => {
+  return apiMutator<omegaRolloutAdminProductsPartialUpdateResponse>(
+    getOmegaRolloutAdminProductsPartialUpdateUrl(product),
+    {
+      ...options,
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(productChangeApi),
+    },
+  );
+};
+
+export type omegaRolloutAdminProductsAccessListResponse200 = {
+  data: AccessListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminProductsAccessListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminProductsAccessListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminProductsAccessListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminProductsAccessListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminProductsAccessListResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminProductsAccessListResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminProductsAccessListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminProductsAccessListResponseSuccess =
+  omegaRolloutAdminProductsAccessListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminProductsAccessListResponseError = (
+  | omegaRolloutAdminProductsAccessListResponse400
+  | omegaRolloutAdminProductsAccessListResponse401
+  | omegaRolloutAdminProductsAccessListResponse403
+  | omegaRolloutAdminProductsAccessListResponse404
+  | omegaRolloutAdminProductsAccessListResponse409
+  | omegaRolloutAdminProductsAccessListResponse503
+  | omegaRolloutAdminProductsAccessListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminProductsAccessListResponse =
+  | omegaRolloutAdminProductsAccessListResponseSuccess
+  | omegaRolloutAdminProductsAccessListResponseError;
+
+export const getOmegaRolloutAdminProductsAccessListUrl = (product: string) => {
+  return `/omega-rollout/admin/products/${product}/access/`;
+};
+
+export const omegaRolloutAdminProductsAccessList = async (
+  product: string,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminProductsAccessListResponse> => {
+  return apiMutator<omegaRolloutAdminProductsAccessListResponse>(
+    getOmegaRolloutAdminProductsAccessListUrl(product),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse200 = {
+  data: AccessListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponseSuccess =
+  omegaRolloutAdminProductsAccessUpdateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminProductsAccessUpdateResponseError = (
+  | omegaRolloutAdminProductsAccessUpdateResponse400
+  | omegaRolloutAdminProductsAccessUpdateResponse401
+  | omegaRolloutAdminProductsAccessUpdateResponse403
+  | omegaRolloutAdminProductsAccessUpdateResponse404
+  | omegaRolloutAdminProductsAccessUpdateResponse409
+  | omegaRolloutAdminProductsAccessUpdateResponse503
+  | omegaRolloutAdminProductsAccessUpdateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminProductsAccessUpdateResponse =
+  | omegaRolloutAdminProductsAccessUpdateResponseSuccess
+  | omegaRolloutAdminProductsAccessUpdateResponseError;
+
+export const getOmegaRolloutAdminProductsAccessUpdateUrl = (
+  product: string,
+) => {
+  return `/omega-rollout/admin/products/${product}/access/`;
+};
+
+export const omegaRolloutAdminProductsAccessUpdate = async (
+  product: string,
+  accessChangeApi: AccessChangeApi,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminProductsAccessUpdateResponse> => {
+  return apiMutator<omegaRolloutAdminProductsAccessUpdateResponse>(
+    getOmegaRolloutAdminProductsAccessUpdateUrl(product),
+    {
+      ...options,
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accessChangeApi),
+    },
+  );
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse200 = {
+  data: AccessListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponseSuccess =
+  omegaRolloutAdminProductsAccessRemoveCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminProductsAccessRemoveCreateResponseError = (
+  | omegaRolloutAdminProductsAccessRemoveCreateResponse400
+  | omegaRolloutAdminProductsAccessRemoveCreateResponse401
+  | omegaRolloutAdminProductsAccessRemoveCreateResponse403
+  | omegaRolloutAdminProductsAccessRemoveCreateResponse404
+  | omegaRolloutAdminProductsAccessRemoveCreateResponse409
+  | omegaRolloutAdminProductsAccessRemoveCreateResponse503
+  | omegaRolloutAdminProductsAccessRemoveCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminProductsAccessRemoveCreateResponse =
+  | omegaRolloutAdminProductsAccessRemoveCreateResponseSuccess
+  | omegaRolloutAdminProductsAccessRemoveCreateResponseError;
+
+export const getOmegaRolloutAdminProductsAccessRemoveCreateUrl = (
+  product: string,
+) => {
+  return `/omega-rollout/admin/products/${product}/access/remove/`;
+};
+
+export const omegaRolloutAdminProductsAccessRemoveCreate = async (
+  product: string,
+  accessRemoveApi: AccessRemoveApi,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminProductsAccessRemoveCreateResponse> => {
+  return apiMutator<omegaRolloutAdminProductsAccessRemoveCreateResponse>(
+    getOmegaRolloutAdminProductsAccessRemoveCreateUrl(product),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(accessRemoveApi),
+    },
+  );
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse200 = {
+  data: ProductListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponseSuccess =
+  omegaRolloutAdminProductsKillCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminProductsKillCreateResponseError = (
+  | omegaRolloutAdminProductsKillCreateResponse400
+  | omegaRolloutAdminProductsKillCreateResponse401
+  | omegaRolloutAdminProductsKillCreateResponse403
+  | omegaRolloutAdminProductsKillCreateResponse404
+  | omegaRolloutAdminProductsKillCreateResponse409
+  | omegaRolloutAdminProductsKillCreateResponse503
+  | omegaRolloutAdminProductsKillCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminProductsKillCreateResponse =
+  | omegaRolloutAdminProductsKillCreateResponseSuccess
+  | omegaRolloutAdminProductsKillCreateResponseError;
+
+export const getOmegaRolloutAdminProductsKillCreateUrl = (product: string) => {
+  return `/omega-rollout/admin/products/${product}/kill/`;
+};
+
+export const omegaRolloutAdminProductsKillCreate = async (
+  product: string,
+  killApi: KillApi,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminProductsKillCreateResponse> => {
+  return apiMutator<omegaRolloutAdminProductsKillCreateResponse>(
+    getOmegaRolloutAdminProductsKillCreateUrl(product),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(killApi),
+    },
+  );
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse200 = {
+  data: ProductListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponseSuccess =
+  omegaRolloutAdminProductsRestoreCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminProductsRestoreCreateResponseError = (
+  | omegaRolloutAdminProductsRestoreCreateResponse400
+  | omegaRolloutAdminProductsRestoreCreateResponse401
+  | omegaRolloutAdminProductsRestoreCreateResponse403
+  | omegaRolloutAdminProductsRestoreCreateResponse404
+  | omegaRolloutAdminProductsRestoreCreateResponse409
+  | omegaRolloutAdminProductsRestoreCreateResponse503
+  | omegaRolloutAdminProductsRestoreCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminProductsRestoreCreateResponse =
+  | omegaRolloutAdminProductsRestoreCreateResponseSuccess
+  | omegaRolloutAdminProductsRestoreCreateResponseError;
+
+export const getOmegaRolloutAdminProductsRestoreCreateUrl = (
+  product: string,
+) => {
+  return `/omega-rollout/admin/products/${product}/restore/`;
+};
+
+export const omegaRolloutAdminProductsRestoreCreate = async (
+  product: string,
+  reasonApi: ReasonApi,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminProductsRestoreCreateResponse> => {
+  return apiMutator<omegaRolloutAdminProductsRestoreCreateResponse>(
+    getOmegaRolloutAdminProductsRestoreCreateUrl(product),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(reasonApi),
+    },
+  );
+};
+
+export type omegaRolloutAdminWaitlistListResponse200 = {
+  data: WaitlistListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminWaitlistListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminWaitlistListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminWaitlistListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminWaitlistListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminWaitlistListResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminWaitlistListResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminWaitlistListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminWaitlistListResponseSuccess =
+  omegaRolloutAdminWaitlistListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminWaitlistListResponseError = (
+  | omegaRolloutAdminWaitlistListResponse400
+  | omegaRolloutAdminWaitlistListResponse401
+  | omegaRolloutAdminWaitlistListResponse403
+  | omegaRolloutAdminWaitlistListResponse404
+  | omegaRolloutAdminWaitlistListResponse409
+  | omegaRolloutAdminWaitlistListResponse503
+  | omegaRolloutAdminWaitlistListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminWaitlistListResponse =
+  | omegaRolloutAdminWaitlistListResponseSuccess
+  | omegaRolloutAdminWaitlistListResponseError;
+
+export const getOmegaRolloutAdminWaitlistListUrl = (
+  params?: OmegaRolloutAdminWaitlistListParams,
+) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (Array.isArray(value)) {
+      value
+        .filter((item) => item !== undefined && item !== null)
+        .forEach((item) => normalizedParams.append(key, item.toString()));
+    } else if (value !== undefined && value !== null) {
+      normalizedParams.append(key, value.toString());
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0
+    ? `/omega-rollout/admin/waitlist/?${stringifiedParams}`
+    : `/omega-rollout/admin/waitlist/`;
+};
+
+export const omegaRolloutAdminWaitlistList = async (
+  params?: OmegaRolloutAdminWaitlistListParams,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminWaitlistListResponse> => {
+  return apiMutator<omegaRolloutAdminWaitlistListResponse>(
+    getOmegaRolloutAdminWaitlistListUrl(params),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse200 = {
+  data: WaitlistListApi;
+  status: 200;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponseSuccess =
+  omegaRolloutAdminWaitlistDecisionCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutAdminWaitlistDecisionCreateResponseError = (
+  | omegaRolloutAdminWaitlistDecisionCreateResponse400
+  | omegaRolloutAdminWaitlistDecisionCreateResponse401
+  | omegaRolloutAdminWaitlistDecisionCreateResponse403
+  | omegaRolloutAdminWaitlistDecisionCreateResponse404
+  | omegaRolloutAdminWaitlistDecisionCreateResponse409
+  | omegaRolloutAdminWaitlistDecisionCreateResponse503
+  | omegaRolloutAdminWaitlistDecisionCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutAdminWaitlistDecisionCreateResponse =
+  | omegaRolloutAdminWaitlistDecisionCreateResponseSuccess
+  | omegaRolloutAdminWaitlistDecisionCreateResponseError;
+
+export const getOmegaRolloutAdminWaitlistDecisionCreateUrl = (
+  requestId: string,
+) => {
+  return `/omega-rollout/admin/waitlist/${requestId}/decision/`;
+};
+
+export const omegaRolloutAdminWaitlistDecisionCreate = async (
+  requestId: string,
+  waitlistDecisionApi: WaitlistDecisionApi,
+  options?: RequestInit,
+): Promise<omegaRolloutAdminWaitlistDecisionCreateResponse> => {
+  return apiMutator<omegaRolloutAdminWaitlistDecisionCreateResponse>(
+    getOmegaRolloutAdminWaitlistDecisionCreateUrl(requestId),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(waitlistDecisionApi),
+    },
+  );
+};
+
+export type omegaRolloutEarlyAccessListResponse200 = {
+  data: EarlyAccessApi;
+  status: 200;
+};
+
+export type omegaRolloutEarlyAccessListResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutEarlyAccessListResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutEarlyAccessListResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutEarlyAccessListResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutEarlyAccessListResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutEarlyAccessListResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutEarlyAccessListResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutEarlyAccessListResponseSuccess =
+  omegaRolloutEarlyAccessListResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutEarlyAccessListResponseError = (
+  | omegaRolloutEarlyAccessListResponse400
+  | omegaRolloutEarlyAccessListResponse401
+  | omegaRolloutEarlyAccessListResponse403
+  | omegaRolloutEarlyAccessListResponse404
+  | omegaRolloutEarlyAccessListResponse409
+  | omegaRolloutEarlyAccessListResponse503
+  | omegaRolloutEarlyAccessListResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutEarlyAccessListResponse =
+  | omegaRolloutEarlyAccessListResponseSuccess
+  | omegaRolloutEarlyAccessListResponseError;
+
+export const getOmegaRolloutEarlyAccessListUrl = () => {
+  return `/omega-rollout/early-access/`;
+};
+
+export const omegaRolloutEarlyAccessList = async (
+  options?: RequestInit,
+): Promise<omegaRolloutEarlyAccessListResponse> => {
+  return apiMutator<omegaRolloutEarlyAccessListResponse>(
+    getOmegaRolloutEarlyAccessListUrl(),
+    {
+      ...options,
+      method: "GET",
+    },
+  );
+};
+
+export type omegaRolloutEarlyAccessCreateResponse200 = {
+  data: EarlyAccessApi;
+  status: 200;
+};
+
+export type omegaRolloutEarlyAccessCreateResponse400 = {
+  data: AccountsErrorResponseApi;
+  status: 400;
+};
+
+export type omegaRolloutEarlyAccessCreateResponse401 = {
+  data: AccountsErrorResponseApi;
+  status: 401;
+};
+
+export type omegaRolloutEarlyAccessCreateResponse403 = {
+  data: AccountsErrorResponseApi;
+  status: 403;
+};
+
+export type omegaRolloutEarlyAccessCreateResponse404 = {
+  data: AccountsErrorResponseApi;
+  status: 404;
+};
+
+export type omegaRolloutEarlyAccessCreateResponse409 = {
+  data: AccountsErrorResponseApi;
+  status: 409;
+};
+
+export type omegaRolloutEarlyAccessCreateResponse503 = {
+  data: AccountsErrorResponseApi;
+  status: 503;
+};
+
+export type omegaRolloutEarlyAccessCreateResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 404 | 409 | 503>;
+};
+
+export type omegaRolloutEarlyAccessCreateResponseSuccess =
+  omegaRolloutEarlyAccessCreateResponse200 & {
+    headers: ApiResponseHeaders;
+  };
+export type omegaRolloutEarlyAccessCreateResponseError = (
+  | omegaRolloutEarlyAccessCreateResponse400
+  | omegaRolloutEarlyAccessCreateResponse401
+  | omegaRolloutEarlyAccessCreateResponse403
+  | omegaRolloutEarlyAccessCreateResponse404
+  | omegaRolloutEarlyAccessCreateResponse409
+  | omegaRolloutEarlyAccessCreateResponse503
+  | omegaRolloutEarlyAccessCreateResponseDefault
+) & {
+  headers: ApiResponseHeaders;
+};
+
+export type omegaRolloutEarlyAccessCreateResponse =
+  | omegaRolloutEarlyAccessCreateResponseSuccess
+  | omegaRolloutEarlyAccessCreateResponseError;
+
+export const getOmegaRolloutEarlyAccessCreateUrl = () => {
+  return `/omega-rollout/early-access/`;
+};
+
+export const omegaRolloutEarlyAccessCreate = async (
+  earlyAccessRequestApi: EarlyAccessRequestApi,
+  options?: RequestInit,
+): Promise<omegaRolloutEarlyAccessCreateResponse> => {
+  return apiMutator<omegaRolloutEarlyAccessCreateResponse>(
+    getOmegaRolloutEarlyAccessCreateUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(earlyAccessRequestApi),
+    },
+  );
 };
 
 export type saml2AuthAcsCreateResponse302 = {
