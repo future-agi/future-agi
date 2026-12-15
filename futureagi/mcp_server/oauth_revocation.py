@@ -266,6 +266,47 @@ def invalidate_connections_for_api_key(api_key_id: Any) -> None:
         sync_connection_revocation_cache(conn_id, str(generation), disabled_at=now)
 
 
+def revoke_mcp_oauth_grants(
+    *, user_id: Any = None, organization_id: Any = None
+) -> dict[str, int]:
+    """Revoke DB MCPConnection OAuth tokens and indexed SDK cache grants for a user and/or org."""
+    if user_id is None and organization_id is None:
+        raise ValueError("Provide at least one of user_id or organization_id.")
+
+    qs = _all_connections()
+    if user_id is not None:
+        qs = qs.filter(user_id=user_id)
+    if organization_id is not None:
+        qs = qs.filter(organization_id=organization_id)
+
+    conn_ids = list(qs.values_list("pk", flat=True))
+    now = timezone.now()
+    if conn_ids:
+        _all_connections().filter(pk__in=conn_ids).update(
+            oauth_token_encrypted=None,
+            oauth_token_expires_at=None,
+            oauth_refresh_token_encrypted=None,
+            oauth_generation=F("oauth_generation") + 1,
+            oauth_disabled_at=now,
+        )
+        for conn_id, generation in (
+            _all_connections()
+            .filter(pk__in=conn_ids)
+            .values_list("pk", "oauth_generation")
+        ):
+            sync_connection_revocation_cache(conn_id, str(generation), disabled_at=now)
+
+    from mcp_server.oauth_provider import purge_indexed_oauth_grants
+
+    cache_grants = purge_indexed_oauth_grants(
+        user_id=user_id, organization_id=organization_id
+    )
+    return {
+        "connections_revoked": len(conn_ids),
+        "cache_grants_revoked": cache_grants,
+    }
+
+
 def _all_connections() -> QuerySet[MCPConnection]:
     """Return every MCPConnection row, ignoring workspace context and soft-delete."""
     qs: QuerySet[MCPConnection] = QuerySet(model=MCPConnection)
