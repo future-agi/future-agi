@@ -1,5 +1,6 @@
 """Tests that missing, foreign, and malformed IDs return 404/400 without server error logs."""
 
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -22,6 +23,15 @@ from model_hub.views.develop_dataset import (
 from model_hub.views.prompt_template import PromptTemplateViewSet
 from tracer.views.monitor import UserAlertMonitorView
 from tracer.views.project import ProjectView
+
+
+def _call(view, name, *args, **kwargs):
+    """Call a view method without its request-contract wrapper.
+
+    validated_request needs a real DRF request; these tests hand the method a
+    stand-in request to reach its error handling directly.
+    """
+    return inspect.unwrap(getattr(type(view), name))(view, *args, **kwargs)
 
 
 def test_monitor_update_missing_returns_404_without_traceback():
@@ -84,13 +94,13 @@ def test_project_duplicate_create_and_rename_missing_status_and_logs():
         patch.object(view, "get_serializer", return_value=serializer),
         patch("tracer.views.project.logger.exception") as mock_exc,
     ):
-        create_resp = view.create(request)
+        create_resp = _call(view, "create", request)
 
     assert create_resp.status_code == 400
     mock_exc.assert_not_called()
 
     with patch.object(view, "_get_project_in_scope", return_value=None):
-        rename_resp = view.update_project_name(request)
+        rename_resp = _call(view, "update_project_name", request)
 
     assert rename_resp.status_code == 404
 
@@ -149,7 +159,7 @@ def test_dataset_views_propagate_http404_instead_of_500(view_cls):
         patch("model_hub.views.develop_dataset.logger.exception") as mock_exc,
     ):
         with pytest.raises(Http404):
-            view.post(request, dataset_id=uuid4(), column_id=uuid4())
+            _call(view, "post", request, dataset_id=uuid4(), column_id=uuid4())
     mock_exc.assert_not_called()
 
 
@@ -172,9 +182,9 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
         with pytest.raises(Http404):
-            view.versions(request, pk=str(uuid4()))
+            _call(view, "versions", request, pk=str(uuid4()))
         with pytest.raises(Http404):
-            view.save_prompt_folder(request, pk=str(uuid4()))
+            _call(view, "save_prompt_folder", request, pk=str(uuid4()))
     mock_exc.assert_not_called()
 
     with (
@@ -184,7 +194,7 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
         with pytest.raises(NotFound):
-            view.list(request)
+            _call(view, "list", request)
     mock_exc.assert_not_called()
 
     with (
@@ -194,6 +204,6 @@ def test_prompt_template_actions_propagate_404_and_handle_malformed_bulk_delete(
         ),
         patch("model_hub.views.prompt_template.logger.exception") as mock_exc,
     ):
-        resp = view.bulk_delete(request)
+        resp = _call(view, "bulk_delete", request)
     assert resp.status_code == 400
     mock_exc.assert_not_called()
