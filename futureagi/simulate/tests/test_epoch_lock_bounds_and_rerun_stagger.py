@@ -12,6 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
 from simulate.services import agent_fix_sandbox, harness_usage
 from simulate.temporal.types.rerun import RerunCoordinatorInput
 from simulate.temporal.workflows import rerun_coordinator_workflow as rcw
