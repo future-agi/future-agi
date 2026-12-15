@@ -158,7 +158,7 @@ def post_webhook(
                 retries=False,
                 preload_content=False,
             )
-        status = response.status
+        status: int = response.status
         if not 200 <= status < 300:
             raise WebhookRejected(status)
         return status

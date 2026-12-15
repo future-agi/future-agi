@@ -51,9 +51,7 @@ def test_move_writes_one_event_and_one_delivery_per_subscribed_endpoint(
     make_endpoint(workspace=hub_other_workspace)
     version = published(publish_skill, hub_skill)
 
-    set_label(
-        skill=hub_skill, actor=hub_actor, name="production", version_number=1
-    )
+    set_label(skill=hub_skill, actor=hub_actor, name="production", version_number=1)
 
     [event] = events()
     label_event = HubSkillLabelEvent.objects.get(skill=hub_skill)
@@ -112,9 +110,7 @@ def test_rolled_back_move_leaves_nothing_to_send(
 ):
     published(publish_skill, hub_skill)
     if operation == "remove":
-        set_label(
-            skill=hub_skill, actor=hub_actor, name="production", version_number=1
-        )
+        set_label(skill=hub_skill, actor=hub_actor, name="production", version_number=1)
         HubSkillWebhookDelivery.objects.all().delete()
         HubSkillWebhookEvent.objects.all().delete()
     with pytest.raises(RuntimeError, match="synthetic rollback"):
@@ -134,9 +130,7 @@ def test_rolled_back_move_leaves_nothing_to_send(
             raise RuntimeError("synthetic rollback")
     assert not HubSkillWebhookEvent.objects.exists()
     assert not HubSkillWebhookDelivery.objects.exists()
-    with patch(
-        "model_hub.services.skills_hub.events.delivery.post_webhook"
-    ) as post:
+    with patch("model_hub.services.skills_hub.events.delivery.post_webhook") as post:
         result = deliver_due_webhooks()
     post.assert_not_called()
     assert result["claimed"] == 0
@@ -186,9 +180,7 @@ def test_outbox_reads_stay_on_the_primary_when_replica_routing_is_on(
 
 
 def test_enqueue_refuses_to_run_outside_a_transaction(hub_skill, endpoint):
-    with patch.object(
-        outbox.transaction, "get_connection"
-    ) as connection:
+    with patch.object(outbox.transaction, "get_connection") as connection:
         connection.return_value.in_atomic_block = False
         with pytest.raises(RuntimeError):
             outbox.enqueue_skill_event(

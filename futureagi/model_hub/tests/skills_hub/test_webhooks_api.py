@@ -291,7 +291,11 @@ def test_access_revoked_during_url_validation_creates_nothing(
         real_validate(*args, **kwargs)
         if revocation == "demoted":
             set_role(
-                user, organization, workspace, "workspace_member", Level.WORKSPACE_MEMBER
+                user,
+                organization,
+                workspace,
+                "workspace_member",
+                Level.WORKSPACE_MEMBER,
             )
         elif revocation == "key_disabled":
             OrgApiKey.no_workspace_objects.filter(user=user).update(enabled=False)
@@ -395,8 +399,7 @@ def test_admin_decisions_for_replays_and_listings_read_the_primary(
     ]
     assert [response.status_code for response in responses] == [403] * 3
     assert all(
-        response.data["code"] == "webhook_operation_forbidden"
-        for response in responses
+        response.data["code"] == "webhook_operation_forbidden" for response in responses
     )
     assert endpoint_id not in str([response.data for response in responses])
     assert routed
