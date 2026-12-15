@@ -40,7 +40,7 @@ from simulate.models import (
 )
 from simulate.models.harness_versioning import DiscardReason, HashKind, VersionStatus
 from simulate.services.canonical_json import canonical_digest
-from simulate.services.harness_versioning import archives, hashing
+from simulate.services.harness_versioning import archives, diffs, hashing
 from simulate.services.harness_versioning.candidate_sets import (
     discard_candidates,
     live_set,
@@ -1898,7 +1898,9 @@ def _changes(draft: Any, piece: str) -> dict[str, int]:
     actors = diff.get("actors") or {}
     return {
         "actors": size(
-            actors.get("added"), actors.get("removed"), actors.get("changed")
+            diffs._cast(actors.get("added")),
+            diffs._cast(actors.get("removed")),
+            diffs._cast(actors.get("changed")),
         ),
         "tools": size(tools.get("added"), tools.get("removed"), tools.get("changed")),
         "rules": size(rules.get("added"), rules.get("removed")),
