@@ -371,8 +371,11 @@ var errNoUsageEmitter = errors.New("usage emitter disabled")
 // EmitStorageBatch writes storage-mode observe_add events in one MULTI/EXEC
 // (claims and XADDs together, so the stream order is the claim order) under
 // the caller's ctx deadline. The records' billing mode was resolved when the
-// request was accepted. A record with a zero amount writes nothing and
-// succeeds (FirstBilled only without a claim). Results are in record order.
+// request was accepted. Each written record also adds its amount to the
+// org's monthly ingest byte counter (ObserveIngestKey of its AcceptedAt), as
+// EmitIngestion and EmitIngestionClaimed do, whether or not it is first. A
+// record with a zero amount writes nothing and succeeds (FirstBilled only
+// without a claim). Results are in record order.
 func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsageRecord) []StorageEmitResult {
 	res := make([]StorageEmitResult, len(recs))
 	if u == nil || u.rdb == nil {
@@ -422,6 +425,13 @@ func (u *UsageEmitter) EmitStorageBatch(ctx context.Context, recs []StorageUsage
 				"properties": string(body),
 			},
 		})
+		// The monthly ingest byte counter the request-time paths keep,
+		// in the same transaction as the event, so it is added once. Plain
+		// EXPIRE, not EXPIRE NX: a server without NX would reject it at
+		// queue time and abort the whole transaction, events included.
+		counterKey := ObserveIngestKey(r.OrgID, r.AcceptedAt)
+		pipe.IncrBy(ctx, counterKey, amount)
+		pipe.Expire(ctx, counterKey, observeIngestCounterTTL)
 		queued++
 	}
 	if queued == 0 {

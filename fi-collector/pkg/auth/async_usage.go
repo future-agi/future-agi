@@ -208,6 +208,7 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 		// ctx are not dropped: they are written after the loop in one
 		// MULTI/EXEC under a fresh usage deadline.
 		var leftover []queuedUsage
+		var leftoverCounters map[string]int64
 		for first := range w.queue {
 			if ctx.Err() != nil {
 				if first.claimKey == "" {
@@ -217,16 +218,27 @@ func newBufferedUsageEmitter(rdb *redis.Client, pg *pgxpool.Pool, log *slog.Logg
 				if fields := first.evaluate(); fields != nil {
 					leftover = append(leftover, queuedUsage{fields: fields, claimKey: first.claimKey, claimTTL: first.claimTTL})
 				}
+				if key, bytes, ok := first.counterBytes(); ok {
+					if leftoverCounters == nil {
+						leftoverCounters = make(map[string]int64)
+					}
+					leftoverCounters[key] += bytes
+				}
 				continue
 			}
 			u.writeBatch(ctx, first)
 		}
-		if len(leftover) > 0 {
+		if len(leftover) > 0 || len(leftoverCounters) > 0 {
 			lctx, lcancel := context.WithTimeout(context.Background(), usageWriteTimeout)
-			failed := u.writeClaimedBatch(lctx, leftover)
+			if len(leftover) > 0 {
+				failed := u.writeClaimedBatch(lctx, leftover)
+				w.claimedFailedClose.Add(failed)
+				u.noteClaimedInline(uint64(len(leftover)), uint64(len(leftover))-failed)
+			}
+			if len(leftoverCounters) > 0 {
+				u.flushIngestCounters(lctx, leftoverCounters)
+			}
 			lcancel()
-			w.claimedFailedClose.Add(failed)
-			u.noteClaimedInline(uint64(len(leftover)), uint64(len(leftover))-failed)
 		}
 	}()
 	return u
@@ -272,7 +284,7 @@ collect:
 		defer ccancel()
 		u.worker.claimedFailedBatch.Add(u.writeClaimedBatch(cctx, batch))
 		if len(counterTotals) > 0 {
-			u.flushIngestCounters(ctx, counterTotals)
+			u.flushIngestCounters(cctx, counterTotals)
 		}
 		return
 	}

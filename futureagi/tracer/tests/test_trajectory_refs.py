@@ -728,6 +728,11 @@ def test_rca_search_keeps_the_dev_sql_outside_a_compacted_scope(monkeypatch):
             # defeat the primary-key and bloom-index pruning.
             assert ("trace_id IN %(tids)s" in sql) is (not logical)
             assert "toString(trace_id) IN %(tids)s" not in sql
+            # The inline-scope guard fails only on a compacted row of the
+            # searched project.
+            assert ("throwIf(((project_id = %(pid)s) AND NOT " in sql) is (
+                state is TrajectoryReadState.READY and not compacted
+            )
 
 
 def test_rca_search_marker_failure_is_a_typed_error_not_no_matches(monkeypatch):
