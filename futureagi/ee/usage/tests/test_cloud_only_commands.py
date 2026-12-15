@@ -1,8 +1,10 @@
 """Open/self-hosted builds without ``ee.cloud`` (OME-1660).
 
 The Stripe management commands must stop with a clear cloud-only
-``CommandError``, and neither the shippable ``ee.usage`` URLconf nor the
-Django admin may accept retention windows that nothing in the build enforces.
+``CommandError``, and the Django admin may not accept retention windows that
+nothing in the build enforces. The self-hosted retention API refuses such
+windows with 409 ``retention_enforcement_unavailable``; that side is covered
+by ``test_self_host_retention_surface.py``.
 """
 
 from __future__ import annotations
@@ -64,14 +66,6 @@ def test_import_stripe_service_reraises_unrelated_missing_module(monkeypatch):
 
     with pytest.raises(ModuleNotFoundError, match="broken_dep"):
         import_stripe_service("analyze_billing_liability")
-
-
-def test_open_ee_usage_urls_offer_no_retention_settings():
-    """Retention enforcement is cloud-only, so open URLs must not set windows."""
-    urls = importlib.import_module("ee.usage.urls")
-
-    routes = [str(pattern.pattern) for pattern in urls.urlpatterns]
-    assert not [route for route in routes if "retention" in route.lower()]
 
 
 def _entitlement_form(feature):
