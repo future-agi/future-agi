@@ -274,6 +274,20 @@ shared developer VM. Scripts do not provision, resize or restart anything::
     BENCH_DECLARED_FAULTS='clickhouse-stop@30m+60m' \
       bash benchmark/run-profile.sh recovery  # offline plan, 15k/s x 3h with a declared fault
 
+Launch-scale steps (never run either; same execute rules as below)::
+
+    bash benchmark/run-profile.sh launch5k       # offline plan, 5k/s x 30m, batch 500
+    bash benchmark/run-profile.sh launch20k      # offline plan, 20k/s x 30m, batch 500
+    bash benchmark/run-profile.sh launch20k-req  # offline plan, ONE of 8 processes:
+                                                 # 2.5k/s x 30m, batch 5, 500 POST/s
+
+``launch20k-req`` is the request shape of the launch (~4,000 POST/s), not a
+throughput step: run 8 processes at once, each with its own run ID, for 20k spans/s
+in total. ``bin/loadtest launch20k-req`` does that and sums the 8 publications. It
+reuses keep-alive connections, so it does not measure connection churn from
+thousands of separate SDK clients. Byte ceilings are 60 GB, 240 GB and 30 GB per
+process.
+
 The ``recovery`` profile is for an operator-run disruption of an ISOLATED stack:
 the script never stops anything; the operator performs each declared disruption
 at its offset and the result analyses it like an injected one (``METHODOLOGY.rst``,

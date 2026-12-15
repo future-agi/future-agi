@@ -1,0 +1,35 @@
+name: Load test tooling
+
+on:
+  pull_request:
+    paths:
+      - "loadtest/**"
+      - "bin/loadtest"
+      - "fi-collector/benchmark/run-profile.sh"
+      - ".github/workflows/loadtest-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loadtest-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18"
+      - name: Shell syntax
+        run: |
+          bash -n bin/loadtest
+          bash -n fi-collector/benchmark/run-profile.sh
+      # The tests put a fake `go` on PATH: no Go toolchain, network or stack.
+      - name: Report and orchestrator tests
+        run: node --test loadtest/report/collect.test.mjs loadtest/bin-loadtest.test.mjs
