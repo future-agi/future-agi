@@ -11,6 +11,9 @@ import pytest
 from PIL import Image
 
 from agentic_eval.core.embeddings.embedding_manager import EmbeddingManager
+from agentic_eval.core.embeddings.feedback_image_guard import (
+    process_feedback_examples_safely,
+)
 
 BUCKET = "fi-customer-data-dev"
 S3_HOST = f"https://{BUCKET}.s3.us-east-1.amazonaws.com"
@@ -69,11 +72,12 @@ def test_verified_own_storage_image_reaches_judge():
             return_value=("image/png", _png_bytes()),
         ),
         patch(
-            "agentic_eval.core.embeddings.embedding_manager.upload_image_to_s3",
+            "tfc.utils.storage.upload_image_to_s3",
             return_value=url,
         ) as mock_upload,
     ):
-        content = mgr.process_examples(
+        content = process_feedback_examples_safely(
+            mgr,
             [_example(url, dataset_id=dataset_id)],
             inputs=["image_col"],
             feedback_col_name="feedback_comment",
@@ -104,11 +108,10 @@ def test_foreign_dataset_key_is_withheld():
             "agentic_eval.core.embeddings.feedback_image_guard._read_own_storage_object_with_content_type",
             return_value=("image/png", _png_bytes()),
         ) as mock_read,
-        patch(
-            "agentic_eval.core.embeddings.embedding_manager.upload_image_to_s3"
-        ) as mock_upload,
+        patch("tfc.utils.storage.upload_image_to_s3") as mock_upload,
     ):
-        content = mgr.process_examples(
+        content = process_feedback_examples_safely(
+            mgr,
             [_example(url, dataset_id=row_dataset_id)],
             inputs=["image_col"],
             feedback_col_name="feedback_comment",
@@ -138,11 +141,10 @@ def test_foreign_organization_key_is_withheld():
             "agentic_eval.core.embeddings.feedback_image_guard._read_own_storage_object_with_content_type",
             return_value=("image/png", _png_bytes()),
         ) as mock_read,
-        patch(
-            "agentic_eval.core.embeddings.embedding_manager.upload_image_to_s3"
-        ) as mock_upload,
+        patch("tfc.utils.storage.upload_image_to_s3") as mock_upload,
     ):
-        content = mgr.process_examples(
+        content = process_feedback_examples_safely(
+            mgr,
             [_example(url, dataset_id=dataset_id)],
             inputs=["image_col"],
             feedback_col_name="feedback_comment",
@@ -177,11 +179,10 @@ def test_prefix_lookalike_and_traversal_keys_are_withheld(bad_suffix):
             "agentic_eval.core.embeddings.feedback_image_guard._read_own_storage_object_with_content_type",
             return_value=("image/png", _png_bytes()),
         ) as mock_read,
-        patch(
-            "agentic_eval.core.embeddings.embedding_manager.upload_image_to_s3"
-        ) as mock_upload,
+        patch("tfc.utils.storage.upload_image_to_s3") as mock_upload,
     ):
-        content = mgr.process_examples(
+        content = process_feedback_examples_safely(
+            mgr,
             [_example(url, dataset_id=dataset_id)],
             inputs=["image_col"],
             feedback_col_name="feedback_comment",
@@ -223,11 +224,10 @@ def test_non_image_or_audio_object_is_withheld(content_type, payload):
             "agentic_eval.core.embeddings.feedback_image_guard._read_own_storage_object_with_content_type",
             return_value=(content_type, payload),
         ),
-        patch(
-            "agentic_eval.core.embeddings.embedding_manager.upload_image_to_s3"
-        ) as mock_upload,
+        patch("tfc.utils.storage.upload_image_to_s3") as mock_upload,
     ):
-        content = mgr.process_examples(
+        content = process_feedback_examples_safely(
+            mgr,
             [_example(url, dataset_id=dataset_id)],
             inputs=["image_col"],
             feedback_col_name="feedback_comment",

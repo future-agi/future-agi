@@ -6,6 +6,7 @@ import io
 import os
 import uuid
 from collections.abc import Sequence
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 import structlog
@@ -318,3 +319,125 @@ def verify_own_storage_feedback_image(
         return False
 
     return is_verified_raster_image(raw_bytes, content_type)
+
+
+def process_feedback_examples_safely(
+    embedding_manager: Any,
+    dpp_examples: list,
+    inputs: list[str],
+    feedback_col_name: str,
+    corrected_label_col_name: str,
+    *,
+    organization_id: object = None,
+    dataset_id: object = None,
+):
+    """Format feedback examples while gating own-storage images before judge handoff.
+
+    Own-storage image references must pass exact ``images/<dataset>/<uuid>``
+    ownership for the run organization and dataset plus real raster Content-Type
+    and magic-byte validation (never audio). Rejected references are replaced
+    with ``[withheld-reference]`` without invoking ``upload_image_to_s3``.
+    """
+    if not dpp_examples:
+        return ""
+
+    input_types: list[str] = list(getattr(embedding_manager, "input_types", []) or [])
+    decode_path = embedding_manager.decode_path
+
+    # Fast path when no example carries an own-storage image reference.
+    has_own_storage_image = False
+    for example in dpp_examples:
+        if not example or not isinstance(example[0], dict):
+            continue
+        for input_idx, input_type in enumerate(input_types):
+            if input_type != "image" or input_idx >= len(inputs):
+                continue
+            raw_val = example[0].get(inputs[input_idx])
+            if isinstance(raw_val, str) and raw_val:
+                if extract_own_storage_key(decode_path(raw_val)) is not None:
+                    has_own_storage_image = True
+                    break
+        if has_own_storage_image:
+            break
+
+    if not has_own_storage_image:
+        return embedding_manager.process_examples(
+            dpp_examples,
+            inputs,
+            feedback_col_name,
+            corrected_label_col_name,
+        )
+
+    from tfc.utils.storage import upload_image_to_s3
+
+    try:
+        from ee.prompts.eval_prompts import FEEDBACK_FEWSHOT_PROMPT
+    except ImportError:
+        FEEDBACK_FEWSHOT_PROMPT = ""
+
+    content: list[dict[str, object]] = [
+        {"type": "text", "text": FEEDBACK_FEWSHOT_PROMPT}
+    ]
+    for example_idx, example in enumerate(dpp_examples):
+        row = example[0]
+        row_dataset_id = row.get("dataset_id") or dataset_id
+        for input_idx, input_type in enumerate(input_types):
+            if input_idx >= len(inputs):
+                logger.warning(
+                    "feedback_example_input_length_mismatch",
+                    input_idx=input_idx,
+                )
+                continue
+            column_name = inputs[input_idx]
+            if input_type == "image":
+                formatted_str = decode_path(row[column_name])
+                content.append(
+                    {
+                        "type": "text",
+                        "text": f"<example_image_{example_idx + 1}_{input_idx + 1}>",
+                    }
+                )
+                if extract_own_storage_key(
+                    formatted_str
+                ) is not None and not verify_own_storage_feedback_image(
+                    formatted_str,
+                    dataset_id=row_dataset_id,
+                    organization_id=organization_id,
+                ):
+                    content.append(
+                        {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    )
+                else:
+                    fewshot_image_url = upload_image_to_s3(
+                        formatted_str,
+                        bucket_name=os.environ.get(
+                            "S3_CUSTOMER_DATA_BUCKET", "fi-customer-data-dev"
+                        ),
+                        object_key=f"tempcust/{uuid.uuid4()}",
+                    )
+                    content.append(
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": fewshot_image_url},
+                        }
+                    )
+                content.append(
+                    {
+                        "type": "text",
+                        "text": f"</example_image_{example_idx + 1}_{input_idx + 1}>",
+                    }
+                )
+            elif input_type == "text":
+                content.append({"type": "text", "text": f"{row[str(column_name)]}"})
+
+        feedback_text = (
+            f"Feedback: {row[feedback_col_name]}, " if row[feedback_col_name] else ""
+        )
+        corrected_label = (
+            f"Corrected Label: {row[corrected_label_col_name]}"
+            if row[corrected_label_col_name]
+            else ""
+        )
+        content.append({"type": "text", "text": f"{feedback_text}{corrected_label}"})
+
+    return content

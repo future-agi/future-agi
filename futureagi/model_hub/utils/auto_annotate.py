@@ -334,7 +334,12 @@ class AutoAnnotation:
                                 else None
                             ),
                         )
-                        processed_few_shots = get_fewshots.process_examples(
+                        from agentic_eval.core.embeddings.feedback_image_guard import (
+                            process_feedback_examples_safely,
+                        )
+
+                        processed_few_shots = process_feedback_examples_safely(
+                            get_fewshots,
                             few_shots,
                             self.annotation_label.settings["inputs"],
                             "feedback_comment",
