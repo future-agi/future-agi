@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "timescale-cloud"
+version: "1.0.0"
+name: "Timescale Cloud"
+description: "Manage Timescale Cloud PostgreSQL time-series services, read replicas, VPCs, and connection pools."
+vendor:
+  name: "Timescale"
+  domains:
+    - "timescale.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "time-series"
+  - "postgresql"
+  - "databases"
+tags:
+  - "timescale"
+  - "hypertables"
+  - "postgres"
+  - "time-series"
+docsUrl: "https://docs.timescale.com/api/latest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.timescale.com/api/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

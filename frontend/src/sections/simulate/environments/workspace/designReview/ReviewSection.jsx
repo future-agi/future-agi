@@ -27,7 +27,7 @@ export default function ReviewSection({
           py: 1.25,
           px: 0.5,
           borderRadius: 0.5,
-          "&:hover": { bgcolor: "action.hover" },
+          "&:hover, &.Mui-focusVisible": { bgcolor: "action.hover" },
         }}
       >
         <Iconify

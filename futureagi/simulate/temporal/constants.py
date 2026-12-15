@@ -34,6 +34,17 @@ QUEUE_XL = "tasks_xl"
 # - Polled by the dedicated simulation-runner worker, which spawns the
 #   released Agent Learning Kit as a child process (plan §9.1)
 QUEUE_RUNNER = "simulation_runner"
+QUEUE_RUNNER_LAUNCH = "simulation_runner_launch"
+QUEUE_RUNNER_POLL = "simulation_runner_poll"
+
+HOSTED_HARNESS_LAUNCH_TIMEOUT_SECONDS = 45 * 60
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_TIMEOUT_SECONDS = 120
+HOSTED_HARNESS_LAUNCH_HEARTBEAT_FACTOR = 4
+
+HOSTED_HARNESS_POLL_MIN_INTERVAL_SECONDS = 15
+HOSTED_HARNESS_POLL_MAX_INTERVAL_SECONDS = 60
+HOSTED_HARNESS_POLL_QUIET_THRESHOLD = 1
+HOSTED_HARNESS_POLL_DEADLINE_ACTIVE_WINDOW_SECONDS = 120
 
 # How long one agent reading or scan activity may run: sandbox, upload, the
 # reading itself and clean-up.
@@ -88,9 +99,11 @@ HOSTED_RUNNER_CHAT_TIMEOUT_SECONDS = 65 * 60
 HOSTED_RUNNER_CHAT_MODE = "chat"
 
 
-# "Fix my agent": the wait between looks at the engine. A look costs about 8 history events and
-# 3 sandbox API calls, and a fix can run for a day, so a shorter wait would near Temporal's limits.
-AGENT_FIX_WATCH_TICK_SECONDS = 120
+# "Fix my agent": the fallback wait between looks at the engine. Terminal transitions wake the
+# workflow immediately via the ``ended`` signal; this timer is the liveness safety net for
+# silent engine deaths, budget exhaustion, deadlines, and sandbox lease renewal
+# (LEASE_SECONDS = 1200s). Worst-case budget/deadline detection moves from 120s to 240s.
+AGENT_FIX_WATCH_TICK_SECONDS = 240
 # A fix's first step on a run with too few failing cases: the builder writes the variations
 # within the first cap, then the base version's run on them ends within that run's own time
 # limit and the grace, for the run to start and report. The step's time is its own, not
@@ -102,6 +115,8 @@ AGENT_FIX_VARIATIONS_TICK_SECONDS = 60
 AGENT_FIX_ISSUE_TICK_SECONDS = 60
 # Sandbox-free verify-change run: wait between looks at its check run.
 AGENT_FIX_VERIFY_TICK_SECONDS = 15
+# Evidence import private reproduce run: wait between looks at chunk runs.
+EVIDENCE_REPRODUCE_TICK_SECONDS = 30
 
 
 # =============================================================================

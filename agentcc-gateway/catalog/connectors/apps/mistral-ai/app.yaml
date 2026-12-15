@@ -1,0 +1,27 @@
+schema: "connector-manifest/v1#app"
+id: mistral-ai
+version: 1.0.1
+name: Mistral AI
+description: "Manage workspace prompts, evaluations, knowledge bases, traces and workflows."
+vendor:
+  name: Mistral AI
+  domains: [mistral.ai]
+eeCategory: developer
+group: other
+categories: [developer, research]
+tags: [prompts, datasets, evaluations]
+docsUrl: https://docs.mistral.ai/resources/mcp
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FA520F" d="M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z"/></svg>'
+  color: '#FA520F'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/mistralai.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: api-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.mistral.ai/resources/mcp
+    fetchedAt: 2026-11-09

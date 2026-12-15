@@ -1,5 +1,6 @@
 eval_id: 65
 name: prompt_adherence
+display_name: "Prompt Adherence"
 description: Assesses how closely the output follows the given prompt instructions, checking for completion of all requested
   tasks and adherence to specified constraints or formats. Evaluates both explicit and implicit requirements in the prompt.
 criteria: "You are evaluating how closely the output follows the instructions given in the input prompt.\n\n## Criteria\n\n\

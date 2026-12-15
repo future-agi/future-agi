@@ -72,8 +72,7 @@ def _texts(code: VersionCode, paths: Iterable[str]) -> dict[str, str]:
     return found
 
 
-def _patch(before: str, after: str) -> dict[str, Any]:
-    old, new = before.splitlines(), after.splitlines()
+def _patch(old: list[str], new: list[str]) -> dict[str, Any]:
     if old == new:
         return {"hunks": [], "additions": 0, "deletions": 0}
     matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
@@ -103,10 +102,6 @@ def _patch(before: str, after: str) -> dict[str, Any]:
             }
         )
     return {"hunks": hunks, "additions": additions, "deletions": deletions}
-
-
-def _line_count(text: str) -> int:
-    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
 
 
 def _counted(hunks: list[dict[str, Any]]) -> dict[str, Any]:
@@ -260,11 +255,16 @@ def _computed(
             computed[path] = None
             continue
         before = texts_before.get(old_path or path, "") if old is not None else ""
-        after = texts_after.get(path, "") if new is not None else ""
-        if max(_line_count(before), _line_count(after)) > MAX_DIFF_LINES:
+        old_lines = before.splitlines()
+        if len(old_lines) > MAX_DIFF_LINES:
             computed[path] = TOO_LARGE
             continue
-        patch = _patch(before, after)
+        after = texts_after.get(path, "") if new is not None else ""
+        new_lines = after.splitlines()
+        if len(new_lines) > MAX_DIFF_LINES:
+            computed[path] = TOO_LARGE
+            continue
+        patch = _patch(old_lines, new_lines)
         diffed = True
         cache.set(_patch_key(old, new), patch["hunks"], _CACHE_SECONDS)
         computed[path] = patch

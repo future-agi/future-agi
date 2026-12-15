@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 export const OFF_POOL = 'blacksmith-4vcpu-ubuntu-2404';
 export const HOSTED = 'ubuntu-24.04';
 export const UPSTREAM = 'future-agi/future-agi';
-// The opt-in as the queue-pool job's if reads it.
-export const OPT_IN = `github.event_name == 'merge_group' && github.repository == '${UPSTREAM}' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith'`;
+// The opt-in as the queue-pool job's if reads it: !cancelled() first, so a
+// skipped ancestor of the calling job (backend-queue-ci's route) cannot skip it.
+export const OPT_IN = `\${{ !cancelled() && github.event_name == 'merge_group' && github.repository == '${UPSTREAM}' && vars.BACKEND_QUEUE_RUNNER == 'blacksmith' }}`;
 // What every moved job's runs-on reads: queue-pool's answer (no output when it skipped).
 export const POOL = "(needs.queue-pool.outputs.pool == 'blacksmith')";
 // Step settings (credentials, caches) key on the same answer: true when hosted.
@@ -35,10 +36,10 @@ export function evaluate(expression, ctx = {}) {
     .replaceAll(' == ', ' === ').replaceAll(' != ', ' !== ')
     .replace(/\bneeds\.([\w]+(?:-[\w]+)+)\./g, "needs['$1'].")
     .replaceAll('steps.off-pool-guard.', "steps['off-pool-guard'].");
-  const fn = new Function('github', 'vars', 'needs', 'runner', 'steps', 'cancelled', 'always', `return (${js});`);
+  const fn = new Function('github', 'vars', 'needs', 'runner', 'steps', 'cancelled', 'always', 'fromJSON', `return (${js});`);
   // always() is never false, so a condition that calls it is evaluated as written.
   return fn(fold(ctx.github ?? {}), fold(ctx.vars ?? {}), fold(ctx.needs ?? {}), fold(ctx.runner ?? {}), fold(ctx.steps ?? {}),
-    ctx.cancelled ?? (() => false), () => true);
+    ctx.cancelled ?? (() => false), () => true, (text) => JSON.parse(text));
 }
 const SWITCH_VALUES = ['', 'hosted', 'blacksmith', 'blacksmith-overflow', 'blacksmith-4vcpu', 'true', 'off',
   'Blacksmith', 'BLACKSMITH-OVERFLOW', 'HOSTED'];

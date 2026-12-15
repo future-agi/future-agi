@@ -85,13 +85,25 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 		}
 	}
 	var parallel, callers bool
-	if req.ParallelToolCalls != nil && !*req.ParallelToolCalls && len(tools) > 0 {
-		var choice string
-		_ = json.Unmarshal(req.ToolChoice, &choice)
+	// parallel_tool_calls=false, or the same restriction on a provider-native
+	// tool_choice object (disable_parallel_tool_use), which Gemini cannot enforce.
+	restrictsParallel := (req.ParallelToolCalls != nil && !*req.ParallelToolCalls) || nativeDisablesParallel(req.ToolChoice)
+	if restrictsParallel && len(tools) > 0 {
 		// NONE already permits zero calls, satisfying the restriction.
-		if choice != "none" {
+		if !toolChoiceIsNone(req.ToolChoice) {
 			parallel = true
 			params = append(params, "parallel_tool_calls")
+		}
+	}
+	// Gemini's AUTO (including the default) can be upgraded to VALIDATED
+	// only for an all-strict set, including zero-argument functions. ANY enforces schemas
+	// already, and NONE allows no call.
+	auto := len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" || toolChoiceIsAuto(req.ToolChoice) || (allowed != nil && allowed.Mode == "auto")
+	var notValidated, droppedStrict bool
+	for _, tool := range tools {
+		if tool.IsFunction() && (tool.Function.Strict == nil || !*tool.Function.Strict) {
+			notValidated = true
+			break
 		}
 	}
 	for _, tool := range tools {
@@ -99,15 +111,62 @@ func GeminiToolPolicyWarning(req *ChatCompletionRequest) (params, names []string
 			continue
 		}
 		restricted := tool.HasNonDirectCallerPolicy()
-		if parallel || restricted {
+		strict := auto && notValidated && tool.Function.Strict != nil && *tool.Function.Strict
+		if parallel || restricted || strict {
 			names = append(names, tool.Function.Name)
 		}
+		droppedStrict = droppedStrict || strict
 		callers = callers || restricted
 	}
 	if callers {
 		params = append(params, "allowed_callers")
 	}
+	if droppedStrict {
+		params = append(params, "strict")
+	}
 	return params, names
+}
+
+// toolChoiceIsNone reports "none" and the provider-native {"type":"none"}.
+func toolChoiceIsNone(raw json.RawMessage) bool {
+	var choice string
+	if json.Unmarshal(raw, &choice) == nil {
+		return choice == "none"
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &obj) == nil && obj.Type == "none"
+}
+
+// toolChoiceIsAuto reports "auto" and the provider-native {"type":"auto"},
+// both of which Gemini receives as AUTO.
+func toolChoiceIsAuto(raw json.RawMessage) bool {
+	var choice string
+	if json.Unmarshal(raw, &choice) == nil {
+		return choice == "auto"
+	}
+	var obj struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &obj) == nil && obj.Type == "auto"
+}
+
+// nativeDisablesParallel reports a provider-native tool_choice object (auto,
+// any or tool) that carries disable_parallel_tool_use=true.
+func nativeDisablesParallel(raw json.RawMessage) bool {
+	var obj struct {
+		Type                   string `json:"type"`
+		DisableParallelToolUse bool   `json:"disable_parallel_tool_use"`
+	}
+	if json.Unmarshal(raw, &obj) != nil || !obj.DisableParallelToolUse {
+		return false
+	}
+	switch obj.Type {
+	case "auto", "any", "tool":
+		return true
+	}
+	return false
 }
 
 // RouteNotes formats fresh provider parameter names for the ingress dialect:

@@ -7,6 +7,8 @@ caller keeps its own request parsing and words its own answers; this module
 raises a typed exception for every refusal.
 """
 
+import uuid
+from dataclasses import dataclass, field
 from typing import Any
 
 import structlog
@@ -21,7 +23,11 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
-from simulate.services.harness_evals import regrade_mapping
+from simulate.services.eval_result_store import (
+    keep_replaced_verdicts,
+    replaced_verdict_rows,
+)
+from simulate.services.harness_evals import regrade_mapping, require_recording_if_mapped
 from simulate.services.harness_run_evals import EVAL_QUEUED_KEY, stamp_eval_queued
 from simulate.services.regrade_snapshot import (
     GRADING_SNAPSHOT_KEY,
@@ -34,6 +40,96 @@ from simulate.services.test_executor import run_new_evals_on_call_executions_tas
 from simulate.utils.verdicts import pending_placeholder
 
 logger = structlog.get_logger(__name__)
+
+# What a slot held before its placeholder when it held nothing.
+NO_OUTPUT = object()
+
+
+@dataclass
+class Pended:
+    """The calls set pending, and what each held before, for a put-back."""
+
+    calls: list = field(default_factory=list)
+    previous_outputs: dict[Any, dict[str, Any]] = field(default_factory=dict)
+    previous_eval_completed: dict[Any, Any] = field(default_factory=dict)
+    previous_eval_queued: dict[Any, Any] = field(default_factory=dict)
+    replacement_id: uuid.UUID = field(default_factory=uuid.uuid4)
+
+
+def pend_evals(
+    call_execution_ids,
+    eval_configs,
+    *,
+    organization_id,
+    workspace_id,
+    replaced_by=None,
+    definitions=None,
+) -> Pended:
+    """Set each call's slot for these evals pending, keeping what it replaces.
+
+    The one place a placeholder goes over a verdict to grade it again. The
+    calls are locked and read under the lock, so a verdict a grader stored
+    since the caller looked is kept, never written over. Each verdict a
+    placeholder replaces is kept in ``SimulateEvalResult`` in the same
+    transaction; ``definitions`` overrides the definition read from a config,
+    for a caller that edited the config first. Call inside a transaction.
+    """
+    pended = Pended()
+    configs_by_key = {str(config.id): config for config in eval_configs}
+    keys = list(configs_by_key)
+    stamped_at = timezone.now()
+    replaced_rows = []
+    for call_execution in (
+        CallExecution.objects.select_for_update()
+        .filter(id__in=list(call_execution_ids))
+        .order_by("id")
+    ):
+        # Provider-agnostic eval flags live in call_metadata
+        call_execution.call_metadata = call_execution.call_metadata or {}
+        pended.previous_eval_completed[call_execution.id] = (
+            call_execution.call_metadata.get("eval_completed", NO_OUTPUT)
+        )
+        pended.previous_eval_queued[call_execution.id] = (
+            call_execution.call_metadata.get(EVAL_QUEUED_KEY, NO_OUTPUT)
+        )
+        call_execution.call_metadata["eval_started"] = True
+        call_execution.call_metadata["eval_completed"] = False
+        # The placeholders' scoring clock starts at this dispatch, not at the
+        # call's own, possibly old, completion.
+        stamp_eval_queued(call_execution.call_metadata, keys, now=stamped_at)
+        call_execution.eval_outputs = call_execution.eval_outputs or {}
+        previous = {
+            key: call_execution.eval_outputs.get(key, NO_OUTPUT) for key in keys
+        }
+        pended.previous_outputs[call_execution.id] = previous
+        replaced_rows.extend(
+            replaced_verdict_rows(
+                call_execution=call_execution,
+                slots={
+                    key: slot for key, slot in previous.items() if slot is not NO_OUTPUT
+                },
+                eval_configs=configs_by_key,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                replacement_id=pended.replacement_id,
+                replaced_at=stamped_at,
+                replaced_by=replaced_by,
+                definitions=definitions,
+            )
+        )
+        # A harness result is held in its placeholder, so a regrade that ends
+        # without a verdict of its own puts it back.
+        for key in keys:
+            call_execution.eval_outputs[key] = pending_placeholder(
+                call_execution.eval_outputs.get(key)
+            )
+        pended.calls.append(call_execution)
+    if pended.calls:
+        CallExecution.objects.bulk_update(
+            pended.calls, ["call_metadata", "eval_outputs"]
+        )
+    keep_replaced_verdicts(replaced_rows)
+    return pended
 
 
 class RegradeStillFinishing(Exception):
@@ -220,6 +316,8 @@ def regrade_run_evals(
     *,
     harness_run,
     enable_tool_evaluation=None,
+    replaced_by=None,
+    artifact_level=None,
 ):
     """Mark the runs evaluating and queue one grading job for all their calls.
 
@@ -229,6 +327,11 @@ def regrade_run_evals(
     so neither caller can queue the grader with another run test's config.
     Every refusal leaves the database as it was. Returns how many calls
     were queued.
+
+    Each verdict a placeholder replaces is kept in ``SimulateEvalResult`` as the
+    run's own score, replaced, with the time and ``replaced_by`` (the person
+    who asked, when there is one). It is written in the same transaction as
+    the placeholder, so the original can't be lost between the two.
     """
     # The grader loads these ids without a run-test scope, so the scope is
     # enforced here, where both callers share it.
@@ -255,23 +358,30 @@ def regrade_run_evals(
     # empty mapping and later harness runs treat it exactly as before.
     if harness_run:
         for eval_config in eval_configs:
-            if regrade_mapping(eval_config) is None:
+            mapping = regrade_mapping(eval_config)
+            name = eval_config.name or "This evaluation"
+            if mapping is None:
                 raise RegradeRefused(
-                    f"{eval_config.name or 'This evaluation'} is scored by "
-                    "the harness during the call. Only rerunning the call "
-                    "refreshes it."
+                    f"{name} is scored by the harness during the call. Only rerunning "
+                    "the call refreshes it."
                 )
+            require_recording_if_mapped(name, mapping, artifact_level)
 
-    # Bulk-fetch all matching CallExecution ids in a single query
-    # rather than one query per test execution (N+1).
+    if not CallExecution.objects.filter(test_execution_id__in=execution_ids).exists():
+        raise RegradeNoCalls()
+
+    # Only completed calls are graded again, as the first grading did, so a
+    # failed or cancelled call is neither billed nor counted in pass rates.
+    # Bulk-fetch the ids in a single query rather than one per run (N+1).
     call_execution_ids = [
         str(ce_id)
-        for ce_id in CallExecution.objects.filter(test_execution_id__in=execution_ids)
+        for ce_id in CallExecution.objects.filter(
+            test_execution_id__in=execution_ids,
+            status=CallExecution.CallStatus.COMPLETED,
+        )
         .values_list("id", flat=True)
         .iterator(chunk_size=1000)
     ]
-    if not call_execution_ids:
-        raise RegradeNoCalls()
 
     # A run returns to COMPLETED only once a completed call of it has
     # been graded, so a run with none would stay EVALUATING for good.
@@ -330,16 +440,11 @@ def regrade_run_evals(
                 f"Updated enable_tool_evaluation to {enable_tool_evaluation} for run test {run_test.id}"
             )
 
-        # Update each test execution's column order.
-        #
-        # Memory-bounded rewrite: stream test executions with
-        # ``.iterator(chunk_size=100)`` so the queryset is not fully
-        # materialized, and flush ``bulk_update`` in batches of 100 so the
-        # buffer itself stays bounded for large runs.
+        # Update each test execution's column order in memory-bounded, locked
+        # batches so concurrent writers cannot drop sibling metadata keys.
         BATCH_SIZE = 100
         test_execution_count = 0
         updated_test_executions = []
-        test_executions_to_update = []
         no_snapshot = object()
         previous_grading_snapshots = {}
         fallback_snapshot = None
@@ -358,157 +463,109 @@ def regrade_run_evals(
             for eval_config in eval_configs
         ]
 
-        def _flush_bulk_update(buffer):
-            if buffer:
-                TestExecution.objects.bulk_update(
-                    buffer,
+        ordered_execution_ids = sorted(dict.fromkeys(execution_ids), key=str)
+        for offset in range(0, len(ordered_execution_ids), BATCH_SIZE):
+            batch_ids = ordered_execution_ids[offset : offset + BATCH_SIZE]
+            batch = list(
+                TestExecution.all_objects.select_for_update()
+                .filter(id__in=batch_ids)
+                .only("id", "execution_metadata", "picked_up_by_executor")
+                .order_by("id")
+            )
+            for test_execution in batch:
+                test_execution_count += 1
+
+                # Re-read the locked row's metadata and merge only our keys so
+                # sibling stamps (such as result_sink) stay intact.
+                stored = test_execution.execution_metadata
+                metadata: dict[str, Any] = (
+                    dict(stored) if isinstance(stored, dict) else {}
+                )
+                metadata.pop("eval_dispatch_failed", None)
+
+                raw_order = metadata.get("column_order")
+                column_order = (
+                    [dict(col) if isinstance(col, dict) else col for col in raw_order]
+                    if isinstance(raw_order, list)
+                    else []
+                )
+
+                # Normalize legacy camelCase keys in stored column_order entries.
+                for _col in column_order:
+                    if (
+                        isinstance(_col, dict)
+                        and "columnName" in _col
+                        and "column_name" not in _col
+                    ):
+                        _col["column_name"] = _col.pop("columnName")
+
+                # Get existing eval config IDs in column order
+                existing_eval_ids = {
+                    col.get("id")
+                    for col in column_order
+                    if isinstance(col, dict) and col.get("type") == "evaluation"
+                }
+
+                # Add new eval configs to column order if they don't exist
+                for entry in eval_column_entries:
+                    if entry["id"] not in existing_eval_ids:
+                        column_order.append(dict(entry))
+                        logger.info(
+                            f"Added eval config {entry['column_name']} to column order "
+                            f"for test execution {test_execution.id}"
+                        )
+
+                metadata["column_order"] = column_order
+                # Keep the run's graded snapshot aligned with what this re-grade
+                # actually queues so the "Test repaired" banner clears once queued
+                # (and restores on dispatch failure below).
+                existing_snapshot = metadata.get(GRADING_SNAPSHOT_KEY, no_snapshot)
+                previous_grading_snapshots[str(test_execution.id)] = existing_snapshot
+                if (
+                    existing_snapshot is not no_snapshot
+                    or eval_configs
+                    or run_test.enable_tool_evaluation
+                ):
+                    if existing_snapshot is no_snapshot:
+                        if fallback_snapshot is None:
+                            fallback_snapshot = build_grading_snapshot(run_test)
+                        base_snapshot = fallback_snapshot
+                    else:
+                        base_snapshot = existing_snapshot
+                    metadata[GRADING_SNAPSHOT_KEY] = merge_grading_snapshot(
+                        base_snapshot,
+                        eval_configs,
+                        enable_tool_evaluation=bool(run_test.enable_tool_evaluation),
+                    )
+                test_execution.execution_metadata = metadata
+                test_execution.picked_up_by_executor = False
+                updated_test_executions.append(str(test_execution.id))
+
+            if batch:
+                TestExecution.all_objects.bulk_update(
+                    batch,
                     [
                         "execution_metadata",
                         "picked_up_by_executor",
                     ],
                 )
-                buffer.clear()
-
-        for test_execution in TestExecution.objects.filter(
-            id__in=execution_ids
-        ).iterator(chunk_size=BATCH_SIZE):
-            test_execution_count += 1
-
-            # Update column_order to include new eval configs
-            if not test_execution.execution_metadata:
-                test_execution.execution_metadata = {}
-            test_execution.execution_metadata.pop("eval_dispatch_failed", None)
-
-            column_order = test_execution.execution_metadata.get("column_order", [])
-            if not column_order:
-                column_order = []
-
-            # Normalize legacy camelCase keys in stored column_order entries.
-            for _col in column_order:
-                if (
-                    isinstance(_col, dict)
-                    and "columnName" in _col
-                    and "column_name" not in _col
-                ):
-                    _col["column_name"] = _col.pop("columnName")
-
-            # Get existing eval config IDs in column order
-            existing_eval_ids = set()
-            for col in column_order:
-                if col.get("type") == "evaluation":
-                    existing_eval_ids.add(col.get("id"))
-
-            # Add new eval configs to column order if they don't exist
-            for entry in eval_column_entries:
-                if entry["id"] not in existing_eval_ids:
-                    column_order.append(dict(entry))
-                    logger.info(
-                        f"Added eval config {entry['column_name']} to column order "
-                        f"for test execution {test_execution.id}"
-                    )
-
-            test_execution.execution_metadata["column_order"] = column_order
-            # Keep the run's graded snapshot aligned with what this re-grade
-            # actually queues so the "Test repaired" banner clears once queued
-            # (and restores on dispatch failure below).
-            existing_snapshot = test_execution.execution_metadata.get(
-                GRADING_SNAPSHOT_KEY, no_snapshot
-            )
-            previous_grading_snapshots[str(test_execution.id)] = existing_snapshot
-            if (
-                existing_snapshot is not no_snapshot
-                or eval_configs
-                or run_test.enable_tool_evaluation
-            ):
-                if existing_snapshot is no_snapshot:
-                    if fallback_snapshot is None:
-                        fallback_snapshot = build_grading_snapshot(run_test)
-                    base_snapshot = fallback_snapshot
-                else:
-                    base_snapshot = existing_snapshot
-                test_execution.execution_metadata[GRADING_SNAPSHOT_KEY] = (
-                    merge_grading_snapshot(
-                        base_snapshot,
-                        eval_configs,
-                        enable_tool_evaluation=bool(run_test.enable_tool_evaluation),
-                    )
-                )
-            test_execution.picked_up_by_executor = False
-            test_executions_to_update.append(test_execution)
-            updated_test_executions.append(str(test_execution.id))
-
-            if len(test_executions_to_update) >= BATCH_SIZE:
-                _flush_bulk_update(test_executions_to_update)
-
-        # Flush remainder
-        _flush_bulk_update(test_executions_to_update)
 
         # Convert eval_config_ids to strings
         eval_config_ids_str = [str(ec_id) for ec_id in eval_config_ids]
 
-        # Bulk update eval_started flag and initialize eval_outputs for all call executions before triggering tasks
-        call_executions_to_update = CallExecution.objects.filter(
-            id__in=call_execution_ids
+        # Every call's slots go pending, each verdict they replace kept, in
+        # this transaction. What each held before is kept for a put-back.
+        pended = pend_evals(
+            call_execution_ids,
+            eval_configs,
+            organization_id=run_test.organization_id,
+            workspace_id=run_test.workspace_id,
+            replaced_by=replaced_by,
         )
-        call_executions_list = []
-        # What each call held for these evals before the placeholders, so
-        # a failed dispatch can put back a score (a harness one included)
-        # instead of leaving it pending until a retry succeeds.
-        no_output = object()
-        previous_outputs = {}
-        # And whether its own evaluations had finished: adding an eval to
-        # the run later queues only calls that say so.
-        previous_eval_completed = {}
-        # And its dispatch stamps, so a failed dispatch leaves no stamp that
-        # would read a restored call as still scoring.
-        previous_eval_queued = {}
-        stamped_at = timezone.now()
-        for call_execution in call_executions_to_update:
-            # Provider-agnostic eval flags live in call_metadata
-            call_execution.call_metadata = call_execution.call_metadata or {}
-            previous_eval_completed[call_execution.id] = (
-                call_execution.call_metadata.get("eval_completed", no_output)
-            )
-            previous_eval_queued[call_execution.id] = call_execution.call_metadata.get(
-                EVAL_QUEUED_KEY, no_output
-            )
-            call_execution.call_metadata["eval_started"] = True
-            call_execution.call_metadata["eval_completed"] = False
-            # The placeholders' scoring clock starts at this dispatch, not
-            # at the call's own, possibly old, completion.
-            stamp_eval_queued(
-                call_execution.call_metadata, eval_config_ids_str, now=stamped_at
-            )
-
-            # Initialize eval_outputs for the new eval configs
-            if not call_execution.eval_outputs:
-                call_execution.eval_outputs = {}
-
-            previous_outputs[call_execution.id] = {
-                str(eval_config.id): call_execution.eval_outputs.get(
-                    str(eval_config.id), no_output
-                )
-                for eval_config in eval_configs
-            }
-
-            # Set placeholder values for each eval config that will be run. A harness result is held in its
-            # placeholder, so a regrade that ends without a verdict of its own puts it back.
-            for eval_config in eval_configs:
-                key = str(eval_config.id)
-                call_execution.eval_outputs[key] = pending_placeholder(
-                    call_execution.eval_outputs.get(key)
-                )
-
-            call_executions_list.append(call_execution)
-
-        if call_executions_list:
-            CallExecution.objects.bulk_update(
-                call_executions_list, ["call_metadata", "eval_outputs"]
-            )
-            logger.info(
-                f"Bulk updated eval_started flag and initialized eval_outputs for "
-                f"{len(call_executions_list)} call executions with {len(eval_configs)} eval configs"
-            )
+        logger.info(
+            f"Bulk updated eval_started flag and initialized eval_outputs for "
+            f"{len(pended.calls)} call executions with {len(eval_configs)} eval configs"
+        )
 
     # Trigger the async task to run evaluations. If the async backend is
     # unavailable, put every call and run back and let the caller say so.
@@ -523,53 +580,71 @@ def regrade_run_evals(
             f"Individual tasks will be spawned for parallel processing."
         )
     except Exception as dispatch_error:
-        for call_execution in call_executions_list:
+        for call_execution in pended.calls:
             call_execution.call_metadata = call_execution.call_metadata or {}
             call_execution.call_metadata["eval_started"] = False
             call_execution.call_metadata["eval_dispatch_failed"] = str(dispatch_error)
-            eval_completed = previous_eval_completed[call_execution.id]
-            if eval_completed is no_output:
+            eval_completed = pended.previous_eval_completed[call_execution.id]
+            if eval_completed is NO_OUTPUT:
                 call_execution.call_metadata.pop("eval_completed", None)
             else:
                 call_execution.call_metadata["eval_completed"] = eval_completed
-            eval_queued = previous_eval_queued[call_execution.id]
-            if eval_queued is no_output:
+            eval_queued = pended.previous_eval_queued[call_execution.id]
+            if eval_queued is NO_OUTPUT:
                 call_execution.call_metadata.pop(EVAL_QUEUED_KEY, None)
             else:
                 call_execution.call_metadata[EVAL_QUEUED_KEY] = eval_queued
-            for config_id, previous in previous_outputs[call_execution.id].items():
-                if previous is no_output:
+            for config_id, previous in pended.previous_outputs[
+                call_execution.id
+            ].items():
+                if previous is NO_OUTPUT:
                     call_execution.eval_outputs.pop(config_id, None)
                 else:
                     call_execution.eval_outputs[config_id] = previous
-        if call_executions_list:
+        # The verdicts go back on their calls. This request's kept copies stay:
+        # the job may have reached its runner before the error came back, and
+        # would then grade the slots again.
+        if pended.calls:
             CallExecution.objects.bulk_update(
-                call_executions_list, ["call_metadata", "eval_outputs"]
+                pended.calls, ["call_metadata", "eval_outputs"]
             )
-        failed_test_executions = list(
-            TestExecution.objects.filter(id__in=updated_test_executions)
-        )
-        for test_execution in failed_test_executions:
-            test_execution.status = previous_test_execution_statuses.get(
-                str(test_execution.id), test_execution.status
-            )
-            test_execution.picked_up_by_executor = False
-            test_execution.execution_metadata = test_execution.execution_metadata or {}
-            prev_snapshot = previous_grading_snapshots.get(
-                str(test_execution.id), no_snapshot
-            )
-            if prev_snapshot is no_snapshot:
-                test_execution.execution_metadata.pop(GRADING_SNAPSHOT_KEY, None)
-            else:
-                test_execution.execution_metadata[GRADING_SNAPSHOT_KEY] = prev_snapshot
-            test_execution.execution_metadata["eval_dispatch_failed"] = str(
-                dispatch_error
-            )
-        if failed_test_executions:
-            TestExecution.objects.bulk_update(
-                failed_test_executions,
-                ["status", "picked_up_by_executor", "execution_metadata"],
-            )
+        ordered_failed_ids = sorted(updated_test_executions)
+        if ordered_failed_ids:
+            with transaction.atomic():
+                for offset in range(0, len(ordered_failed_ids), BATCH_SIZE):
+                    batch_ids = ordered_failed_ids[offset : offset + BATCH_SIZE]
+                    failed_test_executions = list(
+                        TestExecution.all_objects.select_for_update()
+                        .filter(id__in=batch_ids)
+                        .only(
+                            "id",
+                            "status",
+                            "picked_up_by_executor",
+                            "execution_metadata",
+                        )
+                        .order_by("id")
+                    )
+                    for test_execution in failed_test_executions:
+                        test_execution.status = previous_test_execution_statuses.get(
+                            str(test_execution.id), test_execution.status
+                        )
+                        test_execution.picked_up_by_executor = False
+                        stored = test_execution.execution_metadata
+                        metadata = dict(stored) if isinstance(stored, dict) else {}
+                        prev_snapshot = previous_grading_snapshots.get(
+                            str(test_execution.id), no_snapshot
+                        )
+                        if prev_snapshot is no_snapshot:
+                            metadata.pop(GRADING_SNAPSHOT_KEY, None)
+                        else:
+                            metadata[GRADING_SNAPSHOT_KEY] = prev_snapshot
+                        metadata["eval_dispatch_failed"] = str(dispatch_error)
+                        test_execution.execution_metadata = metadata
+                    if failed_test_executions:
+                        TestExecution.all_objects.bulk_update(
+                            failed_test_executions,
+                            ["status", "picked_up_by_executor", "execution_metadata"],
+                        )
         if (
             not eval_config_ids
             and enable_tool_evaluation is not None

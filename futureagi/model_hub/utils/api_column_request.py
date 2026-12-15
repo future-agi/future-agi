@@ -22,6 +22,7 @@ from django.db.models import Q
 from requests.utils import requote_uri
 
 from model_hub.models.api_key import SecretModel
+from model_hub.models.choices import SourceChoices
 from tfc.utils.ssrf_guard import (
     METADATA_HOSTNAMES,
     HostNotResolved,
@@ -55,6 +56,9 @@ _VARIABLE = re.compile(r"\{\{.*?\}\}")
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS")
 # Vector-DB kinds whose client connects to a URL the user sets.
 VECTOR_DB_URL_SUB_TYPES = ("qdrant", "weaviate")
+VECTOR_DB_UNAVAILABLE_MESSAGE = (
+    "Qdrant and Weaviate retrieval columns are not available at the moment."
+)
 INVALID_METHOD_MESSAGE = f"The API method must be one of: {', '.join(METHODS)}."
 REQUEST_TIMEOUT_SECONDS = 30
 # How long a vendor client's host names may take to resolve, all together.
@@ -275,20 +279,33 @@ def api_config_error(config, dataset):
     return None
 
 
+def sanitize_operation_metadata(column):
+    """A column's metadata without its vector-DB ``api_key``, for responses.
+
+    Applies to VECTOR_DB columns, top level and the nested
+    ``vector_db_config``; other columns' metadata is returned unchanged."""
+    metadata = column.metadata
+    if column.source != SourceChoices.VECTOR_DB.value or not isinstance(metadata, dict):
+        return metadata
+    sanitized = {k: v for k, v in metadata.items() if k != "api_key"}
+    nested = sanitized.get("vector_db_config")
+    if isinstance(nested, dict) and "api_key" in nested:
+        sanitized["vector_db_config"] = {
+            k: v for k, v in nested.items() if k != "api_key"
+        }
+    return sanitized
+
+
 def vector_db_config_error(config):
     """The 400 message for a vector-DB column config, or None. Qdrant and
-    Weaviate connect to the URL the user sets, so it gets the checks of an
-    API-call URL and the stricter ones for a URL a vendor client parses
-    (``url_address_error``); Pinecone takes only a key and an index name."""
+    Weaviate columns are not available: their config gets
+    ``VECTOR_DB_UNAVAILABLE_MESSAGE`` whatever its URL, and no address is
+    looked up. Pinecone takes only a key and an index name and passes."""
     if not isinstance(config, dict):
         return None
-    sub_type = config.get("sub_type")
-    if sub_type not in VECTOR_DB_URL_SUB_TYPES:
-        return None
-    url = config.get("url")
-    if sub_type == "weaviate":
-        url = weaviate_cluster_url(url)
-    return url_address_error(url)
+    if config.get("sub_type") in VECTOR_DB_URL_SUB_TYPES:
+        return VECTOR_DB_UNAVAILABLE_MESSAGE
+    return None
 
 
 def weaviate_cluster_url(url):

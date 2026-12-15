@@ -1,0 +1,752 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.paessler.com/manuals/prtg/application_programming_interface_api_definition",
+    "sha256": "2f43188536e266c8a45dec40bd3bf857705887606872f1115f0339cdd120f055"
+  },
+  "tools": [
+    {
+      "name": "list_prtg_devices",
+      "title": "List Paessler PRTG prtg devices",
+      "description": "Retrieve a paginated list of prtg devices from Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prtg devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prtg_device",
+      "title": "Get Paessler PRTG prtg device",
+      "description": "Fetch full details for one Paessler PRTG prtg device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prtg_device",
+      "title": "Create Paessler PRTG prtg device",
+      "description": "Create a new prtg device record in Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Device label"
+          },
+          "host": {
+            "type": "string",
+            "description": "IP address or FQDN"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "name",
+          "host",
+          "parent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prtg_device",
+      "title": "Update Paessler PRTG prtg device",
+      "description": "Update fields on an existing Paessler PRTG prtg device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg device identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Device label"
+          },
+          "host": {
+            "type": "string",
+            "description": "IP address or FQDN"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prtg_device",
+      "title": "Delete Paessler PRTG prtg device",
+      "description": "Permanently delete a prtg device from Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prtg_sensors",
+      "title": "List Paessler PRTG prtg sensors",
+      "description": "Retrieve a paginated list of prtg sensors from Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sensors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prtg sensors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prtg_sensor",
+      "title": "Get Paessler PRTG prtg sensor",
+      "description": "Fetch full details for one Paessler PRTG prtg sensor by sensor_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sensors/{sensor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg sensor identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prtg_sensor",
+      "title": "Create Paessler PRTG prtg sensor",
+      "description": "Create a new prtg sensor record in Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sensors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sensor name"
+          },
+          "sensor_type": {
+            "type": "string",
+            "description": "ping, snmptraffic, or http"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Parent device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "name",
+          "sensor_type",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prtg_sensor",
+      "title": "Update Paessler PRTG prtg sensor",
+      "description": "Update fields on an existing Paessler PRTG prtg sensor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/sensors/{sensor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg sensor identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sensor name"
+          },
+          "sensor_type": {
+            "type": "string",
+            "description": "ping, snmptraffic, or http"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Parent device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prtg_sensor",
+      "title": "Delete Paessler PRTG prtg sensor",
+      "description": "Permanently delete a prtg sensor from Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/sensors/{sensor_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg sensor identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prtg_groups",
+      "title": "List Paessler PRTG prtg groups",
+      "description": "Retrieve a paginated list of prtg groups from Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prtg groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prtg_group",
+      "title": "Get Paessler PRTG prtg group",
+      "description": "Fetch full details for one Paessler PRTG prtg group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_prtg_group",
+      "title": "Create Paessler PRTG prtg group",
+      "description": "Create a new prtg group record in Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/groups"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Device group name"
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "Parent probe/group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "name",
+          "parent_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_prtg_group",
+      "title": "Delete Paessler PRTG prtg group",
+      "description": "Permanently delete a prtg group from Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/groups/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_prtg_channels",
+      "title": "List Paessler PRTG prtg channels",
+      "description": "Retrieve a paginated list of prtg channels from Paessler PRTG.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sensors/{sensor_id}/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Sensor ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum prtg channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_prtg_channel",
+      "title": "Get Paessler PRTG prtg channel",
+      "description": "Fetch full details for one Paessler PRTG prtg channel by channel_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/sensors/{sensor_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Sensor ID"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_prtg_channel",
+      "title": "Update Paessler PRTG prtg channel",
+      "description": "Update fields on an existing Paessler PRTG prtg channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/sensors/{sensor_id}/channels/{channel_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Sensor ID"
+          },
+          "channel_id": {
+            "type": "string",
+            "description": "Paessler PRTG prtg channel identifier"
+          },
+          "limit_max_error": {
+            "type": "number",
+            "description": "Upper error threshold"
+          },
+          "limit_min_error": {
+            "type": "number",
+            "description": "Lower error threshold"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id",
+          "channel_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "pause_prtg_sensor",
+      "title": "Pause PRTG monitoring sensor",
+      "description": "Temporarily pause polling on a PRTG sensor or device with a reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sensors/{sensor_id}/pause"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Sensor ID"
+          },
+          "duration_minutes": {
+            "type": "integer",
+            "description": "Pause length minutes"
+          },
+          "message": {
+            "type": "string",
+            "description": "Pause message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ack_prtg_alarm",
+      "title": "Acknowledge PRTG sensor alarm",
+      "description": "Acknowledge a Down alarm on a Paessler PRTG sensor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sensors/{sensor_id}/acknowledge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Sensor ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Acknowledgment note"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "scan_prtg_sensor_now",
+      "title": "Force immediate PRTG sensor scan",
+      "description": "Trigger an out-of-schedule immediate poll on a PRTG sensor.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/sensors/{sensor_id}/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sensor_id": {
+            "type": "string",
+            "description": "Sensor ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.paessler.com",
+        "required": [
+          "sensor_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
