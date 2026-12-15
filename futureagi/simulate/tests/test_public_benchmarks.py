@@ -1090,9 +1090,9 @@ class TestE2BJobFailureAndReconciliation:
                 "message": "provider sandbox disappeared before terminal delivery",
             },
         )
-        p_job.current_attempt_number = 1
         p_job.state = HostedHarnessJob.State.RUNNING
-        p_job.save(update_fields=["current_attempt_number", "state"])
+        p_job.current_attempt_number = 1
+        p_job.save(update_fields=["state", "current_attempt_number"])
 
         record_cleanup(
             attempt.id,
