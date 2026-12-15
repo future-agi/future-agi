@@ -98,3 +98,103 @@ def test_receipt_without_any_stored_tool_calls_leaves_provider_data_alone():
 
     assert call.provider_call_data == {"other": 1}
     assert "provider_call_data" not in call.save.call_args.kwargs["update_fields"]
+
+
+def _apply_with_lookup(registration, body, *, conclusive):
+    def _select(*_args, lookup=None, **_kwargs):
+        if lookup is not None and not conclusive:
+            lookup.conclusive = False
+        return None, None
+
+    with (
+        patch(f"{_MODULE}.HostedHarnessArtifact.no_workspace_objects"),
+        patch(f"{_MODULE}.transaction.on_commit"),
+        patch(f"{_MODULE}.get_object_url", return_value="https://example.test/x"),
+        patch(f"{_MODULE}._select_and_read_hosted_tool_trace", side_effect=_select),
+    ):
+        _apply_receipt_to_call(registration, body)
+
+
+def test_redelivery_keeps_stored_tool_calls_when_the_trace_lookup_is_inconclusive():
+    stored = {"livekit": {"tool_calls": [_STALE_CALL], "room": "r1"}}
+    registration, call = _registration({"livekit": dict(stored["livekit"])})
+
+    _apply_with_lookup(registration, _body(_call_data()), conclusive=False)
+
+    assert call.provider_call_data == stored
+
+
+def test_redelivery_drops_stored_tool_calls_when_the_trace_lookup_is_conclusive():
+    registration, call = _registration(
+        {"livekit": {"tool_calls": [_STALE_CALL], "room": "r1"}}
+    )
+
+    _apply_with_lookup(registration, _body(_call_data()), conclusive=True)
+
+    assert call.provider_call_data == {"livekit": {"room": "r1"}}
+
+
+def _sibling_lookup(sibling_rows):
+    """Run the selector over sibling traces only: no own trace and no manifest."""
+    from simulate.services import hosted_harness_ingestion as ingestion
+
+    by_scenario = MagicMock()
+    by_scenario.order_by.return_value.last.return_value = None
+    siblings = MagicMock()
+    siblings.order_by.return_value = [
+        SimpleNamespace(id=idx, object_key=f"tool_trace-{idx}")
+        for idx in range(len(sibling_rows))
+    ]
+    queryset = MagicMock()
+    queryset.filter.side_effect = lambda **kw: (
+        by_scenario if "scenario_key" in kw else siblings
+    )
+
+    def _parse(artifact):
+        rows = sibling_rows[artifact.id]
+        if isinstance(rows, Exception):
+            raise rows
+        return rows
+
+    lookup = ingestion._ToolTraceLookup()
+    with (
+        patch(f"{_MODULE}.HostedHarnessArtifact.no_workspace_objects") as artifacts,
+        patch(f"{_MODULE}.manifest_tool_trace_artifact", return_value=(None, False)),
+        patch(f"{_MODULE}._rerun_started_at", return_value=None),
+        patch(f"{_MODULE}.parse_hosted_tool_trace_rows", side_effect=_parse),
+        patch(f"{_MODULE}.filter_tool_calls_for_call", return_value=[]),
+    ):
+        artifacts.filter.return_value = queryset
+        result = ingestion._select_and_read_hosted_tool_trace(
+            MagicMock(), "scenario-a", None, "call-1", lookup=lookup
+        )
+    return result, lookup
+
+
+def test_sibling_scan_marks_an_unreadable_trace_inconclusive():
+    from simulate.services.hosted_harness import HostedHarnessError
+
+    result, lookup = _sibling_lookup(
+        [[], HostedHarnessError("artifact_unreadable", "unreadable")]
+    )
+
+    assert result == (None, None)
+    assert lookup.conclusive is False
+
+
+def test_sibling_scan_that_hits_its_cap_is_inconclusive():
+    from simulate.services import hosted_harness_ingestion as ingestion
+
+    result, lookup = _sibling_lookup(
+        [[] for _ in range(ingestion.MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS)]
+    )
+
+    assert result == (None, None)
+    assert lookup.conclusive is False
+
+
+def test_sibling_scan_that_reads_every_trace_is_conclusive():
+    result, lookup = _sibling_lookup([[], []])
+
+    assert result == (None, None)
+    assert lookup.conclusive is True

@@ -7,6 +7,7 @@ import math
 import re
 import tempfile
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, BinaryIO, cast
@@ -1430,6 +1431,7 @@ def _apply_receipt_to_call(
         "updated_at",
     ]
     tool_calls_projected = False
+    tool_trace_lookup = _ToolTraceLookup()
     if call_data:
         artifact_ids = list(call_data.get("recording_artifacts") or [])
         transcript_id = call_data.get("transcript_artifact")
@@ -1548,6 +1550,7 @@ def _apply_receipt_to_call(
             base_time,
             str(call.id),
             attempt_id=body.get("attempt_id"),
+            lookup=tool_trace_lookup,
         )
         if tool_trace is not None and tool_calls is not None:
             if all(artifact.id != tool_trace.id for artifact in artifacts):
@@ -1588,6 +1591,9 @@ def _apply_receipt_to_call(
     stored_provider_data = getattr(call, "provider_call_data", None)
     if (
         not tool_calls_projected
+        # A trace that could not be read, or older siblings left unscanned, is
+        # not a receipt without tool calls: keep what is stored.
+        and tool_trace_lookup.conclusive
         and isinstance(stored_provider_data, dict)
         and isinstance(stored_provider_data.get("livekit"), dict)
         and "tool_calls" in stored_provider_data["livekit"]
@@ -2825,6 +2831,13 @@ def parse_hosted_tool_trace_rows(
 MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS = 16
 
 
+@dataclass
+class _ToolTraceLookup:
+    """Whether a tool-trace lookup that found no trace read every candidate."""
+
+    conclusive: bool = True
+
+
 def manifest_tool_trace_artifact(
     job: HostedHarnessJob,
     scenario_key: str,
@@ -2890,6 +2903,7 @@ def _select_and_read_hosted_tool_trace(
     call_execution_id: str,
     *,
     attempt_id: object = None,
+    lookup: _ToolTraceLookup | None = None,
 ) -> tuple[HostedHarnessArtifact | None, list[dict[str, Any]] | None]:
     manifest_present = False
     if attempt_id is not None:
@@ -2934,12 +2948,16 @@ def _select_and_read_hosted_tool_trace(
     if manifest_present:
         return None, [] if rerun_start is not None else None
 
+    scanned = 0
     for artifact in artifacts.filter(size__gt=0).order_by("-created_at", "-id")[
         :MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS
     ]:
+        scanned += 1
         try:
             rows = parse_hosted_tool_trace_rows(artifact)
         except (HostedHarnessError, S3Error):
+            if lookup is not None:
+                lookup.conclusive = False
             continue
         filtered = filter_tool_calls_for_call(
             rows, call_execution_id, require_identified=True
@@ -2951,6 +2969,9 @@ def _select_and_read_hosted_tool_trace(
             ]
             return artifact, cast(list[dict[str, Any]], storable_jsonb_strings(calls))
 
+    if lookup is not None and scanned >= MAX_DEDUP_SIBLING_TOOL_TRACE_SCANS:
+        # Older sibling traces were never read; one of them may hold this call.
+        lookup.conclusive = False
     return None, [] if rerun_start is not None else None
 
 
