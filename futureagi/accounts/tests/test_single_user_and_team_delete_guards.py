@@ -4,6 +4,7 @@ single-user delete (POST /accounts/user/delete/) and owner team delete
 """
 
 import uuid
+from unittest.mock import call, patch
 
 import pytest
 from rest_framework import status
@@ -11,7 +12,7 @@ from rest_framework.test import APIClient
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
-from accounts.models.user import User
+from accounts.models.user import OrgApiKey, User
 from accounts.models.workspace import OrganizationRoles, Workspace
 from tfc.constants.levels import Level
 
@@ -224,3 +225,102 @@ class TestManageTeamDeleteGuards:
 
         assert response.status_code == status.HTTP_200_OK, response.content
         assert not User.objects.filter(pk=target.pk).exists()
+
+
+def _keys_for(org: Organization, target: User) -> tuple[OrgApiKey, ...]:
+    direct = OrgApiKey.objects.create(organization=org, type="user", user=target)
+    minted = OrgApiKey.objects.create(
+        organization=org, type="rl_trainer", minted_by=target
+    )
+    retained = OrgApiKey.objects.create(organization=org, type="system")
+    return direct, minted, retained
+
+
+def _assert_revoked_on_commit(publish, direct, minted, retained) -> None:
+    assert publish.call_count == 2
+    publish.assert_has_calls(
+        [call(key.api_key, key.secret_key) for key in (direct, minted)],
+        any_order=True,
+    )
+    assert not OrgApiKey.objects.filter(pk__in=(direct.pk, minted.pk)).exists()
+    assert OrgApiKey.objects.filter(pk=retained.pk).exists()
+
+
+class TestDeleteRevokesKeysOnCommit:
+    def test_delete_user_revokes_held_and_minted_keys_on_commit(
+        self, django_capture_on_commit_callbacks
+    ):
+        org = _org("keys-single")
+        actor = _account(org, "owner", OrganizationRoles.OWNER, Level.OWNER)
+        target = _account(org, "member", OrganizationRoles.MEMBER, Level.MEMBER)
+        direct, minted, retained = _keys_for(org, target)
+
+        client = APIClient()
+        client.force_authenticate(user=actor)
+        with (
+            patch("accounts.views.workspace_management.clear_user_redis_cache"),
+            patch("accounts.key_cache.publish_key_revocation") as publish,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = client.post(
+                DELETE_USER_URL, {"user_id": str(target.pk)}, format="json"
+            )
+            publish.assert_not_called()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        _assert_revoked_on_commit(publish, direct, minted, retained)
+
+    def test_team_delete_revokes_held_and_minted_keys_on_commit(
+        self, django_capture_on_commit_callbacks
+    ):
+        org = _org("keys-team")
+        actor = _account(org, "owner", OrganizationRoles.OWNER, Level.OWNER)
+        target = _account(org, "member", OrganizationRoles.MEMBER, Level.MEMBER)
+        direct, minted, retained = _keys_for(org, target)
+
+        client = APIClient()
+        client.force_authenticate(user=actor)
+        with (
+            patch("accounts.views.workspace_management.clear_user_redis_cache"),
+            patch("accounts.key_cache.publish_key_revocation") as publish,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = client.delete(f"/accounts/team/users/{target.pk}/")
+            publish.assert_not_called()
+
+        assert response.status_code == status.HTTP_200_OK, response.content
+        _assert_revoked_on_commit(publish, direct, minted, retained)
+
+    def test_refused_delete_keeps_keys_and_publishes_nothing(
+        self, django_capture_on_commit_callbacks
+    ):
+        org_a = _org("keys-refused-a")
+        org_b = _org("keys-refused-b")
+        actor = _account(org_a, "owner", OrganizationRoles.OWNER, Level.OWNER)
+        target = _account(org_a, "shared", OrganizationRoles.MEMBER, Level.MEMBER)
+        OrganizationMembership.objects.create(
+            user=target,
+            organization=org_b,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+        direct, minted, retained = _keys_for(org_a, target)
+
+        client = APIClient()
+        client.force_authenticate(user=actor)
+        with (
+            patch("accounts.views.workspace_management.clear_user_redis_cache"),
+            patch("accounts.key_cache.publish_key_revocation") as publish,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            response = client.post(
+                DELETE_USER_URL, {"user_id": str(target.pk)}, format="json"
+            )
+
+        assert response.status_code == status.HTTP_400_BAD_REQUEST, response.content
+        publish.assert_not_called()
+        assert (
+            OrgApiKey.objects.filter(pk__in=(direct.pk, minted.pk, retained.pk)).count()
+            == 3
+        )
