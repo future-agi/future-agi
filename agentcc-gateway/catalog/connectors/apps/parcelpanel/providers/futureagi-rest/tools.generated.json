@@ -1,0 +1,588 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.parcelpanel.com/",
+    "sha256": "74bb3316ec1f32f52d7302d1cc5b924e5bced0be68e7c3d79cd90045c4834673"
+  },
+  "tools": [
+    {
+      "name": "list_pp_trackings",
+      "title": "List ParcelPanel pp trackings",
+      "description": "Retrieve a paginated list of pp trackings from ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tracking/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp trackings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_tracking",
+      "title": "Get ParcelPanel pp tracking",
+      "description": "Fetch full details for one ParcelPanel pp tracking by tracking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/tracking/order/{tracking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_id": {
+            "type": "string",
+            "description": "ParcelPanel pp tracking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "tracking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pp_tracking",
+      "title": "Create ParcelPanel pp tracking",
+      "description": "Create a new pp tracking record in ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tracking/order"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_number": {
+            "type": "string",
+            "description": "Courier tracking code"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Storefront order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "tracking_number",
+          "order_number"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pp_tracking",
+      "title": "Update ParcelPanel pp tracking",
+      "description": "Update fields on an existing ParcelPanel pp tracking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/tracking/order/{tracking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_id": {
+            "type": "string",
+            "description": "ParcelPanel pp tracking identifier"
+          },
+          "tracking_number": {
+            "type": "string",
+            "description": "Courier tracking code"
+          },
+          "order_number": {
+            "type": "string",
+            "description": "Storefront order ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "tracking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_pp_tracking",
+      "title": "Delete ParcelPanel pp tracking",
+      "description": "Permanently delete a pp tracking from ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/tracking/order/{tracking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_id": {
+            "type": "string",
+            "description": "ParcelPanel pp tracking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "tracking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pp_couriers",
+      "title": "List ParcelPanel pp couriers",
+      "description": "Retrieve a paginated list of pp couriers from ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/couriers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pp couriers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pp_courier",
+      "title": "Get ParcelPanel pp courier",
+      "description": "Fetch full details for one ParcelPanel pp courier by courier_code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/couriers/{courier_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "courier_code": {
+            "type": "string",
+            "description": "ParcelPanel pp courier identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "courier_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_pp_couriers",
+      "title": "Search ParcelPanel pp couriers",
+      "description": "Search and filter ParcelPanel pp couriers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/couriers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for pp couriers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_delivery_exceptions",
+      "title": "List ParcelPanel delivery exceptions",
+      "description": "Retrieve a paginated list of delivery exceptions from ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/exceptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum delivery exceptions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_delivery_exception",
+      "title": "Get ParcelPanel delivery exception",
+      "description": "Fetch full details for one ParcelPanel delivery exception by exception_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/exceptions/{exception_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exception_id": {
+            "type": "string",
+            "description": "ParcelPanel delivery exception identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "exception_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_delivery_exception",
+      "title": "Update ParcelPanel delivery exception",
+      "description": "Update fields on an existing ParcelPanel delivery exception.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/exceptions/{exception_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exception_id": {
+            "type": "string",
+            "description": "ParcelPanel delivery exception identifier"
+          },
+          "resolution_note": {
+            "type": "string",
+            "description": "Support resolution status"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "exception_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_custom_checkpoints",
+      "title": "List ParcelPanel custom checkpoints",
+      "description": "Retrieve a paginated list of custom checkpoints from ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/checkpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum custom checkpoints per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_custom_checkpoint",
+      "title": "Get ParcelPanel custom checkpoint",
+      "description": "Fetch full details for one ParcelPanel custom checkpoint by checkpoint_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/checkpoints/{checkpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkpoint_id": {
+            "type": "string",
+            "description": "ParcelPanel custom checkpoint identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "checkpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_custom_checkpoint",
+      "title": "Create ParcelPanel custom checkpoint",
+      "description": "Create a new custom checkpoint record in ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/checkpoints"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tracking_number": {
+            "type": "string",
+            "description": "Target tracking code"
+          },
+          "message": {
+            "type": "string",
+            "description": "Custom milestone description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "tracking_number",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_custom_checkpoint",
+      "title": "Delete ParcelPanel custom checkpoint",
+      "description": "Permanently delete a custom checkpoint from ParcelPanel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/checkpoints/{checkpoint_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "checkpoint_id": {
+            "type": "string",
+            "description": "ParcelPanel custom checkpoint identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "checkpoint_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "batch_sync_pp_orders",
+      "title": "Batch import ParcelPanel trackings",
+      "description": "Upload up to 50 fulfillment tracking numbers for unified carrier monitoring.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/tracking/batch"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "Array of tracking_number and order_number objects",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com",
+        "required": [
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_transit_kpis",
+      "title": "Get ParcelPanel transit analytics",
+      "description": "Retrieve average transit days and on-time delivery rate per courier.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/analytics/transit"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "days": {
+            "type": "integer",
+            "description": "Lookback window in days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://open.parcelpanel.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

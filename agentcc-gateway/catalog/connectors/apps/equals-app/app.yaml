@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "equals-app"
+version: "1.0.0"
+name: "Equals"
+description: "Warehouse-connected spreadsheet BI for SaaS ARR waterfalls and executive reporting."
+vendor:
+  name: "Equals"
+  domains:
+    - "equals.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "spreadsheet-bi"
+  - "saas-analytics"
+  - "reporting"
+tags:
+  - "equals"
+  - "arr"
+  - "workbooks"
+  - "sql"
+docsUrl: "https://docs.equals.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.equals.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

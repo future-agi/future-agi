@@ -1,0 +1,76 @@
+# FutureAGI's own ActiveCampaign connector: the agentcc-connectors runtime serves
+# these tools over MCP and calls each customer's account API host
+# (https://<account>.api-us1.com/api/3) with their API key in the Api-Token
+# header. Tools are generated from ActiveCampaign's own v3 OpenAPI document and
+# the curated overlay beside this file (providers/futureagi-rest/tools.yaml).
+# Vendor pages (fetched 2026-11-22, saved under /tmp/b21/activecampaign/), sha256:
+#   reference/authentication.md  3f0e8e8c9c2f9b9c3b17e1a003dc4a015163c5ef12c4c0715009eb70a3d95ac3
+#   reference/url.md             c7ef1b2d7daf0855a57d93d1c2ba34d7b8acfe0aba3081d2ed139c89b9564d59
+#   openapi/v3.json (spec)       ebcd21fd933847eeaec7e104acbcd6f1dde1eac556bd90dbd0e6f7ce83416629
+# The docs state only api-us1.com as an API base domain, and warn it is not
+# guaranteed for every account (use the URL on the account's Developer tab);
+# accounts on other hosts are refused by the host selector.
+schema: "connector-manifest/v1#provider"
+app: activecampaign
+id: futureagi-rest
+version: 1.0.2
+kind: rest
+publisher: futureagi
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: "https://{connectorsHost}/activecampaign/mcp"
+  variant: streamable
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Api-Token
+      secret: true
+      label: API key
+      help: "Your ActiveCampaign API key, from Settings, Developer. Each user has their own key."
+      helpUrl: https://developers.activecampaign.com/reference/authentication
+    - in: header
+      name: X-ActiveCampaign-URL
+      secret: false
+      source: customer
+      kind: host_selector
+      hosts: [api-us1.com]
+      hostMatch: subdomain
+      placeholder: https://youraccount.api-us1.com
+      label: API URL
+      help: "Your account's API URL from Settings, Developer, for example https://youraccount.api-us1.com. Only api-us1.com addresses are accepted."
+      helpUrl: https://developers.activecampaign.com/reference/url
+  verify: { tool: get_current_user }
+tools:
+  source: operations
+  defaultPosture: ask
+  generated: tools.generated.json
+pricing: { model: vendor_plan }
+upstream:
+  spec:
+    url: https://developers.activecampaign.com/openapi/v3.json
+    format: openapi-3
+    sha256: ebcd21fd933847eeaec7e104acbcd6f1dde1eac556bd90dbd0e6f7ce83416629
+    licence: unspecified (published by the vendor at developers.activecampaign.com)
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: auth.kind
+    url: https://developers.activecampaign.com/reference/authentication
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://developers.activecampaign.com/reference/authentication
+    fetchedAt: 2026-11-22
+  - fact: auth.credentialParts
+    url: https://developers.activecampaign.com/reference/url
+    fetchedAt: 2026-11-22
+x-omega: { ee: exclude, oss: exclude }
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations: [connect, list_tools, invoke]

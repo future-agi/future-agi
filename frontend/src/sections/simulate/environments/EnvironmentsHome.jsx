@@ -14,7 +14,24 @@ import { useMyEnvironments } from "src/api/simulate-environments/environments";
 import { DEFAULT_PAGE_SIZE } from "./myEnvironments.constants";
 import PersonasTab from "./PersonasTab";
 import BuildEnvironmentDrawer from "./buildDrawer/BuildEnvironmentDrawer";
-import { BUILD_PARAM } from "./buildDrawer/buildDraft";
+import {
+  BUILD_AGENT_TYPE_PARAM,
+  BUILD_PARAM,
+  REPLACES_PARAM,
+  buildDraftKey,
+  clearBuildDrafts,
+} from "./buildDrawer/buildDraft";
+import DraftStrip from "src/sections/agent-playground/connect/DraftStrip";
+import DiscardChangesDialog from "src/sections/agent-playground/connect/DiscardChangesDialog";
+import {
+  connectDraftRow,
+  readConnectDraft,
+  useDraftsVersion,
+} from "src/sections/agent-playground/connect/connectDraft";
+import {
+  GITHUB_SOURCE,
+  UPLOAD_SOURCE,
+} from "src/sections/agent-playground/connect/connectSources";
 import {
   CATALOGUE_VIEW_VALUE,
   exitCatalogueParams,
@@ -26,6 +43,16 @@ import {
   readReturnToIssue,
   saveReturnToIssue,
 } from "./workspace/returnToIssue";
+
+// The build drawer's code ways keep the connect flow's draft; the open one is
+// in the drawer, not the strip.
+const buildDraftRows = (openWay) =>
+  [UPLOAD_SOURCE, GITHUB_SOURCE]
+    .filter((way) => way !== openWay)
+    .map((way) =>
+      connectDraftRow(way, readConnectDraft(way, buildDraftKey(way, "flow"))),
+    )
+    .filter(Boolean);
 
 const TAB_SX = {
   minWidth: 0,
@@ -63,6 +90,13 @@ MyEnvironmentsLabel.propTypes = {
   isSuccess: PropTypes.bool,
 };
 
+// A New build link's params belong to the way it opened, so they go when it does.
+const dropNewBuildParams = (q) => {
+  q.delete(REPLACES_PARAM);
+  q.delete(BUILD_AGENT_TYPE_PARAM);
+  return q;
+};
+
 export default function EnvironmentsHome() {
   const { tab, setTab, opensBuild } = useEnvironmentsTab();
   const { canEdit } = useSimulationAccess();
@@ -90,6 +124,8 @@ export default function EnvironmentsHome() {
     (myEnvironments.data !== undefined
       ? totalEnvironments === 0
       : !myEnvironments.isError);
+  useDraftsVersion();
+  const [discardWay, setDiscardWay] = useState(null);
   const [initialContainerImage, setInitialContainerImage] = useState(
     () => location.state?.initialContainerImage || null,
   );
@@ -105,6 +141,9 @@ export default function EnvironmentsHome() {
       setParams(
         (current) => {
           const q = new URLSearchParams(current);
+          const way = q.get(BUILD_PARAM);
+          // The drawer passes through "" while it opens, so only a switch between two ways counts.
+          if (next && way && next !== way) dropNewBuildParams(q);
           if (next === null) q.delete(BUILD_PARAM);
           else q.set(BUILD_PARAM, next);
           return q;
@@ -118,7 +157,7 @@ export default function EnvironmentsHome() {
     () =>
       setParams(
         (current) => {
-          const q = new URLSearchParams(current);
+          const q = dropNewBuildParams(new URLSearchParams(current));
           q.delete(BUILD_PARAM);
           q.set("view", CATALOGUE_VIEW_VALUE);
           q.set("from", "build");
@@ -146,7 +185,7 @@ export default function EnvironmentsHome() {
     () =>
       setParams(
         (current) => {
-          const next = exitCatalogueParams(current);
+          const next = dropNewBuildParams(exitCatalogueParams(current));
           next.delete(BUILD_PARAM);
           return next;
         },
@@ -264,6 +303,14 @@ export default function EnvironmentsHome() {
         }
       />
 
+      <DraftStrip
+        sx={{ px: 3, mb: 1.5 }}
+        rows={buildDraftRows(drawerOpen ? buildWay : null).map((row) => ({
+          ...row,
+          onOpen: () => setBuildWay(row.key),
+          onDiscard: () => setDiscardWay(row.key),
+        }))}
+      />
       <Box
         sx={{
           px: 3,
@@ -314,6 +361,14 @@ export default function EnvironmentsHome() {
         onClose={() => {
           setInitialContainerImage(null);
           closeDrawer();
+        }}
+      />
+      <DiscardChangesDialog
+        open={!!discardWay}
+        onCancel={() => setDiscardWay(null)}
+        onDiscard={() => {
+          clearBuildDrafts(discardWay);
+          setDiscardWay(null);
         }}
       />
       {importOpen && (

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "drata"
+version: "1.0.0"
+name: "Drata"
+description: "Audit continuous compliance controls, automated monitors, personnel compliance, and evidence."
+vendor:
+  name: "Drata"
+  domains:
+    - "drata.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "security"
+  - "compliance"
+tags:
+  - "compliance"
+  - "hr-security"
+  - "security"
+docsUrl: "https://developers.drata.com/docs/openapi/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.drata.com/docs/openapi/"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.drata.com/docs/openapi/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
