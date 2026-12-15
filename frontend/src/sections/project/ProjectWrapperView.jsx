@@ -1,12 +1,6 @@
-import {
-  Badge,
-  Box,
-  Button,
-  Divider,
-  LinearProgress,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import SelectionBar from "src/components/selection-bar";
+import ErrorState from "src/components/error-state";
+import { Badge, Box, Button, Typography } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import LoadingButton from "@mui/lab/LoadingButton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -17,17 +11,25 @@ import { Helmet } from "react-helmet-async";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import axiosInstance from "src/utils/axios";
 import { useSnackbar } from "notistack";
-import SvgColor from "src/components/svg-color";
 import Iconify from "src/components/iconify";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import { observeProjectsPageQuery } from "src/api/project/observe-project-list";
+import { getRequestErrorMessage } from "src/utils/errorUtils";
 
 import ExperimentListView from "./ExperimentListView";
 import ObserveListView from "./ObserveListView";
+import useObserveProjectPermissions from "./useObserveProjectPermissions";
 import ProjectObserveContextProvider from "./context/ProjectObserveContextProvider";
 import ProjectExperimentContextProvider from "./context/ProjectExperimentContextProvider";
 import ProjectRightSection from "./RightSection/ProjectRightSection";
 import ProjectFtux from "./ProjectFtux";
-import ProjectFilterPanel from "./ProjectFilterPanel";
+import TraceFilterPanel from "../projects/LLMTracing/TraceFilterPanel";
+import {
+  PROJECT_FILTER_PROPERTIES,
+  PROJECT_FILTER_DEFAULT_OPERATORS,
+  PROJECT_FILTER_DEFAULT_ROW,
+  projectOperatorFilter,
+} from "./common";
 
 export const SearchFieldBox = styled(Box)(({ theme }) => ({
   display: "flex",
@@ -41,6 +43,7 @@ export const SearchFieldBox = styled(Box)(({ theme }) => ({
 
 const ProjectWrapperView = () => {
   const [searchQuery, setSearchQuery] = useState("");
+  const [observeFirstRun, setObserveFirstRun] = useState(false);
   const [selectedAll, setSelectedAll] = useState(false);
   const [selectedRowsData, setSelectedRowsData] = useState([]);
   const [filterAnchorEl, setFilterAnchorEl] = useState(null);
@@ -49,29 +52,39 @@ const ProjectWrapperView = () => {
   const location = useLocation();
   const gridRef = useRef(null);
   const currentTab = location.pathname.split("/").pop();
+  const observePermissions = useObserveProjectPermissions();
+  // Only prototype projects skip the Observe role check.
+  const canDelete = currentTab === "prototype" || observePermissions.canDelete;
   const { enqueueSnackbar } = useSnackbar();
   const queryClient = useQueryClient();
-  const { data, isLoading } = useQuery({
-    queryKey: [`project-${currentTab}-list`],
-    queryFn: () =>
-      axios.get(
-        currentTab === "observe"
-          ? endpoints.project.projectObserveList
-          : endpoints.project.projectExperimentList,
-        {
-          params: {
-            project_type: currentTab === "observe" ? "observe" : "experiment",
-          },
+  const { data, isLoading, isError, error, refetch } = useQuery(
+    currentTab === "observe"
+      ? // Only the total is read here (first-run or list). The grid's first
+        // view is this same query, so the page sends one list request. Keep
+        // the app's 5 s freshness for the first-run decision, so a first
+        // trace sent from another tab shows up on return.
+        { ...observeProjectsPageQuery(), staleTime: 5_000 }
+      : {
+          queryKey: [`project-${currentTab}-list`],
+          queryFn: ({ signal }) =>
+            axios.get(endpoints.project.projectExperimentList, {
+              signal,
+              params: {
+                project_type: "experiment",
+              },
+            }),
+          retry: 1,
+          select: (response) => response.data,
         },
-      ),
-    select: (data) => data.data,
-  });
+  );
 
-  const theme = useTheme();
+  // Nothing traced yet: search and filter have nothing to act on, but Add
+  // Project stays so a first-run user can still create one.
+  const hideListControls = currentTab === "observe" && observeFirstRun;
 
   const isProjectCount =
     currentTab === "observe"
-      ? data?.result?.metadata?.total_rows > 0
+      ? data?.totalRows > 0
       : data?.result?.projects?.length > 0;
 
   const handleSearchChange = (e) => {
@@ -147,7 +160,7 @@ const ProjectWrapperView = () => {
     onError: (error) => {
       enqueueSnackbar(
         error?.message ||
-          "An unexpected error occurred while deleting monitors.",
+          "An unexpected error occurred while deleting projects.",
         {
           variant: "error",
         },
@@ -155,11 +168,23 @@ const ProjectWrapperView = () => {
     },
   });
 
-  if (isLoading) {
-    return <LinearProgress />;
+  // The count only decides first-run vs list. While it loads, render the list
+  // so its own query runs in parallel and the table shows the only loader.
+  // On the observe tab the count shares the grid's first-view query, which
+  // later refreshes (reload, delete, focus) also refetch. A failed refresh
+  // keeps the earlier total; the grid shows its own error, so only a first
+  // read with nothing to show replaces the page.
+  if (isError && !(currentTab === "observe" && data !== undefined)) {
+    return (
+      <ErrorState
+        title="Could not load projects"
+        detail={getRequestErrorMessage(error, "Could not load projects")}
+        onRetry={() => refetch()}
+      />
+    );
   }
 
-  if (!isProjectCount) {
+  if (!isLoading && !isProjectCount) {
     return <ProjectFtux />;
   }
 
@@ -188,7 +213,7 @@ const ProjectWrapperView = () => {
           >
             <Typography
               color="text.primary"
-              variant="m2"
+              variant="m1"
               fontWeight={"fontWeightSemiBold"}
             >
               {currentTab === "observe" ? "Tracing" : "Prototype"}
@@ -201,11 +226,12 @@ const ProjectWrapperView = () => {
               }}
             >
               <Typography
-                variant="s1"
-                color="text.primary"
+                variant="s2_1"
+                color="text.tertiary"
                 fontWeight={"fontWeightRegular"}
               >
-                Create a project to experiment on your model
+                Send traces from your agents to inspect every step, debug
+                failures and track cost and latency.
               </Typography>
             </Box>
           </Box>
@@ -213,18 +239,31 @@ const ProjectWrapperView = () => {
           <Box
             sx={{
               display: "flex",
-              justifyContent: "space-between",
+              flexWrap: "wrap",
+              justifyContent: hideListControls ? "flex-end" : "space-between",
               alignItems: "center",
+              gap: 1,
             }}
           >
-            <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+            <Box
+              sx={{
+                display: hideListControls ? "none" : "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 1,
+                minWidth: 0,
+                maxWidth: "100%",
+              }}
+            >
               <FormSearchField
                 size="small"
                 placeholder="Search"
                 searchQuery={searchQuery}
                 onChange={handleSearchChange}
                 sx={{
-                  minWidth: "250px",
+                  minWidth: { xs: 0, sm: "250px" },
+                  flex: { xs: "1 1 160px", sm: "0 0 auto" },
+                  maxWidth: "100%",
                   "& .MuiOutlinedInput-root": { height: "30px" },
                 }}
               />
@@ -235,17 +274,14 @@ const ProjectWrapperView = () => {
                   startIcon={
                     observeFilters?.length > 0 ? (
                       <Badge variant="dot" color="error" overlap="circular">
-                        <Iconify icon="mage:filter" width={14} />
+                        <Iconify icon="solar:filter-linear" width={14} />
                       </Badge>
                     ) : (
-                      <Iconify icon="mage:filter" width={14} />
+                      <Iconify icon="solar:filter-linear" width={14} />
                     )
                   }
                   onClick={(e) => setFilterAnchorEl(e.currentTarget)}
                   sx={{
-                    textTransform: "none",
-                    fontSize: 12,
-                    height: 36,
                     borderColor: "divider",
                     color: "text.secondary",
                   }}
@@ -255,63 +291,21 @@ const ProjectWrapperView = () => {
               )}
             </Box>
             {selectedRowsData.length > 0 ? (
-              <Box
-                sx={{
-                  display: "flex",
-                  border: "1px solid",
-                  borderColor: "divider",
-                  borderRadius: 1,
-                  paddingX: theme.spacing(2),
-                  paddingY: theme.spacing(0.5),
-                  alignItems: "center",
-                  gap: theme.spacing(2),
-                }}
-              >
-                <Typography
-                  fontWeight="fontWeightMedium"
-                  variant="s1"
-                  color="primary.main"
-                >
-                  {selectedRowsData.length} Selected
-                </Typography>
-                <Divider
-                  orientation="vertical"
-                  flexItem
-                  sx={{ borderRightWidth: theme.spacing(0.25) }}
-                />
-                <Button
-                  startIcon={
-                    <SvgColor
-                      src="/assets/icons/ic_delete.svg"
-                      sx={{ width: 20, height: 20, color: "text.disabled" }}
-                    />
-                  }
-                  size="small"
-                  sx={{ color: "text.secondary" }}
-                  onClick={handleDelete}
-                >
-                  <Typography
-                    variant="s1"
-                    fontWeight={"fontWeightRegular"}
-                    color="text.primary"
-                  >
-                    Delete
-                  </Typography>
-                </Button>
-                <Button
-                  size="small"
-                  sx={{ color: "text.secondary" }}
-                  onClick={clearSelection}
-                >
-                  <Typography
-                    variant="s1"
-                    fontWeight={"fontWeightRegular"}
-                    color="text.primary"
-                  >
-                    Cancel
-                  </Typography>
-                </Button>
-              </Box>
+              <SelectionBar
+                count={selectedRowsData.length}
+                onCancel={clearSelection}
+                actions={[
+                  {
+                    label: "Delete",
+                    icon: "solar:trash-bin-trash-linear",
+                    onClick: handleDelete,
+                    disabled: !canDelete,
+                    tooltip: canDelete
+                      ? undefined
+                      : "Only workspace or organization admins can delete projects.",
+                  },
+                ]}
+              />
             ) : (
               <ProjectRightSection isObserve={currentTab === "observe"} />
             )}
@@ -327,13 +321,22 @@ const ProjectWrapperView = () => {
                 setSelectedAll={setSelectedAll}
                 setSelectedRowsData={setSelectedRowsData}
                 filters={observeFilters}
+                onFirstRunChange={setObserveFirstRun}
+                countPending={isLoading}
               />
-              <ProjectFilterPanel
+              <TraceFilterPanel
                 anchorEl={filterAnchorEl}
                 open={Boolean(filterAnchorEl)}
                 onClose={() => setFilterAnchorEl(null)}
                 currentFilters={observeFilters}
                 onApply={setObserveFilters}
+                properties={PROJECT_FILTER_PROPERTIES}
+                categories={[]}
+                source="observe"
+                showAi={false}
+                operatorFilter={projectOperatorFilter}
+                defaultOperatorForType={PROJECT_FILTER_DEFAULT_OPERATORS}
+                defaultRow={PROJECT_FILTER_DEFAULT_ROW}
               />
             </>
           ) : (
@@ -344,7 +347,7 @@ const ProjectWrapperView = () => {
             />
           )}
           <ConfirmDialog
-            open={deleteModalOpen}
+            open={canDelete && deleteModalOpen}
             onClose={() => setDeleteModalOpen(false)}
             title="Delete Project"
             content={

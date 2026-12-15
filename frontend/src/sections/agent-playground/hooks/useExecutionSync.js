@@ -14,6 +14,8 @@ import {
 import {
   NODE_EXECUTION_STATE,
   EXECUTION_STATUS,
+  isNotRefusedQuery,
+  isRefusedRead,
   mapApiStatusToNodeState,
 } from "../utils/workflowExecution";
 import { EDGE_STATE } from "../utils/constants";
@@ -46,7 +48,13 @@ function buildEdgeStates(nodeStatesMap, edges) {
 
 export default function useExecutionSync(graphId, executionId) {
   const queryClient = useQueryClient();
-  const { data: executionData } = useGetExecutionDetail(graphId, executionId);
+  const { data: executionData, error: executionError } = useGetExecutionDetail(
+    graphId,
+    executionId,
+  );
+  // A refused refetch (access denied, run gone) keeps the last data, whose
+  // status may still read as running.
+  const isExecutionRefused = isRefusedRead(executionError);
 
   const { completeRun, failRun } = useWorkflowRunStoreShallow((s) => ({
     completeRun: s.completeRun,
@@ -84,8 +92,9 @@ export default function useExecutionSync(graphId, executionId) {
       status === EXECUTION_STATUS.ERROR ||
       status === EXECUTION_STATUS.FAILED
     ) {
-      failRun(executionData.errorMessage || "Execution failed", executionData);
-      enqueueSnackbar(executionData.errorMessage || "Execution failed", {
+      const executionError = executionData.error_message || "Execution failed";
+      failRun(executionError, executionData);
+      enqueueSnackbar(executionError, {
         variant: "error",
       });
       queryClient.invalidateQueries({
@@ -110,14 +119,16 @@ export default function useExecutionSync(graphId, executionId) {
     const nodeStatesMap = {};
     const newNodeStatuses = {};
     for (const node of executionData.nodes) {
-      const currentStatus = node.nodeExecution?.status?.toLowerCase();
+      const nodeExecution = node.node_execution;
+      const currentStatus = nodeExecution?.status?.toLowerCase();
       const nodeState = mapApiStatusToNodeState(currentStatus);
       if (nodeState) {
         nodeStatesMap[node.id] = nodeState;
       }
 
-      // Invalidate node detail query when node reaches terminal status
-      const nodeExecId = node.nodeExecution?.id;
+      // Invalidate node detail query when node reaches terminal status,
+      // unless its read was refused
+      const nodeExecId = nodeExecution?.id;
       const prevStatus = nodeStatusesRef.current[node.id];
       if (nodeExecId && currentStatus && currentStatus !== prevStatus) {
         const isTerminal =
@@ -133,6 +144,7 @@ export default function useExecutionSync(graphId, executionId) {
               executionId,
               nodeExecId,
             ],
+            predicate: isNotRefusedQuery,
           });
         }
       }
@@ -159,5 +171,5 @@ export default function useExecutionSync(graphId, executionId) {
     setEdgeExecutionStates,
   ]);
 
-  return { executionData, executionStatusRef };
+  return { executionData, executionStatusRef, isExecutionRefused };
 }

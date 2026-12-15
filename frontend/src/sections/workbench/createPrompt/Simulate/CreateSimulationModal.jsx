@@ -3,7 +3,6 @@ import {
   Button,
   Checkbox,
   CircularProgress,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -17,11 +16,13 @@ import {
   ListItemText,
   MenuItem,
   Select,
+  Skeleton,
   TextField,
   Tooltip,
   Typography,
   useTheme,
 } from "@mui/material";
+import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
@@ -32,8 +33,10 @@ import axios, { endpoints } from "src/utils/axios";
 import { getVersionLabel } from "src/utils/utils";
 import { format } from "date-fns";
 import { useGetScenarioList } from "src/api/scenarios/scenarios";
+import CustomTooltip from "src/components/tooltip";
 import { AGENT_TYPES } from "src/sections/agents/constants";
 import { usePromptVersions } from "../hooks/use-prompt-versions";
+import ContentSkeleton from "src/components/content-skeleton";
 
 // Generate auto name based on date/time
 const generateAutoName = () => {
@@ -54,6 +57,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
     scenarioIds: [],
     versionId: "",
   });
+  const [isStarting, setIsStarting] = useState(false);
 
   // Fetch available scenarios using existing hook
   const {
@@ -76,9 +80,25 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
   );
 
   // Fetch prompt versions using existing hook
-  const { versions, isLoading: isLoadingVersions } = usePromptVersions(
-    open ? promptTemplateId : null,
-  );
+  const {
+    versions,
+    isLoading: isLoadingVersions,
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = usePromptVersions(open ? promptTemplateId : null);
+
+  // Load the next page when the version dropdown is scrolled near the bottom.
+  const handleVersionMenuScroll = (e) => {
+    const { scrollTop, scrollHeight, clientHeight } = e.currentTarget;
+    if (
+      scrollHeight - scrollTop - clientHeight < 50 &&
+      hasNextPage &&
+      !isFetchingNextPage
+    ) {
+      fetchNextPage();
+    }
+  };
 
   // Reset form when modal opens with auto-generated name
   useEffect(() => {
@@ -104,9 +124,19 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
     }
   }, [versions, formData.versionId]);
 
+  const selectableScenarios = useMemo(
+    () => scenarios.filter((s) => (s.dataset_rows || 0) > 0),
+    [scenarios],
+  );
+
   const handleScenarioToggle = (scenarioId) => {
     setFormData((prev) => {
-      const newScenarioIds = prev.scenarioIds.includes(scenarioId)
+      const isSelected = prev.scenarioIds.includes(scenarioId);
+      if (!isSelected) {
+        const scenario = scenarios.find((s) => s.id === scenarioId);
+        if (scenario && (scenario.dataset_rows || 0) === 0) return prev;
+      }
+      const newScenarioIds = isSelected
         ? prev.scenarioIds.filter((id) => id !== scenarioId)
         : [...prev.scenarioIds, scenarioId];
       return { ...prev, scenarioIds: newScenarioIds };
@@ -114,12 +144,12 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
   };
 
   const handleSelectAll = () => {
-    if (formData.scenarioIds.length === scenarios.length) {
+    if (formData.scenarioIds.length === selectableScenarios.length) {
       setFormData((prev) => ({ ...prev, scenarioIds: [] }));
     } else {
       setFormData((prev) => ({
         ...prev,
-        scenarioIds: scenarios.map((s) => s.id),
+        scenarioIds: selectableScenarios.map((s) => s.id),
       }));
     }
   };
@@ -149,15 +179,37 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
         },
       );
     },
-    onSuccess: (response) => {
-      enqueueSnackbar("Simulation created successfully", {
-        variant: "success",
-      });
+    onSuccess: async (response) => {
+      const simulationId = response?.data?.result?.id;
       // Invalidate the simulations list cache to trigger a refresh
       queryClient.invalidateQueries({
         queryKey: ["run-tests", "prompt", promptTemplateId],
       });
-      onSuccess?.(response?.data?.result?.id);
+      if (simulationId) {
+        setIsStarting(true);
+        try {
+          await axios.post(
+            endpoints.promptSimulation.execute(promptTemplateId, simulationId),
+            {},
+          );
+          enqueueSnackbar("Simulation created and execution started", {
+            variant: "success",
+          });
+        } catch (error) {
+          enqueueSnackbar(
+            error?.response?.data?.error ||
+              "Simulation created, but failed to start execution",
+            { variant: "warning" },
+          );
+        } finally {
+          setIsStarting(false);
+        }
+      } else {
+        enqueueSnackbar("Simulation created successfully", {
+          variant: "success",
+        });
+      }
+      onSuccess?.(simulationId);
     },
     onError: (error) => {
       enqueueSnackbar(
@@ -182,26 +234,25 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
       });
       return;
     }
-    createSimulation(formData);
+    const scenarioIds = formData.scenarioIds.filter((id) => {
+      const scenario = scenarios.find((s) => s.id === id);
+      return !scenario || (scenario.dataset_rows || 0) > 0;
+    });
+    createSimulation({ ...formData, scenarioIds });
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
-      maxWidth="sm"
+      maxWidth={false}
       fullWidth
       PaperProps={{
-        sx: { borderRadius: 2 },
+        sx: { maxWidth: 720, borderRadius: 2 },
       }}
     >
       <DialogTitle>
-        <Box display="flex" justifyContent="space-between" alignItems="center">
-          <Typography variant="h6">Create Chat Simulation</Typography>
-          <IconButton onClick={onClose} size="small">
-            <Iconify icon="eva:close-fill" />
-          </IconButton>
-        </Box>
+        <Typography variant="h6">Create Chat Simulation</Typography>
       </DialogTitle>
 
       <DialogContent dividers>
@@ -229,7 +280,12 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                 setFormData((prev) => ({ ...prev, versionId: e.target.value }))
               }
               disabled={isLoadingVersions}
-              MenuProps={{ PaperProps: { sx: { maxHeight: 300 } } }}
+              MenuProps={{
+                PaperProps: {
+                  sx: { maxHeight: 300 },
+                  onScroll: handleVersionMenuScroll,
+                },
+              }}
             >
               {versions.map((version) => (
                 <MenuItem key={version.id} value={version.id}>
@@ -244,8 +300,8 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                           color: "primary.contrastText",
                           px: 0.75,
                           py: 0.25,
-                          borderRadius: 0.5,
-                          fontSize: "0.65rem",
+                          borderRadius: "4px",
+                          fontSize: "0.75rem",
                         }}
                       >
                         Default
@@ -260,8 +316,8 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                           color: "warning.contrastText",
                           px: 0.75,
                           py: 0.25,
-                          borderRadius: 0.5,
-                          fontSize: "0.65rem",
+                          borderRadius: "4px",
+                          fontSize: "0.75rem",
                         }}
                       >
                         Draft
@@ -270,6 +326,12 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                   </Box>
                 </MenuItem>
               ))}
+              {isFetchingNextPage &&
+                Array.from({ length: 2 }).map((_, index) => (
+                  <MenuItem key={`version-skeleton-${index}`} disabled>
+                    <Skeleton variant="text" width={60} />
+                  </MenuItem>
+                ))}
             </Select>
           </FormControl>
 
@@ -304,8 +366,8 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                     disabled={isFetchingScenarios}
                   >
                     <Iconify
-                      icon="mdi:refresh"
-                      width={18}
+                      icon="solar:refresh-linear"
+                      width={20}
                       sx={{
                         animation: isFetchingScenarios
                           ? "spin 1s linear infinite"
@@ -318,9 +380,9 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                     />
                   </IconButton>
                 </Tooltip>
-                {scenarios.length > 0 && (
+                {selectableScenarios.length > 0 && (
                   <Button size="small" onClick={handleSelectAll}>
-                    {formData.scenarioIds.length === scenarios.length
+                    {formData.scenarioIds.length === selectableScenarios.length
                       ? "Deselect All"
                       : "Select All"}
                   </Button>
@@ -330,7 +392,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
 
             {isLoadingScenarios ? (
               <Box display="flex" justifyContent="center" py={3}>
-                <CircularProgress size={24} />
+                <ContentSkeleton variant="panel" />
               </Box>
             ) : (
               <List
@@ -352,8 +414,8 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                   >
                     <ListItemIcon sx={{ minWidth: 36 }}>
                       <Iconify
-                        icon="mdi:plus-circle-outline"
-                        width={20}
+                        icon="solar:add-circle-linear"
+                        width={16}
                         sx={{ color: theme.palette.primary.main }}
                       />
                     </ListItemIcon>
@@ -366,7 +428,7 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                       }}
                     />
                     <Iconify
-                      icon="mdi:open-in-new"
+                      icon="solar:arrow-right-up-linear"
                       width={16}
                       sx={{ color: theme.palette.text.secondary }}
                     />
@@ -390,32 +452,51 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
                     />
                   </ListItem>
                 ) : (
-                  scenarios.map((scenario) => (
-                    <ListItem key={scenario.id} disablePadding>
-                      <ListItemButton
-                        onClick={() => handleScenarioToggle(scenario.id)}
-                        dense
+                  scenarios.map((scenario) => {
+                    const isEmpty = (scenario.dataset_rows || 0) === 0;
+                    return (
+                      <CustomTooltip
+                        key={scenario.id}
+                        show={isEmpty}
+                        title="This scenario has no datapoints to run against."
+                        placement="left"
+                        arrow
+                        size="small"
                       >
-                        <ListItemIcon sx={{ minWidth: 36 }}>
-                          <Checkbox
-                            edge="start"
-                            checked={formData.scenarioIds.includes(scenario.id)}
-                            tabIndex={-1}
-                            disableRipple
-                            size="small"
-                          />
-                        </ListItemIcon>
-                        <ListItemText
-                          primary={scenario.name}
-                          secondary={
-                            scenario.description || scenario.scenarioType
-                          }
-                          primaryTypographyProps={{ variant: "body2" }}
-                          secondaryTypographyProps={{ variant: "caption" }}
-                        />
-                      </ListItemButton>
-                    </ListItem>
-                  ))
+                        <ListItem disablePadding>
+                          <ListItemButton
+                            onClick={() => handleScenarioToggle(scenario.id)}
+                            disabled={isEmpty}
+                            dense
+                          >
+                            <ListItemIcon sx={{ minWidth: 36 }}>
+                              <Checkbox
+                                edge="start"
+                                checked={formData.scenarioIds.includes(
+                                  scenario.id,
+                                )}
+                                disabled={isEmpty}
+                                tabIndex={-1}
+                                disableRipple
+                                size="small"
+                              />
+                            </ListItemIcon>
+                            <ListItemText
+                              primary={scenario.name}
+                              secondary={
+                                isEmpty
+                                  ? "No datapoints"
+                                  : scenario.description ||
+                                    scenario.scenarioType
+                              }
+                              primaryTypographyProps={{ variant: "body2" }}
+                              secondaryTypographyProps={{ variant: "caption" }}
+                            />
+                          </ListItemButton>
+                        </ListItem>
+                      </CustomTooltip>
+                    );
+                  })
                 )}
               </List>
             )}
@@ -441,12 +522,15 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
           onClick={handleSubmit}
           disabled={
             isCreating ||
+            isStarting ||
             !formData.name.trim() ||
             !formData.versionId ||
             formData.scenarioIds.length === 0
           }
           startIcon={
-            isCreating && <CircularProgress size={16} color="inherit" />
+            (isCreating || isStarting) && (
+              <CircularProgress size={16} color="inherit" />
+            )
           }
           sx={{
             backgroundColor: "primary.main",
@@ -455,10 +539,14 @@ const CreateSimulationModal = ({ open, onClose, onSuccess }) => {
             },
           }}
         >
-          {isCreating ? "Creating..." : "Create Simulation"}
+          {isCreating
+            ? "Creating..."
+            : isStarting
+              ? "Starting..."
+              : "Create Simulation"}
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -1,6 +1,7 @@
 import { Box, Divider, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useMemo } from "react";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import ColumnBarChart from "./ChartsContainer/ColumnBarChart";
 import { generateComparePromptData } from "./chartData";
 import SvgColor from "src/components/svg-color";
@@ -19,8 +20,8 @@ const headerOptions = [
     value: 0,
     valueKey: "avgTokens",
     unit: "",
-    backgroundColor: "orange.o5",
-    color: "orange.500",
+    backgroundColor: "status.warning.bg",
+    color: "status.warning.fg",
   },
   {
     id: "2",
@@ -29,8 +30,8 @@ const headerOptions = [
     value: 0,
     valueKey: "avgTime",
     unit: "ms",
-    backgroundColor: "blue.o5",
-    color: "blue.500",
+    backgroundColor: "status.info.bg",
+    color: "status.info.fg",
   },
   {
     id: "3",
@@ -39,8 +40,8 @@ const headerOptions = [
     value: 0,
     valueKey: "avgCost",
     unit: "$",
-    backgroundColor: "green.o5",
-    color: "green.500",
+    backgroundColor: "status.success.bg",
+    color: "status.success.fg",
   },
 ];
 
@@ -197,8 +198,15 @@ const DatasetComparePromptSummary = (props) => {
                         typography={"s1"}
                         fontWeight={"fontWeightSemiBold"}
                       >
-                        {temp[item.valueKey]}
-                        {item.unit}
+                        {(() => {
+                          const raw = temp?.[item.valueKey];
+                          const isMissing =
+                            raw === null ||
+                            raw === undefined ||
+                            raw === "" ||
+                            (typeof raw === "number" && !Number.isFinite(raw));
+                          return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
+                        })()}
                       </Typography>
                     </Box>
                   );
@@ -229,7 +237,7 @@ const DatasetComparePromptSummary = (props) => {
                     getUniqueColorPalette(datasetIndex);
                   showLabel += `<span style="margin-left: 8px;color:${tagForeground}; background-color:${tagBackground}; width:24px; height:24px; border-radius: 5px; font-size: 12px; font-weight:500; padding: 0px 4px; display: flex; justify-content: center; align-items: center;">${String.fromCharCode(65 + (datasetIndex || 0))}</span>`;
                 }
-                return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${seriesName}</span></span>`;
+                return `<span style="font-size: 16px;display:flex;gap:8px;align-items: center;">${showLabel} <span>${escapeHtml(seriesName)}</span></span>`;
               },
             }}
             colors={["pink", "orange", "blue", "purple", "green", "red"]}
@@ -241,9 +249,9 @@ const DatasetComparePromptSummary = (props) => {
           sx={{
             marginTop: "16px",
             borderRadius: "4px",
-            backgroundColor: "blue.o5",
+            backgroundColor: "status.info.bg",
             border: "1px solid",
-            borderColor: "blue.200",
+            borderColor: "status.info.border",
             padding: "12px",
             display: "flex",
             flexDirection: "column",
@@ -253,14 +261,14 @@ const DatasetComparePromptSummary = (props) => {
           <Typography
             typography={"s1"}
             fontWeight={"fontWeightSemiBold"}
-            color="blue.500"
+            color="status.info.fg"
           >
             There are no common columns to compare
           </Typography>
           <Typography
             typography={"s3"}
             fontWeight={"fontWeightRegular"}
-            color="blue.500"
+            color="status.info.fg"
           >
             {"We've"} summarized each dataset. Please select one to view and
             compare individually.

@@ -6,21 +6,42 @@ GET  /tracer/feed/integrations/linear/teams/
 """
 
 import uuid as _uuid
+from typing import Any
 
 import structlog
 from django.conf import settings
-from rest_framework import serializers
+from django.db.models import Q
+from rest_framework import serializers, status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession
 from integrations.models.integration_connection import IntegrationPlatform
 from integrations.services.credentials import CredentialManager
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.trace_error_analysis import TraceErrorGroup
-from tracer.queries.feed import trace_judge, priority_to_severity
-from tracer.views.feed._permissions import resolve_requested_project_ids
+from tracer.queries.feed import priority_to_severity, trace_judge
+from tracer.services.feed_recording_gate import (
+    RecordingLookupUnavailable,
+    TraceEvidenceUnavailable,
+    strict_text,
+    traces_require_strict,
+)
+from tracer.services.grouping.human_edits import (
+    GroupingHumanEditUnavailable,
+    edit_grouping_issue,
+    is_grouping_issue,
+)
+from tracer.services.simulation_recordings import (
+    request_organization,
+    request_recording_memo,
+)
+from tracer.views.feed._permissions import (
+    ErrorFeedLicenseRequired,
+    resolve_requested_project_ids,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -70,20 +91,32 @@ class LinearTeamsResponseSerializer(serializers.Serializer):
 
 def _cluster_url(cluster_id: str) -> str:
     """Absolute URL to the cluster's detail page in the Future AGI app."""
-    app_url = getattr(settings, "APP_URL", None)
-    scheme = getattr(settings, "ssl", "https://")
+    app_url = getattr(settings, "APP_BASE_URL", "")
     if not app_url:
         return ""
-    return f"{scheme}{app_url}/dashboard/error-feed/{cluster_id}"
+    return f"{app_url}/dashboard/error-feed/{cluster_id}"
 
 
-def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> str:
+def _build_issue_description(
+    cluster: TraceErrorGroup,
+    trace_id: str | _uuid.UUID | None,
+    *,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
+) -> str:
     """Build the Linear issue description.
 
     The cluster-level RCA (synthesis + fix + confidence + evidence), when one
     has run, is included in full — the assignee should be able to act from
     the ticket without opening the app. Per-trace deep analysis (when a trace
     is supplied) follows. No noisy stats; those live on the cluster page.
+
+    Cluster RCA text (synthesis/fix) follows the Error Feed RCA rule and is
+    always served without URLs. Sampled-trace evaluator reasoning follows the
+    trace recording rules: wherever the trace is withheld, missing from the
+    store, or ``organization`` is ``None``, it is served strict with no URLs.
+    Raises ``TraceEvidenceUnavailable`` or ``RecordingLookupUnavailable`` if a
+    required recording verdict cannot be reached.
     """
     parts: list[str] = []
 
@@ -103,14 +136,6 @@ def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> 
     parts.append(" · ".join(context_bits))
 
     if cluster.rca_synthesis:
-        parts.append("## Root cause analysis")
-        parts.append(cluster.rca_synthesis)
-        if cluster.rca_fix:
-            parts.append("## Recommended fix")
-            parts.append(cluster.rca_fix)
-        meta_bits: list[str] = []
-        if cluster.rca_confidence:
-            meta_bits.append(f"Confidence: **{cluster.rca_confidence}**")
         # Runs persisted before the alias fix stored LLM-facing labels
         # (T01, ...) — meaningless outside the run, so only ship real UUIDs.
         evidence_ids = []
@@ -120,22 +145,43 @@ def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> 
                 evidence_ids.append(str(t))
             except ValueError:
                 continue
-        if evidence_ids:
-            ids = ", ".join(f"`{t}`" for t in evidence_ids[:5])
-            meta_bits.append(f"Evidence traces: {ids}")
-        if meta_bits:
-            parts.append(" · ".join(meta_bits))
+
+        synthesis = (strict_text(cluster.rca_synthesis) or "").strip()
+        fix = (strict_text(cluster.rca_fix) or "").strip() if cluster.rca_fix else None
+        if synthesis or fix:
+            if synthesis:
+                parts.append("## Root cause analysis")
+                parts.append(synthesis)
+            if fix:
+                parts.append("## Recommended fix")
+                parts.append(fix)
+            meta_bits: list[str] = []
+            if cluster.rca_confidence:
+                meta_bits.append(f"Confidence: **{cluster.rca_confidence}**")
+            if evidence_ids:
+                ids = ", ".join(f"`{t}`" for t in evidence_ids[:5])
+                meta_bits.append(f"Evidence traces: {ids}")
+            if meta_bits:
+                parts.append(" · ".join(meta_bits))
 
     if trace_id is None:
         return "\n\n".join(parts)
 
     # Eval clusters have no deep analysis; the evaluator's reasoning for the
-    # sampled trace is the per-trace context worth shipping instead.
+    # sampled trace is the per-trace context worth shipping instead. Only the
+    # issue's own project's eval rows are read: the same trace id can carry
+    # eval rows from another organization.
     try:
-        judge_reason, judge_score = trace_judge(str(trace_id))
+        judge_reason, judge_score = trace_judge(str(trace_id), cluster.project_id)
     except Exception:
         logger.warning("trace_judge_failed", exc_info=True)
         judge_reason, judge_score = None, None
+    if judge_reason:
+        judge_strict = traces_require_strict(
+            organization, [(cluster.project_id, str(trace_id))], memo=memo
+        )
+        if judge_strict:
+            judge_reason = (strict_text(judge_reason) or "").strip()
     if judge_reason:
         score_sfx = f" ({judge_score:.2f}/1.00)" if judge_score is not None else ""
         parts.append(f"## Evaluator reasoning — sampled trace{score_sfx}")
@@ -144,10 +190,104 @@ def _build_issue_description(cluster: TraceErrorGroup, trace_id: str | None) -> 
     return "\n\n".join(parts)
 
 
-class CreateLinearIssueView(APIView):
+def _linear_request_organization(request):
+    """Return the organization this request may use Linear in, or None.
+
+    Only the organization and workspace that authentication resolved for
+    this request (after confirming an active membership) are used. The
+    user's stored organization is never consulted: it can still name an
+    organization the user has switched away from or no longer belongs to.
+    Returns None when no organization was resolved or when the resolved
+    workspace is outside it. A request with no resolved workspace may use
+    the organization only when the user is an Admin or Owner of it.
+    """
+    organization = getattr(request, "organization", None)
+    if organization is None:
+        return None
+    workspace = getattr(request, "workspace", None)
+    if workspace is not None:
+        if str(workspace.organization_id) != str(organization.id):
+            return None
+        return organization
+    has_global_access = getattr(request.user, "has_global_workspace_access", None)
+    if has_global_access is None or not has_global_access(organization):
+        return None
+    return organization
+
+
+def _linear_connection_in_scope(organization, workspace):
+    """Return the newest usable Linear connection in this scope, or None.
+
+    ``workspace`` None spans the organization; callers pass None only for a
+    request whose user is an Admin or Owner of the organization.
+    """
+    from integrations.models.integration_connection import (
+        ConnectionStatus,
+        IntegrationConnection,
+    )
+
+    scope = Q(organization=organization)
+    if workspace is not None:
+        if getattr(workspace, "is_default", False):
+            # Same rule as the default model manager: the default workspace
+            # also sees rows saved under its organization's default workspace.
+            scope &= Q(workspace=workspace) | Q(
+                workspace__is_default=True,
+                workspace__organization_id=organization.id,
+            )
+        else:
+            scope &= Q(workspace=workspace)
+
+    return (
+        IntegrationConnection.objects.filter(
+            scope,
+            platform=IntegrationPlatform.LINEAR,
+            deleted=False,
+        )
+        .exclude(status=ConnectionStatus.ERROR)
+        .order_by("-created_at")
+        .first()
+    )
+
+
+def _linear_connection_for_request(request):
+    """Return the request scope's usable Linear connection, or None."""
+    organization = _linear_request_organization(request)
+    if organization is None:
+        return None
+    return _linear_connection_in_scope(
+        organization, getattr(request, "workspace", None)
+    )
+
+
+def _linear_connection_for_cluster(request, cluster):
+    """Return the Linear connection of the cluster's own workspace, or None.
+
+    An issue goes only to the Linear account connected in the workspace that
+    owns the cluster's project, whichever workspace the request resolved.
+    Returns None when the request may not use the organization, when the
+    project is outside it, or when the project has no workspace.
+    """
+    organization = _linear_request_organization(request)
+    if organization is None:
+        return None
+    project = cluster.project
+    workspace = project.workspace
+    if (
+        workspace is None
+        or str(project.organization_id) != str(organization.id)
+        or str(workspace.organization_id) != str(organization.id)
+    ):
+        return None
+    return _linear_connection_in_scope(organization, workspace)
+
+
+class CreateLinearIssueView(ErrorFeedLicenseRequired, APIView):
     """POST /tracer/feed/issues/{cluster_id}/create-linear-issue/"""
 
-    permission_classes = [IsAuthenticated]
+    # A support session signs in as the user but may not act in the
+    # organization's connected Linear account.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
     _gm = GeneralMethods()
 
     @validated_request(
@@ -163,6 +303,7 @@ class CreateLinearIssueView(APIView):
         cluster = TraceErrorGroup.objects.filter(
             cluster_id=cluster_id,
             project_id__in=project_ids,
+            target_type="error_feed",
         ).first()
         if cluster is None:
             return self._gm.not_found(f"Cluster {cluster_id} not found")
@@ -177,22 +318,8 @@ class CreateLinearIssueView(APIView):
                 }
             )
 
-        # Find active Linear connection for this org
-        from integrations.models.integration_connection import (
-            ConnectionStatus,
-            IntegrationConnection,
-        )
-
-        connection = (
-            IntegrationConnection.objects.filter(
-                organization=request.user.organization,
-                platform=IntegrationPlatform.LINEAR,
-                deleted=False,
-            )
-            .exclude(status=ConnectionStatus.ERROR)
-            .order_by("-created_at")
-            .first()
-        )
+        # Find the active Linear connection of the cluster's own workspace
+        connection = _linear_connection_for_cluster(request, cluster)
         if connection is None:
             return self._gm.bad_request(
                 "No active Linear integration found. "
@@ -208,9 +335,38 @@ class CreateLinearIssueView(APIView):
 
         description = request.validated_data.get("description") or ""
         if not description:
-            description = _build_issue_description(
-                cluster, request.validated_data.get("trace_id")
-            )
+            try:
+                description = _build_issue_description(
+                    cluster,
+                    request.validated_data.get("trace_id"),
+                    organization=request_organization(request),
+                    memo=request_recording_memo(request),
+                )
+            except (RecordingLookupUnavailable, TraceEvidenceUnavailable) as exc:
+                logger.warning(
+                    "linear_issue_recordings_unavailable",
+                    cluster_id=cluster_id,
+                    error_type=type(exc.__cause__ or exc).__name__,
+                )
+                return self._gm.custom_error_response(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Issue description is temporarily unavailable. Please retry.",
+                    code="service_unavailable",
+                )
+
+        f6_owned = is_grouping_issue(cluster.pk)
+        if f6_owned:
+            # Protect the issue before the remote request. No database lock is
+            # held across Linear I/O; a failed request can be retried without
+            # allowing an automatic merge/split to retire this user-owned issue.
+            try:
+                edit_grouping_issue(
+                    cluster.pk,
+                    _require_unlinked_issue,
+                    protect_on_intent=True,
+                )
+            except GroupingHumanEditUnavailable:
+                return self._gm.not_found(f"Cluster {cluster_id} not found")
 
         try:
             from integrations.services.linear_service import LinearService
@@ -227,12 +383,22 @@ class CreateLinearIssueView(APIView):
             logger.exception("linear_create_issue_failed", cluster_id=cluster_id)
             return self._gm.bad_request("Failed to create Linear issue")
 
-        # Store the link on the cluster
-        cluster.external_issue_url = issue["url"]
-        cluster.external_issue_id = issue["identifier"]
-        cluster.save(
-            update_fields=["external_issue_url", "external_issue_id", "updated_at"]
-        )
+        # Store the link through the same F6 scope/issue fence as Feed PATCH.
+        if f6_owned:
+            try:
+                edit_grouping_issue(
+                    cluster.pk,
+                    lambda current: _set_linear_issue_link(current, issue),
+                )
+            except GroupingHumanEditUnavailable:
+                logger.error("linear_issue_link_conflict", cluster_id=cluster_id)
+                return self._gm.bad_request("Failed to link Linear issue")
+        else:
+            cluster.external_issue_url = issue["url"]
+            cluster.external_issue_id = issue["identifier"]
+            cluster.save(
+                update_fields=["external_issue_url", "external_issue_id", "updated_at"]
+            )
 
         logger.info(
             "linear_issue_created",
@@ -250,35 +416,43 @@ class CreateLinearIssueView(APIView):
         )
 
 
-class LinearTeamsView(APIView):
+def _require_unlinked_issue(cluster: TraceErrorGroup) -> list[str]:
+    if cluster.external_issue_url:
+        raise GroupingHumanEditUnavailable("issue was linked concurrently")
+    return []
+
+
+def _set_linear_issue_link(cluster: TraceErrorGroup, issue: dict) -> list[str]:
+    if cluster.external_issue_url and cluster.external_issue_url != issue["url"]:
+        raise GroupingHumanEditUnavailable("issue was linked concurrently")
+    if (
+        cluster.external_issue_url == issue["url"]
+        and cluster.external_issue_id == issue["identifier"]
+    ):
+        return []
+    cluster.external_issue_url = issue["url"]
+    cluster.external_issue_id = issue["identifier"]
+    return ["external_issue_url", "external_issue_id"]
+
+
+class LinearTeamsView(ErrorFeedLicenseRequired, APIView):
     """GET /tracer/feed/integrations/linear/teams/
 
     Returns the list of Linear teams for the team picker dropdown.
     Requires an active Linear integration for the user's org.
     """
 
-    permission_classes = [IsAuthenticated]
+    # The integration is the one connected for the request's organization and
+    # workspace (``_linear_connection_for_request``), never the profile org's.
+    # A support session may not read it.
+    permission_classes = [IsAuthenticated, RefusesSupportSession]
     _gm = GeneralMethods()
 
     @validated_request(
         responses={200: LinearTeamsResponseSerializer, **ERROR_RESPONSES},
     )
     def get(self, request):
-        from integrations.models.integration_connection import (
-            ConnectionStatus,
-            IntegrationConnection,
-        )
-
-        connection = (
-            IntegrationConnection.objects.filter(
-                organization=request.user.organization,
-                platform=IntegrationPlatform.LINEAR,
-                deleted=False,
-            )
-            .exclude(status=ConnectionStatus.ERROR)
-            .order_by("-created_at")
-            .first()
-        )
+        connection = _linear_connection_for_request(request)
         if connection is None:
             return self._gm.success_response(
                 {

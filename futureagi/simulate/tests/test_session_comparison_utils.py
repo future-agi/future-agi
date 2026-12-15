@@ -8,7 +8,7 @@ We keep these tests lightweight by mocking DB-heavy helpers, and focus on:
 """
 
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, sentinel
 
 import pytest
 
@@ -19,9 +19,13 @@ from simulate.utils import session_comparison
 class TestFetchComparisonMetrics:
     def test_raises_when_missing_inputs(self):
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_metrics(None, "session")
+            session_comparison.fetch_comparison_metrics(
+                None, "session", project_id=sentinel.project_id
+            )
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_metrics(object(), "")
+            session_comparison.fetch_comparison_metrics(
+                object(), "", project_id=sentinel.project_id
+            )
 
     def test_calculates_percentage_change_when_base_non_zero(self):
         fake_call_exec = SimpleNamespace(id="call-exec-1")
@@ -46,7 +50,7 @@ class TestFetchComparisonMetrics:
             }
 
             result = session_comparison.fetch_comparison_metrics(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         # duration: (5-10)/10*100 = -50%
@@ -82,7 +86,7 @@ class TestFetchComparisonMetrics:
             }
 
             result = session_comparison.fetch_comparison_metrics(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         assert all(item["percentage_change"] is None for item in result)
@@ -95,9 +99,13 @@ class TestFetchComparisonMetrics:
 class TestFetchComparisonTranscripts:
     def test_raises_when_missing_inputs(self):
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_transcripts(None, "session")
+            session_comparison.fetch_comparison_transcripts(
+                None, "session", project_id=sentinel.project_id
+            )
         with pytest.raises(ValueError):
-            session_comparison.fetch_comparison_transcripts(object(), None)
+            session_comparison.fetch_comparison_transcripts(
+                object(), None, project_id=sentinel.project_id
+            )
 
     def test_returns_expected_shape(self):
         fake_call_exec = SimpleNamespace(id="call-exec-3")
@@ -114,7 +122,7 @@ class TestFetchComparisonTranscripts:
             mock_call.return_value = [{"role": "assistant", "messages": ["hello"]}]
 
             result = session_comparison.fetch_comparison_transcripts(
-                fake_call_exec, "session-123"
+                fake_call_exec, "session-123", project_id=sentinel.project_id
             )
 
         assert result == {
@@ -123,6 +131,72 @@ class TestFetchComparisonTranscripts:
                 {"role": "assistant", "messages": ["hello"]}
             ],
         }
+
+
+@pytest.mark.unit
+class TestNonVapiProviderComparison:
+    """Bland (and any provider whose raw payload isn't VAPI/Retell-shaped) must
+    compare via the persisted CallTranscript rows + model fields, not render
+    blank. Regression: the retell branch swallowed the empty-list case, and
+    metrics/duration were read only from a VAPI payload."""
+
+    @staticmethod
+    def _patch_call_transcript(rows):
+        # rows: list of (speaker_role, content)
+        transcript_rows = [SimpleNamespace(speaker_role=r, content=c) for r, c in rows]
+
+        class _SpeakerRole:
+            ASSISTANT = "assistant"
+            USER = "user"
+
+        class _QuerySet:
+            def filter(self, **kwargs):
+                return self
+
+            def order_by(self, *args):
+                return transcript_rows
+
+            def count(self):
+                return len(transcript_rows)
+
+        return patch(
+            "simulate.models.test_execution.CallTranscript",
+            SimpleNamespace(objects=_QuerySet(), SpeakerRole=_SpeakerRole),
+        )
+
+    def test_bland_transcripts_come_from_call_transcript_rows(self):
+        call = SimpleNamespace(
+            provider_call_data={
+                "bland": {"transcripts": [{"user": "assistant", "text": "x"}]}
+            }
+        )
+        with self._patch_call_transcript(
+            [("assistant", "Hello"), ("user", "Hi there")]
+        ):
+            out = session_comparison._extract_transcripts_from_provider_call_data(call)
+        assert out == [
+            {"role": "assistant", "messages": ["Hello"]},
+            {"role": "user", "messages": ["Hi there"]},
+        ]
+
+    def test_bland_metrics_use_model_fields_and_call_transcript(self):
+        call = SimpleNamespace(
+            provider_call_data={"bland": {}},
+            duration_seconds=66,
+            avg_agent_latency_ms=None,
+            user_wpm=None,
+            bot_wpm=None,
+            talk_ratio=None,
+        )
+        with self._patch_call_transcript(
+            [("assistant", "a"), ("user", "b"), ("assistant", "c")]
+        ):
+            metrics = session_comparison._extract_metrics_from_provider_call_data(call)
+        assert metrics["duration"] == 66
+        assert metrics["total_turns"] == 3
+        # None per-turn metrics degrade to 0 for a provider with no timing.
+        assert metrics["avg_agent_latency_ms"] == 0
+        assert metrics["talk_ratio"] == 0
 
 
 @pytest.mark.unit
@@ -206,8 +280,8 @@ class TestFetchSimulatedCallRecordings:
         result = session_comparison.fetch_simulated_call_recordings(call_exec)
         assert result == {}
 
-    def test_single_provider_key(self):
-        """When provider_call_data has a single key, use its value."""
+    def test_non_vapi_single_provider_returns_model_urls(self):
+        """A Retell payload returns recording URLs from model fields."""
         call_exec = SimpleNamespace(
             provider_call_data={
                 "retell": {
@@ -218,11 +292,18 @@ class TestFetchSimulatedCallRecordings:
                     }
                 }
             },
-            recording_url=None,
-            stereo_recording_url=None,
+            recording_url="https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-mono.mp3",
+            stereo_recording_url="https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-stereo.mp3",
         )
         result = session_comparison.fetch_simulated_call_recordings(call_exec)
-        assert result == {"stereo": "https://example.com/retell-stereo.wav"}
+        assert (
+            result["mono_combined"]
+            == "https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-mono.mp3"
+        )
+        assert (
+            result["stereo"]
+            == "https://fi-content-dev.s3.ap-south-1.amazonaws.com/call-recordings/rehosted-stereo.mp3"
+        )
 
 
 @pytest.mark.unit

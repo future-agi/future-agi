@@ -4,9 +4,12 @@ from django.db import close_old_connections
 from django.utils import timezone
 
 from accounts.models import Organization
-
-logger = structlog.get_logger(__name__)
+from agentic_eval.core_evals.run_prompt.litellm_models import (
+    UnavailableModelError,
+    unavailable_model_message,
+)
 from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
+from model_hub.models.openai_tools import openai_tool_envelope
 from model_hub.services.derived_variable_service import (
     extract_derived_variables_from_output,
 )
@@ -17,6 +20,8 @@ try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
 except ImportError:
     log_and_deduct_cost_for_api_request = None
+
+logger = structlog.get_logger(__name__)
 
 
 async def run_template_async(
@@ -69,12 +74,27 @@ async def run_template_async(
         variable_names = execution.variable_names or {}
         max_len = max((len(values) for values in variable_names.values()), default=1)
 
+        if run_index is not None and (run_index < 0 or run_index >= max_len):
+            raise ValueError(
+                f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
+            )
+
         indices_to_process = [run_index] if run_index is not None else range(max_len)
 
-        responses = list(execution.output) if execution.output else [None] * max_len
-        value_infos = (
-            list(execution.metadata) if execution.metadata else [None] * max_len
+        responses = (
+            list(execution.output)
+            if isinstance(execution.output, list)
+            else ([execution.output] if execution.output else [])
         )
+        value_infos = (
+            list(execution.metadata)
+            if isinstance(execution.metadata, list)
+            else ([execution.metadata] if execution.metadata else [])
+        )
+        while len(responses) < max_len:
+            responses.append(None)
+        while len(value_infos) < max_len:
+            value_infos.append(None)
 
         for i in indices_to_process:
             variable_combination = {
@@ -88,14 +108,18 @@ async def run_template_async(
                     prompt_messages,
                     variable_combination,
                     config.get("configuration", {}).get("model"),
-                    template_format=config.get("configuration", {}).get("template_format"),
+                    template_format=config.get("configuration", {}).get(
+                        "template_format"
+                    ),
                 )
                 messages_with_replacement = remove_empty_text_from_messages(
                     messages_with_replacement
                 )
 
                 tools_to_send = [
-                    tool.get("config")
+                    openai_tool_envelope(
+                        tool.get("name"), tool.get("description"), tool.get("config")
+                    )
                     for tool in config.get("configuration", {}).get("tools", [])
                     if tool.get("config")
                 ]
@@ -138,7 +162,9 @@ async def run_template_async(
 
                     # Wrap the synchronous DB call
                     if log_and_deduct_cost_for_api_request is not None:
-                        await database_sync_to_async(log_and_deduct_cost_for_api_request)(
+                        await database_sync_to_async(
+                            log_and_deduct_cost_for_api_request
+                        )(
                             organization,
                             APICallTypeChoices.PROMPT_BENCH.value,
                             config=token_config,
@@ -160,31 +186,37 @@ async def run_template_async(
                         if emit is not None and UsageEvent is not None:
                             emit(
                                 UsageEvent(
-                                org_id=str(organization.id),
-                                event_type=APICallTypeChoices.PROMPT_BENCH.value,
-                                properties={
-                                    "source": "run_prompt_gen",
-                                    "source_id": str(template.id),
-                                },
+                                    org_id=str(organization.id),
+                                    event_type=APICallTypeChoices.PROMPT_BENCH.value,
+                                    properties={
+                                        "source": "run_prompt_gen",
+                                        "source_id": str(template.id),
+                                    },
+                                )
                             )
-                        )
                     except Exception:
                         pass  # Metering failure must not break the action
 
                     responses[i] = response
                     value_infos[i] = value_info.get("metadata")
 
+            except UnavailableModelError as exc:
+                logger.warning("prompt_model_unavailable", result_index=i)
+                responses[i] = unavailable_model_message(exc.model_name)
             except Exception as e:
                 logger.exception(f"Error for index {i}: {e}")
-                await ws_manager.send_error_message(
-                    template_id=str(template.id),
-                    version=execution.template_version,
-                    error=str(e),
-                    result_index=i,
-                    num_results=max_len,
-                    output_format=output_format,
-                )
                 responses[i] = str(e)
+            else:
+                continue
+
+            await ws_manager.send_error_message(
+                template_id=str(template.id),
+                version=execution.template_version,
+                error=responses[i],
+                result_index=i,
+                num_results=max_len,
+                output_format=output_format,
+            )
 
         execution.output = responses
         execution.metadata = value_infos

@@ -12,7 +12,12 @@ post {
 
 body:json {
   {
-      "email": "avi.saini@oodles.io",
-      "fullName": "password"
+      "email": "user@example.com",
+      "full_name": "Example User",
+     "password":"<YOUR_PASSWORD>"
   }
+}
+
+vars:pre-request {
+  host: http://localhost:8000
 }

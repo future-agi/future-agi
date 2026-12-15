@@ -7,10 +7,67 @@ Handles: queryset building, eval type derivation, output type derivation,
 
 from collections import defaultdict
 from collections.abc import Iterable
+from copy import deepcopy
 from datetime import timedelta
 from typing import TYPE_CHECKING
 
 from django.db.models import Count, Q, QuerySet
+
+_RUN_CONFIG_DEFAULTS: dict = {
+    "agent_mode": "agent",
+    "check_internet": False,
+    "summary": "concise",
+    "pass_threshold": 0.5,
+    "error_localizer_enabled": False,
+    "data_injection": {},
+    "knowledge_bases": [],
+    "tools": {},
+}
+
+
+def build_run_config_view(eval_config) -> dict:
+    from model_hub.services.error_localizer_service import error_localizer_enabled
+
+    binding_json = getattr(eval_config, "config", None) or {}
+    run_config = binding_json.get("run_config") or {}
+    view = {k: run_config.get(k, deepcopy(v)) for k, v in _RUN_CONFIG_DEFAULTS.items()}
+    for key in ("model", "choice_scores", "multi_choice"):
+        if key in run_config:
+            view[key] = run_config[key]
+    summary = view["summary"]
+    if isinstance(summary, dict):
+        view["summary"] = summary.get("type", _RUN_CONFIG_DEFAULTS["summary"])
+    view["error_localizer_enabled"] = error_localizer_enabled(eval_config)
+    return view
+
+
+def normalize_search_for_name(search: str) -> Q:
+    """Build a Q object that matches eval template names regardless of
+    whether the user typed spaces, underscores, or hyphens.
+
+    Eval template names are stored as slug-style identifiers using
+    underscores and hyphens (e.g. ``context_adherence``), but users
+    naturally search with spaces (e.g. ``context adherence``).  A plain
+    ``name__icontains`` lookup treats them as distinct, returning zero
+    results.
+
+    This helper expands the search term into OR-ed lookups so that
+    ``"context adherence"`` also matches ``context_adherence`` and
+    ``context-adherence`` in the database.
+
+    Args:
+        search: Raw search string (will be stripped).
+
+    Returns:
+        A ``Q`` object that can be passed to ``.filter()``.
+    """
+    term = search.strip()
+    return (
+        Q(name__icontains=term)
+        | Q(name__icontains=term.replace(" ", "_"))
+        | Q(name__icontains=term.replace(" ", "-"))
+    )
+
 
 from agentic_eval.core_evals.fi_evals.eval_type import (
     FunctionEvalTypeId,
@@ -243,6 +300,7 @@ def build_user_eval_list_items(
     user_evals: Iterable, *, is_experiment_scope: bool = False
 ) -> list[dict]:
     """Build the canonical user-eval item shape used by get_evals_list."""
+    from model_hub.models.choices import StatusType
     from model_hub.models.develop_dataset import Column, SourceChoices
     from model_hub.utils.evals import NOT_UI_EVALS
 
@@ -262,13 +320,12 @@ def build_user_eval_list_items(
     for user_eval in user_evals:
         template = user_eval.template
 
-        if not template or template.name in NOT_UI_EVALS:
+        if not template or (
+            template.name in NOT_UI_EVALS and template.name != "answer_similarity"
+        ):
             continue
 
-        run_config = (user_eval.config or {}).get("run_config", {}) or {}
-        summary = run_config.get("summary", "concise")
-        if isinstance(summary, dict):
-            summary = summary.get("type", "concise")
+        run_config_raw = (user_eval.config or {}).get("run_config", {}) or {}
 
         item = {
             "id": user_eval.id,
@@ -279,7 +336,7 @@ def build_user_eval_list_items(
             "eval_template_tags": template.eval_tags,
             "description": template.description,
             "config": user_eval.config or {},
-            "model": run_config.get("model")
+            "model": run_config_raw.get("model")
             or (user_eval.config or {}).get("config", {}).get("model", ""),
             "column_id": column_map.get(str(user_eval.id)),
             "updated_at": user_eval.updated_at,
@@ -287,7 +344,12 @@ def build_user_eval_list_items(
             "status": (
                 column_status_map.get(str(user_eval.id)) or user_eval.status
                 if is_experiment_scope
-                else user_eval.status
+                else (
+                    column_status_map.get(str(user_eval.id))
+                    if column_status_map.get(str(user_eval.id))
+                    in (StatusType.FAILED.value, StatusType.PARTIAL_COMPLETED.value)
+                    else user_eval.status
+                )
             ),
             "eval_type": template.eval_type or "agent",
             "template_type": template.template_type or "single",
@@ -296,16 +358,7 @@ def build_user_eval_list_items(
             "mapping": (user_eval.config or {}).get("mapping", {}),
             "params": (user_eval.config or {}).get("params", {}),
             "error_localizer": user_eval.error_localizer,
-            "run_config": {
-                "agent_mode": run_config.get("agent_mode", "agent"),
-                "check_internet": run_config.get("check_internet", False),
-                "summary": summary,
-                "pass_threshold": run_config.get("pass_threshold", 0.5),
-                "error_localizer_enabled": user_eval.error_localizer,
-                "data_injection": run_config.get("data_injection", {}),
-                "knowledge_bases": run_config.get("knowledge_bases", []),
-                "tools": run_config.get("tools", {}),
-            },
+            "run_config": build_run_config_view(user_eval),
             "output_type": template.output_type_normalized or "pass_fail",
             "pinned_version_id": str(user_eval.pinned_version_id)
             if user_eval.pinned_version_id
@@ -350,6 +403,7 @@ def build_eval_list_queryset(
         Filtered QuerySet of EvalTemplate
     """
     from model_hub.models.evals_metric import EvalTemplate
+    from model_hub.utils.workspace_scope import workspace_filter
 
     # Use no_workspace_objects to bypass the BaseModelManager's automatic
     # workspace filtering — system evals have no workspace/org and would
@@ -366,19 +420,19 @@ def build_eval_list_queryset(
     elif owner_filter == "user":
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(user_q)
     else:
         # "all" - system evals (no workspace filter) + user evals (workspace filtered)
         system_q = Q(owner=OwnerChoices.SYSTEM.value)
         user_q = Q(owner=OwnerChoices.USER.value, organization=organization)
         if workspace:
-            user_q &= Q(workspace=workspace) | Q(workspace__isnull=True)
+            user_q &= workspace_filter(workspace)
         qs = qs.filter(system_q | user_q)
 
-    # Search by name
+    # Search by name (normalize spaces/underscores/hyphens)
     if search:
-        qs = qs.filter(name__icontains=search.strip())
+        qs = qs.filter(normalize_search_for_name(search))
 
     # Advanced filters
     if filters:

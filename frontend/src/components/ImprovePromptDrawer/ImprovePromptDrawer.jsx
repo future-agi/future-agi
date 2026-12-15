@@ -14,9 +14,14 @@ import logger from "src/utils/logger";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { useParams } from "react-router";
 import { usePromptStreamUrl } from "src/sections/workbench/createPrompt/hooks/usePromptStreamUrl";
-import { runPromptOverSocket } from "src/sections/workbench/createPrompt/common";
+import {
+  handleAuthFailClose,
+  handleWsErrorFrame,
+  runPromptOverSocket,
+} from "src/sections/workbench/createPrompt/common";
 import { useBeforeUnload } from "src/hooks/useBeforeUnload";
 import { useActiveSocket } from "src/hooks/use-active-socket";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const schema = z.object({
   prompt: z.string().min(1, "Prompt is required"),
@@ -29,6 +34,7 @@ export default function ImprovePromptDrawer({
   onApplyPrompt,
   promptFor,
 }) {
+  const covered = useDrawerCovered(open);
   const { id } = useParams();
   const extractedPromptText = extractTextFromPrompt(existingPrompt);
   const [showImrpovedPrompt, setShowImrpovedPrompt] = useState(false);
@@ -58,12 +64,44 @@ export default function ImprovePromptDrawer({
   });
 
   const { mutate: improvePrompt } = useMutation({
-    mutationFn: (data) => {
+    mutationFn: async (data) => {
+      let resolvedUrl;
+      try {
+        resolvedUrl =
+          typeof promptStreamUrl === "function"
+            ? await promptStreamUrl()
+            : promptStreamUrl;
+      } catch (err) {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+      if (typeof resolvedUrl !== "string" || !resolvedUrl.trim()) {
+        setIsImprovingPrompt(false);
+        setLoadingStage("");
+        const err = new Error("Prompt stream WebSocket URL is unavailable");
+        enqueueSnackbar("Failed to connect. Please try again.", {
+          variant: "error",
+        });
+        throw err;
+      }
+
       return new Promise((resolve, reject) => {
         // We can receive two different "completed" messages:
         // one from llm streaming activity completion and one canonical final completion.
         // settled ensures we resolve/reject only once.
         let settled = false;
+        const isSettled = () => settled;
+        const markSettled = () => {
+          settled = true;
+        };
+        const resetImprovementState = () => {
+          setIsImprovingPrompt(false);
+          setLoadingStage("");
+        };
         const completeImprovement = (message, promptText) => {
           if (settled || !promptText) return;
           settled = true;
@@ -77,7 +115,7 @@ export default function ImprovePromptDrawer({
 
         // @ts-ignore
         const socket = runPromptOverSocket({
-          url: promptStreamUrl,
+          url: resolvedUrl,
           payload: {
             existing_prompt: data?.existingPrompt,
             improvement_requirements: data?.prompt,
@@ -85,6 +123,17 @@ export default function ImprovePromptDrawer({
           },
           onMessage: (data) => {
             const wsData = data;
+            // Surface top-level BE error frames (permission, workspace, etc.)
+            // before the type filter so the spinner doesn't hang on 4003/4004.
+            const handled = handleWsErrorFrame({
+              wsData,
+              isSettled,
+              markSettled,
+              cleanup: resetImprovementState,
+              reject,
+              defaultMessage: "Failed to improve prompt",
+            });
+            if (handled) return;
             if (wsData?.type !== "improve_prompt") return;
             const generatePromptData = wsData;
             const current_activity = generatePromptData?.current_activity;
@@ -132,16 +181,21 @@ export default function ImprovePromptDrawer({
             );
             reject(err);
           },
-          onClose: () => {
-            if (!settled) {
-              settled = true;
-              setIsImprovingPrompt(false);
-              reject(
-                new Error(
-                  "WebSocket closed before prompt improvement completed",
-                ),
-              );
-            }
+          onClose: (event) => {
+            const handled = handleAuthFailClose({
+              event,
+              isSettled,
+              markSettled,
+              cleanup: () => setIsImprovingPrompt(false),
+              reject,
+            });
+            if (handled) return;
+            if (settled) return;
+            settled = true;
+            setIsImprovingPrompt(false);
+            reject(
+              new Error("WebSocket closed before prompt improvement completed"),
+            );
           },
         });
         activeSocketRef.current = socket;
@@ -265,12 +319,12 @@ export default function ImprovePromptDrawer({
         anchor="right"
         open={open}
         onClose={handleSoftClose}
+        sx={coveredDrawerSx(covered)}
         PaperProps={{
           sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 2,
-            boxShadow: "-10px 0px 100px #00000035",
             backgroundColor: "background.paper",
             overflow: "visible",
           },

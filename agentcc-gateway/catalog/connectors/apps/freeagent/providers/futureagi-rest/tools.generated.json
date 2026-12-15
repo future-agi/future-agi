@@ -1,0 +1,707 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://dev.freeagent.com/docs",
+    "sha256": "1a195ffb8a31ccac3f0888b77064bc7f43abfa8f3a28c51a056e61b090eaac35"
+  },
+  "tools": [
+    {
+      "name": "list_fa_invoices",
+      "title": "List FreeAgent fa invoices",
+      "description": "Retrieve a paginated list of fa invoices from FreeAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent_open_or_overdue/draft/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa invoices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_invoice",
+      "title": "Get FreeAgent fa invoice",
+      "description": "Fetch full details for one FreeAgent fa invoice by fa_invoice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/invoices/{fa_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent_open_or_overdue/draft/paid"
+          },
+          "fa_invoice_id": {
+            "type": "string",
+            "description": "FreeAgent fa invoice identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_invoice",
+      "title": "Create FreeAgent fa invoice",
+      "description": "Create a new fa invoice record in FreeAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/invoices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent_open_or_overdue/draft/paid"
+          },
+          "contact": {
+            "type": "string",
+            "description": "Contact URI"
+          },
+          "dated_on": {
+            "type": "string",
+            "description": "Invoice date"
+          },
+          "invoice_items": {
+            "type": "array",
+            "description": "Line items",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "contact",
+          "dated_on",
+          "invoice_items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fa_invoice",
+      "title": "Delete FreeAgent fa invoice",
+      "description": "Permanently delete a fa invoice from FreeAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/invoices/{fa_invoice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent_open_or_overdue/draft/paid"
+          },
+          "fa_invoice_id": {
+            "type": "string",
+            "description": "FreeAgent fa invoice identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fa_bills",
+      "title": "List FreeAgent fa bills",
+      "description": "Retrieve a paginated list of fa bills from FreeAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa bills per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_bill",
+      "title": "Get FreeAgent fa bill",
+      "description": "Fetch full details for one FreeAgent fa bill by fa_bill_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bills/{fa_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "fa_bill_id": {
+            "type": "string",
+            "description": "FreeAgent fa bill identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_bill",
+      "title": "Create FreeAgent fa bill",
+      "description": "Create a new fa bill record in FreeAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bills"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "contact": {
+            "type": "string",
+            "description": "Supplier URI"
+          },
+          "reference": {
+            "type": "string",
+            "description": "Bill reference"
+          },
+          "total_value": {
+            "type": "string",
+            "description": "Gross total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "contact",
+          "reference",
+          "total_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fa_bill",
+      "title": "Delete FreeAgent fa bill",
+      "description": "Permanently delete a fa bill from FreeAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/bills/{fa_bill_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "open/overdue/paid"
+          },
+          "fa_bill_id": {
+            "type": "string",
+            "description": "FreeAgent fa bill identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_bill_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fa_bank_expls",
+      "title": "List FreeAgent fa bank expls",
+      "description": "Retrieve a paginated list of fa bank expls from FreeAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bank_transaction_explanations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa bank expls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_bank_expl",
+      "title": "Get FreeAgent fa bank expl",
+      "description": "Fetch full details for one FreeAgent fa bank expl by fa_bank_expl_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/bank_transaction_explanations/{fa_bank_expl_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_bank_expl_id": {
+            "type": "string",
+            "description": "FreeAgent fa bank expl identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_bank_expl_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_bank_expl",
+      "title": "Create FreeAgent fa bank expl",
+      "description": "Create a new fa bank expl record in FreeAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/bank_transaction_explanations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bank_account": {
+            "type": "string",
+            "description": "Bank account URI"
+          },
+          "dated_on": {
+            "type": "string",
+            "description": "Transaction date"
+          },
+          "gross_value": {
+            "type": "string",
+            "description": "Signed GBP value"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "bank_account",
+          "dated_on",
+          "gross_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_fa_bank_expl",
+      "title": "Delete FreeAgent fa bank expl",
+      "description": "Permanently delete a fa bank expl from FreeAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/bank_transaction_explanations/{fa_bank_expl_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fa_bank_expl_id": {
+            "type": "string",
+            "description": "FreeAgent fa bank expl identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_bank_expl_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_fa_expenses",
+      "title": "List FreeAgent fa expenses",
+      "description": "Retrieve a paginated list of fa expenses from FreeAgent.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent/recurring"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fa expenses per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fa_expense",
+      "title": "Get FreeAgent fa expense",
+      "description": "Fetch full details for one FreeAgent fa expense by fa_expense_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/expenses/{fa_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent/recurring"
+          },
+          "fa_expense_id": {
+            "type": "string",
+            "description": "FreeAgent fa expense identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_fa_expense",
+      "title": "Create FreeAgent fa expense",
+      "description": "Create a new fa expense record in FreeAgent.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/expenses"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent/recurring"
+          },
+          "user": {
+            "type": "string",
+            "description": "Claimant URI"
+          },
+          "category": {
+            "type": "string",
+            "description": "Nominal category URI"
+          },
+          "gross_value": {
+            "type": "string",
+            "description": "Expense amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "user",
+          "category",
+          "gross_value"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_fa_expense",
+      "title": "Update FreeAgent fa expense",
+      "description": "Update fields on an existing FreeAgent fa expense.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/expenses/{fa_expense_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "view": {
+            "type": "string",
+            "description": "recent/recurring"
+          },
+          "fa_expense_id": {
+            "type": "string",
+            "description": "FreeAgent fa expense identifier"
+          },
+          "user": {
+            "type": "string",
+            "description": "Claimant URI"
+          },
+          "category": {
+            "type": "string",
+            "description": "Nominal category URI"
+          },
+          "gross_value": {
+            "type": "string",
+            "description": "Expense amount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "fa_expense_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mark_fa_invoice_sent",
+      "title": "Mark FreeAgent Invoice Sent",
+      "description": "Transition a draft FreeAgent invoice to sent status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v2/invoices/{invoice_id}/transitions/mark_as_sent"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invoice_id": {
+            "type": "string",
+            "description": "FreeAgent invoice ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "invoice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_fa_profit_loss",
+      "title": "Fetch FreeAgent P&L Summary",
+      "description": "Retrieve Profit and Loss accounting summary for a fiscal period.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/accounting/profit_and_loss/summary"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_date": {
+            "type": "string",
+            "description": "Start date YYYY-MM-DD"
+          },
+          "to_date": {
+            "type": "string",
+            "description": "End date YYYY-MM-DD"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.freeagent.com",
+        "required": [
+          "from_date",
+          "to_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

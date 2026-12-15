@@ -60,9 +60,57 @@ type Plugin interface {
 // Plugins that only read from RequestContext (logging, metrics, audit, alerting)
 // should implement this. Plugins that write shared state (cost→credits chain)
 // must NOT implement this.
+//
+// "Only read" is literal and it is load-bearing. A plugin in this group MUST
+// treat rc as immutable for the whole of ProcessResponse: no SetMetadata, no
+// RecordTiming, no AddError, no writes to any rc field. Its peers read
+// rc.Metadata and rc.Timings directly, including whole-map range loops, so a
+// single write from any of them is a concurrent map read/write — a Go runtime
+// fatal that kills the process, not a panic anything can recover. Taking
+// rc.mu does not make a write safe here, because the readers hold nothing.
+// The engine writes nothing during this window either; anything a plugin needs
+// to record belongs on its own output, not on rc.
 type PostParallel interface {
 	// IsPostParallel returns true if ProcessResponse is safe to run concurrently.
 	IsPostParallel() bool
+}
+
+// PostOrdered is an optional interface for a plugin whose post-processing
+// must run at a different point than its Priority puts it. Sequential post
+// plugins run in ascending PostPriority, which defaults to Priority.
+type PostOrdered interface {
+	PostPriority() int
+}
+
+// PostPriority is an alias for PostOrdered used by plugins that customize
+// their sequential post-processing order.
+type PostPriority interface {
+	PostPriority() int
+}
+
+// PostCommit is an optional interface for a plugin whose response-side work
+// publishes the response for reuse by later requests, as the cache does. The
+// engine runs these plugins after every sequential post-plugin, whatever its
+// PostPriority, and only for a response all of them accepted on a request
+// that recorded no error. A handler's ResponseCommit runs before them, and the
+// PostParallel observers after them.
+type PostCommit interface {
+	IsPostCommit() bool
+}
+
+func postPriority(p Plugin) int {
+	if po, ok := p.(PostOrdered); ok {
+		return po.PostPriority()
+	}
+	return p.Priority()
+}
+
+// AccessGate is an optional interface for a plugin whose request-side check
+// decides whether the caller may use the gateway at all, such as the address
+// lists and the key's own restrictions. Engine.CheckAccess runs these checks
+// alone, for handlers that call a provider without the whole pipeline.
+type AccessGate interface {
+	IsAccessGate() bool
 }
 
 // SkipOnCacheHit is an optional interface plugins can implement to indicate

@@ -1,3 +1,4 @@
+import math
 import operator
 import uuid
 from datetime import datetime, timedelta
@@ -10,7 +11,52 @@ from django.db.models.functions import Cast, Round
 from django.utils.dateparse import parse_datetime as django_parse_datetime
 
 from tracer.models.observability_provider import ProviderChoices
+from tracer.services.simulator_phones import SIMULATOR_PHONE_NUMBERS
 from tracer.utils.helper import extract_date
+
+
+def _finite_float(value):
+    """Return ``value`` as a finite float.
+
+    Raises ``ValueError``, ``TypeError`` or ``OverflowError`` for text that is
+    not a number, an integer too large for a float, or inf/nan.
+    """
+    result = float(value)
+    if not math.isfinite(result):
+        raise ValueError("number must be finite")
+    return result
+
+
+_SQL_NUMERIC_COLUMNS = frozenset({"avg_score", "avg_latency", "avg_cost"})
+_INT32_MIN = -(2**31)
+_INT32_MAX = 2**31 - 1
+
+
+def _latency_ms_operands(value):
+    """Return ``value`` (a float or list of floats) as int milliseconds.
+
+    Returns ``None`` when any operand is not whole or does not fit the
+    integer latency column.
+    """
+    items = value if isinstance(value, list) else [value]
+    result = []
+    for item in items:
+        if not item.is_integer() or not _INT32_MIN <= item <= _INT32_MAX:
+            return None
+        result.append(int(item))
+    return result if isinstance(value, list) else result[0]
+
+
+def _out_of_range_number(value):
+    """True when ``value`` reads as a number that is huge or not finite."""
+    if isinstance(value, bool):
+        return False
+    try:
+        return not math.isfinite(float(value))
+    except OverflowError:
+        return True
+    except (TypeError, ValueError):
+        return False
 
 
 def _parse_datetime_value(val):
@@ -141,6 +187,8 @@ class FilterEngine:
         "span_name": "span_name",
         "trace_name": "trace_name",
         "session_id": "session_id",
+        "input": "input",
+        "output": "output",
         "prompt_template_version": "prompt_template_version",
         "labels": "labels",
         "unique_traces": "unique_traces",
@@ -180,6 +228,21 @@ class FilterEngine:
         "user_interruption_rate",
         "ai_interruption_count",
         "ai_interruption_rate",
+        # Aliases mirroring the CH VOICE_SYSTEM_METRIC_EXPRS so export honors them.
+        "talk_ratio",
+        "agent_latency",
+        "ai_interruptions",
+        "user_interruptions",
+        "stop_time_after_interruption",
+        "llm_cost",
+        "stt_cost",
+        "tts_cost",
+        "total_cost",
+        "customer_cost",
+        "llm_latency",
+        "stt_latency",
+        "tts_latency",
+        "response_time",
     }
 
     VOICE_METRIC_DEFINITIONS = {
@@ -237,6 +300,88 @@ class FilterEngine:
             "output_field": FloatField(),
             "round": False,
         },
+        # Aliases mirroring the CH VOICE_SYSTEM_METRIC_EXPRS.
+        "talk_ratio": {
+            "json_keys": ["call.talk_ratio"],
+            "annotation": "_voice_talk_ratio",
+            "output_field": FloatField(),
+            "is_computed_percentage": True,
+        },
+        "agent_latency": {
+            "json_keys": ["avg_agent_latency_ms"],
+            "annotation": "_voice_agent_latency",
+            "output_field": FloatField(),
+        },
+        "ai_interruptions": {
+            "json_keys": ["ai_interruption_count"],
+            "annotation": "_voice_ai_interruptions_alias",
+            "output_field": FloatField(),
+        },
+        "user_interruptions": {
+            "json_keys": ["user_interruption_count"],
+            "annotation": "_voice_user_interruptions_alias",
+            "output_field": FloatField(),
+        },
+        "stop_time_after_interruption": {
+            "json_keys": ["avg_stop_time_after_interruption_ms"],
+            "annotation": "_voice_stop_time_after_interruption",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "llm_cost": {
+            "json_keys": ["cost_breakdown.llm"],
+            "annotation": "_voice_llm_cost",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "stt_cost": {
+            "json_keys": ["cost_breakdown.stt"],
+            "annotation": "_voice_stt_cost",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "tts_cost": {
+            "json_keys": ["cost_breakdown.tts"],
+            "annotation": "_voice_tts_cost",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "total_cost": {
+            "json_keys": ["cost_breakdown.total"],
+            "annotation": "_voice_total_cost",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "customer_cost": {
+            "json_keys": ["cost_breakdown.total"],
+            "annotation": "_voice_customer_cost",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "llm_latency": {
+            "json_keys": ["modelLatencyAverage"],
+            "annotation": "_voice_llm_latency",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "stt_latency": {
+            "json_keys": ["transcriberLatencyAverage"],
+            "annotation": "_voice_stt_latency",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "tts_latency": {
+            "json_keys": ["voiceLatencyAverage"],
+            "annotation": "_voice_tts_latency",
+            "output_field": FloatField(),
+            "round": False,
+        },
+        "response_time": {
+            "json_keys": ["turnLatencyAverage"],
+            "annotation": "_voice_response_time",
+            "output_field": FloatField(),
+            "round": False,
+        },
     }
 
     def __init__(self, objects):
@@ -260,10 +405,13 @@ class FilterEngine:
                 if filter_op in ["between", "not_between"]:
                     if not (isinstance(filter_value, list) and len(filter_value) == 2):
                         return False, None
-                    return True, [float(filter_value[0]), float(filter_value[1])]
+                    return True, [
+                        _finite_float(filter_value[0]),
+                        _finite_float(filter_value[1]),
+                    ]
                 if filter_op in ("is_null", "is_not_null"):
                     return True, None
-                return True, float(filter_value)
+                return True, _finite_float(filter_value)
             elif filter_type == "boolean":
                 if filter_op in ("is_null", "is_not_null"):
                     return True, None
@@ -275,7 +423,7 @@ class FilterEngine:
                 return True, filter_value
             else:
                 return True, filter_value
-        except (ValueError, TypeError, IndexError):
+        except (ValueError, TypeError, IndexError, OverflowError):
             return False, None
 
     @staticmethod
@@ -290,7 +438,15 @@ class FilterEngine:
             tuple: (column_id, filter_config)
         """
         normalized = normalize_filter_item(filter_item)
-        return normalized["column_id"], normalized["filter_config"]
+        config = normalized["filter_config"]
+        if config.get("col_type") in {"METRIC_FIELD", "metric"} or str(
+            normalized["column_id"] or ""
+        ).startswith("metric_field:"):
+            raise ValueError(
+                "METRIC_FIELD filters require the committed ClickHouse list planner; "
+                "the Python FilterEngine does not support metric fields."
+            )
+        return normalized["column_id"], config
 
     def apply_filters(self, filters):
         filtered_objects = self.objects
@@ -525,7 +681,9 @@ class FilterEngine:
         expected_values = (
             filter_value if isinstance(filter_value, list) else [filter_value]
         )
-        expected_values = [value for value in expected_values if value not in (None, "")]
+        expected_values = [
+            value for value in expected_values if value not in (None, "")
+        ]
         if filter_op in ("is_null", "is_not_null"):
             return [
                 obj
@@ -710,10 +868,16 @@ class FilterEngine:
 
             # Handle duration fields — convert numeric seconds to timedelta
             if column_id == "duration" and filter_type == "number":
-                if isinstance(filter_value, (list, tuple)):
-                    filter_value = [timedelta(seconds=float(v)) for v in filter_value]
-                else:
-                    filter_value = timedelta(seconds=float(filter_value))
+                try:
+                    if isinstance(filter_value, (list, tuple)):
+                        filter_value = [
+                            timedelta(seconds=_finite_float(v)) for v in filter_value
+                        ]
+                    else:
+                        filter_value = timedelta(seconds=_finite_float(filter_value))
+                except (TypeError, ValueError, OverflowError):
+                    # Not a number, not finite, or beyond what a timedelta holds.
+                    continue
 
             # Handle datetime filter type - extract only date part
             if filter_type == "datetime":
@@ -933,11 +1097,14 @@ class FilterEngine:
 
         :param filters: List of filter conditions in the expected format.
         :param query: Base SQL query to which filter conditions should be applied.
-        :return: Modified SQL query with appended WHERE conditions.
+        :return: Tuple of (modified SQL query with appended WHERE conditions,
+            list of parameters). Filter values are passed as parameters
+            (``%s`` placeholders) in the order they appear in the appended
+            conditions; columns and operators come only from the fixed maps.
         """
 
         if not filters:
-            return query
+            return query, []
 
         # Map filter operations to SQL syntax
         operator_map = {
@@ -965,6 +1132,7 @@ class FilterEngine:
         }
 
         conditions = []
+        params = []
         for filter_item in filters:
             column_id, filter_config = FilterEngine._normalize_filter_params(
                 filter_item
@@ -994,8 +1162,38 @@ class FilterEngine:
             if not sql_operator:
                 continue
 
-            # Handle different filter operations
-            if filter_op in [
+            # Numeric columns are always checked as finite numbers, whatever
+            # filter_type the client sent, and bind the converted number.
+            bind_number = column_id in _SQL_NUMERIC_COLUMNS and filter_op != "contains"
+            if bind_number:
+                is_valid, filter_value = (
+                    FilterEngine._validate_and_convert_filter_value(
+                        filter_value, "number", filter_op
+                    )
+                )
+                if not is_valid:
+                    continue
+                if column_id == "avg_latency":
+                    filter_value = _latency_ms_operands(filter_value)
+                    if filter_value is None:
+                        continue
+            elif filter_type == "number" and filter_op != "contains":
+                is_valid, _converted = FilterEngine._validate_and_convert_filter_value(
+                    filter_value, filter_type, filter_op
+                )
+                if not is_valid:
+                    continue
+
+            # Other values are passed as parameters bound as text so the
+            # database sees the same quoted literal it received before.
+            if bind_number:
+                if filter_op in ["between", "not_between"]:
+                    conditions.append(f"{sql_column} {sql_operator} %s AND %s")
+                    params.extend(filter_value)
+                else:
+                    conditions.append(f"{sql_column} {sql_operator} %s")
+                    params.append(filter_value)
+            elif filter_op in [
                 "equals",
                 "greater_than",
                 "less_than",
@@ -1003,22 +1201,23 @@ class FilterEngine:
                 "less_than_or_equal",
                 "not_equals",
             ]:
-                conditions.append(f"{sql_column} {sql_operator} '{filter_value}'")
+                conditions.append(f"{sql_column} {sql_operator} %s")
+                params.append(str(filter_value))
             elif (
                 filter_op in ["between", "not_between"]
                 and isinstance(filter_value, list)
                 and len(filter_value) == 2
             ):
-                conditions.append(
-                    f"{sql_column} {sql_operator} '{filter_value[0]}' AND '{filter_value[1]}'"
-                )
+                conditions.append(f"{sql_column} {sql_operator} %s AND %s")
+                params.extend([str(filter_value[0]), str(filter_value[1])])
             elif filter_op == "contains":
-                conditions.append(f"{sql_column} {sql_operator} '%{filter_value}%'")
+                conditions.append(f"{sql_column} {sql_operator} %s")
+                params.append(f"%{filter_value}%")
 
         if conditions:
             query += " AND " + " AND ".join(conditions)
 
-        return query
+        return query, params
 
     @staticmethod
     def get_sql_filter_conditions_for_cte_system_metrics(filters):
@@ -1135,12 +1334,38 @@ class FilterEngine:
         return None, []
 
     @staticmethod
-    def get_sql_filter_conditions_for_cte_eval_metrics(filters):
+    def _parse_cte_eval_metric_column(column_id, *, allowed_column_ids=None):
+        """Validate a CTE eval-metric column id as ``UUID`` or ``UUID**choice``.
+
+        Returns ``(sanitized_uuid, choice_or_none)`` where ``sanitized_uuid`` is
+        derived solely from a canonical hyphenated UUID (hex digits and
+        underscores only). Raises ``ValueError`` when ``column_id`` is missing,
+        unlisted in ``allowed_column_ids`` (when provided), or malformed.
         """
-        Converts filter conditions into SQL HAVING conditions for eval metrics in final SELECT.
-        Returns conditions that can be applied after LEFT JOINs in the final SELECT.
+        if not isinstance(column_id, str) or not column_id:
+            raise ValueError("Invalid eval metric filter column.")
+        if allowed_column_ids is not None and column_id not in allowed_column_ids:
+            raise ValueError(f"Unsupported eval metric filter column: {column_id}")
+        if "**" in column_id:
+            config_part, choice_part = column_id.split("**", 1)
+            if not choice_part or not FilterEngine._is_canonical_uuid(config_part):
+                raise ValueError(f"Invalid eval metric filter column: {column_id}")
+            return config_part.lower().replace("-", "_"), choice_part
+        if not FilterEngine._is_canonical_uuid(column_id):
+            raise ValueError(f"Invalid eval metric filter column: {column_id}")
+        return column_id.lower().replace("-", "_"), None
+
+    @staticmethod
+    def get_sql_filter_conditions_for_cte_eval_metrics(
+        filters, allowed_column_ids=None
+    ):
+        """
+        Converts filter conditions into SQL WHERE conditions for eval metrics in
+        final SELECT after LEFT JOINs.
 
         :param filters: List of filter conditions.
+        :param allowed_column_ids: Optional allow-list of permitted eval-metric
+            column ids (``UUID`` or ``UUID**choice``).
         :return: Tuple of (SQL string with placeholders, list of parameters) or (None, [])
         """
         if not filters:
@@ -1187,8 +1412,15 @@ class FilterEngine:
                 continue
 
             # Skip voice system metric filters — handled separately
-            if column_id in FilterEngine.VOICE_SYSTEM_METRIC_IDS:
+            if (
+                isinstance(column_id, str)
+                and column_id in FilterEngine.VOICE_SYSTEM_METRIC_IDS
+            ):
                 continue
+
+            sanitized_config, choice_part = FilterEngine._parse_cte_eval_metric_column(
+                column_id, allowed_column_ids=allowed_column_ids
+            )
 
             filter_op = filter_config.get("filter_op")
             filter_value = filter_config.get("filter_value")
@@ -1211,11 +1443,7 @@ class FilterEngine:
             if filter_type == "number":
                 # For eval metrics, handle both regular and choice-based metrics
                 # column_id format: "config_id" or "config_id**choice_name"
-
-                if "**" in column_id:
-                    # Choice-based metric: config_id**choice_name
-                    config_part, choice_part = column_id.split("**", 1)
-                    sanitized_config = config_part.replace("-", "_").replace("*", "_")
+                if choice_part is not None:
                     # For choice metrics: metric_xxx->'choice'->>'score'
                     # Use parameterized query for the choice_part as well to prevent injection
                     metric_column = (
@@ -1247,11 +1475,8 @@ class FilterEngine:
                         conditions.append(f"{metric_column} NOT BETWEEN %s AND %s")
                         params.extend([choice_part] + converted_value)
                 else:
-                    # Regular metric: config_id
-                    # Replace '*' and '-' with '_' to match metric column naming
-                    sanitized_column_id = column_id.replace("*", "_").replace("-", "_")
                     # For regular metrics: metric_xxx->>'score'
-                    metric_column = f"(metric_{sanitized_column_id}->>'score')::numeric"
+                    metric_column = f"(metric_{sanitized_config}->>'score')::numeric"
 
                     if filter_op in [
                         "equals",
@@ -1284,11 +1509,57 @@ class FilterEngine:
         return None, []
 
     @staticmethod
-    def get_sql_filter_conditions_for_eval_metrics(filters, query):
-        conditions = []
-        having = None
+    def _is_canonical_uuid(value):
+        """Return True when ``value`` is a hyphenated UUID string."""
+        if not isinstance(value, str):
+            return False
+        try:
+            return str(uuid.UUID(value)) == value.lower()
+        except ValueError:
+            return False
 
-        for filter_item in filters:
+    @staticmethod
+    def _numeric_filter_operands(filter_op, filter_value):
+        """Return the numeric operands of a number filter, or None if refused."""
+        try:
+            if filter_op in ("between", "not_between"):
+                if isinstance(filter_value, list | tuple) and len(filter_value) == 2:
+                    return [
+                        _finite_float(filter_value[0]),
+                        _finite_float(filter_value[1]),
+                    ]
+                return None
+            return [_finite_float(filter_value)]
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    @staticmethod
+    def get_sql_filter_conditions_for_eval_metrics(filters, query):
+        """
+        Append eval metric WHERE conditions to ``query`` and build HAVING.
+
+        :return: Tuple of (query, params, having, having_params). ``params``
+            match the ``%s`` placeholders appended to ``query``; ``having_params``
+            match the placeholders in ``having``, which callers append after
+            GROUP BY. Every filter value is passed as a parameter, operators
+            come from a fixed map, and a metric column name is only built from
+            a canonical UUID column id.
+        """
+        number_operator_map = {
+            "greater_than": ">",
+            "less_than": "<",
+            "equals": "=",
+            "not_equals": "<>",
+            "between": "BETWEEN",
+            "not_between": "NOT BETWEEN",
+        }
+
+        conditions = []
+        params = []
+        having = None
+        having_params = []
+
+        for filter_item in filters or []:
             column_id, filter_config = FilterEngine._normalize_filter_params(
                 filter_item
             )
@@ -1317,12 +1588,27 @@ class FilterEngine:
             filter_value = filter_config.get("filter_value")
 
             if filter_type == "number":
+                sql_operator = number_operator_map.get(filter_op)
+                operands = FilterEngine._numeric_filter_operands(
+                    filter_op, filter_value
+                )
+                if not sql_operator or operands is None:
+                    continue
+                if filter_op in ("between", "not_between"):
+                    comparison = f"{sql_operator} %s AND %s"
+                else:
+                    comparison = f"{sql_operator} %s"
+
                 metric_val = None
                 avg_filter = column_id.split("_")
                 if len(avg_filter) > 1:
                     column_id = avg_filter[0]
                     metric_val = avg_filter[1]
-                    having = f"""having COALESCE(
+
+                if metric_val:
+                    # The metric key, choice name and comparison values are
+                    # passed as parameters, in placeholder order.
+                    having = """having COALESCE(
                                 (jsonb_extract_path_text(jsonb_object_agg(
                                     'metric_' || COALESCE(em.custom_eval_config_id, sls.custom_eval_config_id),
                                     COALESCE(
@@ -1334,73 +1620,30 @@ class FilterEngine:
                                         END,
                                         jsonb_build_object('score', 0.0)
                                     )
-                                ), 'metric_{column_id}', '{metric_val}', 'score'))::numeric, 0.0
+                                ), %s, %s, 'score'))::numeric, 0.0
                             )"""
-
-                metric_column_id = f"metric_{column_id}->>'score'"
-                if filter_op == "greater_than":
-                    if metric_val and having:
-                        having += f" > {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric > {filter_value}"
-                        )
-                elif filter_op == "less_than":
-                    if metric_val and having:
-                        having += f" < {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric < {filter_value}"
-                        )
-                elif filter_op == "equals":
-                    if metric_val and having:
-                        having += f" = {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric = {filter_value}"
-                        )
-                elif filter_op == "not_equals":
-                    if metric_val and having:
-                        having += f" <> {filter_value};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric <> {filter_value}"
-                        )
-                elif (
-                    filter_op == "between"
-                    and isinstance(filter_value, list | tuple)
-                    and len(filter_value) == 2
-                ):
-                    if metric_val and having:
-                        having += f"BETWEEN {filter_value[0]} AND {filter_value[1]};"
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric BETWEEN {filter_value[0]} AND {filter_value[1]}"
-                        )
-                elif (
-                    filter_op == "not_between"
-                    and isinstance(filter_value, list | tuple)
-                    and len(filter_value) == 2
-                ):
-                    if metric_val and having:
-                        having += (
-                            f" NOT BETWEEN {filter_value[0]} AND {filter_value[1]};"
-                        )
-                    else:
-                        conditions.append(
-                            f"({metric_column_id})::numeric NOT BETWEEN {filter_value[0]} AND {filter_value[1]}"
-                        )
+                    having += f" {comparison};"
+                    having_params = [f"metric_{column_id}", metric_val, *operands]
+                elif FilterEngine._is_canonical_uuid(column_id):
+                    # Column names cannot be bound; only a canonical UUID
+                    # (hex digits and hyphens) is accepted here.
+                    conditions.append(
+                        f"(metric_{column_id}->>'score')::numeric {comparison}"
+                    )
+                    params.extend(operands)
 
             elif filter_type == "boolean":
-                conditions.append(f"bool_pass_rate = {filter_value}")
+                conditions.append("bool_pass_rate = %s")
+                params.append(filter_value)
 
             elif filter_type == "array":
-                conditions.append(f"str_list_values::text ILIKE '%{filter_value}%'")
+                conditions.append("str_list_values::text ILIKE %s")
+                params.append(f"%{filter_value}%")
 
         if conditions:
             query += " AND " + " AND ".join(conditions)
 
-        return query, having
+        return query, params, having, having_params
 
     @staticmethod
     def get_filter_conditions_for_non_system_metrics(filters):
@@ -1447,7 +1690,12 @@ class FilterEngine:
                     return []
                 return [raw_value]
 
-            def _eval_choice_condition(raw_value):
+            def _eval_choice_condition(
+                raw_value,
+                *,
+                filter_op=filter_op,
+                metric_column_id=metric_column_id,
+            ):
                 values = _values(raw_value)
                 if not values:
                     return (
@@ -1485,6 +1733,14 @@ class FilterEngine:
                 _fv = filter_value
                 if isinstance(_fv, (list, tuple)):
                     _fv = _fv[0] if len(_fv) > 0 and _fv[0] not in (None, "") else _fv
+                if filter_op in ("between", "not_between") and isinstance(
+                    filter_value, list | tuple
+                ):
+                    _operands = list(filter_value[:2])
+                else:
+                    _operands = [_fv]
+                if any(_out_of_range_number(_v) for _v in _operands):
+                    continue
                 try:
                     _fv = float(_fv) if not isinstance(_fv, (int, float)) else _fv
                 except (ValueError, TypeError):
@@ -1715,15 +1971,22 @@ class FilterEngine:
                 filter_value = filter_config.get("filter_value")
                 if isinstance(filter_value, str):
                     filter_value = filter_value.lower() == "true"
-                if filter_value and user_id:
-                    q_conditions &= Q(
-                        Exists(
-                            Score.objects.filter(
-                                source_q,
-                                annotator_id=user_id,
-                                deleted=False,
-                            )
+                if not user_id:
+                    # Fail closed for background/legacy callers that did not
+                    # receive a server-bound principal.  This applies to both
+                    # true and false; an unbound NOT EXISTS would otherwise
+                    # broaden to all rows.
+                    q_conditions &= Q(pk__in=[])
+                else:
+                    user_annotations = Exists(
+                        Score.objects.filter(
+                            source_q,
+                            annotator_id=user_id,
+                            deleted=False,
                         )
+                    )
+                    q_conditions &= (
+                        Q(user_annotations) if filter_value else ~Q(user_annotations)
                     )
                 continue
 
@@ -2071,34 +2334,17 @@ class FilterEngine:
         if not remove_simulation_calls or remove_simulation_calls == "false":
             return Q()
 
-        VAPI_PHONE_NUMBERS = [
-            "+18568806998",
-            "+17755715840",
-            "+13463424590",
-            "+12175683677",
-            "+12175696753",
-            "+12175683493",
-            "+12175681887",
-            "+12176018447",
-            "+12176018280",
-            "+12175696862",
-            "+19168660414",
-            "+19163473349",
-            "+18563161617",
-            "+13463619738",
-            "+19847339395",
-        ]
         remove_simulation_calls_filters = Q()
 
         # Handling case for VAPI call logs
         # Use span_attributes (canonical) - eval_attributes is deprecated
         remove_simulation_calls_filters |= Q(provider=ProviderChoices.VAPI) & Q(
-            span_attributes__raw_log__customer__number__in=VAPI_PHONE_NUMBERS
+            span_attributes__raw_log__customer__number__in=SIMULATOR_PHONE_NUMBERS
         )
 
         # Handling case for Retell call logs
         remove_simulation_calls_filters |= Q(provider=ProviderChoices.RETELL) & Q(
-            span_attributes__raw_log__from_number__in=VAPI_PHONE_NUMBERS
+            span_attributes__raw_log__from_number__in=SIMULATOR_PHONE_NUMBERS
         )
 
         return remove_simulation_calls_filters
@@ -2252,12 +2498,15 @@ class FilterEngine:
 
         # Use span_attributes (canonical) for all filters - eval_attributes is deprecated.
         # Vocabulary mirrors `SPAN_ATTR_ALLOWED_OPS` in `tracer.utils.constants`.
-        _null_q = lambda col: (
-            ~Q(span_attributes__has_key=col) | Q(span_attributes__contains={col: None})
-        )
-        _not_null_q = lambda col: (
-            Q(span_attributes__has_key=col) & ~Q(span_attributes__contains={col: None})
-        )
+        def _null_q(col):
+            return ~Q(span_attributes__has_key=col) | Q(
+                span_attributes__contains={col: None}
+            )
+
+        def _not_null_q(col):
+            return Q(span_attributes__has_key=col) & ~Q(
+                span_attributes__contains={col: None}
+            )
 
         text_operator_map = {
             "equals": lambda col, val: Q(span_attributes__contains={col: val}),

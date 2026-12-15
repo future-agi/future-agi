@@ -1,10 +1,12 @@
+import EmptyState from "src/components/empty-state";
+import { HOST_API } from "src/config-global";
 import React, { useState, useEffect, useCallback } from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
-import CircularProgress from "@mui/material/CircularProgress";
+import { LoadingScreen } from "src/components/loading-screen";
 import Alert from "@mui/material/Alert";
 import TextField from "@mui/material/TextField";
 import InputAdornment from "@mui/material/InputAdornment";
@@ -12,14 +14,29 @@ import ListItemButton from "@mui/material/ListItemButton";
 import ListItemIcon from "@mui/material/ListItemIcon";
 import ListItemText from "@mui/material/ListItemText";
 import Switch from "@mui/material/Switch";
+import CircularProgress from "@mui/material/CircularProgress";
 import Divider from "@mui/material/Divider";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
 import FormControl from "@mui/material/FormControl";
 import { alpha, useTheme } from "@mui/material/styles";
 import Iconify from "src/components/iconify";
+import CustomTooltip from "src/components/tooltip";
+import ToolsSkeleton from "src/sections/falcon-ai/components/ToolsSkeleton";
 import {
+  LAST_ENABLED_TOOL_HINT,
+  isOnlyEnabledTool,
+  toolActionErrorMessage,
+} from "src/sections/falcon-ai/components/connectorTools";
+import { useConnectorToolPermissions } from "src/sections/falcon-ai/hooks/useConnectorToolPermissions";
+import { useOAuthPopup } from "src/sections/falcon-ai/hooks/useOAuthPopup";
+import OAuthSignInNotice from "src/sections/falcon-ai/components/OAuthSignInNotice";
+import OAuthSignInError from "src/sections/falcon-ai/components/OAuthSignInError";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  falconAIQueryKeys,
   fetchConnectors,
+  getConnector,
   useConnector,
   createConnector,
   updateConnector,
@@ -27,8 +44,8 @@ import {
   testConnector,
   discoverConnectorTools,
   authenticateConnector,
-  updateConnectorTools,
 } from "src/sections/falcon-ai/hooks/useFalconAPI";
+import { safeOAuthAuthorizationUrl } from "src/utils/oauth-redirect";
 import { buildConnectorSavePayload } from "./utils";
 
 // ---------------------------------------------------------------------------
@@ -41,10 +58,10 @@ function getConnectorIcon(connector) {
   if (name.includes("jira")) return "mdi:jira";
   if (name.includes("slack")) return "mdi:slack";
   if (name.includes("notion")) return "simple-icons:notion";
-  if (name.includes("linear")) return "mdi:view-kanban-outline";
-  if (name.includes("sentry")) return "mdi:bug-outline";
-  if (name.includes("postgres")) return "mdi:database";
-  return "mdi:puzzle-outline";
+  if (name.includes("linear")) return "solar:kanban-linear";
+  if (name.includes("sentry")) return "solar:bug-linear";
+  if (name.includes("postgres")) return "solar:database-linear";
+  return "solar:widget-linear";
 }
 
 function getStatusInfo(connector) {
@@ -55,21 +72,12 @@ function getStatusInfo(connector) {
   return { label: "Pending", color: "warning" };
 }
 
-function getActionErrorMessage(error, fallback) {
-  return (
-    error?.response?.data?.detail ||
-    error?.response?.data?.error ||
-    error?.response?.data?.message ||
-    error?.message ||
-    fallback
-  );
-}
-
 // ---------------------------------------------------------------------------
 // Main Page
 // ---------------------------------------------------------------------------
 export default function ConnectorSettingsPage() {
   const theme = useTheme();
+  const queryClient = useQueryClient();
   const [connectors, setConnectors] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -77,10 +85,13 @@ export default function ConnectorSettingsPage() {
   const [selectedId, setSelectedId] = useState(null);
   const [isEditing, setIsEditing] = useState(false);
   const [isNew, setIsNew] = useState(false);
-  const { data: selectedConnector, refetch: refetchSelectedConnector } =
-    useConnector(selectedId, {
-      enabled: Boolean(selectedId) && !isNew,
-    });
+  const {
+    data: selectedConnector,
+    refetch: refetchSelectedConnector,
+    isLoading: isConnectorLoading,
+  } = useConnector(selectedId, {
+    enabled: Boolean(selectedId) && !isNew,
+  });
 
   const loadConnectors = useCallback(async ({ showSpinner = true } = {}) => {
     try {
@@ -124,27 +135,99 @@ export default function ConnectorSettingsPage() {
     [loadConnectors, refetchSelectedConnector, selectedId],
   );
 
-  useEffect(() => {
-    loadConnectors();
-  }, [loadConnectors]);
+  // Sign-in failures to show on a connector, keyed by connector id: an error
+  // callback from its popup. Held here so they follow the connector the popup
+  // was opened for and survive a reload whose record carries no last_error.
+  // Each is { message, serverMessage }: the app's own sentence and the text the
+  // callback page reported, which is shown apart from it under its own label.
+  const [signInErrors, setSignInErrors] = useState({});
+  const setSignInError = useCallback((connectorId, message, serverMessage) => {
+    setSignInErrors((prev) => {
+      if (message) {
+        return { ...prev, [connectorId]: { message, serverMessage } };
+      }
+      if (!(connectorId in prev)) return prev;
+      const next = { ...prev };
+      delete next[connectorId];
+      return next;
+    });
+  }, []);
 
-  // Listen for OAuth callback
-  useEffect(() => {
-    const handler = async (event) => {
-      if (event.data?.type !== "falcon_oauth_callback") return;
-      if (event.data.status !== "success") return;
-      if (selectedId) {
+  // Reloads one connector's list row and detail record.
+  const reloadConnector = useCallback(
+    (connectorId) => {
+      queryClient.invalidateQueries({
+        queryKey: falconAIQueryKeys.connector(connectorId),
+      });
+      return loadConnectors({ showSpinner: false });
+    },
+    [queryClient, loadConnectors],
+  );
+
+  const handleOAuthCallback = useCallback(
+    async ({ connectorId, status, message }) => {
+      // Every callback arrives here through the hook, which has already
+      // checked that it came from the popup this page opened.
+      if (connectorId == null) return;
+      if (status === "success") {
+        setSignInError(connectorId, null);
+        // The backend discovers tools during the callback; this covers a race
+        // where that had not finished.
         try {
-          await discoverConnectorTools(selectedId);
+          await discoverConnectorTools(connectorId);
         } catch {
           /* */
         }
+        if (connectorId === selectedId) {
+          await refreshSelected(connectorId);
+        } else {
+          await reloadConnector(connectorId);
+        }
+        return;
       }
-      await refreshSelected(selectedId);
-    };
-    window.addEventListener("message", handler);
-    return () => window.removeEventListener("message", handler);
-  }, [loadConnectors, refreshSelected, selectedId]);
+      if (status !== "error") return;
+      // The app's own sentence, with the callback's text kept apart from it:
+      // that text can be the sign-in server's own words. The hook passes it
+      // only for an attempt that is still pending.
+      setSignInError(
+        connectorId,
+        "Sign-in did not complete.",
+        typeof message === "string" && message.trim() ? message : undefined,
+      );
+      // No tool discovery: nothing was authorised.
+      reloadConnector(connectorId);
+    },
+    [reloadConnector, refreshSelected, selectedId, setSignInError],
+  );
+
+  // Asked by the popup hook when the popup reads as closed with no callback:
+  // the callback page may have signed the connector in without reaching us.
+  // When it did not, the connector is reloaded, as its record may carry the
+  // reason (a failed token exchange is stored as last_error); a success
+  // reloads through the callback path instead.
+  const isConnectorSignedIn = useCallback(
+    async (connectorId) => {
+      const detail = await getConnector(connectorId);
+      if (detail?.is_verified && !detail?.last_error) return true;
+      reloadConnector(connectorId);
+      return false;
+    },
+    [reloadConnector],
+  );
+
+  const {
+    notice: signInNotice,
+    startSignIn,
+    continueSignIn,
+    cancelPendingSignIn,
+  } = useOAuthPopup({
+    onCallback: handleOAuthCallback,
+    isSignedIn: isConnectorSignedIn,
+  });
+
+  useEffect(() => {
+    loadConnectors();
+  }, [loadConnectors]);
 
   const selectedFromList = connectors.find((c) => c.id === selectedId) || null;
   const selected =
@@ -191,11 +274,7 @@ export default function ConnectorSettingsPage() {
   };
 
   if (loading) {
-    return (
-      <Box display="flex" justifyContent="center" py={8}>
-        <CircularProgress />
-      </Box>
-    );
+    return <LoadingScreen sx={{ height: "100%", minHeight: "60vh" }} />;
   }
 
   return (
@@ -215,7 +294,7 @@ export default function ConnectorSettingsPage() {
               color: "text.primary",
             }}
           >
-            Falcon AI Connectors
+            Connectors
           </Typography>
           <Typography
             sx={{
@@ -225,14 +304,14 @@ export default function ConnectorSettingsPage() {
               mt: 0.5,
             }}
           >
-            Connect external MCP servers to extend Falcon AI with additional
-            tools and capabilities.
+            Connect external MCP servers to give Chat additional tools and
+            capabilities.
           </Typography>
         </Box>
         <Button
           type="button"
           variant="contained"
-          startIcon={<Iconify icon="mdi:plus" width={18} />}
+          startIcon={<Iconify icon="solar:add-linear" width={20} />}
           onClick={handleNew}
           sx={{ flexShrink: 0 }}
         >
@@ -250,8 +329,9 @@ export default function ConnectorSettingsPage() {
       <Box
         sx={{
           display: "flex",
-          border: (t) => `1px solid ${t.palette.divider}`,
-          borderRadius: "12px",
+          border: "1px solid",
+          borderColor: "border.default",
+          borderRadius: "8px",
           overflow: "hidden",
           minHeight: 500,
           bgcolor: "background.paper",
@@ -260,9 +340,10 @@ export default function ConnectorSettingsPage() {
         {/* Left: Connector list */}
         <Box
           sx={{
-            width: 300,
+            width: 280,
             flexShrink: 0,
-            borderRight: (t) => `1px solid ${t.palette.divider}`,
+            borderRight: "1px solid",
+            borderColor: "border.default",
             display: "flex",
             flexDirection: "column",
           }}
@@ -279,7 +360,7 @@ export default function ConnectorSettingsPage() {
                 startAdornment: (
                   <InputAdornment position="start">
                     <Iconify
-                      icon="mdi:magnify"
+                      icon="solar:magnifier-linear"
                       width={16}
                       sx={{ color: "text.disabled" }}
                     />
@@ -288,7 +369,7 @@ export default function ConnectorSettingsPage() {
               }}
               sx={{
                 "& .MuiInputBase-root": {
-                  fontSize: 13,
+                  fontSize: 12,
                   height: 34,
                   borderRadius: "8px",
                 },
@@ -304,7 +385,7 @@ export default function ConnectorSettingsPage() {
                   textAlign: "center",
                   py: 4,
                   color: "text.disabled",
-                  fontSize: 13,
+                  fontSize: 12,
                 }}
               >
                 {search ? "No matching connectors" : "No connectors yet"}
@@ -319,10 +400,11 @@ export default function ConnectorSettingsPage() {
                   selected={isActive}
                   onClick={() => handleSelect(conn.id)}
                   sx={{
-                    borderRadius: "8px",
+                    borderRadius: "6px",
                     mb: "2px",
                     px: 1.5,
-                    py: "7px",
+                    py: 0,
+                    height: 28,
                     minHeight: 0,
                     "&.Mui-selected": {
                       bgcolor: theme.palette.action.selected,
@@ -330,24 +412,23 @@ export default function ConnectorSettingsPage() {
                     "&:hover": { bgcolor: theme.palette.action.hover },
                   }}
                 >
-                  <ListItemIcon sx={{ minWidth: 32, color: "text.secondary" }}>
-                    <Iconify icon={getConnectorIcon(conn)} width={18} />
+                  <ListItemIcon sx={{ minWidth: 28, color: "text.secondary" }}>
+                    <Iconify icon={getConnectorIcon(conn)} width={16} />
                   </ListItemIcon>
                   <ListItemText
                     primary={conn.name}
                     primaryTypographyProps={{
                       noWrap: true,
-                      fontSize: 13,
-                      fontWeight: isActive ? 600 : 500,
+                      fontSize: 12,
+                      fontWeight: isActive ? 500 : 400,
                     }}
                   />
-                  <Chip
-                    label={statusInfo.label}
-                    size="small"
-                    variant="outlined"
-                    color={statusInfo.color}
-                    sx={{ height: 18, fontSize: 9, fontWeight: 600, ml: 0.5 }}
-                  />
+                  <Typography
+                    component="span"
+                    sx={{ ml: 0.5, fontSize: 12, color: "text.tertiary" }}
+                  >
+                    {statusInfo.label}
+                  </Typography>
                 </ListItemButton>
               );
             })}
@@ -375,55 +456,45 @@ export default function ConnectorSettingsPage() {
           ) : selected ? (
             <ConnectorDetail
               connector={selected}
+              loading={isConnectorLoading}
               onEdit={() => setIsEditing(true)}
               onDelete={() => handleDelete(selected.id)}
               onRefresh={() => refreshSelected(selected.id)}
+              signInNotice={signInNotice}
+              onStartSignIn={startSignIn}
+              onContinueSignIn={continueSignIn}
+              onCancelSignIn={cancelPendingSignIn}
+              signInError={signInErrors[selected.id]}
+              onSignInError={setSignInError}
             />
           ) : (
-            <Box
-              sx={{
-                flex: 1,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-                justifyContent: "center",
-                px: 4,
-              }}
-            >
-              <Iconify
-                icon="mdi:puzzle-outline"
-                width={48}
-                sx={{ color: "text.disabled", mb: 2 }}
-              />
-              <Typography sx={{ fontSize: 15, fontWeight: 600, mb: 0.5 }}>
-                {connectors.length === 0
-                  ? "No connectors configured"
-                  : "Select a connector"}
-              </Typography>
-              <Typography
-                sx={{
-                  fontSize: 13,
-                  color: "text.secondary",
-                  textAlign: "center",
-                  maxWidth: 320,
-                }}
-              >
-                {connectors.length === 0
-                  ? "Add an external MCP server to give Falcon AI access to additional tools."
-                  : "Choose a connector from the list to view its details and tools."}
-              </Typography>
-              {connectors.length === 0 && (
-                <Button
-                  type="button"
-                  variant="outlined"
-                  startIcon={<Iconify icon="mdi:plus" width={16} />}
-                  onClick={handleNew}
-                  sx={{ mt: 2, textTransform: "none", borderRadius: "8px" }}
-                >
-                  Add your first connector
-                </Button>
-              )}
-            </Box>
+            <EmptyState
+              icon="solar:widget-linear"
+              title={
+                connectors.length === 0
+                  ? "No connectors yet"
+                  : "Select a connector"
+              }
+              description={
+                connectors.length === 0
+                  ? "Add an external MCP server to give Chat access to additional tools."
+                  : "Choose a connector from the list to view its details and tools."
+              }
+              action={
+                connectors.length === 0 ? (
+                  <Button
+                    type="button"
+                    variant="contained"
+                    color="primary"
+                    size="small"
+                    onClick={handleNew}
+                  >
+                    Add connector
+                  </Button>
+                ) : undefined
+              }
+              sx={{ pt: 6, pb: 6, justifyContent: "center" }}
+            />
           )}
         </Box>
       </Box>
@@ -434,14 +505,37 @@ export default function ConnectorSettingsPage() {
 // ---------------------------------------------------------------------------
 // Connector Detail (read-only)
 // ---------------------------------------------------------------------------
-function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
+function ConnectorDetail({
+  connector,
+  loading,
+  onEdit,
+  onDelete,
+  onRefresh,
+  signInNotice,
+  onStartSignIn,
+  onContinueSignIn,
+  onCancelSignIn,
+  signInError,
+  onSignInError,
+}) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const statusInfo = getStatusInfo(connector);
   const [testing, setTesting] = useState(false);
   const [discovering, setDiscovering] = useState(false);
   const [reauthing, setReauthing] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  // Ordering, the last-tool guard, optimistic display and rollback are shared
+  // with the Customize pane. The switch reads through the react-query cache
+  // this writes to, so no local copy of the record is needed here.
+  const {
+    toolError,
+    pendingNames,
+    handleToolToggle: toggleTool,
+  } = useConnectorToolPermissions({
+    connector,
+    onApply: () => {},
+    onDrained: onRefresh,
+  });
 
   const tools = connector.discovered_tools || [];
   const enabledTools = connector.enabled_tool_names || [];
@@ -477,7 +571,7 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
     } catch (error) {
       setFeedback({
         severity: "error",
-        message: getActionErrorMessage(error, "Connection test failed."),
+        message: toolActionErrorMessage(error, "Connection test failed."),
       });
     } finally {
       setTesting(false);
@@ -512,7 +606,7 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
     } catch (error) {
       setFeedback({
         severity: "error",
-        message: getActionErrorMessage(error, "Tool discovery failed."),
+        message: toolActionErrorMessage(error, "Tool discovery failed."),
       });
     } finally {
       setDiscovering(false);
@@ -520,7 +614,12 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
   };
 
   const handleReauth = async () => {
+    onCancelSignIn?.();
     setFeedback(null);
+    onSignInError?.(connector.id, null);
+    const alreadyConnected = Boolean(
+      connector?.is_verified && !connector?.last_error,
+    );
     setReauthing(true);
     try {
       const result = await authenticateConnector(connector.id);
@@ -531,8 +630,17 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
         result?.oauth_url ||
         result?.result?.authorizationUrl ||
         result?.result?.authorization_url;
-      if (authUrl) {
-        window.open(authUrl, "falcon_oauth", "width=600,height=700,popup=yes");
+      // Only an https authorization page is opened.
+      const safeAuthUrl = safeOAuthAuthorizationUrl(authUrl);
+      if (safeAuthUrl) {
+        // A blocked popup becomes a notice whose Continue button reuses this
+        // url; one that closes without reporting back offers a new sign-in.
+        onStartSignIn(connector.id, safeAuthUrl.href, { alreadyConnected });
+      } else if (authUrl) {
+        setFeedback({
+          severity: "error",
+          message: "The connector's sign-in address is not allowed.",
+        });
       } else {
         setFeedback({
           severity: "success",
@@ -544,30 +652,14 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
     } catch (error) {
       setFeedback({
         severity: "error",
-        message: getActionErrorMessage(error, "Authentication failed."),
+        message: toolActionErrorMessage(error, "Authentication failed."),
       });
     } finally {
       setReauthing(false);
     }
   };
 
-  const handleToolToggle = async (toolName) => {
-    let updated;
-    if (isToolEnabled(toolName)) {
-      updated = enabledTools.filter((t) => t !== toolName);
-    } else {
-      updated = [...enabledTools, toolName];
-    }
-    try {
-      await updateConnectorTools(connector.id, updated);
-      await onRefresh();
-    } catch (error) {
-      setFeedback({
-        severity: "error",
-        message: getActionErrorMessage(error, "Failed to update tools."),
-      });
-    }
-  };
+  const handleToolToggle = (toolName) => toggleTool(connector.id, toolName);
 
   return (
     <Box
@@ -593,7 +685,7 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
             sx={{
               width: 40,
               height: 40,
-              borderRadius: "10px",
+              borderRadius: "8px",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -601,11 +693,11 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
               color: "primary.main",
             }}
           >
-            <Iconify icon={getConnectorIcon(connector)} width={22} />
+            <Iconify icon={getConnectorIcon(connector)} width={20} />
           </Box>
           <Box>
             <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-              <Typography sx={{ fontSize: 16, fontWeight: 700 }}>
+              <Typography sx={{ fontSize: 16, fontWeight: 600 }}>
                 {connector.name}
               </Typography>
               <Chip
@@ -613,12 +705,11 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
                 size="small"
                 variant="outlined"
                 color={statusInfo.color}
-                sx={{ height: 20, fontSize: 10, fontWeight: 600 }}
               />
             </Box>
             {connector.description && (
               <Typography
-                sx={{ fontSize: 13, color: "text.secondary", mt: 0.25 }}
+                sx={{ fontSize: 12, color: "text.secondary", mt: 0.25 }}
               >
                 {connector.description}
               </Typography>
@@ -633,9 +724,7 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
           p: 2,
           borderRadius: "8px",
           mb: 2,
-          bgcolor: isDark
-            ? alpha(theme.palette.common.white, 0.03)
-            : alpha(theme.palette.common.black, 0.02),
+          bgcolor: "background.neutral",
           border: (t) => `1px solid ${t.palette.divider}`,
         }}
       >
@@ -643,7 +732,7 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
           <Box>
             <Typography
               sx={{
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: 600,
                 color: "text.disabled",
                 mb: 0.25,
@@ -651,14 +740,14 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
             >
               Server URL
             </Typography>
-            <Typography sx={{ fontSize: 13, fontFamily: "monospace" }}>
+            <Typography sx={{ fontSize: 12, fontFamily: "monospace" }}>
               {connector.server_url}
             </Typography>
           </Box>
           <Box>
             <Typography
               sx={{
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: 600,
                 color: "text.disabled",
                 mb: 0.25,
@@ -666,14 +755,14 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
             >
               Authentication
             </Typography>
-            <Typography sx={{ fontSize: 13 }}>
+            <Typography sx={{ fontSize: 12 }}>
               {connector.auth_type || "none"}
             </Typography>
           </Box>
           <Box>
             <Typography
               sx={{
-                fontSize: 11,
+                fontSize: 12,
                 fontWeight: 600,
                 color: "text.disabled",
                 mb: 0.25,
@@ -681,7 +770,7 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
             >
               Transport
             </Typography>
-            <Typography sx={{ fontSize: 13 }}>
+            <Typography sx={{ fontSize: 12 }}>
               {connector.transport || "sse"}
             </Typography>
           </Box>
@@ -690,14 +779,33 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
 
       {/* Error */}
       {connector.last_error && (
-        <Alert severity="error" sx={{ mb: 2, fontSize: 12 }}>
+        <Alert severity="error" sx={{ mb: 2 }}>
           {connector.last_error}
         </Alert>
       )}
 
       {feedback && (
-        <Alert severity={feedback.severity} sx={{ mb: 2, fontSize: 12 }}>
+        <Alert severity={feedback.severity} sx={{ mb: 2 }}>
           {feedback.message}
+        </Alert>
+      )}
+
+      {signInNotice && signInNotice.connectorId === connector.id && (
+        <OAuthSignInNotice
+          notice={signInNotice}
+          onContinue={onContinueSignIn}
+          onSignInAgain={reauthing ? undefined : handleReauth}
+        />
+      )}
+
+      <OAuthSignInError
+        error={signInError}
+        storedError={connector.last_error}
+      />
+
+      {toolError && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          {toolError}
         </Alert>
       )}
 
@@ -707,9 +815,8 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
           type="button"
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="mdi:pencil-outline" width={14} />}
+          startIcon={<Iconify icon="solar:pen-linear" width={14} />}
           onClick={onEdit}
-          sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
         >
           Edit
         </Button>
@@ -718,10 +825,9 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
             type="button"
             size="small"
             variant="outlined"
-            startIcon={<Iconify icon="mdi:refresh" width={14} />}
+            startIcon={<Iconify icon="solar:refresh-linear" width={14} />}
             onClick={handleReauth}
             disabled={reauthing}
-            sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
           >
             {reauthing ? "Authenticating..." : "Re-authenticate"}
           </Button>
@@ -730,10 +836,9 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
           type="button"
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="mdi:magnify" width={14} />}
+          startIcon={<Iconify icon="solar:magnifier-linear" width={14} />}
           onClick={handleDiscover}
           disabled={discovering}
-          sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
         >
           {discovering ? "Discovering..." : "Discover Tools"}
         </Button>
@@ -741,10 +846,9 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
           type="button"
           size="small"
           variant="outlined"
-          startIcon={<Iconify icon="mdi:connection" width={14} />}
+          startIcon={<Iconify icon="solar:plug-circle-linear" width={14} />}
           onClick={handleTest}
           disabled={testing}
-          sx={{ textTransform: "none", borderRadius: "8px", fontSize: 12 }}
         >
           {testing ? "Testing..." : "Test Connection"}
         </Button>
@@ -753,12 +857,9 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
           size="small"
           variant="outlined"
           color="error"
-          startIcon={<Iconify icon="mdi:delete-outline" width={14} />}
+          startIcon={<Iconify icon="solar:trash-bin-trash-linear" width={14} />}
           onClick={onDelete}
           sx={{
-            textTransform: "none",
-            borderRadius: "8px",
-            fontSize: 12,
             ml: "auto",
           }}
         >
@@ -768,30 +869,32 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
 
       {/* Tools */}
       <Divider sx={{ mb: 2 }} />
-      <Typography sx={{ fontSize: 13, fontWeight: 700, mb: 1.5 }}>
+      <Typography sx={{ fontSize: 12, fontWeight: 600, mb: 1.5 }}>
         Discovered Tools{" "}
         {tools.length > 0 && (
           <Chip
             label={tools.length}
             size="small"
             variant="outlined"
-            sx={{ height: 18, fontSize: 10, ml: 0.5 }}
+            sx={{ ml: 0.5 }}
           />
         )}
       </Typography>
 
-      {tools.length === 0 ? (
-        <Box sx={{ textAlign: "center", py: 4 }}>
-          <Iconify
-            icon="mdi:tools"
-            width={36}
-            sx={{ color: "text.disabled", mb: 1 }}
-          />
-          <Typography sx={{ fontSize: 13, color: "text.disabled" }}>
-            No tools discovered yet. Click &ldquo;Discover Tools&rdquo; or
-            &ldquo;Re-authenticate&rdquo; to fetch available tools.
-          </Typography>
-        </Box>
+      {loading ? (
+        <ToolsSkeleton
+          title={null}
+          subtitle={null}
+          groupHeader={false}
+          trailing="switch"
+        />
+      ) : tools.length === 0 ? (
+        <EmptyState
+          icon="solar:toolbox-linear"
+          title="No tools yet"
+          description="Click Discover Tools or Re-authenticate to fetch available tools."
+          sx={{ pt: 6, pb: 6 }}
+        />
       ) : (
         <Box
           sx={{
@@ -825,17 +928,35 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
                   {desc && (
                     <Typography
                       noWrap
-                      sx={{ fontSize: 11, color: "text.secondary" }}
+                      sx={{ fontSize: 12, color: "text.secondary" }}
                     >
                       {desc}
                     </Typography>
                   )}
                 </Box>
-                <Switch
-                  size="small"
-                  checked={enabled}
-                  onChange={() => handleToolToggle(name)}
-                />
+                {/* The guard refuses this click; say so before it. */}
+                <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+                  {pendingNames.includes(name) && (
+                    <CircularProgress
+                      size={14}
+                      role="status"
+                      aria-label="Saving"
+                    />
+                  )}
+                  <CustomTooltip
+                    show={isOnlyEnabledTool(connector, name)}
+                    arrow
+                    size="small"
+                    placement="left"
+                    title={LAST_ENABLED_TOOL_HINT}
+                  >
+                    <Switch
+                      size="small"
+                      checked={enabled}
+                      onChange={() => handleToolToggle(name)}
+                    />
+                  </CustomTooltip>
+                </Box>
               </Box>
             );
           })}
@@ -846,6 +967,19 @@ function ConnectorDetail({ connector, onEdit, onDelete, onRefresh }) {
 }
 
 ConnectorDetail.propTypes = {
+  loading: PropTypes.bool,
+  signInNotice: PropTypes.shape({
+    connectorId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
+    reason: PropTypes.string,
+  }),
+  onStartSignIn: PropTypes.func,
+  onContinueSignIn: PropTypes.func,
+  onCancelSignIn: PropTypes.func,
+  signInError: PropTypes.shape({
+    message: PropTypes.string,
+    serverMessage: PropTypes.string,
+  }),
+  onSignInError: PropTypes.func,
   connector: PropTypes.shape({
     id: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     name: PropTypes.string,
@@ -939,12 +1073,12 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         p: 3,
       }}
     >
-      <Typography sx={{ fontSize: 16, fontWeight: 700, mb: 2.5 }}>
+      <Typography sx={{ fontSize: 16, fontWeight: 600, mb: 2.5 }}>
         {isEdit ? "Edit Connector" : "Add Connector"}
       </Typography>
 
       {error && (
-        <Alert severity="error" sx={{ mb: 2, fontSize: 12 }}>
+        <Alert severity="error" sx={{ mb: 2 }}>
           {error}
         </Alert>
       )}
@@ -962,7 +1096,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         onChange={handleChange("name")}
         sx={{
           mb: 2,
-          "& .MuiInputBase-root": { fontSize: 13, borderRadius: "8px" },
+          "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
         }}
       />
 
@@ -980,7 +1114,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         sx={{
           mb: 2,
           "& .MuiInputBase-root": {
-            fontSize: 13,
+            fontSize: 12,
             borderRadius: "8px",
             fontFamily: "monospace",
           },
@@ -996,7 +1130,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         <Select
           value={form.transport}
           onChange={handleChange("transport")}
-          sx={{ fontSize: 13, borderRadius: "8px" }}
+          sx={{ fontSize: 12, borderRadius: "8px" }}
         >
           <MenuItem value="streamable_http">Streamable HTTP</MenuItem>
           <MenuItem value="sse">SSE (Legacy)</MenuItem>
@@ -1012,7 +1146,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
         <Select
           value={form.auth_type}
           onChange={handleChange("auth_type")}
-          sx={{ fontSize: 13, borderRadius: "8px" }}
+          sx={{ fontSize: 12, borderRadius: "8px" }}
         >
           <MenuItem value="none">None</MenuItem>
           <MenuItem value="oauth">OAuth 2.0</MenuItem>
@@ -1041,7 +1175,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
             onChange={handleChange("auth_header_name")}
             sx={{
               mb: 2,
-              "& .MuiInputBase-root": { fontSize: 13, borderRadius: "8px" },
+              "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
             }}
           />
           <Typography
@@ -1063,7 +1197,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
             onChange={handleChange("auth_header_value")}
             sx={{
               mb: 2,
-              "& .MuiInputBase-root": { fontSize: 13, borderRadius: "8px" },
+              "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
             }}
           />
         </>
@@ -1090,7 +1224,7 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
             onChange={handleChange("auth_header_value")}
             sx={{
               mb: 2,
-              "& .MuiInputBase-root": { fontSize: 13, borderRadius: "8px" },
+              "& .MuiInputBase-root": { fontSize: 12, borderRadius: "8px" },
             }}
           />
         </>
@@ -1103,12 +1237,6 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
           size="small"
           onClick={handleSave}
           disabled={saving}
-          sx={{
-            textTransform: "none",
-            borderRadius: "8px",
-            fontSize: 13,
-            px: 3,
-          }}
         >
           {saving ? "Saving..." : isEdit ? "Save" : "Create"}
         </Button>
@@ -1117,7 +1245,6 @@ function ConnectorEditor({ connector, onSaved, onCancel }) {
           variant="outlined"
           size="small"
           onClick={onCancel}
-          sx={{ textTransform: "none", borderRadius: "8px", fontSize: 13 }}
         >
           Cancel
         </Button>

@@ -20,12 +20,13 @@ import structlog
 from tfc.deployment_telemetry.config import (
     get_telemetry_timeout_seconds,
     get_telemetry_url,
+    telemetry_is_disabled,
 )
 from tfc.deployment_telemetry.schema import MAX_PAYLOAD_BYTES
 
 logger = structlog.get_logger(__name__)
 
-# Must match the receiver's ee.usage.services.deployment_telemetry.SIGNATURE_HEADER
+# Must match the receiver's ee.cloud.telemetry.deployment_telemetry.SIGNATURE_HEADER
 # (request.META "HTTP_X_FAGI_TELEMETRY_SIGNATURE"). A contract test asserts
 # the two sides compute the same signature for the same body+secret.
 SIGNATURE_HEADER = "X-FAGI-Telemetry-Signature"
@@ -74,6 +75,9 @@ class TelemetryClient:
         response body on success (used to read the issued instance secret
         off a registration response).
         """
+        if telemetry_is_disabled():
+            # Last check before any network call: off means nothing is sent.
+            return TelemetryResponse(ok=False)
         body = _encode(payload)
         if len(body) > MAX_PAYLOAD_BYTES:
             logger.warning("deployment_telemetry_payload_too_large", endpoint=path)

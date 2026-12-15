@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "grafana-mcp"
+version: "1.0.0"
+name: "Grafana Cloud MCP"
+description: "Remote MCP server for Grafana Cloud dashboards, PromQL/LogQL queries, alerts, and OnCall shifts."
+vendor:
+  name: "Grafana Labs"
+  domains:
+    - "grafana.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "observability"
+  - "metrics"
+  - "mcp"
+tags:
+  - "grafana"
+  - "promql"
+  - "loki"
+  - "mcp"
+docsUrl: "https://grafana.com/docs/grafana-cloud/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://grafana.com/docs/grafana-cloud/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

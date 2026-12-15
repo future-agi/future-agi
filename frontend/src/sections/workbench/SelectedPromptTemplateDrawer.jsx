@@ -2,7 +2,6 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -23,6 +22,9 @@ import { LoadingButton } from "@mui/lab";
 import { usePromptWorkbenchContext } from "./createPrompt/WorkbenchContext";
 import { getRandomId } from "src/utils/utils";
 import { ConfirmDialog } from "src/components/custom-dialog";
+import { normalizeModelOption } from "src/components/custom-model-dropdown/common";
+import SideDrawer from "src/components/side-drawer";
+import { LazyLoadingTemplate } from "./lazy-loading-template";
 
 export const SelectedPromptTemplateDrawer = ({
   open,
@@ -74,8 +76,16 @@ export const SelectedPromptTemplateDrawer = ({
         ...rest,
         id: getRandomId(),
       })) || [];
-    const newModelConfig =
+    const snapshotConfiguration =
       data?.promptConfig?.prompt_config_snapshot?.configuration || {};
+    const newModelConfig = snapshotConfiguration.model_detail
+      ? {
+          ...snapshotConfiguration,
+          model_detail: normalizeModelOption(
+            snapshotConfiguration.model_detail,
+          ),
+        }
+      : snapshotConfiguration;
 
     // Create a copy of the existing prompts
     const updatedPrompts = [...prompts];
@@ -185,10 +195,16 @@ export const SelectedPromptTemplateDrawer = ({
     };
   }, []);
 
+  // FA-PROMPTS-02: the template's own description, or nothing; never a
+  // fixed line that belongs to another template.
+  const templateDescription = [data?.desc, data?.promptConfig?.description]
+    .find((text) => typeof text === "string" && text.trim())
+    ?.trim();
+
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="lg"
         PaperProps={{
           sx: {
             height: "100vh",
@@ -196,8 +212,6 @@ export const SelectedPromptTemplateDrawer = ({
             overflowY: "hidden",
             zIndex: 9999,
             borderRadius: "0 !important",
-            backgroundColor: "background.paper",
-            width: "80%",
           },
         }}
         ModalProps={{
@@ -221,7 +235,7 @@ export const SelectedPromptTemplateDrawer = ({
             size="small"
             startIcon={
               <Iconify
-                icon="formkit:left"
+                icon="solar:arrow-left-linear"
                 width={24}
                 height={24}
                 color={"text.primary"}
@@ -230,11 +244,10 @@ export const SelectedPromptTemplateDrawer = ({
             onClick={onClose}
             disabled={isCreatingDraft}
             sx={{
-              color: "text.disabled",
-              padding: "4px 12px",
-              height: "30px",
+              // Readable while enabled; MUI's disabled
+              // colour still applies while the draft is being created.
+              color: "text.secondary",
               typography: "s1",
-              fontWeight: "fontWeightMedium",
               "& .MuiButton-startIcon": {
                 marginRight: "10px",
               },
@@ -243,10 +256,14 @@ export const SelectedPromptTemplateDrawer = ({
             Back
           </Button>
 
-          <IconButton disabled={isCreatingDraft} onClick={onClose}>
+          <IconButton
+            disabled={isCreatingDraft}
+            onClick={onClose}
+            aria-label="Close"
+          >
             <Iconify
               color={isCreatingDraft ? "text.disabled" : "text.primary"}
-              icon="mingcute:close-line"
+              icon="solar:close-linear"
             />
           </IconButton>
         </Stack>
@@ -268,14 +285,15 @@ export const SelectedPromptTemplateDrawer = ({
               >
                 {data?.promptConfig?.name}
               </Typography>
-              <Typography
-                typography="s2"
-                color="text.secondary"
-                fontWeight={"fontWeightRegular"}
-              >
-                Generate engaging blog posts on any topic with SEO optimization
-                and clear structure.
-              </Typography>
+              {templateDescription ? (
+                <Typography
+                  typography="s2"
+                  color="text.secondary"
+                  fontWeight={"fontWeightRegular"}
+                >
+                  {templateDescription}
+                </Typography>
+              ) : null}
             </Box>
 
             <LoadingButton
@@ -283,11 +301,6 @@ export const SelectedPromptTemplateDrawer = ({
               disabled={isCreatingDraft}
               variant="contained"
               color="primary"
-              sx={{
-                px: "24px",
-                borderRadius: "6px",
-                height: "38px",
-              }}
               onClick={handleWritePrompt}
             >
               <Typography typography="s1" fontWeight={"fontWeightMedium"}>
@@ -349,7 +362,7 @@ export const SelectedPromptTemplateDrawer = ({
         ),
       )} */}
         </Stack>
-      </Drawer>
+      </SideDrawer>
       <ConfirmDialog
         content="Are you sure you want to close? Your work will be lost"
         action={

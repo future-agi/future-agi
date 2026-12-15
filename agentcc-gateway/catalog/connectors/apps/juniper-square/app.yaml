@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "juniper-square"
+version: "1.0.0"
+name: "Juniper Square"
+description: "Partnership operations and fund admin platform for private equity and real estate GPs and LPs."
+vendor:
+  name: "Juniper Square"
+  domains:
+    - "junipersquare.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "fund-admin"
+  - "private-markets"
+  - "finance"
+tags:
+  - "juniper-square"
+  - "real-estate-pe"
+  - "lp-portal"
+  - "distributions"
+docsUrl: "https://developers.junipersquare.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.junipersquare.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -8,6 +8,8 @@ import {
   AccordionSummary,
 } from "../../AccordianElements";
 import PropTypes from "prop-types";
+import RerunScopeField from "../RerunScopeField";
+import { withRerunScope } from "../rerunScope";
 import ConfigureKeys from "../../Common/ConfigureKeys/ConfigureKeys";
 import AddLabelInput from "./AddLabelInput";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -27,14 +29,16 @@ import { useDatasetColumnConfig } from "src/api/develop/develop-detail";
 import { transformDynamicColumnConfig } from "../common";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
+import { rerunResultToast } from "../rerunResult";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const getDefaultValue = () => {
   return {
-    columnId: "",
+    column_id: "",
     labels: [],
-    languageModelId: "",
+    language_model_id: "",
     concurrency: "",
-    newColumnName: "",
+    new_column_name: "",
   };
 };
 
@@ -47,13 +51,7 @@ export const ClassificationChild = ({
   const { refreshGrid } = useDevelopDetailContext();
 
   const { control, handleSubmit, reset } = useForm({
-    defaultValues: {
-      columnId: "",
-      labels: [],
-      languageModelId: "",
-      concurrency: "",
-      newColumnName: "",
-    },
+    defaultValues: getDefaultValue(),
     resolver: zodResolver(
       ClassificationValidationSchema(!!onFormSubmit, !!editId),
     ),
@@ -66,7 +64,6 @@ export const ClassificationChild = ({
     if (initialData) {
       reset(initialData);
     } else if (!editId) {
-      // Reset to default values when opening for new column (no editId)
       reset(getDefaultValue());
     }
   }, [initialData, reset, editId]);
@@ -79,7 +76,6 @@ export const ClassificationChild = ({
         variant: "success",
       });
       reset();
-      // null for gridRef option and true for set column.
       refreshGrid(null, true);
       onClose();
     },
@@ -111,43 +107,38 @@ export const ClassificationChild = ({
         endpoints.develop.addColumns.updateDynamicColumn(editId),
         data,
       ),
-    onSuccess: () => {
-      enqueueSnackbar("Classification column updated successfully", {
-        variant: "success",
-      });
+    onSuccess: (res) => {
+      const toast = rerunResultToast("Classification", res);
+      enqueueSnackbar(toast.text, { variant: toast.variant });
       refreshGrid();
       onClose();
     },
   });
 
-  const transformFormToApi = (formValues) => {
-    const { columnId, newColumnName, languageModelId, ...rest } = formValues;
-    return {
-      ...rest,
-      column_id: columnId,
-      new_column_name: newColumnName,
-      language_model_id: languageModelId,
-    };
-  };
-
+  const [rerunScope, setRerunScope] = useState("all");
   const onSubmit = (formValues) => {
     if (editId) {
-      updateColumn({
-        config: transformFormToApi(formValues),
-        operation_type: "classify",
-      });
+      updateColumn(
+        withRerunScope(
+          {
+            config: formValues,
+            operation_type: "classify",
+          },
+          rerunScope,
+        ),
+      );
       return;
     }
     if (onFormSubmit) {
       onFormSubmit({ ...formValues, type: "classification" });
     } else {
-      addColumn(transformFormToApi(formValues));
+      addColumn(formValues);
     }
   };
 
   const handlePreview = handleSubmit((formValues) => {
     if (!onFormSubmit) {
-      preview(transformFormToApi(formValues));
+      preview(formValues);
     }
   });
 
@@ -176,17 +167,18 @@ export const ClassificationChild = ({
             mb: 2,
           }}
         >
-          <Typography fontWeight={700} color="text.secondary">
+          <Typography fontWeight={600} color="text.secondary">
             {editId ? "Edit Classification" : "Classification"}
           </Typography>
           <IconButton
+            aria-label="Close classification"
             onClick={() => {
               reset();
               onClose();
             }}
             size="small"
           >
-            <Iconify icon="mingcute:close-line" />
+            <Iconify icon="solar:close-linear" />
           </IconButton>
         </Box>
         <Box
@@ -206,7 +198,7 @@ export const ClassificationChild = ({
               placeholder="Enter column name"
               control={control}
               required={!onFormSubmit}
-              fieldName="newColumnName"
+              fieldName="new_column_name"
             />
           )}
           <FormSearchSelectFieldControl
@@ -215,7 +207,7 @@ export const ClassificationChild = ({
             label="Column"
             size="small"
             control={control}
-            fieldName="columnId"
+            fieldName="column_id"
             options={allColumns.map((column) => ({
               label: column.headerName,
               value: column.field,
@@ -223,7 +215,7 @@ export const ClassificationChild = ({
           />
           <Accordion defaultExpanded>
             <AccordionSummary>
-              <Typography fontSize="12px" fontWeight={700}>
+              <Typography fontSize="12px" fontWeight={600}>
                 Labels
               </Typography>
             </AccordionSummary>
@@ -237,7 +229,7 @@ export const ClassificationChild = ({
           </Accordion>
           <CustomModelDropdownControl
             control={control}
-            fieldName="languageModelId"
+            fieldName="language_model_id"
             label="Model"
             searchDropdown
             size="small"
@@ -272,6 +264,9 @@ export const ClassificationChild = ({
             fieldType="number"
           />
         </Box>
+        {editId && (
+          <RerunScopeField value={rerunScope} onChange={setRerunScope} />
+        )}
         <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
           {!onFormSubmit && (
             <LoadingButton
@@ -312,7 +307,6 @@ ClassificationChild.propTypes = {
 };
 
 const Classification = ({ initialData, onFormSubmit }) => {
-  // Using individual store
   const { openClassification, setOpenClassification } =
     useClassificationStore();
 
@@ -330,19 +324,23 @@ const Classification = ({ initialData, onFormSubmit }) => {
     select: (data) => data?.data?.result?.metadata,
   });
 
+  const covered = useDrawerCovered(openClassification);
   return (
     <Drawer
       anchor="right"
       open={openClassification}
+      sx={coveredDrawerSx(covered)}
       onClose={onClose}
-      variant="persistent"
+      variant="temporary"
       PaperProps={{
+        role: "dialog",
+        "aria-modal": true,
+        "aria-label": "Classification",
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          boxShadow: "-10px 0px 100px #00000035",
-          borderRadius: "10px",
+          borderRadius: "8px",
           backgroundColor: "background.paper",
         },
       }}

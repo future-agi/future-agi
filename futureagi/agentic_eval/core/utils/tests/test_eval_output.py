@@ -3,6 +3,7 @@
 import pytest
 
 from agentic_eval.core.utils.llm_payloads import (
+    _enforce_strict_json_schema,
     choices_judge_instructions,
     compute_choices_failure,
     is_valid_choices_result,
@@ -22,9 +23,41 @@ def _envelope(result_schema: dict) -> dict:
                     "explanation": {"type": "string"},
                 },
                 "required": ["result", "explanation"],
+                "additionalProperties": False,
             },
         },
     }
+
+
+def _assert_strict_structured_output(node):
+    """OpenAI strict structured outputs: every object lists all its properties
+    as required and sets ``additionalProperties: false`` (OME-2649)."""
+    if isinstance(node, dict):
+        if node.get("type") == "object":
+            assert node.get("additionalProperties") is False, node
+            assert sorted(node.get("required", [])) == sorted(node["properties"]), node
+        for value in node.values():
+            _assert_strict_structured_output(value)
+    elif isinstance(node, list):
+        for value in node:
+            _assert_strict_structured_output(value)
+
+
+@pytest.mark.parametrize(
+    "args, kwargs",
+    [
+        (("Pass/Fail",), {}),
+        (("score",), {}),
+        (("numeric",), {}),
+        (("choices", ["A", "B"]), {}),
+        (("choices", ["A", "B"]), {"multi_choice": True}),
+        (("reason",), {}),
+    ],
+)
+def test_schema_is_valid_for_strict_structured_outputs(args, kwargs):
+    fmt = response_format_schema(*args, **kwargs)
+    assert fmt["type"] == "json_schema"
+    _assert_strict_structured_output(fmt["json_schema"]["schema"])
 
 
 class TestResponseFormatSchema:
@@ -40,9 +73,9 @@ class TestResponseFormatSchema:
         )
 
     def test_choices_returns_enum_with_choices(self):
-        assert response_format_schema("choices", ["High", "Medium", "Low"]) == _envelope(
-            {"type": "string", "enum": ["High", "Medium", "Low"]}
-        )
+        assert response_format_schema(
+            "choices", ["High", "Medium", "Low"]
+        ) == _envelope({"type": "string", "enum": ["High", "Medium", "Low"]})
 
     def test_choices_multi_returns_array_schema(self):
         # OpenAI strict mode rejects minItems/uniqueItems; helper deliberately omits them.
@@ -81,7 +114,10 @@ class TestResponseFormatSchema:
         choices = ["A", "B"]
         schema = response_format_schema("choices", choices)
         choices.append("C")
-        assert schema["json_schema"]["schema"]["properties"]["result"]["enum"] == ["A", "B"]
+        assert schema["json_schema"]["schema"]["properties"]["result"]["enum"] == [
+            "A",
+            "B",
+        ]
 
     def test_choices_list_is_copied_for_multi_too(self):
         choices = ["A", "B"]
@@ -119,7 +155,9 @@ class TestComputeChoicesFailure:
     SCORES = {"Passed": 1.0, "Failed": 0.0}
 
     def test_single_with_scores_passes_above_threshold(self):
-        assert compute_choices_failure("Passed", self.CHOICES, self.SCORES, 0.5) is False
+        assert (
+            compute_choices_failure("Passed", self.CHOICES, self.SCORES, 0.5) is False
+        )
 
     def test_single_with_scores_fails_below_threshold(self):
         assert compute_choices_failure("Failed", self.CHOICES, self.SCORES, 0.5) is True
@@ -128,7 +166,9 @@ class TestComputeChoicesFailure:
         assert compute_choices_failure("Other", self.CHOICES, self.SCORES, 0.5) is True
 
     def test_single_with_scores_case_insensitive(self):
-        assert compute_choices_failure("passed", self.CHOICES, self.SCORES, 0.5) is False
+        assert (
+            compute_choices_failure("passed", self.CHOICES, self.SCORES, 0.5) is False
+        )
 
     def test_single_with_scores_invalid_score_value_fails(self):
         scores = {"Passed": "not_a_number"}
@@ -148,7 +188,11 @@ class TestComputeChoicesFailure:
 
     def test_multi_with_scores_mean_below_threshold(self):
         result = compute_choices_failure(
-            ["Passed", "Failed", "Failed"], self.CHOICES, self.SCORES, 0.5, multi_choice=True
+            ["Passed", "Failed", "Failed"],
+            self.CHOICES,
+            self.SCORES,
+            0.5,
+            multi_choice=True,
         )
         assert result is True  # (1+0+0)/3 = 0.333 < 0.5
 
@@ -178,9 +222,12 @@ class TestComputeChoicesFailure:
 
     def test_multi_flag_with_string_value_falls_back_to_single(self):
         # multi_choice=True but result is a string — treated as single-choice
-        assert compute_choices_failure(
-            "Passed", self.CHOICES, self.SCORES, 0.5, multi_choice=True
-        ) is False
+        assert (
+            compute_choices_failure(
+                "Passed", self.CHOICES, self.SCORES, 0.5, multi_choice=True
+            )
+            is False
+        )
 
 
 class TestIsValidChoicesResult:
@@ -196,22 +243,24 @@ class TestIsValidChoicesResult:
         assert is_valid_choices_result("Joy", self.CHOICES) is False
 
     def test_multi_all_valid(self):
-        assert is_valid_choices_result(
-            ["Love", "Sadness"], self.CHOICES, multi_choice=True
-        ) is True
+        assert (
+            is_valid_choices_result(
+                ["Love", "Sadness"], self.CHOICES, multi_choice=True
+            )
+            is True
+        )
 
     def test_multi_one_invalid(self):
-        assert is_valid_choices_result(
-            ["Love", "Joy"], self.CHOICES, multi_choice=True
-        ) is False
+        assert (
+            is_valid_choices_result(["Love", "Joy"], self.CHOICES, multi_choice=True)
+            is False
+        )
 
     def test_multi_empty_list_invalid(self):
         assert is_valid_choices_result([], self.CHOICES, multi_choice=True) is False
 
     def test_multi_flag_with_string_falls_back_to_single(self):
-        assert is_valid_choices_result(
-            "Love", self.CHOICES, multi_choice=True
-        ) is True
+        assert is_valid_choices_result("Love", self.CHOICES, multi_choice=True) is True
 
 
 class TestJudgeInstructions:
@@ -235,3 +284,88 @@ class TestJudgeInstructions:
     def test_choices_omits_score_hint_when_empty(self):
         text = choices_judge_instructions(["A", "B"])
         assert "Score mapping" not in text
+
+
+def _iter_object_schemas(node):
+    """Yield every subschema dict whose type is object or that defines properties."""
+    if isinstance(node, list):
+        for item in node:
+            yield from _iter_object_schemas(item)
+        return
+    if not isinstance(node, dict):
+        return
+    if node.get("type") == "object" or isinstance(node.get("properties"), dict):
+        yield node
+        for prop in (node.get("properties") or {}).values():
+            yield from _iter_object_schemas(prop)
+    for key in ("items", "additionalProperties"):
+        child = node.get(key)
+        if isinstance(child, (dict, list)):
+            yield from _iter_object_schemas(child)
+    for branch_key in ("anyOf", "oneOf", "allOf"):
+        branches = node.get(branch_key)
+        if isinstance(branches, list):
+            yield from _iter_object_schemas(branches)
+    for defs_key in ("$defs", "definitions"):
+        defs = node.get(defs_key)
+        if isinstance(defs, dict):
+            for def_schema in defs.values():
+                yield from _iter_object_schemas(def_schema)
+
+
+class TestStrictJsonSchemaCompliance:
+    @pytest.mark.parametrize(
+        "output_type,choices,multi_choice",
+        [
+            ("Pass/Fail", None, False),
+            ("score", None, False),
+            ("numeric", None, False),
+            ("choices", ["Pass", "Fail"], False),
+            ("choices", ["A", "B", "C"], True),
+            ("reason", None, False),
+        ],
+    )
+    def test_all_object_schemas_strict(self, output_type, choices, multi_choice):
+        payload = response_format_schema(
+            output_type, choices, multi_choice=multi_choice
+        )
+        root = payload["json_schema"]["schema"]
+        objects = list(_iter_object_schemas(root))
+        assert objects
+        for obj in objects:
+            assert obj["additionalProperties"] is False
+            props = list(obj.get("properties", {}).keys())
+            assert set(obj.get("required", [])) == set(props)
+            assert len(obj.get("required", [])) == len(props)
+
+    def test_enforce_strict_recurses_nested_objects_and_arrays(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "result": {
+                    "type": "object",
+                    "properties": {
+                        "score": {"type": "number"},
+                        "items": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "label": {"type": "string"},
+                                    "note": {"type": "string"},
+                                },
+                                "required": ["label"],
+                            },
+                        },
+                    },
+                },
+                "explanation": {"type": "string"},
+            },
+            "required": ["result"],
+        }
+        strict = _enforce_strict_json_schema(schema)
+        objects = list(_iter_object_schemas(strict))
+        assert len(objects) == 3
+        for obj in objects:
+            assert obj["additionalProperties"] is False
+            assert set(obj["required"]) == set(obj["properties"].keys())

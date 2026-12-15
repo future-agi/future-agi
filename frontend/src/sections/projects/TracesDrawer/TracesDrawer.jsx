@@ -9,13 +9,15 @@ import {
   Tab,
   Skeleton,
 } from "@mui/material";
+import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
+import { readQuery, endpoints } from "src/utils/axios";
 import { useScrollEnd } from "src/hooks/use-scroll-end";
 
-import SessionHistory from "./SessionHistory";
+import SessionConversation from "./SessionConversation";
+import { MAX_LOADED_TRACES } from "./sessionView";
 import SessionEvalsList from "./SessionEvalsList";
 import logger from "src/utils/logger";
 import { format, parseISO } from "date-fns";
@@ -26,6 +28,9 @@ import { useParams } from "react-router";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
 import { formatMs } from "src/utils/utils";
 import InlineAnnotator from "src/components/InlineAnnotator";
+import { CaptureCoverageNotice } from "src/components/traceDetail/TraceDetailPanel";
+import { useWorkspace } from "src/contexts/WorkspaceContext";
+import { formatCost } from "../LLMTracing/formatters";
 
 function a11yProps(index) {
   return {
@@ -34,7 +39,20 @@ function a11yProps(index) {
   };
 }
 
-const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
+// Rows across every loaded page of the session-query infinite data.
+const countLoadedTraces = (data) =>
+  data?.pages?.reduce(
+    (count, page) => count + (page?.data?.result?.response?.length ?? 0),
+    0,
+  ) ?? 0;
+
+const TracesDrawer = ({
+  open,
+  onClose,
+  rowData,
+  userIdForUserMode,
+  navigationContext,
+}) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
   const projectIdToUse = projectId || observeId;
@@ -45,45 +63,167 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
   const { viewType, setViewType } = useTraceDrawerStore();
 
   const activeSessionId = currentSessionId || sessionId;
+  const { currentWorkspaceId } = useWorkspace();
+  const hasListContext = navigationContext !== undefined;
+  const contextInScope =
+    !hasListContext ||
+    Boolean(
+      currentWorkspaceId &&
+        navigationContext?.workspace_id === currentWorkspaceId &&
+        (navigationContext.project_id === null ||
+          (typeof navigationContext.project_id === "string" &&
+            navigationContext.project_id)) &&
+        Array.isArray(navigationContext.filters) &&
+        Array.isArray(navigationContext.sort_params),
+    );
 
   const {
-    data: _traceDetail,
+    data: queryData,
+    isPlaceholderData,
     isLoading,
     fetchNextPage,
+    hasNextPage,
     isFetchingNextPage,
     isFetching,
+    isError,
+    refetch,
   } = useInfiniteQuery({
-    queryKey: ["traceSession", activeSessionId, userIdForUserMode],
+    queryKey: [
+      "traceSession",
+      "capture-coverage-v1",
+      activeSessionId,
+      userIdForUserMode,
+      currentWorkspaceId,
+      navigationContext,
+    ],
     queryFn: ({ pageParam }) => {
-      return axios.get(`${endpoints.project.traceSession}${activeSessionId}/`, {
-        params: {
-          page_number: pageParam,
-          page_size: 10,
-          ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
+      if (!contextInScope) throw new Error("Session list workspace changed");
+      return readQuery(
+        endpoints.project.traceSessionQuery(activeSessionId),
+        {
+          params: {
+            page_number: pageParam,
+            page_size: 10,
+            ...(userIdForUserMode ? { user_id: userIdForUserMode } : {}),
+            ...(navigationContext !== undefined
+              ? { navigation_context: JSON.stringify(navigationContext) }
+              : {}),
+          },
         },
-      });
+      );
     },
     getNextPageParam: (page, _, pageParams) => {
       return page.data?.result?.next ? pageParams + 1 : null;
     },
     initialPageParam: 0,
-    enabled: Boolean(activeSessionId),
+    enabled: Boolean(activeSessionId) && contextInScope,
   });
+  // Disabled queries can retain cached data; global keepPreviousData can also
+  // supply another context's pages. Gate every consumer, not only the arrows.
+  const _traceDetail =
+    contextInScope && (!hasListContext || !isPlaceholderData)
+      ? queryData
+      : undefined;
+  // Hidden or out-of-scope data never offers more pages or a load error.
+  const canLoadMore = Boolean(_traceDetail) && Boolean(hasNextPage);
+  const loadError = contextInScope && Boolean(isError);
 
+  // "Load all traces": fetch the remaining pages up to MAX_LOADED_TRACES.
+  // loadAllRun holds the id of the only run allowed to keep paging; the loop
+  // checks it before every page, so bumping it stops an in-flight run after
+  // its current page.
+  const loadAllRun = React.useRef(0);
+  // The run shown as loading and the session it pages; null when none runs.
+  const [loadAllShown, setLoadAllShown] = React.useState(null);
+  // Derived, so a close or a session change hides it at once, even before a
+  // cancelled run's last page settles.
+  const loadingAll =
+    open &&
+    loadAllShown !== null &&
+    loadAllShown.sessionId === activeSessionId;
+  const stopLoadAll = () => {
+    loadAllRun.current += 1;
+    setLoadAllShown(null);
+  };
+  // The parent can also close the drawer or swap the session without going
+  // through handleClose or the arrows. Either change, or an unmount, cancels
+  // the running loop. Only the ref changes here; no state is derived.
+  React.useEffect(
+    () => () => {
+      loadAllRun.current += 1;
+    },
+    [open, activeSessionId],
+  );
+  const handleLoadAll = async () => {
+    if (
+      loadingAll ||
+      !contextInScope ||
+      (hasListContext && isPlaceholderData)
+    ) {
+      return;
+    }
+    const run = loadAllRun.current + 1;
+    loadAllRun.current = run;
+    setLoadAllShown({ run, sessionId: activeSessionId });
+    try {
+      // cancelRefetch: false joins a page fetch that is already running.
+      let result = await fetchNextPage({ cancelRefetch: false });
+      while (
+        run === loadAllRun.current &&
+        !result?.isError &&
+        result?.hasNextPage &&
+        countLoadedTraces(result?.data) < MAX_LOADED_TRACES
+      ) {
+        result = await fetchNextPage({ cancelRefetch: false });
+      }
+    } finally {
+      // Clear only this run's entry, even when it was cancelled, so a newer
+      // run keeps its indicator and a stopped one never sticks.
+      setLoadAllShown((shown) => (shown?.run === run ? null : shown));
+    }
+  };
+
+  // useScrollEnd binds through a callback ref, so the listener follows the
+  // node: the Evals box, a remounted SessionConversation, or a reopened
+  // drawer. It always calls the latest callback, so it needs no deps.
   const scrollRef = useScrollEnd(() => {
-    if (isFetchingNextPage || isLoading) {
+    if (
+      !contextInScope ||
+      (hasListContext && isPlaceholderData) ||
+      isFetchingNextPage ||
+      isLoading ||
+      loadingAll
+    ) {
       return;
     }
     fetchNextPage();
-  }, [isFetchingNextPage, isLoading]);
+  });
 
   const sessionMetadata =
     _traceDetail?.pages[0]?.data?.result?.session_metadata;
-  const traceDetail =
-    _traceDetail?.pages?.reduce((acc, page) => {
-      logger.debug({ page });
-      return [...acc, ...page.data.result.response];
-    }, []) || [];
+  const captureCoverage =
+    _traceDetail?.pages[0]?.data?.result?.capture_coverage;
+  // Stable between renders, so the conversation's turn and search memos only
+  // rebuild when a page actually arrives.
+  const traces = React.useMemo(
+    () =>
+      _traceDetail?.pages?.reduce((acc, page) => {
+        logger.debug({ page });
+        return [...acc, ...page.data.result.response];
+      }, []) || [],
+    [_traceDetail],
+  );
+
+  // On an infinite query, refetch() only re-reads pages already loaded. When a
+  // later page failed, retry that page; otherwise (nothing loaded, or no next
+  // page to retry) refetch.
+  const handleRetry = () => {
+    if (traces.length > 0 && canLoadMore) {
+      fetchNextPage({ cancelRefetch: false });
+      return;
+    }
+    refetch();
+  };
 
   const handleTraceNavigation = (direction) => {
     const sessionIdKey =
@@ -91,6 +231,7 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
     const targetId = sessionMetadata?.[sessionIdKey];
 
     if (targetId) {
+      stopLoadAll();
       setNavigationDirection(direction);
       setCurrentSessionId(targetId);
     }
@@ -100,6 +241,7 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
   const hasPrevTrace = Boolean(sessionMetadata?.previous_session_id);
 
   const handleClose = () => {
+    stopLoadAll();
     onClose();
     setCurrentSessionId(null);
     setNavigationDirection(null);
@@ -112,6 +254,8 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
     isFetching && !isFetchingNextPage && !sessionMetadata;
   const isNextLoading = isNavigationLoading && navigationDirection === "next";
   const isPrevLoading = isNavigationLoading && navigationDirection === "prev";
+
+  const covered = useDrawerCovered(open);
 
   React.useEffect(() => {
     if (!isFetching && navigationDirection) {
@@ -126,6 +270,7 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
       onClose={handleClose}
       BackdropProps={{ invisible: true }}
       sx={{
+        ...coveredDrawerSx(covered),
         width: "97.5vw",
         flexShrink: 0,
         "& .MuiDrawer-paper": {
@@ -208,20 +353,14 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
                         : "N/A"}
                     </Typography>
                   }
-                  icon={<Iconify icon="radix-icons:clock" width={14} />}
+                  icon={<Iconify icon="solar:clock-circle-linear" width={14} />}
                   sx={{
                     border: "1px solid",
                     borderColor: "divider",
                     backgroundColor: "background.default",
                     color: "text.secondary",
-                    height: "25px",
-                    paddingX: 0.5,
-                    borderRadius: "8px",
                     "& .MuiChip-icon": {
-                      color:
-                        theme.palette.mode === "light"
-                          ? "text.primary"
-                          : "text.secondary",
+                      color: "text.secondary",
                     },
                     "&:hover": {
                       backgroundColor: "background.paper",
@@ -236,10 +375,10 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
                       sx={{ color: "text.primary" }}
                       fontWeight={"fontWeightRegular"}
                     >
-                      Total Cost:{" "}
-                      {sessionMetadata?.total_cost
-                        ? `${sessionMetadata.total_cost}`
-                        : "N/A"}
+                      {captureCoverage ? "Observed Cost: " : "Total Cost: "}
+                      {sessionMetadata?.total_cost == null
+                        ? "N/A"
+                        : formatCost(sessionMetadata.total_cost)}
                     </Typography>
                   }
                   icon={
@@ -257,9 +396,6 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
                     borderColor: "divider",
                     backgroundColor: "background.default",
                     color: "text.secondary",
-                    height: "25px",
-                    paddingX: 0.5,
-                    borderRadius: "8px",
                     "& .MuiChip-icon": {
                       filter:
                         theme.palette.mode === "light"
@@ -290,9 +426,6 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
                     borderColor: "divider",
                     backgroundColor: "background.default",
                     color: "text.secondary",
-                    height: "25px",
-                    paddingX: 0.5,
-                    borderRadius: "8px",
                     "&:hover": {
                       backgroundColor: "background.paper",
                       borderColor: "divider",
@@ -320,9 +453,6 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
                     borderColor: "divider",
                     backgroundColor: "background.default",
                     color: "text.secondary",
-                    height: "25px",
-                    paddingX: 0.5,
-                    borderRadius: "8px",
                     "&:hover": {
                       backgroundColor: "background.paper",
                       borderColor: "divider",
@@ -340,20 +470,14 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
                         User ID: {sessionMetadata.user_id}
                       </Typography>
                     }
-                    icon={<Iconify icon="mdi:account-outline" width={14} />}
+                    icon={<Iconify icon="solar:user-linear" width={14} />}
                     sx={{
                       border: "1px solid",
                       borderColor: "divider",
                       backgroundColor: "background.default",
                       color: "text.secondary",
-                      height: "25px",
-                      paddingX: 0.5,
-                      borderRadius: "8px",
                       "& .MuiChip-icon": {
-                        color:
-                          theme.palette.mode === "light"
-                            ? "text.primary"
-                            : "text.secondary",
+                        color: "text.secondary",
                       },
                       "&:hover": {
                         backgroundColor: "background.paper",
@@ -365,6 +489,7 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
               </>
             )}
           </Box>
+          <CaptureCoverageNotice coverage={captureCoverage} />
           <Box sx={{ borderBottom: 1, borderColor: "divider" }}>
             <Tabs
               value={activeTab}
@@ -372,15 +497,7 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
               aria-label="session drawer tabs"
               textColor="primary"
               indicatorColor="primary"
-              sx={{
-                typography: "s2",
-                "& .Mui-selected": {
-                  color: "primary.main",
-                  fontWeight: "fontWeightSemiBold",
-                },
-                "& .MuiTabs-indicator": {
-                  backgroundColor: "primary.main",
-                },
+              sx={{ boxShadow: "none",
                 "& .MuiTab-root": {
                   paddingX: 1.75,
                 },
@@ -389,11 +506,7 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
               <Tab
                 icon={
                   <SvgColor
-                    sx={{
-                      bgcolor: "primary.main",
-                      height: "16px",
-                      width: "16px",
-                    }}
+                    sx={{ width: "16px" }}
                     src={"/assets/icons/ic_message.svg"}
                   />
                 }
@@ -402,13 +515,7 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
                 {...a11yProps(0)}
               />
               <Tab
-                icon={
-                  <Iconify
-                    icon="solar:chart-square-bold"
-                    width={16}
-                    sx={{ color: "primary.main" }}
-                  />
-                }
+                icon={<Iconify icon="solar:chart-square-bold" width={16} />}
                 iconPosition="start"
                 label="Evals"
                 {...a11yProps(1)}
@@ -429,24 +536,28 @@ const TracesDrawer = ({ open, onClose, rowData, userIdForUserMode }) => {
             <Filters viewType={viewType} setViewType={setViewType} />
           )}
         </Box>
-        <Box
-          sx={{
-            flex: 1,
-            overflow: "auto",
-          }}
-          ref={scrollRef}
-        >
-          {activeTab === 0 ? (
-            <SessionHistory
-              traceDetail={traceDetail}
-              loading={isInitialLoading}
-              isFetchingNextPage={isFetchingNextPage}
-              activeSessionId={activeSessionId}
-            />
-          ) : (
+        {activeTab === 0 ? (
+          // key resets search, selection and the open trace per session.
+          <SessionConversation
+            key={activeSessionId}
+            traces={traces}
+            loaded={Boolean(_traceDetail?.pages?.length)}
+            loading={isInitialLoading}
+            isFetchingNextPage={isFetchingNextPage}
+            hasNextPage={canLoadMore}
+            loadingAll={loadingAll}
+            onLoadAll={handleLoadAll}
+            error={loadError}
+            onRetry={handleRetry}
+            activeSessionId={activeSessionId}
+            projectId={projectIdToUse}
+            scrollRef={scrollRef}
+          />
+        ) : (
+          <Box sx={{ flex: 1, overflow: "auto" }} ref={scrollRef}>
             <SessionEvalsList sessionId={activeSessionId} />
-          )}
-        </Box>
+          </Box>
+        )}
       </Box>
     </Drawer>
   );
@@ -457,6 +568,7 @@ TracesDrawer.propTypes = {
   onClose: PropTypes.func.isRequired,
   rowData: PropTypes.object,
   userIdForUserMode: PropTypes.string,
+  navigationContext: PropTypes.object,
 };
 
 export default TracesDrawer;

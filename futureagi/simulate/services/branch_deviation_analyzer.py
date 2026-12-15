@@ -1,5 +1,7 @@
+import hashlib
 import json
 import traceback
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -9,6 +11,7 @@ from django.utils import timezone
 
 from agentic_eval.core.utils.json_utils import strip_code_fence
 from tfc.ee_stub import _ee_stub
+from tfc.utils.evaluation_denials import EvaluationDenied
 
 try:
     from ee.agenthub.synthetic_data_agent.synthetic_data_agent import (
@@ -60,11 +63,201 @@ class BranchAnalysis:
     analysis_summary: str
 
 
+def serialize_branch_analysis(
+    analysis: Any, input_fingerprint: str | None = None
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "new_nodes": analysis.new_nodes,
+        "new_edges": analysis.new_edges,
+        "current_path": analysis.current_path,
+        "expected_path": analysis.expected_path,
+        "analysis_summary": analysis.analysis_summary,
+    }
+    if input_fingerprint:
+        data["input_fingerprint"] = input_fingerprint
+    return data
+
+
 class BranchDeviationAnalyzer:
     """Service to analyze CallExecution transcripts against graph branches using LLM"""
 
-    def __init__(self):
-        self.sda = SyntheticDataAgent()
+    def __init__(self, org_id: str | None = None):
+        self._sda: Any = None
+        self._org_id: str | None = str(org_id) if org_id else None
+
+    @property
+    def sda(self):
+        # SyntheticDataAgent() downloads a tokenizer; lazy so short-circuit paths do not pay.
+        if self._sda is None:
+            if self._org_id:
+                self._sda = SyntheticDataAgent(org_id=self._org_id)
+            else:
+                self._sda = SyntheticDataAgent()
+        return self._sda
+
+    @staticmethod
+    def _resolve_org_id(call_execution: CallExecution) -> str | None:
+        test_exec = getattr(call_execution, "test_execution", None)
+        if test_exec is None:
+            return None
+        run_test = getattr(test_exec, "run_test", None)
+        org_id = getattr(run_test, "organization_id", None) or getattr(
+            test_exec, "organization_id", None
+        )
+        if not org_id:
+            return None
+        # Only a real organization UUID counts; anything else (for example a
+        # partially populated execution) skips usage metering instead of
+        # failing the analysis.
+        try:
+            return str(uuid.UUID(str(org_id)))
+        except (ValueError, AttributeError, TypeError):
+            return None
+
+    @staticmethod
+    def _check_ai_credit_usage(org_id: str | None) -> None:
+        if not org_id:
+            return
+        try:
+            from ee.usage.exceptions import UsageLimitExceeded
+            from ee.usage.schemas.event_types import BillingEventType
+            from ee.usage.services.metering import check_usage
+        except ImportError:
+            return
+        usage_check = check_usage(
+            org_id, BillingEventType.SYNTHETIC_DATA_GENERATION.value
+        )
+        if not usage_check.allowed:
+            raise UsageLimitExceeded(usage_check)
+
+    def _llm_total_cost(self) -> float:
+        llm = getattr(self._sda, "llm", None) if self._sda is not None else None
+        cost = getattr(llm, "cost", None)
+        if not isinstance(cost, dict):
+            return 0.0
+        try:
+            return float(cost.get("total_cost", 0) or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
+    def _record_ai_credit_usage(
+        self,
+        org_id: str | None,
+        call_execution: CallExecution,
+        cost_before: float,
+    ) -> None:
+        if not org_id:
+            return
+        try:
+            from ee.usage.schemas.event_types import BillingEventType
+            from ee.usage.schemas.events import UsageEvent
+            from ee.usage.services.config import BillingConfig
+            from ee.usage.services.emitter import emit
+        except ImportError:
+            return
+        try:
+            from ee.usage.utils.event_properties import llm_usage_properties
+        except ImportError:
+
+            def llm_usage_properties(obj: Any) -> dict[str, int]:
+                return {}
+
+        try:
+            actual_cost = max(0.0, self._llm_total_cost() - cost_before)
+            credits = BillingConfig.get().calculate_ai_credits(actual_cost)
+            emit(
+                UsageEvent(
+                    org_id=org_id,
+                    event_type=BillingEventType.SYNTHETIC_DATA_GENERATION,
+                    amount=credits,
+                    properties={
+                        "source": "simulate_branch_analysis",
+                        "source_id": str(getattr(call_execution, "id", "")),
+                        "raw_cost_usd": str(actual_cost),
+                        **llm_usage_properties(self._sda),
+                    },
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 - metering must not discard a paid analysis
+            logger.warning(
+                "branch_analysis_usage_emit_failed",
+                org_id=org_id,
+                error=str(exc),
+            )
+
+    @staticmethod
+    def compute_input_fingerprint(
+        scenario_graph: ScenarioGraph,
+        transcripts: list[dict[str, Any]],
+    ) -> str:
+        payload = {
+            "graph_id": str(getattr(scenario_graph, "id", "")),
+            "graph_config": getattr(scenario_graph, "graph_config", None) or {},
+            "transcripts": [
+                (t.get("speaker_role", ""), t.get("content", "")) for t in transcripts
+            ],
+        }
+        encoded = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def input_fingerprint_for_call(self, call_execution: CallExecution) -> str | None:
+        scenario_graph = self._get_scenario_graph(call_execution)
+        if not scenario_graph:
+            return None
+        transcripts = self._get_call_transcripts(call_execution)
+        if not transcripts:
+            return None
+        return self.compute_input_fingerprint(scenario_graph, transcripts)
+
+    @staticmethod
+    def get_cached_analysis_dict(
+        call_execution: CallExecution, input_fingerprint: str | None = None
+    ) -> dict[str, Any] | None:
+        raw = getattr(call_execution, "analysis_data", None)
+        if not isinstance(raw, dict):
+            return None
+        cached = raw.get("branch_analysis")
+        if not isinstance(cached, dict):
+            return None
+        if not (cached.get("current_path") or cached.get("expected_path")):
+            return None
+        stored_fp = cached.get("input_fingerprint")
+        if stored_fp and input_fingerprint and stored_fp != input_fingerprint:
+            return None
+        return cached
+
+    @staticmethod
+    def backfill_input_fingerprint(
+        call_execution: CallExecution,
+        cached: dict[str, Any],
+        input_fingerprint: str | None,
+    ) -> None:
+        """Stamp a stored analysis that predates fingerprints with the current one.
+
+        Rows written before fingerprints existed are served once as-is and then
+        carry the current fingerprint, so a later graph or transcript edit is
+        detected and recomputed.
+        """
+        analysis_data = call_execution.analysis_data
+        if (
+            not input_fingerprint
+            or cached.get("input_fingerprint")
+            or not isinstance(analysis_data, dict)
+        ):
+            return
+        cached["input_fingerprint"] = input_fingerprint
+        analysis_data["branch_analysis"] = cached
+        call_execution.save(update_fields=["analysis_data"])
+
+    @staticmethod
+    def analysis_from_cached_dict(cached: dict[str, Any]) -> BranchAnalysis:
+        return BranchAnalysis(
+            new_nodes=list(cached.get("new_nodes") or []),
+            new_edges=list(cached.get("new_edges") or []),
+            current_path=list(cached.get("current_path") or []),
+            expected_path=list(cached.get("expected_path") or []),
+            analysis_summary=str(cached.get("analysis_summary") or ""),
+        )
 
     def analyze_call_execution_branch(
         self, call_execution: CallExecution
@@ -79,6 +272,8 @@ class BranchDeviationAnalyzer:
             BranchAnalysis containing matched branch, deviations, and analysis summary
         """
         try:
+            if not self._org_id:
+                self._org_id = self._resolve_org_id(call_execution)
             print(
                 f"Analyzing call execution branch for call execution: {call_execution.id}"
             )
@@ -106,6 +301,8 @@ class BranchDeviationAnalyzer:
 
             return analysis_result
 
+        except EvaluationDenied:
+            raise
         except Exception as e:
             print(f"Error analyzing call execution branch: {e}")
             traceback.print_exc()
@@ -270,7 +467,7 @@ class BranchDeviationAnalyzer:
                     next_node = scenario_flow_data[i + 1]
                     edge = {
                         "from": node_data.get("name", f"node_{i}"),
-                        "to": next_node.get("name", f"node_{i+1}"),
+                        "to": next_node.get("name", f"node_{i + 1}"),
                         "condition": {
                             "type": edge_condition.get("type", "ai"),
                             "prompt": edge_condition.get("prompt", ""),
@@ -468,7 +665,7 @@ class BranchDeviationAnalyzer:
                 return []
 
             best_match = None
-            best_score = 0
+            best_score = 0.0
 
             for branch in branches:
                 branch_path = branch.get("path", [])
@@ -479,7 +676,7 @@ class BranchDeviationAnalyzer:
                 score = self._calculate_path_alignment_score(current_path, branch_path)
 
                 if score > best_score:
-                    best_score = int(score)
+                    best_score = score
                     best_match = branch_path
 
             print(
@@ -624,7 +821,10 @@ class BranchDeviationAnalyzer:
                 )
             except ImportError:
                 if settings.DEBUG:
-                    logger.warning("Could not import ee.agenthub.scenario_graph.graph_generator", exc_info=True)
+                    logger.warning(
+                        "Could not import ee.agenthub.scenario_graph.graph_generator",
+                        exc_info=True,
+                    )
                 return None
 
             # Create graph generator instance
@@ -654,12 +854,10 @@ class BranchDeviationAnalyzer:
     ) -> list[dict[str, Any]]:
         """Get formatted transcripts for the call execution"""
         try:
-
             if (
                 call_execution.simulation_call_type
                 == CallExecution.SimulationCallType.TEXT
             ):
-
                 messages = ChatMessageModel.objects.filter(
                     call_execution=call_execution,
                     role__in=[
@@ -675,7 +873,6 @@ class BranchDeviationAnalyzer:
 
                 formatted_messages = []
                 for message in messages:
-
                     text_messages = message.messages
                     formatted_text = ""
                     for text in text_messages:
@@ -696,7 +893,6 @@ class BranchDeviationAnalyzer:
                 return formatted_messages
 
             else:
-
                 from simulate.utils.stored_transcript_roles import (
                     get_conversational_transcript_roles,
                 )
@@ -738,12 +934,13 @@ class BranchDeviationAnalyzer:
     ) -> BranchAnalysis:
         """Use LLM to analyze transcripts against branches and identify deviations"""
         try:
-            # Extract current path from transcript using robust logic
-            current_path = self._extract_current_path_from_transcript(transcripts)
+            # Keyword stage guess. Its names are not graph nodes, so it only
+            # picks the closest branch and never stands in for the call's path.
+            keyword_path = self._extract_current_path_from_transcript(transcripts)
 
             # Find most aligned expected path from available branches
             expected_path = self._find_most_aligned_expected_path(
-                current_path, branches
+                keyword_path, branches
             )
 
             # Prepare transcript text
@@ -765,35 +962,79 @@ class BranchDeviationAnalyzer:
                 persona_data,
                 situation_data,
                 outcome_data,
-                current_path,
+                None,
                 expected_path,
             )
 
-            # Get LLM response
-            response = self.sda.llm._get_completion_content(
+            # Check org plan/AI-credit budget before invoking the model
+            org_id = self._org_id or self._resolve_org_id(call_execution)
+            if org_id and not self._org_id:
+                self._org_id = org_id
+            self._check_ai_credit_usage(org_id)
+
+            # Get LLM response; usage is billed on the cost of this call only.
+            llm = self.sda.llm
+            cost_before = self._llm_total_cost()
+            response = llm._get_completion_content(
                 messages=[{"role": "user", "content": prompt}]
             )
+            self._record_ai_credit_usage(org_id, call_execution, cost_before)
 
             # Parse LLM response
             analysis_result = self._parse_llm_response(response, branches)
 
-            # Override with our robust path extraction if LLM didn't provide good paths
-            if not analysis_result.current_path or len(
-                analysis_result.current_path
-            ) < len(current_path):
-                analysis_result.current_path = current_path
+            # Keep only scenario graph node names. With none left there is no
+            # reliable path, so report the analysis as unavailable rather than
+            # as every step missed.
+            node_names = self._graph_node_names(branches, scenario_graph)
+            model_path = analysis_result.current_path
+            current_path = [
+                name
+                for name in (model_path if isinstance(model_path, list) else [])
+                if isinstance(name, str) and name in node_names
+            ]
+            if not current_path:
+                return self._create_empty_analysis(
+                    "Path analysis unavailable: no path through the scenario "
+                    "graph could be identified for this call."
+                )
+            analysis_result.current_path = current_path
 
-            if not analysis_result.expected_path or len(
-                analysis_result.expected_path
-            ) < len(expected_path):
+            # The heuristic branch only fills in when the model gave no expected
+            # path; a longer heuristic path is not a better answer.
+            if not analysis_result.expected_path:
                 analysis_result.expected_path = expected_path
 
             return analysis_result
 
+        except EvaluationDenied:
+            raise
         except Exception as e:
             print(f"Error in LLM analysis: {e}")
             traceback.print_exc()
             return self._create_empty_analysis(f"LLM analysis failed: {str(e)}")
+
+    def _graph_node_names(
+        self, branches: list[dict[str, Any]], scenario_graph: ScenarioGraph
+    ) -> set[str]:
+        """Node names of the scenario graph, from its branches and graph data."""
+        names = {
+            name
+            for branch in branches
+            for name in branch.get("path") or []
+            if isinstance(name, str)
+        }
+        graph_config = getattr(scenario_graph, "graph_config", None)
+        graph_data = (
+            graph_config.get("graph_data") if isinstance(graph_config, dict) else None
+        )
+        if isinstance(graph_data, dict):
+            names.update(
+                node["name"]
+                for node in graph_data.get("nodes") or []
+                if isinstance(node, dict) and isinstance(node.get("name"), str)
+            )
+        return names
 
     def _format_transcripts_for_llm(self, transcripts: list[dict[str, Any]]) -> str:
         """Format transcripts for LLM analysis"""
@@ -801,7 +1042,7 @@ class BranchDeviationAnalyzer:
         for i, transcript in enumerate(transcripts):
             speaker = transcript["speaker_role"].title()
             content = transcript["content"]
-            formatted.append(f"{i+1}. {speaker}: {content}")
+            formatted.append(f"{i + 1}. {speaker}: {content}")
 
         return "\n".join(formatted)
 
@@ -810,13 +1051,13 @@ class BranchDeviationAnalyzer:
         formatted_branches = []
 
         for i, branch in enumerate(branches):
-            branch_info = f"Branch {i+1}:\n"
+            branch_info = f"Branch {i + 1}:\n"
             branch_info += f"  Path: {' -> '.join(branch.get('path', []))}\n"
 
             # Add detailed node information
             detailed_path = branch.get("detailedPath", [])
             for j, node in enumerate(detailed_path):
-                branch_info += f"  Node {j+1} ({node.get('name', 'unknown')}):\n"
+                branch_info += f"  Node {j + 1} ({node.get('name', 'unknown')}):\n"
                 branch_info += f"    Type: {node.get('type', 'unknown')}\n"
                 branch_info += f"    Prompt: {node.get('prompt', 'No prompt')}\n"
 
@@ -953,7 +1194,7 @@ You are analyzing a call execution transcript to evaluate AGENT PERFORMANCE agai
 
 SCENARIO GRAPH CONTEXT:
 - Graph Name: {scenario_graph.name}
-- Scenario: {scenario_graph.scenario.name if scenario_graph.scenario else 'Unknown'}{customer_context}{agent_requirements}{path_context}
+- Scenario: {scenario_graph.scenario.name if scenario_graph.scenario else "Unknown"}{customer_context}{agent_requirements}{path_context}
 
 TRANSCRIPT TO ANALYZE:
 {transcript_text}
@@ -963,9 +1204,9 @@ AVAILABLE BRANCHES:
 
 ANALYSIS TASK (AGENT-PERFORMANCE FOCUSED):
 1. **Path Validation**:
-   - Verify the PRE-EXTRACTED CURRENT PATH accurately represents the actual conversation flow
+   - Identify the graph nodes from AVAILABLE BRANCHES the conversation actually went through, in order
    - Verify the PRE-EXTRACTED EXPECTED PATH is the most aligned branch from available branches
-   - Use these paths as your primary reference unless you find significant issues
+   - Use the PRE-EXTRACTED EXPECTED PATH as your primary reference unless you find significant issues
 2. **New Node Generation**: Create new conversation nodes for:
    - Deviations from expected path
    - Agent performance issues that need correction
@@ -977,7 +1218,7 @@ ANALYSIS TASK (AGENT-PERFORMANCE FOCUSED):
 4. **Agent Performance Analysis**: Evaluate how well the agent adapted to customer context
 
 PERFORMANCE ANALYSIS REQUIREMENTS:
-- **currentPath**: Use the PRE-EXTRACTED CURRENT PATH as your primary reference, only modify if you find significant issues
+- **currentPath**: Use ONLY node names from AVAILABLE BRANCHES, in the order the conversation reached them. Do NOT include new nodes or invented stage names in currentPath.
 - **expectedPath**: Use ONLY existing graph branches from AVAILABLE BRANCHES. Do NOT include new nodes in expectedPath. This should represent the ideal path through existing graph structure.
 - **newNodes**: Generate conversation nodes for:
   * Missing conversation stages that should have occurred

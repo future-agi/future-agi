@@ -1,0 +1,373 @@
+"""Usage metering — pre-check before billable actions.
+
+Usage:
+    from ee.usage.services.metering import check_usage
+
+    check = check_usage(str(org.id), "turing_large_evaluator")
+    if not check.allowed:
+        return Response({"error": check.reason}, status=403)
+
+Synchronous. The usage counters are Redis-only. The ledger's balance check
+reads its Redis cache and, on a cache miss (once per org per 5 minutes) or
+while Redis is down, the org's ManagedCreditAccount row in Postgres.
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import datetime
+from types import SimpleNamespace
+from typing import Any
+
+import structlog
+from redis.exceptions import NoScriptError, RedisError
+
+from ee.usage.schemas.events import CheckResult, UpgradeCTA
+from ee.usage.services.config import BillingConfig
+from ee.usage.services.emitter import get_redis
+
+logger = structlog.get_logger(__name__)
+
+_lua_sha: str | None = None
+
+
+def _get_lua_sha(*, reload: bool = False) -> str:
+    """Load and cache the Lua check script SHA.
+
+    ``reload=True`` loads the script again, for when Redis has dropped it
+    (a restart or SCRIPT FLUSH empties the script cache).
+    """
+    global _lua_sha
+    if _lua_sha is None or reload:
+        script_path = os.path.join(
+            os.path.dirname(__file__), "..", "lua", "check_quota.lua"
+        )
+        with open(script_path) as f:
+            _lua_sha = get_redis().script_load(f.read())
+    return _lua_sha
+
+
+def _eval_check_quota(usage_key: str, limit: float, amount: float):
+    """Run the quota check script, loading it again once if Redis lost it."""
+    args = (1, usage_key, str(limit), str(amount))
+    try:
+        return get_redis().evalsha(_get_lua_sha(), *args)
+    except NoScriptError:
+        logger.warning("check_quota_script_missing_reloading")
+        return get_redis().evalsha(_get_lua_sha(reload=True), *args)
+
+
+def _get_current_period() -> str:
+    """Get current billing period as YYYY-MM string."""
+    return datetime.utcnow().strftime("%Y-%m")
+
+
+def _get_cached_plan(org_id: str, *, use_cache: bool = True) -> str:
+    """Get org's plan from Redis cache, or fetch from DB and cache (5 min TTL)."""
+    cache_key = f"plan:{org_id}"
+    r = None
+    if use_cache:
+        try:
+            r = get_redis()
+            cached = r.get(cache_key)
+            if cached:
+                return cached if isinstance(cached, str) else cached.decode()
+        except RedisError:
+            logger.warning("plan_cache_read_failed", org_id=org_id)
+            r = None
+
+    # Fetch from DB (one query, only on cache miss)
+    from ee.usage.models.usage import OrganizationSubscription
+
+    rows = (
+        OrganizationSubscription.objects
+        if use_cache
+        else OrganizationSubscription.objects.using("default")
+    )
+    plan = (
+        rows.filter(organization_id=org_id, deleted=False)
+        .values_list("plan", flat=True)
+        .first()
+    )
+    plan = plan or "free"
+    if r is not None:
+        try:
+            r.setex(cache_key, 300, plan)  # 5 min TTL
+        except RedisError:
+            logger.warning("plan_cache_write_failed", org_id=org_id)
+    return plan
+
+
+def _get_cached_billing_status(org_id: str) -> str:
+    """Get org's billing status from Redis cache, or fetch from DB and cache (5 min TTL)."""
+    cache_key = f"billing_status:{org_id}"
+    try:
+        r = get_redis()
+        cached = r.get(cache_key)
+        if cached:
+            return cached if isinstance(cached, str) else cached.decode()
+    except RedisError:
+        logger.warning("billing_status_cache_read_failed", org_id=org_id)
+        r = None
+
+    from ee.usage.models.usage import (
+        OrganizationStatusChoices,
+        OrganizationSubscription,
+    )
+
+    status = (
+        OrganizationSubscription.objects.filter(organization_id=org_id, deleted=False)
+        .values_list("status", flat=True)
+        .first()
+    )
+    status = status or OrganizationStatusChoices.ACTIVE
+    if r is not None:
+        try:
+            r.setex(cache_key, 300, status)
+        except RedisError:
+            logger.warning("billing_status_cache_write_failed", org_id=org_id)
+    return status
+
+
+def _check_cloud_v2_usage_admission(
+    org_id: str,
+    dimension: str,
+    amount: float,
+    period: str,
+) -> CheckResult | None:
+    """Delegate hard-cap/Developer admission to Cloud V2 when ``ee.cloud`` is installed.
+
+    Returns ``None`` on self-hosted/OSS builds without ``ee.cloud``.
+    """
+    try:
+        from ee.cloud.billing.entitlements_v2 import check_v2_usage_admission
+    except ModuleNotFoundError as exc:
+        if not exc.name or not (
+            exc.name == "ee.cloud" or exc.name.startswith("ee.cloud.")
+        ):
+            raise
+        return None
+
+    org_ref: Any = SimpleNamespace(id=org_id, pk=org_id)
+    try:
+        from accounts.models.organization import Organization
+
+        found = Organization.objects.filter(pk=org_id).first()
+        if found is not None:
+            org_ref = found
+    except Exception:  # noqa: BLE001 - unit-test / DB-less fallback
+        logger.debug(
+            "check_usage_v2_org_lookup_fallback",
+            org_id=org_id,
+            exc_info=True,
+        )
+
+    v2_res = check_v2_usage_admission(
+        org_ref,
+        dimension,
+        amount=amount,
+        period=period,
+    )
+    if v2_res.get("allowed"):
+        return CheckResult(allowed=True, dimension=dimension)
+
+    return CheckResult(
+        allowed=False,
+        error_code=str(v2_res.get("error_code") or "FREE_TIER_LIMIT"),
+        reason=str(v2_res.get("reason") or f"Usage limit reached for {dimension}"),
+        dimension=dimension,
+        current_usage=float(v2_res.get("current_usage") or 0.0),
+        limit=float(v2_res.get("free_allowance") or 0.0),
+        upgrade_cta=UpgradeCTA(
+            text="Upgrade to Team for pay-as-you-go usage",
+            plan="team",
+        ),
+    )
+
+
+def _configured_free_allowance(config: Any, dimension: str, plan: str) -> Any:
+    """Resolve explicit free allowance (distinguishing 0 from unconfigured None)."""
+    if isinstance(config, BillingConfig):
+        return config.get_free_allowance_or_none(dimension, plan)
+    return config.get_free_allowance(dimension, plan)
+
+
+def _budget_pause_refusal(org_id: str, scope: str) -> CheckResult | None:
+    """Read the EE budget flag on every admission; an unreadable flag is not an allow."""
+    try:
+        paused = get_redis().get(f"pause:{org_id}:{scope}")
+    except Exception:
+        logger.exception("check_usage_budget_check_failed", org_id=org_id, scope=scope)
+        return CheckResult(
+            allowed=False,
+            error_code="BUDGET_CHECK_UNAVAILABLE",
+            reason="Budget status is unavailable. Retry when the check is restored.",
+            dimension=scope,
+        )
+    if paused and isinstance(paused, (str, bytes, bytearray, int, bool)):
+        return CheckResult(
+            allowed=False,
+            error_code="BUDGET_PAUSED",
+            reason=f"Usage paused — you set a budget limit for {scope}",
+            dimension=scope,
+        )
+    return None
+
+
+def check_usage(org_id: str, event_type: str, amount: float = 0) -> CheckResult:
+    """Pre-check: can this org perform this billable action?
+
+    Synchronous. The usage counters are Redis-only; the ledger's balance
+    check reads Postgres on a balance-cache miss or while Redis is down.
+
+    Args:
+        org_id: Organization ID.
+        event_type: API call type key from billing.yaml.
+        amount: Override amount. If 0, uses per_call from config.
+
+    Returns:
+        CheckResult with allowed=True/False and details.
+    """
+    # EE's total-spend enforcement writes pause:{org}:total_spend. Check it
+    # before every early return, including unknown event types and quota errors.
+    refusal = _budget_pause_refusal(org_id, "total_spend")
+    if refusal is not None:
+        return refusal
+
+    config = BillingConfig.get()
+
+    # The ledger's zero-balance check (PLAN 1.4): a prepaid_only dimension
+    # (gateway_managed_spend), or a prepaid-only org on the ledger path, is
+    # refused at or below zero. It runs first because an unknown call type is
+    # allowed below. It never raises into the caller: a failure logs and falls
+    # through, and the gateway's own 402 still guards managed model calls.
+    try:
+        from ee.usage.services.balance_cache import admission_refusal
+
+        refusal = admission_refusal(org_id, event_type)
+    except Exception:
+        logger.exception("check_usage_balance_check_failed", org_id=org_id)
+        refusal = None
+    if refusal is not None:
+        return refusal
+
+    # Resolve event_type → dimension + amount
+    try:
+        call_type_config = config.get_call_type(event_type)
+    except KeyError:
+        logger.warning(
+            "check_usage_unknown_event_type", event_type=event_type, org_id=org_id
+        )
+        return CheckResult(
+            allowed=True
+        )  # Unknown type — don't block, log for investigation
+
+    dimension = call_type_config.dimension
+    refusal = _budget_pause_refusal(org_id, dimension)
+    if refusal is not None:
+        return refusal
+
+    # Stripe exhausted its retry window (grace period) without payment.
+    # past_due stays soft — the grace period itself never blocks.
+    from ee.usage.models.usage import OrganizationStatusChoices
+
+    if _get_cached_billing_status(org_id) == OrganizationStatusChoices.UNPAID:
+        return CheckResult(
+            allowed=False,
+            error_code="PAYMENT_REQUIRED",
+            reason=(
+                "Your subscription has unpaid invoices. "
+                "Update your payment method to restore access."
+            ),
+            dimension=dimension,
+        )
+
+    # Resolve amount from config if not explicitly provided
+    resolved_amount = amount
+    if resolved_amount == 0:
+        if call_type_config.per_call is not None:
+            resolved_amount = call_type_config.per_call
+        else:
+            resolved_amount = 1
+
+    # Get plan
+    plan = _get_cached_plan(org_id)
+    plan_config = config.get_plan(plan)
+    period = _get_current_period()
+
+    # Check free tier hard cap
+    if plan_config.usage_caps == "hard":
+        v2_result = _check_cloud_v2_usage_admission(
+            org_id, dimension, resolved_amount, period
+        )
+        if v2_result is not None:
+            return v2_result
+
+        dim_config = config.get_dimension(dimension)
+        configured_allowance = _configured_free_allowance(config, dimension, plan)
+
+        if configured_allowance is not None and float(configured_allowance) >= 0:
+            free_allowance_native = float(
+                configured_allowance * dim_config.native_to_display_divisor
+            )
+            usage_key = f"usage:{org_id}:{dimension}:{period}"
+            result = _eval_check_quota(
+                usage_key, free_allowance_native, resolved_amount
+            )
+            current = float(result)
+
+            if current == -1:
+                # Over limit (includes explicit 0 allowance on hard-cap plans)
+                actual_current = float(get_redis().get(usage_key) or 0)
+                return CheckResult(
+                    allowed=False,
+                    error_code="FREE_TIER_LIMIT",
+                    reason=(
+                        f"Free tier {dim_config.display_name} limit reached "
+                        f"({actual_current:,.2f} / {free_allowance_native:,.2f} {dim_config.native_unit})"
+                    ),
+                    dimension=dimension,
+                    current_usage=actual_current,
+                    limit=free_allowance_native,
+                    upgrade_cta=UpgradeCTA(
+                        text="Upgrade to Team for pay-as-you-go usage",
+                        plan="team",
+                    ),
+                )
+
+    return CheckResult(allowed=True, dimension=dimension)
+
+
+QUOTA_KEY_TTL = 3600
+
+
+def publish_quota(org_id: str, dimension: str, limit_native: float) -> None:
+    r = get_redis()
+    key = f"quota:{org_id}:{dimension}"
+    r.setex(key, QUOTA_KEY_TTL, str(limit_native))
+
+
+def publish_quotas_for_org(org_id: str, *, plan: str | None = None) -> None:
+    config = BillingConfig.get()
+    if plan is None:
+        plan = _get_cached_plan(org_id)
+    else:
+        try:
+            get_redis().setex(f"plan:{org_id}", 300, plan)
+        except RedisError:
+            logger.warning("plan_cache_write_failed", org_id=org_id)
+    plan_config = config.get_plan(plan)
+
+    for dim_key, dim_config in config.get_all_dimensions().items():
+        if plan_config.usage_caps == "hard":
+            configured_allowance = _configured_free_allowance(config, dim_key, plan)
+            if configured_allowance is None or float(configured_allowance) < 0:
+                limit_native = -1.0
+            else:
+                limit_native = float(
+                    configured_allowance * dim_config.native_to_display_divisor
+                )
+        else:
+            limit_native = -1.0
+
+        publish_quota(org_id, dim_key, limit_native)

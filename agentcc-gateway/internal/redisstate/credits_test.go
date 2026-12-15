@@ -37,8 +37,7 @@ func TestCreditStore_NilClient(t *testing.T) {
 }
 
 func TestCreditStore_UnavailableClient(t *testing.T) {
-	client := &Client{breaker: newCircuitBreaker(1, 10*time.Second)}
-	client.breaker.recordFailure()
+	client := openBreakerClient(t)
 
 	cs := NewCreditStore(client, "test:credits:")
 	if cs.Available() {
@@ -144,14 +143,17 @@ func TestCreditStore_Redis_DeductBelowZero(t *testing.T) {
 	// Set $1 balance.
 	cs.SetBalance(keyID, 1_000_000)
 
-	// Deduct $2 — the Lua script checks balance > 0, should still deduct
-	// (returns negative balance via DECRBY).
+	// Deduct $2 — the Lua script checks balance >= amount, so over-deduct is
+	// refused with -1 and balance stays intact.
 	newBal, ok := cs.DeductMicros(keyID, 2_000_000)
 	if !ok {
 		t.Fatal("expected DeductMicros to succeed")
 	}
-	if newBal != -1_000_000 {
-		t.Errorf("balance after over-deduct = %d, want -1000000", newBal)
+	if newBal != -1 {
+		t.Errorf("balance after over-deduct = %d, want -1 (insufficient funds)", newBal)
+	}
+	if bal, ok := cs.GetBalance(keyID); !ok || bal != 1_000_000 {
+		t.Errorf("balance after rejected over-deduct = (%d, %v), want (1000000, true)", bal, ok)
 	}
 }
 

@@ -1,0 +1,82 @@
+# Vendor evidence, fetched 2026-11-16: https://docs.mem0.ai/platform/mem0-mcp.md
+# "Nothing runs on your machine: the server is hosted by Mem0, and your client connects to it over HTTPS."
+# "For clients without browser sign-in, or for headless environments like CI, send your API key as a bearer token instead."
+# Codex configuration: url = "https://mcp.mem0.ai/mcp"
+# and bearer_token_env_var = "MEM0_API_KEY".
+# "Memories you store this way live in your Mem0 account, not on your computer."
+# Pricing and free-plan warning evidence: https://docs.mem0.ai/platform/pricing.md
+# "After that, connect your own LLM key to keep adding memories"
+# "Your memories stay, and searches keep working up to 1,000 a month. New adds return an error until you connect a key."
+# "With your key, those calls bill to your provider account."
+# "You pay only for adds and retrievals above your free limits, billed once a month."
+# "These plans are no longer sold to new accounts."
+# The MCP credential is the Platform API key, not the separate LLM-provider key.
+# No explicit vendor release label is stated; unknown is not a GA assertion.
+# Version, agent mode, ask posture, untrusted/listed quality, and lifecycle are catalog policy.
+schema: "connector-manifest/v1#provider"
+app: mem0
+id: api-key
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.mem0.ai/mcp
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Mem0 Platform API key
+      help: "Use a Mem0 Platform API key; keep it out of committed files. Memories live in your Mem0 account; free-plan adds require a separate LLM key after 30 days, billed by that provider."
+      helpUrl: https://docs.mem0.ai/platform/mem0-mcp.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing:
+  model: vendor_metered
+  notes: "Usage-based billing is optional above free limits with a monthly cap; legacy paid plans remain unchanged. LLM calls using your own key bill to that provider."
+  source: https://docs.mem0.ai/platform/pricing.md
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: kind
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: publisher
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: transport.kind
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: transport.url
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: hosted
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: accountModes
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: auth.kind
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: auth.credentialParts
+    url: https://docs.mem0.ai/platform/pricing.md
+    fetchedAt: 2026-11-16
+  - fact: tools.source
+    url: https://docs.mem0.ai/platform/mem0-mcp.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.model
+    url: https://docs.mem0.ai/platform/pricing.md
+    fetchedAt: 2026-11-16
+  - fact: pricing.notes
+    url: https://docs.mem0.ai/platform/pricing.md
+    fetchedAt: 2026-11-16

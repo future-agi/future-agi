@@ -11,6 +11,8 @@ from simulate.models.agent_definition import AgentTypeChoices
 from simulate.models.agent_version import AgentVersion
 from simulate.models.scenarios import Scenarios
 from simulate.models.simulator_agent import SimulatorAgent
+from simulate.services.harness_agent_versions import environment_owned
+from simulate.services.hosted_harness import HostedHarnessError
 from simulate.utils.session_comparison import (
     merge_span_attrs,
     parse_voice_span_transcripts,
@@ -22,6 +24,7 @@ from tracer.models.trace import Trace
 from tracer.services.clickhouse.span_attribute_lookups import (
     trace_ids_with_simulator_call_execution_id,
 )
+from tracer.utils.attribute_accessor import span_raw_log, vapi_customer
 from tracer.utils.otel import ConversationAttributes
 from tracer.utils.sql_queries import SQL_query_handler
 
@@ -100,11 +103,14 @@ def get_system_prompt(
     return prompt
 
 
-def _get_agent_definition_from_replay_sessions(
+def _resolve_agent_definition_for_project(
     project: Project,
 ) -> Optional[AgentDefinition]:
     """
-    Get agent definition from existing replay sessions for this project.
+    Get agent definition from existing replay sessions or observability provider for this project.
+
+    First checks if an agent definition was linked by a prior replay session.
+    Falls back to the agent definition linked via the project's observability provider.
 
     Args:
         project: The Project instance
@@ -125,7 +131,20 @@ def _get_agent_definition_from_replay_sessions(
 
     if replay_session:
         return replay_session.agent_definition
-    return None
+
+    # Fallback: check if an agent definition exists via the project's observability provider
+    agent_def_from_provider = (
+        AgentDefinition.objects.filter(
+            observability_provider__project=project,
+            observability_provider__deleted=False,
+            observability_provider__project__deleted=False,
+            deleted=False,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+
+    return agent_def_from_provider
 
 
 def _get_next_replay_scenario_version(
@@ -175,7 +194,7 @@ def get_agent_suggestions(
     date_suffix = now.strftime("%d_%m_%y")
     agent_name = f"{project.name}_replay_agent_{date_suffix}"
 
-    agent_def = _get_agent_definition_from_replay_sessions(project)
+    agent_def = _resolve_agent_definition_for_project(project)
     version_num = _get_next_replay_scenario_version(project, agent_def)
     scenario_name = f"{project.name}_replay_{date_suffix}_v{version_num}"
 
@@ -252,8 +271,17 @@ def _update_agent_definition(
     voice_config: dict | None = None,
 ) -> None:
     """Update agent definition fields if any have changed.
-    Creates a new version only when something actually changed.
+    Creates a new version only when something actually changed. An agent an
+    environment manages is refused with 409 managed_by_environment.
     """
+    # An environment made this agent and decides its versions; a change from here
+    # would rewrite it outside that environment.
+    if environment_owned(agent_def.pk):
+        raise HostedHarnessError(
+            "managed_by_environment",
+            "An environment manages this agent; change it from there",
+            status_code=409,
+        )
     desired = {
         "agent_name": agent_name,
         "description": agent_description,
@@ -298,7 +326,7 @@ def get_or_create_agent_definition(
     """
     is_voice = original_voice_config and agent_type == AgentTypeChoices.VOICE
 
-    existing = _get_agent_definition_from_replay_sessions(project)
+    existing = _resolve_agent_definition_for_project(project)
     if existing:
         _update_agent_definition(
             agent_def=existing,
@@ -442,6 +470,23 @@ def get_transcripts(
     }
 
 
+def _simulator_trace_ids(traces: list[dict]) -> set[str]:
+    """Ids of the trace rows whose spans carry a simulator call execution id.
+
+    Looked up per project, from each row's own ``project_id``: the same trace
+    id can exist in another project, whose spans must not decide this row. A
+    row without a project is not looked up.
+    """
+    by_project: dict[str, list[str]] = {}
+    for t in traces:
+        if t.get("project_id") is not None:
+            by_project.setdefault(str(t["project_id"]), []).append(str(t["id"]))
+    found: set[str] = set()
+    for project_id, trace_ids in sorted(by_project.items()):
+        found |= trace_ids_with_simulator_call_execution_id(project_id, trace_ids)
+    return found
+
+
 def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[dict]]:
     """
     Get transcripts from a trace queryset.
@@ -454,13 +499,11 @@ def _get_transcripts_from_trace_query(trace_query: QuerySet) -> dict[str, list[d
     # ``span_attributes`` (PG JSONB). The 77 GB GIN that backed it was
     # dropped (see migration 0074); the lookup now goes to ClickHouse which
     # has the same data shredded into ``span_attr_str`` maps.
-    traces = list(trace_query.values("id", "input", "output"))
+    traces = list(trace_query.values("id", "input", "output", "project_id"))
     if not traces:
         return {}
 
-    simulator_trace_ids = trace_ids_with_simulator_call_execution_id(
-        str(t["id"]) for t in traces
-    )
+    simulator_trace_ids = _simulator_trace_ids(traces)
 
     return {
         str(t["id"]): [
@@ -546,18 +589,29 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
     # ``created_at`` so we can preserve the Coalesce fallback for traces
     # whose root span hasn't landed in CH yet (or never existed).
     traces = list(
-        trace_query.values("id", "session_id", "input", "output", "created_at")
+        trace_query.values(
+            "id", "session_id", "input", "output", "created_at", "project_id"
+        )
     )
 
     # Step 2 — bulk root-span start_time lookup in one CH query. Returns
     # {trace_id: start_time or None} — empty dict iff trace_ids is empty
-    # (per-trace None when the trace has no CH root span yet).
+    # (per-trace None when the trace has no CH root span yet). Pinned to the
+    # traces' own projects: the same trace id can exist in another project,
+    # whose earlier root span would otherwise decide this session's order.
+    # With no project to pin (an empty list reads every project), skip the
+    # CH read and keep the ``created_at`` fallback ordering.
     from tracer.services.clickhouse.v2 import get_reader
 
     trace_ids = [str(t["id"]) for t in traces]
-    if trace_ids:
+    project_ids = sorted(
+        {str(t["project_id"]) for t in traces if t.get("project_id") is not None}
+    )
+    if trace_ids and project_ids:
         with get_reader() as reader:
-            root_starts = reader.per_trace_root_span_start_times(trace_ids)
+            root_starts = reader.per_trace_root_span_start_times(
+                trace_ids, project_ids=project_ids
+            )
     else:
         root_starts = {}
 
@@ -588,9 +642,7 @@ def _get_transcripts_from_session_query(trace_query: QuerySet) -> dict[str, list
     # The has-key check used to run as a Django Exists() subquery against
     # ``span_attributes`` (PG JSONB). Now sourced from ClickHouse — see
     # migration 0074 / span_attribute_lookups.
-    simulator_trace_ids = trace_ids_with_simulator_call_execution_id(
-        str(t["id"]) for t in traces
-    )
+    simulator_trace_ids = _simulator_trace_ids(traces)
 
     sessions_map: dict[str, list[dict]] = {}
 
@@ -619,16 +671,21 @@ def _is_voice_trace_query(trace_query: QuerySet) -> bool:
     """
     from tracer.services.clickhouse.v2 import get_reader
 
-    trace_ids = list(trace_query.values_list("id", flat=True)[:10])
-    if not trace_ids:
+    sampled = list(trace_query.values_list("id", "project_id")[:10])
+    if not sampled:
         return False
 
     # Single bulk read across all sampled trace_ids, then short-circuit on
     # the first conversation-typed span. CH-side observation_type filtering
     # is not exposed on the reader yet (D-027 review queue), so we filter
-    # in Python — sampled set is bounded at 10 traces.
+    # in Python — sampled set is bounded at 10 traces. Pinned to the traces'
+    # own projects: the same trace id can exist in another project or
+    # organization.
     with get_reader() as reader:
-        spans = reader.list_by_trace_ids([str(t) for t in trace_ids])
+        spans = reader.list_by_trace_ids(
+            [str(t) for t, _ in sampled],
+            project_ids=sorted({str(p) for _, p in sampled}),
+        )
     return any(s.observation_type == "conversation" for s in spans)
 
 
@@ -636,12 +693,15 @@ def _get_first_voice_span_raw_log(trace_query: QuerySet) -> dict | None:
     """Fetch the raw_log from the first conversation span in the trace query."""
     from tracer.services.clickhouse.v2 import get_reader
 
-    trace_id = trace_query.values_list("id", flat=True).first()
-    if not trace_id:
+    first = trace_query.values_list("id", "project_id").first()
+    if not first:
         return None
+    trace_id, project_id = first
 
+    # Pinned to the trace's own project: the same trace id can exist in
+    # another project or organization.
     with get_reader() as reader:
-        spans = reader.list_by_trace(str(trace_id))
+        spans = reader.list_by_trace(str(trace_id), project_id=str(project_id))
 
     conversation_span = next(
         (s for s in spans if s.observation_type == "conversation"), None
@@ -650,8 +710,7 @@ def _get_first_voice_span_raw_log(trace_query: QuerySet) -> dict | None:
         return None
 
     attrs = merge_span_attrs(_chspan_to_legacy_dict(conversation_span))
-    raw_log = attrs.get("raw_log")
-    return raw_log if isinstance(raw_log, dict) else None
+    return span_raw_log(attrs, span_id=str(conversation_span.id)) or None
 
 
 def _find_message_by_role(messages: list, role: str) -> str:
@@ -680,15 +739,28 @@ def _extract_system_prompt_from_raw_log(raw_log: dict) -> str:
     return _find_message_by_role(model_messages, "system")
 
 
+def _is_redaction_token(value: str) -> bool:
+    """Whether *value* is a redaction token such as ``<PHONE_NUMBER>``, which a
+    redacting project stores in place of the caller's number."""
+    return value.startswith("<") and value.endswith(">")
+
+
 def _extract_phone_number_from_raw_log(raw_log: dict) -> str:
     """Extract phone number from Vapi raw_log.
     Tries phoneNumber.twilioPhoneNumber -> phoneNumber.number -> customer.number.
+    A redaction token is no number: it is skipped, and "" leaves the agent
+    definition's stored number as it is.
     """
     phone = raw_log.get("phoneNumber") or {}
-    number = phone.get("twilioPhoneNumber") or phone.get("number") or ""
-    if not number:
-        number = (raw_log.get("customer") or {}).get("number", "")
-    return number
+    candidates = (
+        phone.get("twilioPhoneNumber"),
+        phone.get("number"),
+        vapi_customer(raw_log).get("number"),
+    )
+    for number in candidates:
+        if isinstance(number, str) and number and not _is_redaction_token(number):
+            return number
+    return ""
 
 
 def _extract_model_name_from_raw_log(raw_log: dict) -> str:
@@ -768,17 +840,20 @@ def _load_voice_conversation_spans(trace_query: QuerySet) -> list[dict]:
     """
     from tracer.services.clickhouse.v2 import get_reader
 
-    trace_ids = list(trace_query.values_list("id", flat=True))
-    if not trace_ids:
+    traces = list(trace_query.values_list("id", "project_id"))
+    if not traces:
         return []
 
+    # Pinned to the traces' own projects: the same trace id can exist in
+    # another project or organization.
     with get_reader() as reader:
-        spans = reader.list_by_trace_ids([str(t) for t in trace_ids])
+        spans = reader.list_by_trace_ids(
+            [str(t) for t, _ in traces],
+            project_ids=sorted({str(p) for _, p in traces}),
+        )
 
     return [
-        _chspan_to_legacy_dict(s)
-        for s in spans
-        if s.observation_type == "conversation"
+        _chspan_to_legacy_dict(s) for s in spans if s.observation_type == "conversation"
     ]
 
 

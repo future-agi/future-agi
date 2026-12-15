@@ -145,13 +145,19 @@ func TestErrorResults(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		b2, _ := p.Get(b.ID)
-		if b2.GetStatus() == "completed" {
+		if b2.GetStatus() == "failed" || b2.GetStatus() == "completed" {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 
 	b, _ = p.Get(b.ID)
+	if b.GetStatus() != "failed" {
+		t.Fatalf("Status = %q, want failed", b.GetStatus())
+	}
+	if b.CompletedCount() != 0 {
+		t.Fatalf("CompletedCount = %d, want 0", b.CompletedCount())
+	}
 	if b.FailedCount() != 2 {
 		t.Fatalf("FailedCount = %d, want 2", b.FailedCount())
 	}
@@ -162,6 +168,79 @@ func TestErrorResults(t *testing.T) {
 		if r.Error != "provider error" {
 			t.Fatalf("result[%d].Error = %q", i, r.Error)
 		}
+	}
+}
+
+func TestMixedResultsCountSeparately(t *testing.T) {
+	handler := func(_ context.Context, req *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		if req.Model == "forbidden-model" {
+			return nil, nil, errors.New("model forbidden")
+		}
+		return successHandler(context.Background(), req)
+	}
+	p := NewProcessor(handler)
+	reqs := []*models.ChatCompletionRequest{
+		{Model: "gpt-4o"},
+		{Model: "forbidden-model"},
+		{Model: "gpt-4o"},
+	}
+	b := p.Submit(reqs, 3)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		b2, _ := p.Get(b.ID)
+		if b2.GetStatus() != "processing" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	b, _ = p.Get(b.ID)
+	if b.GetStatus() != "completed" {
+		t.Fatalf("Status = %q, want completed", b.GetStatus())
+	}
+	s := b.Summary()
+	if s.Completed != 2 || s.Failed != 1 || s.Cancelled != 0 {
+		t.Fatalf("Summary = %+v, want Completed=2 Failed=1 Cancelled=0", s)
+	}
+	if s.Completed+s.Failed+s.Cancelled != b.Total {
+		t.Fatalf("counts %d+%d+%d != total %d", s.Completed, s.Failed, s.Cancelled, b.Total)
+	}
+}
+
+func startCancellationTestBatch(t *testing.T, handler BatchHandler, n int) (*Processor, *Batch, <-chan struct{}) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	requests := makeRequests(n)
+	p := &Processor{handler: handler}
+	b := &Batch{
+		ID:        "batch-cancel-test",
+		Status:    "processing",
+		Total:     n,
+		Results:   make([]*Result, n),
+		MaxConc:   1,
+		CreatedAt: time.Now(),
+		cancel:    cancel,
+	}
+	for i := range b.Results {
+		b.Results[i] = &Result{Index: i, Status: "pending"}
+	}
+	p.batches.Store(b.ID, b)
+	done := make(chan struct{})
+	go func() {
+		p.processBatch(ctx, b, requests)
+		close(done)
+	}()
+	return p, b, done
+}
+
+func waitForBatchSignal(t *testing.T, signal <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-signal:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for batch signal")
 	}
 }
 
@@ -183,15 +262,103 @@ func TestCancel(t *testing.T) {
 	time.Sleep(600 * time.Millisecond)
 
 	b, _ = p.Get(b.ID)
-	cancelled := 0
+	failed, cancelled := 0, 0
 	for _, r := range b.GetResults() {
-		if r.Status == "cancelled" {
+		switch r.Status {
+		case "error":
+			failed++
+		case "cancelled":
 			cancelled++
 		}
 	}
-	// At least some should be cancelled.
-	if cancelled == 0 {
-		t.Fatal("expected at least 1 cancelled result")
+	if failed != 1 || cancelled != 4 {
+		t.Fatalf("result counts: errors = %d, cancelled = %d, want 1 and 4", failed, cancelled)
+	}
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 4 {
+		t.Fatalf("unexpected summary after cancellation: %+v", s)
+	}
+}
+
+func TestCancelCompletedRepeated(t *testing.T) {
+	p, b, done := startCancellationTestBatch(t, successHandler, 1)
+	waitForBatchSignal(t, done)
+	if status := b.GetStatus(); status != "completed" {
+		t.Fatalf("Status = %q, want completed", status)
+	}
+	completedAt := b.GetCompletedAt()
+	if completedAt == nil {
+		t.Fatal("CompletedAt should be set")
+	}
+	result := *b.GetResults()[0]
+	if result.Status != "success" || result.Response == nil {
+		t.Fatalf("unexpected completed result: %+v", result)
+	}
+	summary := b.Summary()
+	for i := 0; i < 2; i++ {
+		got, ok := p.Cancel(b.ID)
+		if !ok || got != b {
+			t.Fatal("Cancel did not return the batch")
+		}
+		if status := b.GetStatus(); status != "completed" {
+			t.Fatalf("Status = %q, want completed", status)
+		}
+		if b.GetCompletedAt() != completedAt {
+			t.Fatal("Cancel changed CompletedAt")
+		}
+		if *b.GetResults()[0] != result || b.Summary() != summary {
+			t.Fatal("Cancel changed completed results or summary")
+		}
+	}
+}
+
+func TestCancelActiveRepeated(t *testing.T) {
+	entered := make(chan struct{})
+	drainCtx, release := context.WithCancel(context.Background())
+	defer release()
+	p, b, done := startCancellationTestBatch(t, func(ctx context.Context, _ *models.ChatCompletionRequest) (*models.ChatCompletionResponse, map[string]string, error) {
+		close(entered)
+		<-ctx.Done()
+		<-drainCtx.Done()
+		return nil, nil, ctx.Err()
+	}, 1)
+	waitForBatchSignal(t, entered)
+
+	for i := 0; i < 2; i++ {
+		cancelDone := make(chan struct{})
+		var got *Batch
+		var ok bool
+		go func() {
+			got, ok = p.Cancel(b.ID)
+			close(cancelDone)
+		}()
+		waitForBatchSignal(t, cancelDone)
+		if !ok || got != b {
+			t.Fatal("Cancel did not return the batch")
+		}
+		if status := b.GetStatus(); status != "cancelled" {
+			t.Fatalf("Status = %q, want cancelled", status)
+		}
+		if b.GetCompletedAt() != nil {
+			t.Fatal("CompletedAt set before processing drains")
+		}
+		if s := b.Summary(); b.GetResults()[0].Status != "pending" || s.Completed != 0 || s.Failed != 0 || s.Cancelled != 0 {
+			t.Fatal("Cancel changed results or summary before processing drains")
+		}
+	}
+
+	release()
+	waitForBatchSignal(t, done)
+	if status := b.GetStatus(); status != "cancelled" {
+		t.Fatalf("Status = %q after drainage, want cancelled", status)
+	}
+	if b.GetCompletedAt() == nil {
+		t.Fatal("CompletedAt should be set after processing drains")
+	}
+	if result := b.GetResults()[0]; result.Status != "error" || result.Error != context.Canceled.Error() {
+		t.Fatalf("unexpected cancelled handler result: %+v", result)
+	}
+	if s := b.Summary(); s.Completed != 0 || s.Failed != 1 || s.Cancelled != 0 {
+		t.Fatalf("unexpected summary after drainage: %+v", s)
 	}
 }
 

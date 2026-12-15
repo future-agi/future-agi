@@ -6,7 +6,7 @@ export const ExtractEntitiesValidationSchema = (
 ) => {
   return z.object({
     type: z.string().optional(),
-    columnId: z
+    column_id: z
       .string({
         required_error: "Column ID is required",
       })
@@ -20,15 +20,22 @@ export const ExtractEntitiesValidationSchema = (
       .min(1, {
         message: "Instruction is required",
       }),
-    languageModelId: z
+    language_model_id: z
       .string({
         required_error: "Language Model is required",
       })
       .min(1, {
         message: "Language Model is required",
       }),
-    concurrency: z.number().positive("Concurrency must be a positive integer"),
-    newColumnName:
+    // v2.1 g8: an empty field says what it needs, not a type error.
+    concurrency: z
+      .number({
+        invalid_type_error: "Enter how many rows run at once (a number)",
+        required_error: "Enter how many rows run at once (a number)",
+      })
+      .int("Concurrency must be a whole number")
+      .positive("Concurrency must be a positive integer"),
+    new_column_name:
       isConditioalNode || isEdit
         ? z.string().optional()
         : z

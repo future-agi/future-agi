@@ -12,6 +12,16 @@ import { scoreKeys } from "src/api/scores/scores";
 import { selectContractedList } from "src/api/contract-validation";
 import { ModelHubAnnotationQueuesForSourceResponse } from "src/generated/api-contracts/api.zod";
 import { paramsSerializer } from "src/utils/utils";
+import { getSafeActionErrorMessage } from "src/utils/errorUtils";
+import {
+  INTERACTIVE_REQUEST_TIMEOUT_MS,
+  MAX_ADD_QUEUE_CONTINUATION_PAGES,
+  MAX_ADD_QUEUE_CONTINUATION_WALL_MS,
+} from "src/config/runtime_limits";
+import {
+  AUTOMATION_RULE_LIST_PAGE_SIZE,
+  readAutomationRulePage,
+} from "./automation-rule-list-read";
 
 const QUEUE_ENTRY_CONSUMED_FIELDS = [
   "queue",
@@ -147,6 +157,13 @@ export const annotationQueueEndpoints = {
         id,
       },
     ),
+  // Pairwise actions are mounted by the same DRF item router. Build from its
+  // contracted, parameter-encoded base until the schema snapshot is refreshed.
+  addPairs: (queueId) => `${annotationQueueEndpoints.items(queueId)}add-pairs/`,
+  submitPairwise: (queueId, id) =>
+    `${annotationQueueEndpoints.itemDetail(queueId, id)}pairwise/submit/`,
+  pairwiseResults: (queueId) =>
+    `${annotationQueueEndpoints.items(queueId)}pairwise-results/`,
   completeItem: (queueId, id) =>
     apiPath("/model-hub/annotation-queues/{queue_id}/items/{id}/complete/", {
       queue_id: queueId,
@@ -212,10 +229,12 @@ export const annotationQueueKeys = {
   all: ["annotation-queues"],
   list: (filters) => ["annotation-queues", "list", filters],
   detail: (id) => ["annotation-queues", "detail", id],
+  editableLabels: (id) => ["annotation-queues", "detail", id, "labels"],
   exportFields: (id) => ["annotation-queues", "export-fields", id],
   progress: (queueId) => ["annotation-queues", "progress", queueId],
   analytics: (queueId) => ["annotation-queues", "analytics", queueId],
   agreement: (queueId) => ["annotation-queues", "agreement", queueId],
+  pairwiseResults: (queueId) => ["annotation-queues", "pairwise-results", queueId],
 };
 
 // ---------------------------------------------------------------------------
@@ -272,7 +291,6 @@ export const useUpdateAnnotationQueue = () => {
       enqueueSnackbar("Queue updated successfully", { variant: "success" });
       queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
       queryClient.invalidateQueries({
-
         queryKey: annotationQueueKeys.detail(variables.id),
       });
     },
@@ -328,6 +346,7 @@ export const useHardDeleteAnnotationQueue = () => {
 export const useRestoreAnnotationQueue = () => {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: (id) => axios.post(annotationQueueEndpoints.restore(id), {}),
     onSuccess: () => {
       enqueueSnackbar("Queue restored. Rule cadence reset.", {
@@ -335,8 +354,11 @@ export const useRestoreAnnotationQueue = () => {
       });
       queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
     },
-    onError: () => {
-      enqueueSnackbar("Failed to restore queue", { variant: "error" });
+    onError: (error) => {
+      enqueueSnackbar(
+        getSafeActionErrorMessage(error, "Failed to restore queue"),
+        { variant: "error" },
+      );
     },
   });
 };
@@ -428,14 +450,283 @@ export const useQueueItems = (queueId, filters = {}, options = {}) => {
   });
 };
 
+export const ADD_QUEUE_ITEMS_TIMEOUT_MS = INTERACTIVE_REQUEST_TIMEOUT_MS;
+const MAX_ADD_QUEUE_CURSOR_LENGTH = 4096;
+const MAX_ADD_QUEUE_ERROR_SAMPLES = 20;
+const MAX_ADD_QUEUE_ERROR_SAMPLE_CHARS = 512;
+
+const ADD_QUEUE_ITEMS_UNKNOWN_OUTCOME_TRANSPORT_CODES = new Set([
+  "ERR_CANCELED",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "ERR_NETWORK",
+  "ECONNRESET",
+]);
+
+const emptyAddResult = () => ({
+  added: 0,
+  duplicates: 0,
+  errors: [],
+  error_count: 0,
+  queue_status: null,
+  total_matching: 0,
+  total_matching_is_lower_bound: false,
+  has_more: false,
+  next_cursor: null,
+  next_cursor_fingerprint: undefined,
+});
+
+const responseAddResult = (response) =>
+  response?.data?.result || response?.data || {};
+
+const mergeAddResult = (aggregate, response) => {
+  const result = responseAddResult(response);
+  const pageErrors = Array.isArray(result.errors) ? result.errors : [];
+  const remainingErrorSlots = Math.max(
+    MAX_ADD_QUEUE_ERROR_SAMPLES - aggregate.errors.length,
+    0,
+  );
+  const errorSamples = [];
+  for (
+    let index = 0;
+    index < pageErrors.length && errorSamples.length < remainingErrorSlots;
+    index += 1
+  ) {
+    const error = pageErrors[index];
+    // add-items reports each skip as {error, source_type, source_id?, code};
+    // older backends sent plain strings.
+    const text =
+      typeof error === "string"
+        ? error
+        : typeof error?.error === "string"
+          ? error.error
+          : null;
+    if (text) {
+      errorSamples.push(text.slice(0, MAX_ADD_QUEUE_ERROR_SAMPLE_CHARS));
+    }
+  }
+  return {
+    added: aggregate.added + (Number(result.added) || 0),
+    duplicates: aggregate.duplicates + (Number(result.duplicates) || 0),
+    errors: [...aggregate.errors, ...errorSamples],
+    error_count: Math.min(
+      Number.MAX_SAFE_INTEGER,
+      aggregate.error_count + pageErrors.length,
+    ),
+    queue_status: result.queue_status ?? aggregate.queue_status,
+    // The resumable backend reports cumulative selection progress, so retain
+    // the latest value rather than summing it across pages.
+    total_matching:
+      Number.isSafeInteger(result.total_matching) && result.total_matching >= 0
+        ? result.total_matching
+        : aggregate.total_matching,
+    total_matching_is_lower_bound:
+      result.total_matching_is_lower_bound === true,
+    has_more: result.has_more === true,
+    next_cursor: result.next_cursor ?? null,
+    next_cursor_fingerprint:
+      result.next_cursor_fingerprint === undefined
+        ? aggregate.next_cursor_fingerprint
+        : result.next_cursor_fingerprint,
+  };
+};
+
+const continuationError = (message, aggregate, code) => {
+  const error = new Error(message);
+  error.code = code;
+  error.partialAddResult = aggregate;
+  return error;
+};
+
+const validContinuationCursor = (cursor) =>
+  typeof cursor === "string" &&
+  cursor.trim().length > 0 &&
+  cursor.length <= MAX_ADD_QUEUE_CURSOR_LENGTH;
+
+const ADD_QUEUE_CURSOR_FINGERPRINT_PATTERN = /^[0-9a-f]{64}$/;
+
+const queueContinuationIdentity = ({
+  next_cursor,
+  next_cursor_fingerprint,
+}) => {
+  if (next_cursor_fingerprint === undefined) {
+    return `opaque-token:${next_cursor}`;
+  }
+  if (
+    typeof next_cursor_fingerprint !== "string" ||
+    !ADD_QUEUE_CURSOR_FINGERPRINT_PATTERN.test(next_cursor_fingerprint)
+  ) {
+    return null;
+  }
+  return `boundary:${next_cursor_fingerprint}`;
+};
+
+const postFilterAddPage = async (endpoint, selection, timeoutMs) => {
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await axios.post(
+      endpoint,
+      { selection },
+      {
+        signal: controller.signal,
+        timeout: timeoutMs,
+      },
+    );
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+  }
+};
+
+export const postAddQueueItems = async ({
+  queueId,
+  items,
+  selection,
+  project_id,
+  maxItems,
+}) => {
+  const endpoint = annotationQueueEndpoints.addItems(queueId);
+  // Observe deliberately submits a single bounded page, not the general
+  // queue flow's automatic continuation through the whole matching set.
+  if (maxItems !== undefined) {
+    if (!Number.isInteger(maxItems) || maxItems < 1 || maxItems > 1000) {
+      throw new Error("Choose a queue selection limit between 1 and 1000.");
+    }
+    if (selection) {
+      const response = await postFilterAddPage(
+        endpoint,
+        { ...selection, max_items: maxItems },
+        ADD_QUEUE_ITEMS_TIMEOUT_MS,
+      );
+      const result = responseAddResult(response);
+      // On the first page total_matching counts resolved IDs before queue
+      // skips (plus any lookahead match). A cursor alone only proves that
+      // there is more to scan, not that we found maxItems matches.
+      const matched =
+        result.total_matching ?? (result.added ?? 0) + (result.duplicates ?? 0);
+      const limited = result.has_more === true && matched >= maxItems;
+      return {
+        ...response,
+        data: {
+          ...response.data,
+          result: {
+            ...result,
+            limited,
+            incompleteScan: result.has_more === true && !limited,
+          },
+        },
+      };
+    }
+    if (items?.length > maxItems) {
+      throw new Error(`Select no more than ${maxItems.toLocaleString()} items.`);
+    }
+  }
+  const payload = selection
+    ? { selection }
+    : { items, ...(project_id ? { project_id } : {}) };
+  if (!selection) {
+    return axios.post(endpoint, payload);
+  }
+
+  if (selection.cursor && !validContinuationCursor(selection.cursor)) {
+    throw continuationError(
+      "The add-items continuation cursor is invalid. Refresh the queue before retrying.",
+      emptyAddResult(),
+      "invalid_bulk_continuation",
+    );
+  }
+  const startedAt = Date.now();
+  const consumedCursorIdentities = new Set(
+    selection.cursor ? [`opaque-token:${selection.cursor}`] : [],
+  );
+  let aggregate = emptyAddResult();
+  let currentSelection = selection;
+  let lastResponse = null;
+
+  for (let page = 0; page < MAX_ADD_QUEUE_CONTINUATION_PAGES; page += 1) {
+    const remainingWallMs =
+      MAX_ADD_QUEUE_CONTINUATION_WALL_MS - (Date.now() - startedAt);
+    if (remainingWallMs <= 0) {
+      throw continuationError(
+        "Adding the full selection exceeded the browser continuation wall. Refresh the queue before retrying.",
+        aggregate,
+        "bulk_continuation_wall_exceeded",
+      );
+    }
+    try {
+      lastResponse = await postFilterAddPage(
+        endpoint,
+        currentSelection,
+        Math.min(ADD_QUEUE_ITEMS_TIMEOUT_MS, remainingWallMs),
+      );
+    } catch (error) {
+      if (error && typeof error === "object") {
+        error.partialAddResult = aggregate;
+      }
+      throw error;
+    }
+    const pageResult = responseAddResult(lastResponse);
+    if (
+      pageResult.has_more !== true &&
+      (pageResult.next_cursor != null ||
+        pageResult.next_cursor_fingerprint != null)
+    ) {
+      const partialAddResult = mergeAddResult(aggregate, lastResponse);
+      throw continuationError(
+        "The server returned contradictory terminal add-items metadata. Refresh the queue before retrying.",
+        partialAddResult,
+        "invalid_bulk_continuation",
+      );
+    }
+    aggregate = mergeAddResult(aggregate, lastResponse);
+    if (!aggregate.has_more) {
+      const terminal = {
+        ...aggregate,
+        total_matching_is_lower_bound: false,
+        has_more: false,
+        next_cursor: null,
+        next_cursor_fingerprint: null,
+      };
+      return {
+        ...lastResponse,
+        data: {
+          ...(lastResponse?.data || {}),
+          result: terminal,
+        },
+      };
+    }
+
+    const nextCursor = aggregate.next_cursor;
+    const nextCursorIdentity = queueContinuationIdentity(aggregate);
+    if (!validContinuationCursor(nextCursor) || !nextCursorIdentity) {
+      throw continuationError(
+        "The server returned an invalid add-items continuation. Refresh the queue before retrying.",
+        aggregate,
+        "invalid_bulk_continuation",
+      );
+    }
+    if (consumedCursorIdentities.has(nextCursorIdentity)) {
+      throw continuationError(
+        "The server repeated an add-items continuation. Refresh the queue before retrying.",
+        aggregate,
+        "repeated_bulk_continuation",
+      );
+    }
+    consumedCursorIdentities.add(nextCursorIdentity);
+    currentSelection = { ...selection, cursor: nextCursor };
+  }
+
+  throw continuationError(
+    "Adding the full selection exceeded the safe continuation limit. Refresh the queue before retrying.",
+    aggregate,
+    "bulk_continuation_limit_exceeded",
+  );
+};
+
 export const useAddQueueItems = () => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ queueId, items, selection }) =>
-      axios.post(
-        annotationQueueEndpoints.addItems(queueId),
-        selection ? { selection } : { items },
-      ),
+    mutationFn: postAddQueueItems,
     onSuccess: (data, variables) => {
       queryClient.invalidateQueries({
         queryKey: queueItemKeys.all(variables.queueId),
@@ -444,7 +735,43 @@ export const useAddQueueItems = () => {
         queryKey: annotationQueueKeys.all,
       });
     },
-    onError: (error) => {
+    onError: (error, variables) => {
+      const partial = error?.partialAddResult;
+      const confirmedAdded = Number(partial?.added) || 0;
+      const semanticCode = error?.response?.data?.code || error?.code;
+      const transportCode = error?.transportCode || error?.code;
+      const possiblyCommitted =
+        partial != null ||
+        ADD_QUEUE_ITEMS_UNKNOWN_OUTCOME_TRANSPORT_CODES.has(transportCode);
+      if (possiblyCommitted && variables?.queueId) {
+        queryClient.invalidateQueries({
+          queryKey: queueItemKeys.all(variables.queueId),
+        });
+        queryClient.invalidateQueries({
+          queryKey: annotationQueueKeys.all,
+        });
+      }
+      if (ADD_QUEUE_ITEMS_UNKNOWN_OUTCOME_TRANSPORT_CODES.has(transportCode)) {
+        enqueueSnackbar(
+          confirmedAdded > 0
+            ? `${confirmedAdded} item${confirmedAdded === 1 ? " was" : "s were"} confirmed added, but we couldn't confirm the next batch. Refresh the queue and check before retrying.`
+            : "We couldn't confirm whether the items were added. Refresh the queue and check before retrying.",
+          { variant: "error" },
+        );
+        return;
+      }
+      if (semanticCode === "add_items_deadline_exceeded") {
+        enqueueSnackbar(
+          confirmedAdded > 0
+            ? `${confirmedAdded} item${confirmedAdded === 1 ? " was" : "s were"} added before continuation timed out. Retry to finish the selection.`
+            : extractErrorMessage(
+                error,
+                "Adding matching items took too long. Nothing was added. Please retry.",
+              ),
+          { variant: "error" },
+        );
+        return;
+      }
       // Filter-mode bulk add can exceed the backend cap; surface the
       // structured error so the user sees the exact count and limit.
       const structured = error?.error || error?.response?.data?.error;
@@ -638,6 +965,8 @@ const patchAssignmentCacheValue = (value, variables) => {
 export const useAssignQueueItems = () => {
   const queryClient = useQueryClient();
   return useMutation({
+    // Own the error toast here so the global handler (app.jsx) doesn't also fire one.
+    meta: { errorHandled: true },
     mutationFn: ({ queueId, itemIds, userIds, action }) => {
       const normalizedUserIds = userIds ?? [];
       return axios.post(annotationQueueEndpoints.assignItems(queueId), {
@@ -704,14 +1033,16 @@ export const useAssignQueueItems = () => {
         queryKey: annotationQueueKeys.progress(variables.queueId),
       });
     },
-    onError: (_error, _variables, context) => {
+    onError: (error, _variables, context) => {
       context?.previousQueueItems?.forEach(([queryKey, data]) => {
         queryClient.setQueryData(queryKey, data);
       });
       context?.previousDetails?.forEach(([queryKey, data]) => {
         queryClient.setQueryData(queryKey, data);
       });
-      enqueueSnackbar("Failed to assign items", { variant: "error" });
+      enqueueSnackbar(extractErrorMessage(error, "Failed to assign items"), {
+        variant: "error",
+      });
     },
   });
 };
@@ -879,6 +1210,58 @@ export const useSubmitAnnotations = () => {
       enqueueSnackbar(typeof msg === "string" ? msg : JSON.stringify(msg), {
         variant: "error",
       });
+    },
+  });
+};
+
+export const useAddQueuePairs = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ queueId, pairs }) =>
+      axios.post(annotationQueueEndpoints.addPairs(queueId), { pairs }),
+    onSuccess: (_, { queueId }) => {
+      queryClient.invalidateQueries({ queryKey: queueItemKeys.all(queueId) });
+      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
+      queryClient.invalidateQueries({ queryKey: annotateKeys.nextItem(queueId) });
+    },
+  });
+};
+
+export const usePairwiseResults = (queueId, options = {}) =>
+  useQuery({
+    queryKey: annotationQueueKeys.pairwiseResults(queueId),
+    queryFn: () => axios.get(annotationQueueEndpoints.pairwiseResults(queueId)),
+    select: (d) => extractData(d),
+    enabled: !!queueId,
+    staleTime: 0,
+    ...options,
+  });
+
+export const useSubmitPairwise = () => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ queueId, itemId, choice, comment }) =>
+      axios.post(annotationQueueEndpoints.submitPairwise(queueId, itemId), {
+        choice,
+        comment,
+      }),
+    onSuccess: (_, variables) => {
+      invalidateAnnotateItem(queryClient, variables.queueId, variables.itemId);
+      queryClient.invalidateQueries({
+        queryKey: queueItemKeys.all(variables.queueId),
+      });
+      // Includes progress, detail and pairwise results, since submit also
+      // completes the item (or moves it into review) on the server.
+      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
+      queryClient.invalidateQueries({
+        queryKey: annotateKeys.nextItem(variables.queueId),
+      });
+    },
+    onError: (error) => {
+      enqueueSnackbar(
+        extractErrorMessage(error, "Failed to submit pairwise vote"),
+        { variant: "error" },
+      );
     },
   });
 };
@@ -1271,12 +1654,46 @@ export const automationRuleKeys = {
 };
 
 export const useAutomationRules = (queueId, options = {}) => {
-  return useQuery({
-    queryKey: automationRuleKeys.list(queueId),
-    queryFn: () => axios.get(annotationQueueEndpoints.automationRules(queueId)),
-    select: (d) => extractData(d),
-    enabled: !!queueId,
+  const enabled = !!queueId && (options.enabled ?? true);
+  return useInfiniteQuery({
     ...options,
+    queryKey: automationRuleKeys.list(queueId),
+    queryFn: ({ pageParam = 1, signal }) =>
+      readAutomationRulePage(
+        ({ signal: requestSignal, timeout }) =>
+          axios.get(annotationQueueEndpoints.automationRules(queueId), {
+            signal: requestSignal,
+            timeout,
+            params: {
+              page: pageParam,
+              limit: AUTOMATION_RULE_LIST_PAGE_SIZE,
+            },
+          }),
+        signal,
+      ),
+    initialPageParam: 1,
+    getNextPageParam: (lastPage) =>
+      lastPage.currentPage < lastPage.totalPages
+        ? lastPage.currentPage + 1
+        : undefined,
+    select: (data) => {
+      const seen = new Set();
+      const results = data.pages.flatMap((page) =>
+        page.results.filter((rule) => {
+          const key = String(rule.id);
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }),
+      );
+      const lastPage = data.pages[data.pages.length - 1];
+      return {
+        results,
+        count: lastPage.count,
+      };
+    },
+    enabled,
+    retry: false,
   });
 };
 
@@ -1336,9 +1753,47 @@ export const useDeleteAutomationRule = () => {
   });
 };
 
+// Shared by the project and queue-tab Run paths: refresh whatever a
+// successful inline run wrote to (Develop dataset rows/summaries, or the
+// destination queue).
+export function invalidateAutomationRuleDestination(client, rule) {
+  if (!rule) return;
+  if (rule.destination === "dataset" && rule.dataset) {
+    // Develop reuses inactive cached pages unless explicitly invalidated. Match
+    // prefixes so every page/filter and summary scope refreshes on return.
+    const keys = [
+      ...[
+        "dataset-detail",
+        "dataset-detail-average",
+        "get-dataset-detail",
+        "evals-summary",
+        "annotation-summary",
+        "prompt-summary",
+      ].map((key) => [key, rule.dataset]),
+      ["datasets", "list"],
+      ["datasets", "query"],
+      ["develop", "dataset-list"],
+      ["develop", "dataset-name-list"],
+    ];
+    keys.forEach((queryKey) => client.invalidateQueries({ queryKey }));
+    client.invalidateQueries({
+      queryKey: ["datasets", "details"],
+      predicate: ({ queryKey }) => queryKey[4] === rule.dataset,
+    });
+  } else if (rule.destination !== "dataset" && rule.queue) {
+    [
+      annotationQueueKeys.all,
+      queueItemKeys.all(rule.queue),
+      automationRuleKeys.all(rule.queue),
+      annotateKeys.nextItem(rule.queue),
+    ].forEach((queryKey) => client.invalidateQueries({ queryKey }));
+  }
+}
+
 export const useEvaluateRule = () => {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ queueId, ruleId }) =>
       axios.post(
         annotationQueueEndpoints.automationRuleEvaluate(queueId, ruleId),
@@ -1365,6 +1820,7 @@ export const useEvaluateRule = () => {
             `Rule evaluated: ${result?.added || 0} items added, ${result?.duplicates || 0} duplicates skipped`,
             { variant: "success" },
           );
+          invalidateAutomationRuleDestination(queryClient, variables.rule);
         }
       }
       queryClient.invalidateQueries({
@@ -1392,7 +1848,9 @@ export const useEvaluateRule = () => {
         });
         return;
       }
-      enqueueSnackbar("Failed to evaluate rule", { variant: "error" });
+      enqueueSnackbar(extractErrorMessage(error, "Failed to evaluate rule"), {
+        variant: "error",
+      });
     },
   });
 };
@@ -1534,14 +1992,24 @@ export const useOrgMembersInfinite = (orgId, search = "", options = {}) => {
 // ---------------------------------------------------------------------------
 /**
  * Fetch annotation queue items for one or more sources.
+ *
+ * The same trace / span id can exist in several projects, each with its own
+ * queue items; `projectId` lists only the items of the copy the drawer shows.
  * @param {Array<{sourceType: string, sourceId: string, spanNotesSourceId?: string}>} sources
  */
-export const useQueueItemsForSource = (sources = [], options = {}) => {
+export const useQueueItemsForSource = (
+  sources = [],
+  { projectId, ...options } = {},
+) => {
   // Filter out entries with missing values
   const validSources = sources.filter((s) => s.sourceType && s.sourceId);
 
   return useQuery({
-    queryKey: ["annotation-queues", "for-source", validSources],
+    // The project goes last, so invalidating ["annotation-queues",
+    // "for-source"] also refreshes every project-pinned read.
+    queryKey: projectId
+      ? ["annotation-queues", "for-source", validSources, projectId]
+      : ["annotation-queues", "for-source", validSources],
     queryFn: () =>
       axios.get(annotationQueueEndpoints.forSource, {
         params: {
@@ -1552,7 +2020,11 @@ export const useQueueItemsForSource = (sources = [], options = {}) => {
               span_notes_source_id: s.spanNotesSourceId,
             })),
           ),
+          ...(projectId ? { project_id: projectId } : {}),
         },
+        // A slow server shouldn't leave the annotate panel loading forever:
+        // give up after 15 s so the panel can offer a retry.
+        timeout: 15000,
       }),
     select: (d) =>
       selectContractedList(d, {
@@ -1561,6 +2033,13 @@ export const useQueueItemsForSource = (sources = [], options = {}) => {
         label: "annotation-queues/for-source",
       }),
     enabled: validSources.length > 0,
+    // A slow or failing server (timeout, 5xx) won't get faster on retry;
+    // show the panel's Retry state now instead of waiting through retries.
+    // (The app's axios rejects with { statusCode, message }.)
+    retry: (count, error) =>
+      !(error?.statusCode >= 500) &&
+      !/timeout/i.test(error?.message || "") &&
+      count < 2,
     staleTime: 1000 * 30,
     ...options,
   });
@@ -1570,9 +2049,30 @@ export const useQueueItemsForSource = (sources = [], options = {}) => {
 // Default queue hooks
 // ---------------------------------------------------------------------------
 
-export const useGetOrCreateDefaultQueue = () => {
+// Seeded by get-or-create; subsequent refreshes only read the existing queue.
+export const useEditableQueueLabels = (id) =>
+  useQuery({
+    queryKey: annotationQueueKeys.editableLabels(id),
+    queryFn: async () => {
+      const response = await axios.get(annotationQueueEndpoints.detail(id));
+      return extractData(response).labels.map(({ label_id, name }) => ({
+        id: label_id,
+        name,
+      }));
+    },
+    enabled: !!id,
+    staleTime: Infinity,
+    refetchOnWindowFocus: "always",
+    refetchOnReconnect: "always",
+  });
+
+export const useGetOrCreateDefaultQueue = ({ notifyOnError = true } = {}) => {
   const queryClient = useQueryClient();
   return useMutation({
+    // This hook owns notification policy.  Marking the mutation handled keeps
+    // the app-level MutationCache from stacking a generic "Something went
+    // wrong" toast beside the exact entitlement response.
+    meta: { errorHandled: true },
     mutationFn: ({ projectId, datasetId, agentDefinitionId }) =>
       axios.post(annotationQueueEndpoints.getOrCreateDefault, {
         ...(projectId && { project_id: projectId }),
@@ -1594,6 +2094,7 @@ export const useGetOrCreateDefaultQueue = () => {
       queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
     },
     onError: (error) => {
+      if (!notifyOnError) return;
       const msg = extractErrorMessage(error, "Failed to get default queue");
       enqueueSnackbar(typeof msg === "string" ? msg : JSON.stringify(msg), {
         variant: "error",
@@ -1605,19 +2106,34 @@ export const useGetOrCreateDefaultQueue = () => {
 export const useAddLabelToQueue = () => {
   const queryClient = useQueryClient();
   return useMutation({
+    // This mutation owns its user-facing failure state. Suppress the global
+    // MutationCache toast so one request cannot render two error messages.
+    meta: { errorHandled: true },
     mutationFn: ({ queueId, labelId }) =>
       axios.post(annotationQueueEndpoints.addLabel(queueId), {
         label_id: labelId,
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
-      queryClient.invalidateQueries({
-        queryKey: ["annotation-queues", "for-source"],
+    onSuccess: (response, { queueId }) => {
+      const label = extractData(response)?.label;
+      if (label) {
+        queryClient.setQueryData(
+          annotationQueueKeys.editableLabels(queueId),
+          (labels) =>
+            !labels || labels.some(({ id }) => id === label.id)
+              ? labels
+              : [...labels, label],
+        );
+      }
+      return queryClient.invalidateQueries({
+        queryKey: annotationQueueKeys.all,
       });
     },
     onError: (error) => {
-      const msg = extractErrorMessage(error, "Failed to add label to queue");
-      enqueueSnackbar(typeof msg === "string" ? msg : JSON.stringify(msg), {
+      const msg = getSafeActionErrorMessage(
+        error,
+        "Failed to add label to queue",
+      );
+      enqueueSnackbar(msg, {
         variant: "error",
       });
     },
@@ -1627,22 +2143,26 @@ export const useAddLabelToQueue = () => {
 export const useRemoveLabelFromQueue = () => {
   const queryClient = useQueryClient();
   return useMutation({
+    meta: { errorHandled: true },
     mutationFn: ({ queueId, labelId }) =>
       axios.post(annotationQueueEndpoints.removeLabel(queueId), {
         label_id: labelId,
       }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: annotationQueueKeys.all });
-      queryClient.invalidateQueries({
-        queryKey: ["annotation-queues", "for-source"],
+    onSuccess: (_response, { queueId, labelId }) => {
+      queryClient.setQueryData(
+        annotationQueueKeys.editableLabels(queueId),
+        (labels) => labels?.filter(({ id }) => id !== labelId),
+      );
+      return queryClient.invalidateQueries({
+        queryKey: annotationQueueKeys.all,
       });
     },
     onError: (error) => {
-      const msg = extractErrorMessage(
+      const msg = getSafeActionErrorMessage(
         error,
         "Failed to remove label from queue",
       );
-      enqueueSnackbar(typeof msg === "string" ? msg : JSON.stringify(msg), {
+      enqueueSnackbar(msg, {
         variant: "error",
       });
     },

@@ -11,14 +11,22 @@ import axios, { endpoints } from "src/utils/axios";
 import { useAuthContext } from "src/auth/hooks";
 import { enqueueSnackbar } from "src/components/snackbar";
 import logger from "src/utils/logger";
+import { useOrganizationUnavailableRecovery } from "./useOrganizationUnavailableRecovery";
+import {
+  SS_KEY_ORG_DISPLAY_NAME,
+  SS_KEY_ORG_ID,
+  SS_KEY_ORG_LEVEL,
+  SS_KEY_ORG_NAME,
+  SS_KEY_ORG_ROLE,
+  SS_KEY_WORKSPACE_DISPLAY_NAME,
+  SS_KEY_WORKSPACE_ID,
+  SS_KEY_WORKSPACE_NAME,
+  SS_KEY_WORKSPACE_ORG_ID,
+  SS_KEY_WORKSPACE_ROLE,
+  SS_KEY_WS_LEVEL,
+} from "src/utils/sessionKeys";
 
 // --- sessionStorage helpers ---------------------------------------------------
-
-const SS_KEY_ORG_ID = "organizationId";
-const SS_KEY_ORG_NAME = "organizationName";
-const SS_KEY_ORG_DISPLAY_NAME = "organizationDisplayName";
-const SS_KEY_ORG_ROLE = "organizationRole";
-const SS_KEY_ORG_LEVEL = "orgLevel";
 
 function readSessionOrganization() {
   try {
@@ -109,7 +117,11 @@ export function useOrganization() {
 // --- Provider ----------------------------------------------------------------
 
 export function OrganizationProvider({ children }) {
-  const { user, authenticated, loading } = useAuthContext();
+  const {
+    user, authenticated, loading, recoverOrganization, recoveringOrganization,
+    notifyRecoveredOrganization,
+  } = useAuthContext();
+  useOrganizationUnavailableRecovery({ authenticated, recoverOrganization });
 
   const [organization, setOrganization] = useState(() => {
     // On mount, try sessionStorage first (survives refresh, per-tab)
@@ -134,7 +146,14 @@ export function OrganizationProvider({ children }) {
 
   // When user data arrives (login / refresh), seed organization if not already set
   useEffect(() => {
-    if (!authenticated || !user) return;
+    if (!authenticated || !user || recoveringOrganization) return;
+    if (user.requires_org_setup) {
+      clearSessionOrganization();
+      setOrganizationHeader(null);
+      setOrganization({ id: null, name: null, displayName: null, role: null, orgLevel: null });
+      setIsReady(true);
+      return;
+    }
 
     // If sessionStorage already has an org, trust it (per-tab persistence)
     const stored = readSessionOrganization();
@@ -152,20 +171,29 @@ export function OrganizationProvider({ children }) {
       return;
     }
 
-    // No sessionStorage → fetch org list from membership and seed first org
+    // No sessionStorage → seed from the org list. `is_selected` is the
+    // backend's answer; orgs[0] is just DB order.
+    let active = true;
     const seedFromMembership = async () => {
       try {
         const response = await axios.get(endpoints.organizations.list);
-        const orgs =
-          response?.data?.result?.organizations || response?.data || [];
+        if (!active) return;
+        const candidate =
+          response?.data?.result?.organizations || response?.data;
+        const orgs = Array.isArray(candidate) ? candidate : [];
         if (orgs.length > 0) {
-          const first = orgs[0];
+          const selected = orgs.find((org) => org.is_selected) || orgs[0];
           const initial = {
-            id: first.id,
-            name: first.name || null,
-            displayName: first.display_name || null,
-            role: user.organization_role || null,
-            orgLevel: user.org_level != null ? user.org_level : null,
+            id: selected.id,
+            name: selected.name || null,
+            displayName: selected.display_name || null,
+            role: selected.role || user.organization_role || null,
+            orgLevel:
+              selected.level != null
+                ? selected.level
+                : user.org_level != null
+                  ? user.org_level
+                  : null,
           };
           setOrganization(initial);
           writeSessionOrganization(initial);
@@ -173,19 +201,34 @@ export function OrganizationProvider({ children }) {
         }
         setIsReady(true);
       } catch (error) {
-        logger.error("Failed to seed organization from membership:", error);
-        setIsReady(true);
+        if (active) {
+          logger.error("Failed to seed organization from membership:", error);
+          setIsReady(true);
+        }
       }
     };
     seedFromMembership();
-  }, [authenticated, user]);
+    return () => { active = false; };
+  }, [authenticated, user, recoveringOrganization]);
 
   // Switch organization — called from UI
   const switchOrganization = useCallback(async (newOrganizationId) => {
     try {
-      const response = await axios.post(endpoints.organizations.switch, {
-        organization_id: newOrganizationId,
-      });
+      // Asked under the destination organization. The tab's workspace
+      // belongs to the organization being left, so this request names no
+      // workspace: null keeps the tab's default workspace header off it. The
+      // tab's defaults and storage change only after the switch succeeds; a
+      // refused switch leaves the tab on its organization.
+      const response = await axios.post(
+        endpoints.organizations.switch,
+        { organization_id: newOrganizationId },
+        {
+          headers: {
+            "X-Organization-Id": newOrganizationId,
+            "X-Workspace-Id": null,
+          },
+        },
+      );
 
       const result = response?.data?.result || response?.data || {};
       const orgData = result.organization || {};
@@ -205,15 +248,30 @@ export function OrganizationProvider({ children }) {
       // 2. Update organization axios header
       setOrganizationHeader(newOrg.id);
 
-      // 3. If a workspace was returned, update workspace sessionStorage too
+      // 3. Re-point the workspace at the new org, or drop the old org's.
       if (wsData.id) {
-        sessionStorage.setItem("workspaceId", wsData.id);
-        sessionStorage.setItem("workspaceName", wsData.name || "");
+        sessionStorage.setItem(SS_KEY_WORKSPACE_ID, wsData.id);
+        sessionStorage.setItem(SS_KEY_WORKSPACE_NAME, wsData.name || "");
         sessionStorage.setItem(
-          "workspaceDisplayName",
+          SS_KEY_WORKSPACE_DISPLAY_NAME,
           wsData.display_name || wsData.name || "",
         );
+        sessionStorage.setItem(SS_KEY_WORKSPACE_ORG_ID, newOrg.id);
+        if (result.workspace_role) {
+          sessionStorage.setItem(SS_KEY_WORKSPACE_ROLE, result.workspace_role);
+        } else {
+          sessionStorage.removeItem(SS_KEY_WORKSPACE_ROLE);
+        }
+        sessionStorage.removeItem(SS_KEY_WS_LEVEL);
         axios.defaults.headers.common["X-Workspace-Id"] = wsData.id;
+      } else {
+        sessionStorage.removeItem(SS_KEY_WORKSPACE_ID);
+        sessionStorage.removeItem(SS_KEY_WORKSPACE_NAME);
+        sessionStorage.removeItem(SS_KEY_WORKSPACE_DISPLAY_NAME);
+        sessionStorage.removeItem(SS_KEY_WORKSPACE_ROLE);
+        sessionStorage.removeItem(SS_KEY_WS_LEVEL);
+        sessionStorage.removeItem(SS_KEY_WORKSPACE_ORG_ID);
+        delete axios.defaults.headers.common["X-Workspace-Id"];
       }
 
       // 4. Hard refresh — clears all React state, query cache, component trees
@@ -266,9 +324,18 @@ export function OrganizationProvider({ children }) {
     [organization, switchOrganization, clearOrganization, isReady],
   );
 
+  const hideChildren = recoveringOrganization ||
+    (authenticated && organization.id !== readSessionOrganization().id);
+
+  useEffect(() => {
+    // Passive effects run after the child snackbar host has committed. The
+    // same gate also waits for the recovered organization state to be seeded.
+    if (authenticated && !hideChildren) notifyRecoveredOrganization?.();
+  }, [authenticated, hideChildren, notifyRecoveredOrganization, user]);
+
   return (
     <OrganizationContext.Provider value={value}>
-      {children}
+      {hideChildren ? null : children}
     </OrganizationContext.Provider>
   );
 }

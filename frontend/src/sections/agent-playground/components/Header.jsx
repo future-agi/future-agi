@@ -8,8 +8,10 @@ import {
   useWorkflowRunStoreShallow,
 } from "../store";
 import { DraftBadge } from "src/sections/workbench/createPrompt/SharedStyledComponents";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { ShowComponent } from "../../../components/show/ShowComponent";
 import useDraftConfirmation from "../hooks/useDraftConfirmation";
+import useCanEditAgent from "../hooks/useCanEditAgent";
 import { validateGraphForSave } from "../utils/workflowValidation";
 import { enqueueSnackbar } from "notistack";
 
@@ -17,6 +19,7 @@ export default function Header() {
   const navigate = useNavigate();
   const location = useLocation();
   const { isDraft } = useDraftConfirmation();
+  const { canEditAgent } = useCanEditAgent();
   const isBuilderTab = location.pathname.endsWith("/build");
   const { isRunning, openExecutionStopDialog } = useWorkflowRunStoreShallow(
     (s) => ({
@@ -64,11 +67,23 @@ export default function Header() {
     <Stack
       direction={"row"}
       justifyContent={"space-between"}
+      alignItems={"center"}
+      flexWrap={"wrap"}
+      gap={1.5}
       sx={{
         padding: 1.75,
+        width: "100%",
+        maxWidth: "100%",
+        boxSizing: "border-box",
       }}
     >
-      <Stack direction={"row"} gap={2} alignItems={"center"}>
+      <Stack
+        direction={"row"}
+        gap={1.5}
+        alignItems={"center"}
+        flexWrap={"wrap"}
+        sx={{ minWidth: 0, flex: "1 1 auto" }}
+      >
         <BackButton
           onBack={() => {
             if (isRunning) {
@@ -83,22 +98,21 @@ export default function Header() {
         ) : (
           <Skeleton animation="pulse" variant="text" width={100} height={42} />
         )}
+        {/* Design system tag: a neutral label for what this is (purple is
+            reserved for the main action and AI suggestions). */}
         <Box
           sx={{
-            height: "30px",
-            width: "54px",
-            borderRadius: "100px",
-            bgcolor: "purple.o10",
-            display: "flex",
+            height: 20,
+            px: 0.75,
+            borderRadius: "4px",
+            bgcolor: "action.selected",
+            display: "inline-flex",
             alignItems: "center",
-            justifyContent: "center",
-            padding: (theme) => theme.spacing(0.5, 1),
           }}
         >
           <Typography
-            color={"purple.500"}
-            typography={"s1"}
-            fontWeight={"fontWeightMedium"}
+            sx={{ fontSize: 11, lineHeight: "16px", fontWeight: 500 }}
+            color="text.secondary"
           >
             Agent
           </Typography>
@@ -121,16 +135,18 @@ export default function Header() {
           <DraftBadge>Draft</DraftBadge>
         </ShowComponent>
       </Stack>
-      <Stack direction={"row"} gap={2} alignItems={"center"}>
+      <Stack
+        direction={"row"}
+        gap={1.5}
+        alignItems={"center"}
+        sx={{ flexShrink: 0, ml: "auto" }}
+      >
         {/* TODO: Uncomment when agent playground docs URL is available
         <Button
           variant="text"
           size="medium"
           sx={{
             color: "text.primary",
-            padding: 1.5,
-            fontSize: "14px",
-            height: "40.8px",
           }}
           startIcon={<SvgColor src="/assets/icons/ic_docs_single.svg" />}
           component="a"
@@ -140,15 +156,31 @@ export default function Header() {
           Docs
         </Button>
         */}
-        <Button
-          disabled={!isDraft || !isBuilderTab || isRunning || !isGraphReady}
+        <CustomTooltip
+          show={!canEditAgent}
+          type=""
           size="small"
-          variant="contained"
-          color="primary"
-          onClick={handleSaveClick}
+          title="You don't have permission to edit this agent."
+          arrow
         >
-          Save Agent
-        </Button>
+          <span>
+            <Button
+              disabled={
+                !canEditAgent ||
+                !isDraft ||
+                !isBuilderTab ||
+                isRunning ||
+                !isGraphReady
+              }
+              size="small"
+              variant="contained"
+              color="primary"
+              onClick={handleSaveClick}
+            >
+              Save Agent
+            </Button>
+          </span>
+        </CustomTooltip>
       </Stack>
     </Stack>
   );

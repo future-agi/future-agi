@@ -1,34 +1,74 @@
+import EmptyState from "src/components/empty-state";
 import React, { useState, useEffect, useMemo, useRef } from "react";
+import { SegmentedTabs } from "src/components/tabs/tabs";
 import ApexCharts from "apexcharts";
 import { format } from "date-fns";
 import {
   Box,
   Button,
   Chip,
+  Collapse,
+  Popover,
   Skeleton,
   Stack,
-  Tooltip,
   Typography,
   alpha,
   useTheme,
+  Tab,
 } from "@mui/material";
 import PropTypes from "prop-types";
+import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
+import StatusBadge from "src/components/status-badge";
 import AgentGraph from "src/sections/projects/LLMTracing/GraphSection/AgentGraph";
 import AgentPath from "src/sections/projects/LLMTracing/GraphSection/AgentPath";
 import GraphSkeleton from "src/sections/projects/LLMTracing/GraphSection/GraphSkeleton";
 import { buildTraceGraph } from "src/components/traceDetail/buildTraceGraph";
-import { error as errorPalette, success } from "src/theme/palette";
-import { useGetTraceDetail } from "src/api/project/trace-detail";
+import TraceDetailDrawerV2 from "src/components/traceDetail/TraceDetailDrawerV2";
+import { statusColors } from "src/utils/runStatus";
+import { seriesColor } from "src/theme/data-colors";
 import { useErrorFeedOverview } from "src/api/errorFeed/error-feed";
+import { useIssueTraceDetail } from "../useIssueTraceDetail";
+import { useSharedIssue } from "../sharedIssueContext";
 import EvalIOPanel from "./EvalIOPanel";
 import VoiceEvalPanel from "./VoiceEvalPanel";
-import { buildGraphDiff } from "./buildGraphDiff";
+import EvidenceRichBody from "./EvidenceRichBody";
+import { buildGraphDiff, comparisonGraphForMode } from "./buildGraphDiff";
 import { useErrorFeedStore } from "../store";
-import { TOKEN_PRICE_USD, TRACE_STATUS } from "../constants";
+import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
+import { TRACE_STATUS } from "../constants";
 
-const estimateTraceCost = (inputTokens = 0, outputTokens = 0) =>
-  inputTokens * TOKEN_PRICE_USD.INPUT + outputTokens * TOKEN_PRICE_USD.OUTPUT;
+const formatDur = (ms) => {
+  if (ms == null) return "—";
+  if (ms >= 60_000) {
+    const totalSec = Math.round(ms / 1000);
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  }
+  if (ms >= 1000) return `${(ms / 1000).toFixed(1)}s`;
+  return `${Math.round(ms)}ms`;
+};
+
+const formatCompactTokens = (tok) => {
+  if (tok == null) return "";
+  if (tok >= 1_000_000) {
+    return `${(tok / 1_000_000).toFixed(2).replace(/\.?0+$/, "")}M`;
+  }
+  if (tok >= 1_000) {
+    return `${(tok / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return tok.toLocaleString();
+};
+
+const formatShortTime = (iso) => {
+  if (!iso) return "";
+  try {
+    return format(new Date(iso), "MMM d, HH:mm");
+  } catch {
+    return "";
+  }
+};
 
 // ── Shared section card (collapsible) ────────────────────────────────────────
 function SectionCard({
@@ -40,8 +80,6 @@ function SectionCard({
   defaultOpen = true,
   badge,
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const [open, setOpen] = useState(defaultOpen);
   const isOpen = collapsible ? open : true;
 
@@ -51,7 +89,7 @@ function SectionCard({
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "8px",
-        bgcolor: isDark ? alpha("#fff", 0.02) : "background.paper",
+        bgcolor: "background.paper",
         overflow: "hidden",
       }}
     >
@@ -65,22 +103,20 @@ function SectionCard({
           py: 1.1,
           borderBottom: isOpen ? "1px solid" : "none",
           borderColor: "divider",
-          bgcolor: isDark ? alpha("#fff", 0.02) : alpha("#000", 0.018),
+          bgcolor: "action.hover",
           cursor: collapsible ? "pointer" : "default",
           userSelect: "none",
-          "&:hover": collapsible
-            ? { bgcolor: isDark ? alpha("#fff", 0.04) : alpha("#000", 0.03) }
-            : {},
+          "&:hover": collapsible ? { bgcolor: "action.hover" } : {},
         }}
       >
         {icon && (
           <Iconify icon={icon} width={14} sx={{ color: "text.disabled" }} />
         )}
         <Typography
-          fontSize="11px"
+          fontSize="12px"
           fontWeight={600}
           color="text.secondary"
-          sx={{ textTransform: "uppercase", letterSpacing: "0.06em" }}
+          sx={{ textTransform: "none", letterSpacing: 0 }}
         >
           {title}
         </Typography>
@@ -88,8 +124,12 @@ function SectionCard({
         <Box sx={{ flex: 1 }} />
         {collapsible && (
           <Iconify
-            icon={isOpen ? "mdi:chevron-up" : "mdi:chevron-down"}
-            width={15}
+            icon={
+              isOpen
+                ? "solar:alt-arrow-up-linear"
+                : "solar:alt-arrow-down-linear"
+            }
+            width={16}
             sx={{ color: "text.disabled", flexShrink: 0 }}
           />
         )}
@@ -121,12 +161,12 @@ function SparkRow({
   const theme = useTheme();
   const isDark = theme.palette.mode === "dark";
 
-  const gridColor = isDark ? "#27272a" : "#E4E2EE";
-  const axisColor = isDark ? "#52525b" : "#C4C0D4";
-  const labelColor = isDark ? "#71717a" : "#938FA3";
-  const tooltipBg = isDark ? "#1c1c1e" : "#ffffff";
-  const tooltipBdr = isDark ? "#3f3f46" : "#e4e4e7";
-  const tooltipTxt = isDark ? "#f4f4f5" : "#18181b";
+  const gridColor = theme.palette.divider;
+  const axisColor = theme.palette.text.disabled;
+  const labelColor = theme.palette.text.tertiary;
+  const tooltipBg = theme.palette.background.paper;
+  const tooltipBdr = theme.palette.border.default;
+  const tooltipTxt = theme.palette.text.primary;
   const peakVal = seriesData.length
     ? Math.max(...seriesData.map((d) => d.y))
     : 0;
@@ -166,7 +206,7 @@ function SparkRow({
         labels: showXAxis
           ? {
               show: true,
-              style: { fontSize: "9px", colors: axisColor },
+              style: { fontSize: "12px", colors: axisColor },
               formatter: (val) => format(new Date(val), "MMM d"),
               datetimeUTC: false,
               offsetY: -2,
@@ -207,9 +247,9 @@ function SparkRow({
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
               <span style="width:8px;height:8px;border-radius:50%;background:${color};display:inline-block;"></span>
               <span style="font-size:12px;color:${tooltipTxt};font-weight:500;">${label}</span>
-              <span style="font-size:12px;color:${tooltipTxt};font-weight:700;margin-left:auto;">${val?.toLocaleString() ?? "—"}</span>
+              <span style="font-size:12px;color:${tooltipTxt};font-weight:600;margin-left:auto;">${val?.toLocaleString() ?? "—"}</span>
             </div>
-            <div style="font-size:11px;color:${labelColor};">${dateStr}</div>
+            <div style="font-size:12px;color:${labelColor};">${dateStr}</div>
           </div>`;
         },
       },
@@ -251,15 +291,15 @@ function SparkRow({
         }}
       >
         <Typography
-          fontSize="10px"
+          fontSize="12px"
           color="text.disabled"
-          sx={{ textTransform: "uppercase", letterSpacing: "0.05em", mb: 0.25 }}
+          sx={{ textTransform: "none", letterSpacing: 0, mb: 0.25 }}
         >
           {label}
         </Typography>
         <Typography
-          fontSize="18px"
-          fontWeight={700}
+          fontSize="16px"
+          fontWeight={600}
           color="text.primary"
           sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
         >
@@ -274,7 +314,7 @@ function SparkRow({
 
       {/* Right: peak label */}
       <Typography
-        fontSize="11px"
+        fontSize="12px"
         fontWeight={600}
         color="text.disabled"
         sx={{
@@ -326,15 +366,15 @@ function EventsUsersChart({
     0,
   );
 
-  const axisLabelColor = isDark ? "#71717a" : "#938FA3";
-  const gridColor = isDark ? "#27272a" : "#E1DFEC";
-  const evtColor = isDark ? "#4F8EF7" : "#2563EB";
+  const axisLabelColor = theme.palette.text.tertiary;
+  const gridColor = theme.palette.divider;
+  const evtColor = seriesColor(theme, 1);
   const usrColor = isDark ? "rgba(99,155,245,0.18)" : "rgba(147,197,253,0.55)";
 
   useEffect(() => {
     if (!eventsData?.length || !chartRef.current) return;
 
-    const annotBg = isDark ? "#111111" : "#f4f4f5";
+    const annotBg = theme.palette.background.neutral;
 
     const opts = {
       chart: {
@@ -368,7 +408,7 @@ function EventsUsersChart({
         axisBorder: { show: false },
         axisTicks: { show: false },
         labels: {
-          style: { fontSize: "10px", colors: axisLabelColor },
+          style: { fontSize: "12px", colors: axisLabelColor },
           formatter: (val) => format(new Date(val), "MMM d"),
           datetimeUTC: false,
           rotate: 0,
@@ -384,7 +424,7 @@ function EventsUsersChart({
           seriesName: "Events",
           tickAmount: 3,
           labels: {
-            style: { fontSize: "10px", colors: axisLabelColor },
+            style: { fontSize: "12px", colors: axisLabelColor },
             formatter: (v) =>
               v >= 1000 ? `${(v / 1000).toFixed(1)}k` : Math.round(v),
             offsetX: -2,
@@ -408,7 +448,7 @@ function EventsUsersChart({
       annotations: {
         xaxis: deployMarkers.map((dm) => ({
           x: new Date(dm.date).getTime(),
-          borderColor: "#F5A623",
+          borderColor: theme.palette.status.warning.solid,
           borderWidth: 1.5,
           strokeDashArray: 4,
           label: {
@@ -416,10 +456,10 @@ function EventsUsersChart({
             offsetY: 6,
             orientation: "vertical",
             style: {
-              color: "#F5A623",
+              color: theme.palette.status.warning.solid,
               background: annotBg,
               cssClass: "",
-              fontSize: "9px",
+              fontSize: "12px",
               fontWeight: 600,
               padding: { top: 2, bottom: 2, left: 4, right: 4 },
             },
@@ -489,19 +529,19 @@ function EventsUsersChart({
                 }}
               />
               <Typography
-                fontSize="10px"
-                color="text.disabled"
-                sx={{ textTransform: "uppercase", letterSpacing: "0.06em" }}
+                fontSize="12px"
+                color="text.secondary"
+                sx={{ textTransform: "none", letterSpacing: 0 }}
               >
                 {item.label}
               </Typography>
             </Stack>
             {loading ? (
-              <Skeleton width={28} height={14} sx={{ borderRadius: "3px" }} />
+              <Skeleton width={28} height={14} sx={{ borderRadius: "4px" }} />
             ) : (
               <Typography
                 fontSize="13px"
-                fontWeight={700}
+                fontWeight={600}
                 color="text.primary"
                 sx={{ fontFeatureSettings: "'tnum'", lineHeight: 1 }}
               >
@@ -535,7 +575,7 @@ function EventsUsersChart({
         border: "1px solid",
         borderColor: "divider",
         borderRadius: "8px",
-        bgcolor: isDark ? alpha("#fff", 0.02) : "background.paper",
+        bgcolor: "background.paper",
         overflow: "hidden",
         display: "flex",
       }}
@@ -551,34 +591,28 @@ EventsUsersChart.propTypes = {
   loading: PropTypes.bool,
 };
 
-// ── Trace list (left panel) ───────────────────────────────────────────────────
-function TraceList({ traces, selectedIndex, onSelect, loading = false }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
+function TraceList({ traces, selectedIndex, onSelect, filterQuery = "", loading = false }) {
   if (loading) {
     return (
-      <Stack gap={0}>
+      <Stack gap={0.5} sx={{ px: 1, pb: 1 }}>
         {Array.from({ length: 6 }).map((_, i) => (
           <Box
             key={i}
             sx={{
-              px: 1.5,
-              py: 1.1,
-              borderBottom: "1px solid",
-              borderColor: "divider",
-              borderLeft: "3px solid transparent",
+              px: 1.25,
+              py: 1,
+              borderRadius: "6px",
             }}
           >
             <Stack direction="row" alignItems="center" gap={0.75} mb={0.4}>
-              <Skeleton width="55%" height={11} sx={{ borderRadius: "3px" }} />
+              <Skeleton width="65%" height={12} sx={{ borderRadius: "4px" }} />
               <Box sx={{ flex: 1 }} />
-              <Skeleton width={36} height={10} sx={{ borderRadius: "3px" }} />
+              <Skeleton width={44} height={10} sx={{ borderRadius: "4px" }} />
             </Stack>
             <Stack direction="row" gap={1.5}>
-              <Skeleton width={50} height={10} sx={{ borderRadius: "3px" }} />
-              <Skeleton width={42} height={10} sx={{ borderRadius: "3px" }} />
-              <Skeleton width={34} height={10} sx={{ borderRadius: "3px" }} />
+              <Skeleton width={56} height={10} sx={{ borderRadius: "4px" }} />
+              <Skeleton width={42} height={10} sx={{ borderRadius: "4px" }} />
+              <Skeleton width={38} height={10} sx={{ borderRadius: "4px" }} />
             </Stack>
           </Box>
         ))}
@@ -586,108 +620,108 @@ function TraceList({ traces, selectedIndex, onSelect, loading = false }) {
     );
   }
 
+  const q = filterQuery.trim().toLowerCase();
+  const visible = traces
+    .map((t, i) => ({ t, i }))
+    .filter(({ t }) => {
+      if (!q) return true;
+      const hay = `${t.id} ${t.evidence?.input || ""} ${t.short_request || ""} ${t.omega_deep?.origin_alias || ""} ${t.omega_deep?.symptom_alias || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+
+  if (!visible.length) {
+    return (
+      <Typography typography="s1" color="text.disabled" sx={{ px: 1.5, py: 3, textAlign: "center" }}>
+        No matching traces
+      </Typography>
+    );
+  }
+
   return (
-    <Stack gap={0}>
-      {traces.map((t, i) => {
+    <Stack gap={0.25} sx={{ px: 1, pb: 1.25 }}>
+      {visible.map(({ t, i }) => {
         const isSelected = i === selectedIndex;
-        const time = new Date(t.timestamp).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
-        const tokens =
-          (t.summary.input_tokens ?? 0) + (t.summary.output_tokens ?? 0);
-        const cost = estimateTraceCost(
-          t.summary.input_tokens ?? 0,
-          t.summary.output_tokens ?? 0,
-        ).toFixed(4);
+        const deep = t.omega_deep;
+        const turns = t.summary?.turns ?? deep?.telemetry?.turn_count ?? 1;
+        const spanCount = deep?.telemetry?.span_count ?? null;
+        const pathLabel = deep
+          ? `${deep.origin_alias}${deep.symptom_alias && deep.symptom_alias !== deep.origin_alias ? ` → ${deep.symptom_alias}` : ""}`
+          : String(t.id || "");
+        const promptPreview = t.evidence?.input || t.short_request || t.id;
 
         return (
           <Box
             key={t.id}
+            component="button"
+            type="button"
             onClick={() => onSelect(i)}
             sx={{
-              px: 1.5,
-              py: 1.1,
+              width: "100%",
+              display: "block",
+              textAlign: "left",
+              border: 0,
+              px: 1.25,
+              py: 1,
               cursor: "pointer",
-              borderBottom: "1px solid",
-              borderColor: "divider",
-              bgcolor: isSelected
-                ? isDark
-                  ? alpha("#7857FC", 0.12)
-                  : alpha("#7857FC", 0.06)
-                : "transparent",
-              borderLeft: "3px solid",
-              borderLeftColor: isSelected ? "#7857FC" : "transparent",
-              transition: "background 0.12s",
+              borderRadius: "6px",
+              bgcolor: isSelected ? "action.selected" : "transparent",
+              fontFamily: "inherit",
               "&:hover": {
-                bgcolor: isSelected
-                  ? isDark
-                    ? alpha("#7857FC", 0.15)
-                    : alpha("#7857FC", 0.08)
-                  : isDark
-                    ? alpha("#fff", 0.04)
-                    : alpha("#000", 0.03),
+                bgcolor: isSelected ? "action.selected" : "action.hover",
+              },
+              "&:focus-visible": {
+                outline: "2px solid",
+                outlineColor: "primary.main",
+                outlineOffset: -2,
               },
             }}
           >
-            {/* Top row: trace ID + time */}
-            <Stack direction="row" alignItems="center" gap={0.75} mb={0.4}>
-              <Typography
-                fontSize="11px"
-                fontWeight={600}
-                color="text.primary"
-                sx={{ flex: 1, minWidth: 0 }}
-                noWrap
-              >
-                {t.id}
-              </Typography>
-              <Typography fontSize="10px" color="text.disabled" flexShrink={0}>
-                {time}
-              </Typography>
-            </Stack>
-
-            {/* Input text */}
             <Typography
-              fontSize="11px"
-              color="text.secondary"
-              noWrap
-              sx={{ mb: 0.5 }}
+              typography="s1"
+              fontWeight={isSelected ? 500 : 400}
+              color="text.primary"
+              sx={{
+                lineHeight: 1.4,
+                mb: 0.5,
+                display: "-webkit-box",
+                WebkitLineClamp: 2,
+                WebkitBoxOrient: "vertical",
+                overflow: "hidden",
+              }}
             >
-              {t.evidence?.input ?? "—"}
+              {promptPreview}
             </Typography>
 
-            {/* Bottom row: latency · cost · tokens */}
-            <Stack direction="row" alignItems="center" gap={1}>
-              <Stack direction="row" alignItems="center" gap={0.3}>
-                <Iconify
-                  icon="mdi:timer-outline"
-                  width={11}
-                  sx={{ color: "text.disabled" }}
-                />
-                <Typography fontSize="10px" color="text.disabled">
-                  {t.summary.latency_ms}ms
+            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={0.75}>
+              <Stack direction="row" alignItems="center" gap={0.65} sx={{ minWidth: 0 }}>
+                <Typography
+                  typography="s3"
+                  color={isSelected ? "text.primary" : "text.secondary"}
+                  noWrap
+                  sx={{
+                    fontFamily: "ui-monospace, SFMono-Regular, monospace",
+                    maxWidth: deep ? "none" : 78,
+                    flexShrink: deep ? 0 : 1,
+                  }}
+                >
+                  {pathLabel}
+                </Typography>
+                <Typography typography="s3" color="text.tertiary" noWrap>
+                  {turns > 1
+                    ? `${turns} turns`
+                    : spanCount != null
+                      ? `${spanCount} ${spanCount === 1 ? "span" : "spans"}`
+                      : ""}
+                  {t.summary?.latency_ms != null ? ` · ${formatDur(t.summary.latency_ms)}` : ""}
                 </Typography>
               </Stack>
-              <Stack direction="row" alignItems="center" gap={0.3}>
-                <Iconify
-                  icon="mdi:currency-usd"
-                  width={11}
-                  sx={{ color: "text.disabled" }}
-                />
-                <Typography fontSize="10px" color="text.disabled">
-                  ${cost}
-                </Typography>
-              </Stack>
-              <Stack direction="row" alignItems="center" gap={0.3}>
-                <Iconify
-                  icon="mdi:text-box-outline"
-                  width={11}
-                  sx={{ color: "text.disabled" }}
-                />
-                <Typography fontSize="10px" color="text.disabled">
-                  {tokens.toLocaleString()} tok
-                </Typography>
-              </Stack>
+              <Typography
+                typography="s3"
+                color="text.tertiary"
+                sx={{ flexShrink: 0, fontVariantNumeric: "tabular-nums" }}
+              >
+                {formatShortTime(t.timestamp)}
+              </Typography>
             </Stack>
           </Box>
         );
@@ -700,6 +734,7 @@ TraceList.propTypes = {
   traces: PropTypes.array.isRequired,
   selectedIndex: PropTypes.number.isRequired,
   onSelect: PropTypes.func.isRequired,
+  filterQuery: PropTypes.string,
 };
 
 function renderRichCaption(text) {
@@ -712,7 +747,7 @@ function renderRichCaption(text) {
         <Box
           key={i}
           component="span"
-          sx={{ fontWeight: 700, color: "text.primary" }}
+          sx={{ fontWeight: 600, color: "text.primary" }}
         >
           {part.slice(2, -2)}
         </Box>
@@ -723,8 +758,6 @@ function renderRichCaption(text) {
 }
 
 function PatternSummary({ summary }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   // No stub fallback — un-analyzed clusters show the empty state, never fabricated cards.
   const insights = (summary?.insights ?? []).filter((i) => i && i.title);
 
@@ -747,7 +780,7 @@ function PatternSummary({ summary }) {
             borderRadius: "8px",
             px: 1.75,
             py: 1.5,
-            bgcolor: isDark ? alpha("#fff", 0.03) : alpha("#000", 0.025),
+            bgcolor: "action.hover",
             minHeight: 92,
             display: "flex",
             flexDirection: "column",
@@ -756,12 +789,12 @@ function PatternSummary({ summary }) {
         >
           {insight?.title && (
             <Typography
-              fontSize="10px"
+              fontSize="12px"
               fontWeight={600}
               color="text.disabled"
               sx={{
-                textTransform: "uppercase",
-                letterSpacing: "0.07em",
+                textTransform: "none",
+                letterSpacing: 0,
                 lineHeight: 1.2,
               }}
             >
@@ -769,8 +802,8 @@ function PatternSummary({ summary }) {
             </Typography>
           )}
           <Typography
-            fontSize="18px"
-            fontWeight={700}
+            fontSize="16px"
+            fontWeight={600}
             color="text.primary"
             sx={{
               lineHeight: 1.1,
@@ -783,7 +816,7 @@ function PatternSummary({ summary }) {
             {insight?.value ?? "—"}
           </Typography>
           <Typography
-            fontSize="11.5px"
+            fontSize="12px"
             color="text.secondary"
             sx={{ lineHeight: 1.45 }}
           >
@@ -806,8 +839,10 @@ PatternSummary.propTypes = {
 };
 
 // ── Agent flow from real span tree ────────────────────────────────────────────
-function TraceGraphView({ traceId, mode }) {
-  const { data, isLoading } = useGetTraceDetail(traceId);
+export function TraceGraphView({ traceId, mode, projectId }) {
+  const { data, isLoading, isError } = useIssueTraceDetail(traceId, {
+    projectId,
+  });
   const spanTree = data?.observation_spans || data?.observationSpans;
 
   const graphData = useMemo(() => {
@@ -820,6 +855,18 @@ function TraceGraphView({ traceId, mode }) {
       <Box sx={{ height: 340 }}>
         <GraphSkeleton />
       </Box>
+    );
+  }
+
+  if (isError) {
+    return (
+      <Typography
+        fontSize="12px"
+        color="error.main"
+        sx={{ py: 2, textAlign: "center" }}
+      >
+        Could not load trace spans. Please retry.
+      </Typography>
     );
   }
 
@@ -841,8 +888,7 @@ function TraceGraphView({ traceId, mode }) {
         height: 340,
         borderRadius: "8px",
         overflow: "hidden",
-        bgcolor: (theme) =>
-          theme.palette.mode === "dark" ? "#111111" : "background.paper",
+        bgcolor: "background.paper",
       }}
     >
       {mode === "path" ? (
@@ -856,34 +902,34 @@ function TraceGraphView({ traceId, mode }) {
 TraceGraphView.propTypes = {
   traceId: PropTypes.string,
   mode: PropTypes.oneOf(["graph", "path"]),
+  projectId: PropTypes.string,
 };
 
 // ── Split-with-working graph compare ─────────────────────────────────────────
-// Diff cues only land on graph mode — AgentPath nodes are too compressed for colored rings.
 function CompareLegend({ summary }) {
   const items = [
     summary.failed > 0 && {
-      color: "#DB2F2D",
+      color: "status.danger.solid",
       label: `${summary.failed} failed here`,
       badge: "✕",
     },
     summary.missing > 0 && {
-      color: "#5ACE6D",
+      color: "status.success.solid",
       label: `−${summary.missing} skipped path`,
       badge: "−",
     },
     summary.added > 0 && {
-      color: "#DB2F2D",
+      color: "status.danger.solid",
       label: `+${summary.added} extra step${summary.added > 1 ? "s" : ""}`,
       badge: "+",
     },
     summary.regressed > 0 && {
-      color: "#F5A623",
+      color: "status.warning.solid",
       label: `${summary.regressed} regressed`,
       badge: "Δ",
     },
     summary.shared > 0 && {
-      color: "#9AA3AF",
+      color: "status.neutral.solid",
       label: `${summary.shared} shared`,
       badge: null,
     },
@@ -891,7 +937,7 @@ function CompareLegend({ summary }) {
 
   if (!items.length) {
     return (
-      <Typography fontSize="11px" color="text.disabled">
+      <Typography fontSize="12px" color="text.disabled">
         No structural differences between the failing and working traces.
       </Typography>
     );
@@ -913,14 +959,14 @@ function CompareLegend({ summary }) {
                 minWidth: 14,
                 height: 14,
                 px: 0.4,
-                borderRadius: "7px",
+                borderRadius: "6px",
                 bgcolor: item.color,
-                color: "#fff",
+                color: "common.white",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                fontSize: 9,
-                fontWeight: 700,
+                fontSize: 12,
+                fontWeight: 600,
                 fontFamily: "ui-monospace, SFMono-Regular, monospace",
                 lineHeight: 1,
               }}
@@ -938,7 +984,7 @@ function CompareLegend({ summary }) {
             />
           )}
           <Typography
-            fontSize="11px"
+            fontSize="12px"
             fontWeight={600}
             color="text.secondary"
             sx={{ whiteSpace: "nowrap" }}
@@ -952,17 +998,15 @@ function CompareLegend({ summary }) {
 }
 CompareLegend.propTypes = { summary: PropTypes.object.isRequired };
 
-function CompareColumn({ title, accentColor, traceShortId, children }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
+function CompareColumn({ title, role, traceShortId, children }) {
   return (
     <Box
       sx={{
         border: "1px solid",
-        borderColor: alpha(accentColor, isDark ? 0.35 : 0.4),
+        borderColor: `status.${role}.border`,
         borderRadius: "8px",
         overflow: "hidden",
-        bgcolor: isDark ? alpha("#fff", 0.015) : alpha("#000", 0.012),
+        bgcolor: "action.hover",
         display: "flex",
         flexDirection: "column",
         minWidth: 0,
@@ -977,31 +1021,31 @@ function CompareColumn({ title, accentColor, traceShortId, children }) {
           py: 0.75,
           borderBottom: "1px solid",
           borderColor: "divider",
-          bgcolor: alpha(accentColor, isDark ? 0.1 : 0.06),
+          bgcolor: `status.${role}.bg`,
         }}
       >
         <Box
           sx={{
-            width: 7,
-            height: 7,
+            width: 8,
+            height: 8,
             borderRadius: "50%",
-            bgcolor: accentColor,
+            bgcolor: `status.${role}.solid`,
           }}
         />
         <Typography
-          fontSize="10.5px"
-          fontWeight={700}
+          fontSize="12px"
+          fontWeight={600}
           sx={{
-            color: accentColor,
-            textTransform: "uppercase",
-            letterSpacing: "0.07em",
+            color: `status.${role}.fg`,
+            textTransform: "none",
+            letterSpacing: 0,
           }}
         >
           {title}
         </Typography>
         {traceShortId && (
           <Typography
-            fontSize="10px"
+            fontSize="12px"
             color="text.disabled"
             sx={{
               ml: 0.25,
@@ -1017,8 +1061,7 @@ function CompareColumn({ title, accentColor, traceShortId, children }) {
         sx={{
           flex: 1,
           minHeight: 0,
-          bgcolor: (theme) =>
-            theme.palette.mode === "dark" ? "#111111" : "background.paper",
+          bgcolor: "background.paper",
         }}
       >
         {children}
@@ -1028,14 +1071,19 @@ function CompareColumn({ title, accentColor, traceShortId, children }) {
 }
 CompareColumn.propTypes = {
   title: PropTypes.string.isRequired,
-  accentColor: PropTypes.string.isRequired,
+  role: PropTypes.oneOf(["danger", "success"]).isRequired,
   traceShortId: PropTypes.string,
   children: PropTypes.node,
 };
 
-function TraceGraphCompare({ failingTraceId, workingTraceId, mode }) {
-  const failQ = useGetTraceDetail(failingTraceId);
-  const passQ = useGetTraceDetail(workingTraceId);
+function TraceGraphCompare({
+  failingTraceId,
+  workingTraceId,
+  mode,
+  projectId,
+}) {
+  const failQ = useIssueTraceDetail(failingTraceId, { projectId });
+  const passQ = useIssueTraceDetail(workingTraceId, { projectId });
 
   const failGraph = useMemo(() => {
     const tree = failQ.data?.observation_spans || failQ.data?.observationSpans;
@@ -1062,6 +1110,16 @@ function TraceGraphCompare({ failingTraceId, workingTraceId, mode }) {
 
   const failLoading = !!failingTraceId && failQ.isLoading && !failQ.data;
   const passLoading = !!workingTraceId && passQ.isLoading && !passQ.data;
+  const failRenderGraph = comparisonGraphForMode(
+    mode,
+    failGraph,
+    failAnnotated,
+  );
+  const passRenderGraph = comparisonGraphForMode(
+    mode,
+    passGraph,
+    passAnnotated,
+  );
 
   const NoWorkingNotice = !workingTraceId && (
     <Box
@@ -1081,12 +1139,25 @@ function TraceGraphCompare({ failingTraceId, workingTraceId, mode }) {
     </Box>
   );
 
-  const renderSide = (graph, loading, label) => {
+  const renderSide = (graph, loading, failed, label) => {
     if (loading) {
       return (
         <Box sx={{ height: 360 }}>
           <GraphSkeleton />
         </Box>
+      );
+    }
+    if (failed) {
+      return (
+        <Stack
+          alignItems="center"
+          justifyContent="center"
+          sx={{ height: 360, p: 2 }}
+        >
+          <Typography fontSize="12px" color="error.main" textAlign="center">
+            Could not load {label} spans. Please retry.
+          </Typography>
+        </Stack>
       );
     }
     if (!graph) {
@@ -1141,17 +1212,33 @@ function TraceGraphCompare({ failingTraceId, workingTraceId, mode }) {
       >
         <CompareColumn
           title="Failing trace"
-          accentColor="#DB2F2D"
+          role="danger"
           traceShortId={failingTraceId ? failingTraceId.slice(0, 8) : null}
         >
-          {renderSide(failAnnotated, failLoading, "failing trace")}
+          {renderSide(
+            failRenderGraph,
+            failLoading,
+            failQ.isError,
+            "failing trace",
+          )}
         </CompareColumn>
         <CompareColumn
-          title="Working trace"
-          accentColor="#5ACE6D"
-          traceShortId={workingTraceId ? workingTraceId.slice(0, 8) : null}
+          title="Expected path"
+          role="success"
+          traceShortId={
+            workingTraceId
+              ? workingTraceId.startsWith("working_")
+                ? "reference baseline"
+                : workingTraceId.slice(0, 8)
+              : null
+          }
         >
-          {renderSide(passAnnotated, passLoading, "working trace")}
+          {renderSide(
+            passRenderGraph,
+            passLoading,
+            passQ.isError,
+            "working trace",
+          )}
         </CompareColumn>
       </Box>
     </Stack>
@@ -1161,16 +1248,16 @@ TraceGraphCompare.propTypes = {
   failingTraceId: PropTypes.string,
   workingTraceId: PropTypes.string,
   mode: PropTypes.oneOf(["graph", "path"]),
+  projectId: PropTypes.string,
 };
 
 // ── Trace evidence reel (fail / pass tabs) ───────────────────────────────────
 function RichText({ text, isFailReel: _isFailReel }) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const errorColor = "#DB2F2D";
-  const okColor = "#5ACE6D";
-  const codeColor = isDark ? "#7DB1FF" : "#2563EB";
-  const boldColor = isDark ? "#ffb3b3" : "#c0322f";
+  const errorColor = statusColors(theme, "danger");
+  const okColor = statusColors(theme, "success");
+  const codeColor = statusColors(theme, "info").fg;
+  const boldColor = errorColor.fg;
 
   if (!text) return null;
   if (!Array.isArray(text)) {
@@ -1186,7 +1273,7 @@ function RichText({ text, isFailReel: _isFailReel }) {
               component="code"
               sx={{
                 fontFamily: "ui-monospace, SFMono-Regular, monospace",
-                fontSize: "11.5px",
+                fontSize: "12px",
                 color: codeColor,
               }}
             >
@@ -1210,27 +1297,24 @@ function RichText({ text, isFailReel: _isFailReel }) {
             <Box
               key={i}
               component="strong"
-              sx={{ fontWeight: 700, color: boldColor }}
+              sx={{ fontWeight: 600, color: boldColor }}
             >
               {seg.t}
             </Box>
           );
         }
         if (!seg.hl) return <React.Fragment key={i}>{seg.t}</React.Fragment>;
-        const color = seg.hl === "error" ? errorColor : okColor;
+        const hl = seg.hl === "error" ? errorColor : okColor;
         return (
           <Box
             key={i}
             component="span"
             sx={{
-              bgcolor:
-                seg.hl === "error"
-                  ? alpha(errorColor, 0.14)
-                  : alpha(okColor, 0.14),
-              color,
+              bgcolor: hl.bg,
+              color: hl.fg,
               px: "4px",
               py: "1px",
-              borderRadius: "3px",
+              borderRadius: "4px",
               fontWeight: 500,
               display: "inline",
             }}
@@ -1249,119 +1333,137 @@ RichText.propTypes = {
 
 // Module-scoped (used outside component bodies), so read the palette export
 // rather than the theme hook.
-const FAIL_COLOR = errorPalette.main;
-const PASS_COLOR = success.main;
+const FAIL_COLOR = "status.danger.solid";
+const PASS_COLOR = "status.success.solid";
 
-function SpanPointer({ pointer }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const blue = isDark ? "#7DB1FF" : "#2563EB";
-  return (
-    <Tooltip title="Open this span in the trace drawer" arrow>
-      <Box
-        component="span"
-        sx={{
-          ml: "auto",
-          flexShrink: 0,
-          fontSize: "10px",
-          fontFamily: "ui-monospace, SFMono-Regular, monospace",
-          color: blue,
-          cursor: "pointer",
-          whiteSpace: "nowrap",
-          "&:hover": { textDecoration: "underline" },
-        }}
-      >
-        ⌖ {pointer}
-      </Box>
-    </Tooltip>
-  );
-}
-SpanPointer.propTypes = { pointer: PropTypes.string.isRequired };
-
-function roleColor(isFailure, isDark) {
-  if (isFailure) return isDark ? "#ff9a99" : "#c0322f";
-  return isDark ? alpha("#fff", 0.42) : alpha("#000", 0.45);
-}
-
-function ReelStep({ step, isFailReel, isLast }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
+function ReelStep({
+  step,
+  isFailReel,
+  isLast,
+  compact = false,
+  defaultExpanded = true,
+  onInspectSpan,
+  onClaimClick,
+}) {
   const [showRaw, setShowRaw] = useState(false);
+  const [evidenceOpen, setEvidenceOpen] = useState(defaultExpanded);
 
   const status = step.status;
   const isFailure = step.isFailure || status === "fail";
+  const isOrigin = step.role === "origin" || status === "warning";
   const dotColor = isFailure
     ? FAIL_COLOR
-    : status === "pass" || status === "ok"
-      ? PASS_COLOR
-      : isDark
-        ? alpha("#fff", 0.28)
-        : alpha("#000", 0.28);
-  const pointer = step.spanPointer || step.span;
+    : isOrigin
+      ? "status.warning.solid"
+      : !isFailReel && (status === "pass" || status === "ok")
+        ? PASS_COLOR
+        : "text.secondary";
   const raw = step.rawJson || step.raw;
-  const note = step.note;
-  const rColor = roleColor(isFailure, isDark);
+  const hasRichEvidence = Boolean(step.evidence_text || step.evidence_error);
+  const isCollapsible =
+    hasRichEvidence &&
+    step.evidence_kind !== "propagated" &&
+    step.evidence_kind !== "empty_abort";
+  const rColor = isFailure
+    ? "status.danger.fg"
+    : isOrigin
+      ? "status.warning.fg"
+      : status === "pass"
+        ? "status.success.fg"
+        : "text.tertiary";
 
   const header = (
-    <Stack direction="row" alignItems="baseline" gap={0.85}>
-      <Box
-        component="span"
-        sx={{
-          flexShrink: 0,
-          fontSize: "9.5px",
-          fontWeight: 600,
-          textTransform: "uppercase",
-          letterSpacing: "0.05em",
-          color: rColor,
-        }}
-      >
-        {step.label}
-      </Box>
-      <Typography
-        component="span"
-        fontSize="12.5px"
-        color="text.primary"
-        sx={{ lineHeight: 1.5, flex: 1, minWidth: 0 }}
-      >
-        <RichText text={step.text} isFailReel={isFailReel} />
-      </Typography>
-      {step.meta && (
+    <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap">
+      <Stack direction="row" alignItems="baseline" gap={0.75} sx={{ flex: 1, minWidth: 0 }}>
         <Box
           component="span"
           sx={{
             flexShrink: 0,
-            fontSize: "10px",
-            fontFamily: "ui-monospace, SFMono-Regular, monospace",
-            color: "text.disabled",
-            whiteSpace: "nowrap",
+            fontSize: "12px",
+            fontWeight: 600,
+            color: rColor,
           }}
         >
-          {step.meta}
+          {step.label}
         </Box>
-      )}
-      {pointer && <SpanPointer pointer={pointer} />}
+        {step.span_name && (
+          <Typography
+            component="span"
+            fontSize="11px"
+            color="text.secondary"
+            noWrap
+            sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
+          >
+            {step.span_name}
+            {step.relation_note ? ` (${step.relation_note})` : ""}
+          </Typography>
+        )}
+      </Stack>
+
+      <Stack direction="row" alignItems="center" gap={0.75} sx={{ flexShrink: 0 }}>
+        {step.meta && (
+          <Box
+            component="span"
+            sx={{
+              fontSize: "11px",
+              fontFamily: "ui-monospace, SFMono-Regular, monospace",
+              color: "text.secondary",
+              whiteSpace: "nowrap",
+            }}
+          >
+            {step.meta}
+          </Box>
+        )}
+        {isCollapsible && !compact && (
+          <Button
+            size="small"
+            variant="text"
+            onClick={() => setEvidenceOpen((v) => !v)}
+            sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+          >
+            {evidenceOpen ? "Hide" : "Evidence"}
+          </Button>
+        )}
+        {step.span_id && onInspectSpan && (
+          <Button
+            size="small"
+            variant="text"
+            onClick={() => onInspectSpan(step.span_id)}
+            sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+          >
+            Inspect →
+          </Button>
+        )}
+      </Stack>
     </Stack>
   );
 
+  const stepBorderColor = isFailure
+    ? "status.danger.border"
+    : isOrigin
+      ? "status.warning.border"
+      : "divider";
+
   return (
     <Box sx={{ position: "relative", mb: isLast ? 0 : 1.25 }}>
-      {/* Timeline dot — ! badge for the failure moment, else status dot. */}
+      {/* Timeline dot */}
       {isFailure ? (
         <Box
           sx={{
             position: "absolute",
             left: "-16px",
-            top: "11px",
+            top: "12px",
             width: 13,
             height: 13,
             borderRadius: "50%",
-            bgcolor: isDark ? "#0e0e10" : "#fff",
-            border: `2px solid ${FAIL_COLOR}`,
+            bgcolor: "background.paper",
+            border: "2px solid",
+            borderColor: FAIL_COLOR,
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-            fontSize: "9px",
-            fontWeight: 700,
+            fontSize: "11px",
+            fontWeight: 600,
             color: FAIL_COLOR,
             zIndex: 1,
           }}
@@ -1372,82 +1474,147 @@ function ReelStep({ step, isFailReel, isLast }) {
         <Box
           sx={{
             position: "absolute",
-            left: "-16px",
-            top: "4px",
+            left: "-15px",
+            top: "13px",
             width: 11,
             height: 11,
             borderRadius: "50%",
-            bgcolor: isDark ? alpha("#fff", 0.06) : "background.paper",
-            border: `2px solid ${dotColor}`,
+            bgcolor: "background.paper",
+            border: "2px solid",
+            borderColor: dotColor,
             zIndex: 1,
           }}
         />
       )}
 
-      {isFailure ? (
+      {/* Flat DS step panel with 1px hairline border */}
+      <Box
+        sx={{
+          border: "1px solid",
+          borderColor: stepBorderColor,
+          borderRadius: "8px",
+          bgcolor: "background.paper",
+          px: 1.5,
+          py: 1.1,
+        }}
+      >
+        {header}
+        <Typography
+          fontSize="12px"
+          fontWeight={500}
+          color="text.primary"
+          sx={{ lineHeight: 1.45, mt: 0.4 }}
+        >
+          <RichText text={step.text} isFailReel={isFailReel} />
+        </Typography>
+
+        {step.evidence_kind === "propagated" && step.evidence_text && (
+          <Typography fontSize="12px" color="text.secondary" sx={{ mt: 0.5 }}>
+            {step.evidence_text}
+          </Typography>
+        )}
+
+        {step.evidence_kind === "empty_abort" && step.evidence_text && (
+          <Typography fontSize="12px" color="status.danger.fg" sx={{ mt: 0.5 }}>
+            {step.evidence_text}
+          </Typography>
+        )}
+
+        {isCollapsible && (
+          <Collapse in={evidenceOpen}>
+            <Box sx={{ mt: 1 }}>
+              {step.evidence_kind === "error" && step.evidence_error ? (
+                <Box
+                  sx={{
+                    p: 1.15,
+                    border: "1px solid",
+                    borderColor: "status.danger.border",
+                    borderRadius: "6px",
+                    bgcolor: "status.danger.bg",
+                  }}
+                >
+                  <Typography fontSize="11px" fontWeight={600} color="status.danger.fg" sx={{ mb: 0.25 }}>
+                    {step.evidence_error.title}
+                  </Typography>
+                  <Typography
+                    fontSize="12px"
+                    color="text.primary"
+                    sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace", whiteSpace: "pre-wrap", wordBreak: "break-word" }}
+                  >
+                    {step.evidence_error.message}
+                  </Typography>
+                </Box>
+              ) : (
+                <EvidenceRichBody
+                  text={step.evidence_text}
+                  terms={step.evidence_highlights || []}
+                  role={isOrigin ? "warning" : "danger"}
+                  maxRows={5}
+                  truncation={step.truncation}
+                  onClaimClick={
+                    step.claim_provenance && onClaimClick
+                      ? (anchor, phrase) => onClaimClick(anchor, phrase, step.claim_provenance)
+                      : null
+                  }
+                />
+              )}
+            </Box>
+          </Collapse>
+        )}
+      </Box>
+
+      {/* Explicit causal bridge connecting this step -> next step */}
+      {!isLast && step.causal_link_to_next && (
+        <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.5, pl: 0.5 }}>
+          <Iconify icon="solar:arrow-down-linear" width={12} sx={{ color: "text.disabled", flexShrink: 0 }} />
+          <Typography fontSize="11px" color="text.secondary">
+            {step.causal_link_to_next}
+          </Typography>
+        </Stack>
+      )}
+
+      {raw && (
         <Box
+          component="button"
+          type="button"
+          aria-expanded={showRaw}
+          onClick={() => setShowRaw((v) => !v)}
           sx={{
-            border: "1px solid",
-            borderColor: alpha(FAIL_COLOR, 0.4),
-            borderRadius: "6px",
-            bgcolor: alpha(FAIL_COLOR, isDark ? 0.07 : 0.05),
-            px: 1.25,
-            py: 0.85,
+            border: 0,
+            p: 0,
+            bgcolor: "transparent",
+            fontSize: "12px",
+            color: "text.disabled",
+            mt: 0.4,
+            cursor: "pointer",
+            "&:hover": { color: "text.secondary" },
           }}
         >
-          {header}
-          {note && (
-            <Typography
-              component="div"
-              fontSize="11.5px"
-              color="text.secondary"
-              sx={{ lineHeight: 1.55, mt: 0.6 }}
-            >
-              <RichText text={note} isFailReel={isFailReel} />
-            </Typography>
-          )}
+          {showRaw ? "Hide cited excerpt" : "Show cited excerpt"}
         </Box>
-      ) : (
-        <>
-          {header}
-          {raw && (
-            <Box
-              onClick={() => setShowRaw((v) => !v)}
-              sx={{
-                fontSize: "10.5px",
-                color: "text.disabled",
-                mt: 0.4,
-                cursor: "pointer",
-                userSelect: "none",
-                "&:hover": { color: "text.secondary" },
-              }}
-            >
-              {showRaw ? "− raw JSON" : "+ raw JSON ▾"}
-            </Box>
-          )}
-          {raw && showRaw && (
-            <Box
-              component="pre"
-              sx={{
-                m: 0,
-                mt: 0.5,
-                p: 1,
-                borderRadius: "6px",
-                bgcolor: isDark ? alpha("#fff", 0.03) : alpha("#000", 0.03),
-                fontFamily: "ui-monospace, SFMono-Regular, monospace",
-                fontSize: "11px",
-                lineHeight: 1.5,
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-word",
-                color: "text.secondary",
-                maxHeight: 200,
-                overflow: "auto",
-              }}
-            >
-              {typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)}
-            </Box>
-          )}
-        </>
+      )}
+      {raw && showRaw && (
+        <Box
+          component="pre"
+          sx={{
+            m: 0,
+            mt: 0.5,
+            p: 1,
+            borderRadius: "6px",
+            bgcolor: "action.hover",
+            fontFamily: "ui-monospace, SFMono-Regular, monospace",
+            fontSize: "12px",
+            lineHeight: 1.5,
+            whiteSpace: "pre-wrap",
+            wordBreak: "break-word",
+            color: "text.secondary",
+            maxHeight: 200,
+            overflow: "auto",
+          }}
+        >
+          {step.evidence_id && `Evidence ${step.evidence_id}\n`}
+          {typeof raw === "string" ? raw : JSON.stringify(raw, null, 2)}
+        </Box>
       )}
     </Box>
   );
@@ -1456,12 +1623,24 @@ ReelStep.propTypes = {
   step: PropTypes.object.isRequired,
   isFailReel: PropTypes.bool,
   isLast: PropTypes.bool,
+  compact: PropTypes.bool,
+  defaultExpanded: PropTypes.bool,
+  onInspectSpan: PropTypes.func,
+  onClaimClick: PropTypes.func,
 };
 
-function BreadcrumbList({ steps, isFailReel, showFooter = true }) {
+function BreadcrumbList({
+  steps,
+  isFailReel,
+  compact = false,
+  userRequest = null,
+  onInspectSpan,
+  onClaimClick,
+}) {
   const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const accent = isFailReel ? FAIL_COLOR : PASS_COLOR;
+  const [reqExpanded, setReqExpanded] = useState(false);
+  const accent = statusColors(theme, isFailReel ? "danger" : "success").solid;
+  const isLongRequest = Boolean(userRequest && userRequest.length > 180);
   if (!steps.length) {
     return (
       <Box sx={{ p: 2, textAlign: "center" }}>
@@ -1472,77 +1651,120 @@ function BreadcrumbList({ steps, isFailReel, showFooter = true }) {
     );
   }
   return (
-    <Box>
-      <Box sx={{ position: "relative", pl: 2, pt: 0.5 }}>
-        {/* Vertical timeline line — gradient from the reel accent → fade. */}
+    <Stack gap={1.25}>
+      {userRequest && (
+        <Box
+          sx={{
+            px: 1.5,
+            py: 1,
+            borderRadius: "8px",
+            bgcolor: "background.neutral",
+          }}
+        >
+          <Stack direction="row" alignItems="center" justifyContent="space-between" gap={1} sx={{ mb: 0.35 }}>
+            <Stack direction="row" alignItems="center" gap={0.6}>
+              <Iconify
+                icon="solar:chat-round-line-linear"
+                width={13}
+                sx={{ color: "text.tertiary", flexShrink: 0 }}
+              />
+              <Typography typography="s3" fontWeight={600} color="text.secondary">
+                User request
+              </Typography>
+            </Stack>
+            {isLongRequest && (
+              <Button
+                size="small"
+                variant="text"
+                onClick={() => setReqExpanded((v) => !v)}
+                sx={{ minWidth: 0, px: 0.4, py: 0, color: "text.secondary" }}
+              >
+                {reqExpanded ? "Show less" : "Show more"}
+              </Button>
+            )}
+          </Stack>
+          <Typography
+            typography="s1"
+            color="text.primary"
+            sx={{
+              lineHeight: 1.5,
+              ...(!reqExpanded && isLongRequest
+                ? {
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }
+                : {}),
+            }}
+          >
+            {userRequest}
+          </Typography>
+        </Box>
+      )}
+      <Box sx={{ position: "relative", pl: 2, pt: 0.25 }}>
         <Box
           sx={{
             position: "absolute",
             left: "5px",
-            top: 10,
-            bottom: 10,
+            top: 12,
+            bottom: 12,
             width: "2px",
             borderRadius: "1px",
-            background: `linear-gradient(${alpha(accent, isDark ? 0.5 : 0.4)}, ${alpha(
-              accent,
-              0.08,
-            )})`,
+            background: `linear-gradient(${alpha(accent, 0.28)}, ${alpha(accent, 0.05)})`,
           }}
         />
-        {steps.map((step, i) => (
-          <ReelStep
-            key={i}
-            step={step}
-            isFailReel={isFailReel}
-            isLast={i === steps.length - 1}
-          />
-        ))}
+        {steps.map((step, i) => {
+          const defaultExpanded =
+            steps.length <= 3 ||
+            step.role === "origin" ||
+            step.role === "symptom" ||
+            i === steps.length - 1;
+          return (
+            <ReelStep
+              key={step.span_id || `${step.step}-${i}`}
+              step={step}
+              isFailReel={isFailReel}
+              isLast={i === steps.length - 1}
+              compact={compact}
+              defaultExpanded={defaultExpanded}
+              onInspectSpan={onInspectSpan}
+              onClaimClick={onClaimClick}
+            />
+          );
+        })}
       </Box>
-      {showFooter && (
-        <Stack
-          direction="row"
-          alignItems="center"
-          justifyContent="flex-end"
-          gap={0.4}
-          sx={{ mt: 1.25 }}
-        >
-          <Iconify
-            icon="mdi:cursor-default-click-outline"
-            width={11}
-            sx={{ color: "text.disabled" }}
-          />
-          <Typography fontSize="10.5px" color="text.disabled">
-            click any pointer to open that span in the trace drawer
-          </Typography>
-        </Stack>
-      )}
-    </Box>
+    </Stack>
   );
 }
 BreadcrumbList.propTypes = {
   steps: PropTypes.array.isRequired,
   isFailReel: PropTypes.bool,
-  showFooter: PropTypes.bool,
+  compact: PropTypes.bool,
+  userRequest: PropTypes.string,
+  onInspectSpan: PropTypes.func,
+  onClaimClick: PropTypes.func,
 };
 
 function ReelColumn({
   title,
   headerMeta,
-  accentColor,
+  role,
   steps,
   isFailReel,
   emptyMessage,
+  userRequest,
+  onInspectSpan,
+  onClaimClick,
 }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   return (
     <Box
       sx={{
         border: "1px solid",
-        borderColor: alpha(accentColor, 0.28),
+        borderColor: "divider",
         borderRadius: "8px",
         overflow: "hidden",
-        bgcolor: isDark ? alpha("#fff", 0.01) : "transparent",
+        bgcolor: "background.paper",
         display: "flex",
         flexDirection: "column",
         minWidth: 0,
@@ -1554,10 +1776,10 @@ function ReelColumn({
         gap={1}
         sx={{
           px: 1.5,
-          py: 0.85,
+          py: 0.9,
           borderBottom: "1px solid",
-          borderColor: alpha(accentColor, 0.2),
-          bgcolor: alpha(accentColor, isDark ? 0.1 : 0.06),
+          borderColor: "divider",
+          bgcolor: "background.neutral",
         }}
       >
         <Box
@@ -1565,17 +1787,17 @@ function ReelColumn({
             width: 8,
             height: 8,
             borderRadius: "50%",
-            bgcolor: accentColor,
+            bgcolor: `status.${role}.solid`,
             flexShrink: 0,
           }}
         />
         <Typography
-          fontSize="11px"
-          fontWeight={700}
+          fontSize="12px"
+          fontWeight={600}
           sx={{
-            color: accentColor,
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
+            color: `status.${role}.fg`,
+            textTransform: "none",
+            letterSpacing: 0,
           }}
         >
           {title}
@@ -1583,7 +1805,7 @@ function ReelColumn({
         <Box sx={{ flex: 1 }} />
         {headerMeta && (
           <Typography
-            fontSize="10.5px"
+            fontSize="12px"
             color="text.disabled"
             sx={{
               fontFamily: "ui-monospace, SFMono-Regular, monospace",
@@ -1599,7 +1821,10 @@ function ReelColumn({
           <BreadcrumbList
             steps={steps}
             isFailReel={isFailReel}
-            showFooter={false}
+            compact
+            userRequest={userRequest}
+            onInspectSpan={onInspectSpan}
+            onClaimClick={onClaimClick}
           />
         ) : (
           <Stack
@@ -1608,12 +1833,12 @@ function ReelColumn({
             sx={{ p: 2.5, gap: 0.5 }}
           >
             <Iconify
-              icon="mdi:file-search-outline"
-              width={20}
+              icon="solar:file-search-linear"
+              width={16}
               sx={{ color: "text.disabled" }}
             />
             <Typography
-              fontSize="11.5px"
+              fontSize="12px"
               color="text.disabled"
               sx={{ textAlign: "center" }}
             >
@@ -1628,75 +1853,33 @@ function ReelColumn({
 ReelColumn.propTypes = {
   title: PropTypes.string.isRequired,
   headerMeta: PropTypes.string,
-  accentColor: PropTypes.string.isRequired,
+  role: PropTypes.oneOf(["danger", "success"]).isRequired,
   steps: PropTypes.array.isRequired,
   isFailReel: PropTypes.bool,
   emptyMessage: PropTypes.string,
+  userRequest: PropTypes.string,
+  onInspectSpan: PropTypes.func,
+  onClaimClick: PropTypes.func,
 };
 
 function ViewModeToggle({ value, onChange }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const options = [
-    { v: "breadcrumb", label: "Breadcrumb", icon: "mdi:format-list-bulleted" },
-    { v: "agentgraph", label: "Agent Graph", icon: "mdi:graph-outline" },
-    { v: "agentpath", label: "Agent Path", icon: "mdi:sitemap-outline" },
+    { v: "breadcrumb", label: "Steps", icon: "solar:list-linear" },
+    { v: "agentgraph", label: "Graph", icon: "solar:graph-linear" },
+    { v: "agentpath", label: "Path", icon: "solar:routing-2-linear" },
   ];
   return (
-    <Box
-      sx={{
-        display: "inline-flex",
-        p: "3px",
-        borderRadius: "8px",
-        bgcolor: isDark ? alpha("#fff", 0.06) : alpha("#000", 0.06),
-      }}
-    >
-      {options.map((opt) => {
-        const isActive = opt.v === value;
-        return (
-          <Stack
-            key={opt.v}
-            direction="row"
-            alignItems="center"
-            gap={0.4}
-            onClick={() => onChange(opt.v)}
-            sx={{
-              px: 1.25,
-              py: "5px",
-              borderRadius: "6px",
-              cursor: "pointer",
-              bgcolor: isActive
-                ? isDark
-                  ? alpha("#fff", 0.1)
-                  : "#fff"
-                : "transparent",
-              boxShadow: isActive
-                ? isDark
-                  ? "none"
-                  : "0 1px 3px rgba(0,0,0,0.12)"
-                : "none",
-              transition: "all 0.15s",
-            }}
-          >
-            <Iconify
-              icon={opt.icon}
-              width={12}
-              sx={{ color: isActive ? "text.primary" : "text.disabled" }}
-            />
-            <Typography
-              fontSize="11px"
-              fontWeight={isActive ? 600 : 400}
-              sx={{
-                color: isActive ? "text.primary" : "text.disabled",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {opt.label}
-            </Typography>
-          </Stack>
-        );
-      })}
-    </Box>
+    <SegmentedTabs value={value} onChange={(_, v) => onChange(v)}>
+      {options.map((opt) => (
+        <Tab
+          key={opt.v}
+          value={opt.v}
+          label={opt.label}
+          icon={<Iconify icon={opt.icon} width={12} />}
+          iconPosition="start"
+        />
+      ))}
+    </SegmentedTabs>
   );
 }
 ViewModeToggle.propTypes = {
@@ -1704,69 +1887,48 @@ ViewModeToggle.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-function ReelTabs({ value, onChange }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const opts = [
-    { v: "fail", label: "Failing", dot: FAIL_COLOR },
-    { v: "pass", label: "Working", dot: PASS_COLOR },
-  ];
+function ReelTabLabel({ label, dot, active }) {
   return (
     <Box
-      sx={{
-        display: "inline-flex",
-        p: "3px",
-        borderRadius: "8px",
-        bgcolor: isDark ? alpha("#fff", 0.06) : alpha("#000", 0.06),
-      }}
+      component="span"
+      sx={{ display: "inline-flex", alignItems: "center", gap: 0.625 }}
     >
-      {opts.map(({ v, label, dot }) => {
-        const isActive = value === v;
-        return (
-          <Stack
-            key={v}
-            direction="row"
-            alignItems="center"
-            gap={0.5}
-            onClick={() => onChange(v)}
-            sx={{
-              px: 1.25,
-              py: "5px",
-              borderRadius: "6px",
-              cursor: "pointer",
-              bgcolor: isActive
-                ? isDark
-                  ? alpha("#fff", 0.1)
-                  : "#fff"
-                : "transparent",
-              boxShadow:
-                isActive && !isDark ? "0 1px 3px rgba(0,0,0,0.12)" : "none",
-              transition: "all 0.15s",
-            }}
-          >
-            <Box
-              sx={{
-                width: 6,
-                height: 6,
-                borderRadius: "50%",
-                bgcolor: dot,
-                opacity: isActive ? 1 : 0.5,
-              }}
-            />
-            <Typography
-              fontSize="11px"
-              fontWeight={isActive ? 600 : 500}
-              sx={{
-                color: isActive ? "text.primary" : "text.disabled",
-                whiteSpace: "nowrap",
-              }}
-            >
-              {label}
-            </Typography>
-          </Stack>
-        );
-      })}
+      <Box
+        component="span"
+        sx={{
+          width: 6,
+          height: 6,
+          borderRadius: "50%",
+          bgcolor: dot,
+          opacity: active ? 1 : 0.5,
+          flexShrink: 0,
+        }}
+      />
+      {label}
     </Box>
+  );
+}
+ReelTabLabel.propTypes = {
+  label: PropTypes.string.isRequired,
+  dot: PropTypes.string.isRequired,
+  active: PropTypes.bool.isRequired,
+};
+
+function ReelTabs({ value, onChange }) {
+  const opts = [
+    { v: "fail", label: "Failing", dot: FAIL_COLOR },
+    { v: "pass", label: "Expected", dot: PASS_COLOR },
+  ];
+  return (
+    <SegmentedTabs value={value} onChange={(_, v) => onChange(v)}>
+      {opts.map(({ v, label, dot }) => (
+        <Tab
+          key={v}
+          value={v}
+          label={<ReelTabLabel label={label} dot={dot} active={value === v} />}
+        />
+      ))}
+    </SegmentedTabs>
   );
 }
 ReelTabs.propTypes = {
@@ -1774,9 +1936,15 @@ ReelTabs.propTypes = {
   onChange: PropTypes.func.isRequired,
 };
 
-function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
+function TraceEvidence({
+  evidence,
+  trace,
+  traceId,
+  workingTraceId,
+  projectId,
+  onInspectSpan,
+  onClaimClick,
+}) {
   const [viewMode, setViewMode] = useState("breadcrumb");
   const [activeReel, setActiveReel] = useState("fail");
   const [splitView, setSplitView] = useState(false);
@@ -1796,69 +1964,70 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
   const isBreadcrumb = viewMode === "breadcrumb";
 
   const summary = trace?.summary ?? {};
+  const deep = trace?.omega_deep ?? null;
+  const tel = deep?.telemetry ?? {};
+  const truthLanes = deep?.evidence_pairs?.[0]?.truncation
+    ? deep.evidence_pairs[0].truth_loss_lanes || []
+    : [];
   const tokens =
     (summary.input_tokens ?? 0) + (summary.output_tokens ?? 0) || null;
-  const cost =
-    summary.cost ??
-    (estimateTraceCost(summary.input_tokens ?? 0, summary.output_tokens ?? 0) ||
-      null);
   const shortId = traceId ? traceId.slice(0, 8) : null;
-  // Fail explicitly — an undefined/loading status must not read as "Failing".
   const isTraceFail = trace?.status === TRACE_STATUS.FAIL;
+  const turnCount = summary.turns ?? tel.turn_count ?? null;
 
-  const metaItems = [
-    shortId && { icon: "mdi:sitemap-outline", text: shortId, mono: true },
-    summary.latency_ms != null && {
-      icon: "mdi:timer-outline",
-      text: `${summary.latency_ms}ms`,
+  const pathValue = deep?.origin_alias
+    ? deep.symptom_alias && deep.symptom_alias !== deep.origin_alias
+      ? `${deep.origin_alias} → ${deep.symptom_alias}`
+      : deep.origin_alias
+    : null;
+
+  const telemetryStats = [
+    shortId && {
+      label: "Trace",
+      value: shortId,
+      mono: true,
     },
-    tokens != null && { icon: "mdi:text-box-outline", text: `${tokens} tok` },
-    cost != null && { icon: "mdi:currency-usd", text: cost.toFixed(4) },
+    pathValue && {
+      label: "Path",
+      value: pathValue,
+      mono: true,
+    },
+    tel.span_count != null && {
+      label: "Spans",
+      value: tel.span_count.toLocaleString(),
+    },
+    turnCount != null && turnCount > 1 && {
+      label: "Turns",
+      value: turnCount.toLocaleString(),
+    },
+    summary.latency_ms != null && {
+      label: "Duration",
+      value: formatDur(summary.latency_ms),
+    },
+    tokens != null && {
+      label: "Tokens",
+      value: formatCompactTokens(tokens),
+    },
   ].filter(Boolean);
 
   return (
-    <Box
-      sx={{
-        borderRadius: "8px",
-        border: "1px solid",
-        borderColor: "divider",
-        overflow: "hidden",
-        bgcolor: isDark ? alpha("#fff", 0.02) : "background.paper",
-      }}
-    >
-      {/* ── Header — matches the other section headings (icon + uppercase) ── */}
+    <Box sx={{ bgcolor: "background.paper" }}>
+      {/* ── Row 1: Single-line calm toolbar (no wrapping, no enclosing box borders) ── */}
       <Stack
         direction="row"
         alignItems="center"
-        gap={1.25}
-        flexWrap="wrap"
+        gap={0.75}
+        flexWrap="nowrap"
         sx={{
-          px: 1.75,
-          py: 1.1,
-          borderBottom: "1px solid",
-          borderColor: "divider",
-          bgcolor: isDark ? alpha("#fff", 0.02) : alpha("#000", 0.018),
+          px: 2,
+          pt: 1.25,
+          pb: 1,
+          overflowX: "auto",
         }}
       >
-        <Stack direction="row" alignItems="center" gap={0.75}>
-          <Iconify
-            icon="mdi:file-search-outline"
-            width={14}
-            sx={{ color: "text.disabled" }}
-          />
-          <Typography
-            fontSize="11px"
-            fontWeight={600}
-            color="text.secondary"
-            sx={{ textTransform: "uppercase", letterSpacing: "0.06em" }}
-          >
-            Trace Evidence
-          </Typography>
-        </Stack>
-
         <ViewModeToggle value={viewMode} onChange={setViewMode} />
 
-        <Box sx={{ flex: 1 }} />
+        <Box sx={{ flex: 1, minWidth: 8 }} />
 
         {isBreadcrumb && !splitView && (
           <ReelTabs value={activeReel} onChange={setActiveReel} />
@@ -1872,106 +2041,124 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
               <Iconify
                 icon={
                   splitView
-                    ? "mdi:view-sequential-outline"
-                    : "mdi:compare-horizontal"
+                    ? "solar:list-linear"
+                    : "solar:transfer-horizontal-linear"
                 }
                 width={13}
               />
             }
             onClick={() => setSplitView((v) => !v)}
             sx={{
-              height: 28,
-              fontSize: "11.5px",
-              fontWeight: 600,
-              borderRadius: "6px",
-              textTransform: "none",
-              // Dark theme: translucent lift avoids flat mismatch against header strip.
-              color: "text.primary",
-              borderColor: isDark ? alpha("#fff", 0.16) : "divider",
-              bgcolor: isDark ? alpha("#fff", 0.05) : "background.paper",
-              "&:hover": {
-                borderColor: isDark ? alpha("#fff", 0.3) : "text.secondary",
-                bgcolor: isDark ? alpha("#fff", 0.09) : alpha("#000", 0.04),
-              },
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+              borderColor: "divider",
+              color: splitView ? "text.primary" : "text.secondary",
+              bgcolor: splitView ? "action.selected" : "transparent",
             }}
           >
-            {splitView ? "Single view" : "Split with working"}
+            {splitView ? "Single" : "Split"}
+          </Button>
+        )}
+
+        {onInspectSpan && traceId && (
+          <Button
+            size="small"
+            variant="outlined"
+            startIcon={<Iconify icon="solar:layers-linear" width={13} />}
+            onClick={() => onInspectSpan(trace?.origin_span_id || null)}
+            sx={{
+              whiteSpace: "nowrap",
+              flexShrink: 0,
+              borderColor: "divider",
+              color: "text.primary",
+            }}
+          >
+            Inspect trace
           </Button>
         )}
       </Stack>
 
-      {/* ── Dense trace meta strip (observability style) ── */}
-      {metaItems.length > 0 && (
+      {/* Trace telemetry strip — flat hairline-bordered DS strip */}
+      {telemetryStats.length > 0 && (
         <Stack
           direction="row"
           alignItems="center"
-          gap={1.5}
+          gap={{ xs: 1.5, sm: 2.25 }}
           flexWrap="wrap"
           sx={{
-            px: 2,
-            py: 0.85,
-            borderBottom: "1px solid",
+            mx: 2,
+            mb: 1.5,
+            px: 1.5,
+            py: 1,
+            border: "1px solid",
             borderColor: "divider",
-            bgcolor: isDark ? alpha("#fff", 0.015) : alpha("#000", 0.012),
+            borderRadius: "8px",
+            bgcolor: "background.paper",
           }}
         >
-          <Stack
-            direction="row"
-            alignItems="center"
-            gap={0.4}
-            sx={{ flexShrink: 0 }}
-          >
+          <StatusBadge
+            role={isTraceFail ? "danger" : "success"}
+            label={isTraceFail ? "Failed" : "Passed"}
+            size="sm"
+          />
+
+          {telemetryStats.map((stat) => (
             <Box
+              key={stat.label}
+              component={stat.onClick ? "button" : "div"}
+              type={stat.onClick ? "button" : undefined}
+              onClick={stat.onClick || undefined}
               sx={{
-                width: 6,
-                height: 6,
-                borderRadius: "50%",
-                bgcolor: isTraceFail ? FAIL_COLOR : PASS_COLOR,
-              }}
-            />
-            <Typography
-              fontSize="10px"
-              fontWeight={700}
-              sx={{
-                textTransform: "uppercase",
-                letterSpacing: "0.05em",
-                color: isTraceFail ? FAIL_COLOR : PASS_COLOR,
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "flex-start",
+                gap: 0.15,
+                p: 0,
+                border: "none",
+                bgcolor: "transparent",
+                fontFamily: "inherit",
+                textAlign: "left",
+                flexShrink: 0,
+                cursor: stat.onClick ? "pointer" : "default",
+                ...(stat.onClick
+                  ? {
+                      "&:hover .telemetry-val": { textDecoration: "underline" },
+                    }
+                  : {}),
               }}
             >
-              {isTraceFail ? "Failing" : "Passing"}
-            </Typography>
-          </Stack>
-          {metaItems.map((m, i) => (
-            <Stack
-              key={i}
-              direction="row"
-              alignItems="center"
-              gap={0.4}
-              sx={{ flexShrink: 0 }}
-            >
-              <Iconify
-                icon={m.icon}
-                width={11}
-                sx={{ color: "text.disabled" }}
-              />
               <Typography
-                fontSize="10.5px"
+                fontSize="11px"
+                fontWeight={500}
+                color="text.tertiary"
+                sx={{ lineHeight: 1.15 }}
+              >
+                {stat.label}
+              </Typography>
+              <Typography
+                className="telemetry-val"
+                fontSize="12px"
+                fontWeight={stat.mono ? 400 : 500}
+                color="text.primary"
                 sx={{
-                  color: "text.secondary",
-                  fontFamily: "ui-monospace, SFMono-Regular, monospace",
+                  lineHeight: 1.25,
+                  fontFamily: stat.mono
+                    ? "ui-monospace, SFMono-Regular, monospace"
+                    : "inherit",
+                  fontVariantNumeric: "tabular-nums",
                   whiteSpace: "nowrap",
                 }}
               >
-                {m.text}
+                {stat.value}
               </Typography>
-            </Stack>
+            </Box>
           ))}
         </Stack>
       )}
 
       {/* ── Body ── */}
-      <Box sx={{ p: 1.75 }}>
-        {/* Agent Graph / Agent Path — single trace, OR split with working. */}
+      <Box sx={{ px: 2, pb: 2, pt: 0.25 }}>
+        {/* Agent Graph / Agent Path — single trace, or split with a working trace. */}
         {isGraphMode &&
           (traceId ? (
             splitView ? (
@@ -1979,11 +2166,13 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
                 failingTraceId={traceId}
                 workingTraceId={workingTraceId}
                 mode={viewMode === "agentpath" ? "path" : "graph"}
+                projectId={projectId}
               />
             ) : (
               <TraceGraphView
                 traceId={traceId}
                 mode={viewMode === "agentpath" ? "path" : "graph"}
+                projectId={projectId}
               />
             )
           ) : (
@@ -1996,10 +2185,79 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
             </Typography>
           ))}
 
-        {/* Breadcrumb mode — single reel or side-by-side */}
+        {/* Breadcrumb mode — single reel or side-by-side Failing vs Working */}
         {isBreadcrumb &&
           (!splitView ? (
-            <BreadcrumbList steps={steps} isFailReel={isFailActive} />
+            <Stack gap={1.5}>
+              {isFailActive && truthLanes.length >= 2 && (
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: {
+                      xs: "1fr",
+                      sm: `repeat(${truthLanes.length}, 1fr)`,
+                    },
+                    gap: 1.25,
+                  }}
+                >
+                  {truthLanes.map((lane, idx) => (
+                    <Stack
+                      key={idx}
+                      gap={0.25}
+                      sx={{
+                        px: 1.4,
+                        py: 1,
+                        border: "1px solid",
+                        borderColor: lane.is_failure
+                          ? "status.danger.border"
+                          : lane.is_origin
+                            ? "status.warning.border"
+                            : "divider",
+                        borderRadius: "8px",
+                        bgcolor: "background.paper",
+                      }}
+                    >
+                      <Stack direction="row" justifyContent="space-between" gap={0.5}>
+                        <Typography
+                          fontSize="11px"
+                          fontWeight={600}
+                          color={
+                            lane.is_failure
+                              ? "status.danger.fg"
+                              : lane.is_origin
+                                ? "status.warning.fg"
+                                : "text.secondary"
+                          }
+                        >
+                          {idx + 1}. {lane.stage}
+                        </Typography>
+                        <Typography
+                          fontSize="11px"
+                          color="text.tertiary"
+                          sx={{ fontFamily: "ui-monospace, SFMono-Regular, monospace" }}
+                        >
+                          {lane.span_alias}
+                        </Typography>
+                      </Stack>
+                      <Typography fontSize="13px" fontWeight={600} color="text.primary" noWrap>
+                        {lane.value}
+                      </Typography>
+                      <Typography fontSize="11px" color="text.secondary" noWrap>
+                        {lane.detail}
+                      </Typography>
+                    </Stack>
+                  ))}
+                </Box>
+              )}
+
+              <BreadcrumbList
+                steps={steps}
+                isFailReel={isFailActive}
+                userRequest={isFailActive ? evidence.input : null}
+                onInspectSpan={isFailActive ? onInspectSpan : undefined}
+                onClaimClick={isFailActive ? onClaimClick : undefined}
+              />
+            </Stack>
           ) : (
             <Box
               sx={{
@@ -2011,18 +2269,22 @@ function TraceEvidence({ evidence, trace, traceId, workingTraceId }) {
             >
               <ReelColumn
                 title="Failing trace"
-                accentColor={FAIL_COLOR}
+                headerMeta={shortId || undefined}
+                role="danger"
                 steps={failReel}
                 isFailReel
+                userRequest={evidence.input}
+                onInspectSpan={onInspectSpan}
+                onClaimClick={onClaimClick}
                 emptyMessage="No failing-trace evidence available."
               />
               <ReelColumn
-                title="Working trace"
-                headerMeta={hasPassing ? "nearest passing run" : undefined}
-                accentColor={PASS_COLOR}
+                title="Expected path"
+                headerMeta={hasPassing ? "reference baseline" : undefined}
+                role="success"
                 steps={passReel}
                 isFailReel={false}
-                emptyMessage="No matching passing trace found for this cluster yet."
+                emptyMessage="No reference expected path available for this issue yet."
               />
             </Box>
           ))}
@@ -2035,23 +2297,24 @@ TraceEvidence.propTypes = {
   trace: PropTypes.object,
   traceId: PropTypes.string,
   workingTraceId: PropTypes.string,
+  projectId: PropTypes.string,
+  onInspectSpan: PropTypes.func,
+  onClaimClick: PropTypes.func,
 };
 
 // ── Co-occurring issues ───────────────────────────────────────────────────────
 function CoOccurringIssues({ issues }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-  const severityColors = {
-    critical: "#DB2F2D",
-    high: "#F5A623",
-    medium: "#F5A623",
-    low: "#5ACE6D",
+  const severityRoles = {
+    critical: "danger",
+    high: "warning",
+    medium: "warning",
+    low: "success",
   };
 
   return (
     <Stack gap={0.5}>
       {issues.map((issue) => {
-        const sColor = severityColors[issue.severity] || "#888";
+        const sRole = severityRoles[issue.severity] || "neutral";
         return (
           <Stack
             key={issue.id}
@@ -2064,14 +2327,12 @@ function CoOccurringIssues({ issues }) {
               border: "1px solid",
               borderColor: "divider",
               borderRadius: "6px",
-              bgcolor: isDark ? alpha("#fff", 0.02) : "transparent",
+              bgcolor: "transparent",
               cursor: "pointer",
               transition: "all 0.15s",
               "&:hover": {
-                borderColor: alpha("#7857FC", 0.35),
-                bgcolor: isDark
-                  ? alpha("#7857FC", 0.06)
-                  : alpha("#7857FC", 0.03),
+                borderColor: "status.discovery.border",
+                bgcolor: "status.discovery.bg",
               },
             }}
           >
@@ -2084,7 +2345,7 @@ function CoOccurringIssues({ issues }) {
               >
                 {issue.title}
               </Typography>
-              <Typography fontSize="10px" color="text.disabled">
+              <Typography fontSize="12px" color="text.disabled">
                 {issue.type}
               </Typography>
             </Stack>
@@ -2092,19 +2353,14 @@ function CoOccurringIssues({ issues }) {
               label={`${Math.round(issue.co_occurrence * 100)}% co-occurrence`}
               size="small"
               sx={{
-                height: 16,
-                fontSize: "10px",
-                fontWeight: 600,
-                borderRadius: "3px",
-                bgcolor: alpha(sColor, 0.1),
-                color: sColor,
-                "& .MuiChip-label": { px: "6px" },
+                bgcolor: `status.${sRole}.bg`,
+                color: `status.${sRole}.fg`,
                 flexShrink: 0,
               }}
             />
             <Iconify
-              icon="mdi:chevron-right"
-              width={13}
+              icon="solar:alt-arrow-right-linear"
+              width={14}
               sx={{ color: "text.disabled", flexShrink: 0 }}
             />
           </Stack>
@@ -2117,9 +2373,6 @@ CoOccurringIssues.propTypes = { issues: PropTypes.array.isRequired };
 
 // ── Probable root causes ──────────────────────────────────────────────────────
 function RootCauses({ causes }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
-
   return (
     <Stack gap={0.75}>
       {causes.map((c) => {
@@ -2134,7 +2387,7 @@ function RootCauses({ causes }) {
               borderColor: "divider",
               borderRadius: "6px",
               p: 1.25,
-              bgcolor: isDark ? alpha("#fff", 0.02) : "transparent",
+              bgcolor: "transparent",
             }}
           >
             <Stack direction="row" alignItems="flex-start" gap={1}>
@@ -2177,16 +2430,27 @@ RootCauses.propTypes = { causes: PropTypes.array.isRequired };
 
 // ── Recommendations ──────────────────────────────────────────────────────────
 const PRIORITY_META = {
-  critical: { color: "#DB2F2D", label: "Critical", icon: "mdi:alert-circle" },
-  high: { color: "#F5A623", label: "High", icon: "mdi:alert-circle-outline" },
-  medium: {
-    color: "#2F7CF7",
-    label: "Medium",
-    icon: "mdi:information-outline",
+  critical: {
+    role: "danger",
+    label: "Critical",
+    icon: "solar:danger-circle-linear",
   },
-  low: { color: "#5ACE6D", label: "Low", icon: "mdi:check-circle-outline" },
+  high: {
+    role: "warning",
+    label: "High",
+    icon: "solar:danger-circle-linear",
+  },
+  medium: {
+    role: "info",
+    label: "Medium",
+    icon: "solar:info-circle-linear",
+  },
+  low: {
+    role: "success",
+    label: "Low",
+    icon: "solar:check-circle-linear",
+  },
 };
-const EFFORT_COLOR = { Low: "#5ACE6D", Medium: "#F5A623", High: "#DB2F2D" };
 
 // Shared sub-heading style inside expanded card
 function RecSectionLabel({ icon, label }) {
@@ -2194,10 +2458,10 @@ function RecSectionLabel({ icon, label }) {
     <Stack direction="row" alignItems="center" gap={0.5} mb={0.65}>
       <Iconify icon={icon} width={12} sx={{ color: "text.secondary" }} />
       <Typography
-        fontSize="9.5px"
-        fontWeight={700}
+        fontSize="12px"
+        fontWeight={600}
         color="text.secondary"
-        sx={{ textTransform: "uppercase", letterSpacing: "0.06em" }}
+        sx={{ textTransform: "none", letterSpacing: 0 }}
       >
         {label}
       </Typography>
@@ -2206,7 +2470,7 @@ function RecSectionLabel({ icon, label }) {
 }
 RecSectionLabel.propTypes = { icon: PropTypes.string, label: PropTypes.string };
 
-function RecommendationCard({ rec, rootCauses, isDark }) {
+function RecommendationCard({ rec, rootCauses }) {
   const [expanded, setExpanded] = useState(false);
   const pm = PRIORITY_META[rec.priority] || PRIORITY_META.medium;
   const linkedCause = rootCauses?.find((c) => c.rank === rec.root_cause_link);
@@ -2218,7 +2482,7 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
         borderColor: "divider",
         borderRadius: "8px",
         overflow: "hidden",
-        bgcolor: isDark ? alpha("#fff", 0.025) : "background.paper",
+        bgcolor: "background.paper",
       }}
     >
       {/* Header row */}
@@ -2231,7 +2495,7 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
           py: 1,
           cursor: "pointer",
           "&:hover": {
-            bgcolor: isDark ? alpha("#fff", 0.03) : alpha("#000", 0.02),
+            bgcolor: "action.hover",
           },
         }}
         onClick={() => setExpanded((v) => !v)}
@@ -2245,18 +2509,18 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
                 py: 0.15,
                 borderRadius: "4px",
                 flexShrink: 0,
-                bgcolor: isDark ? alpha(pm.color, 0.2) : alpha(pm.color, 0.14),
+                bgcolor: `status.${pm.role}.bg`,
                 border: "1px solid",
-                borderColor: alpha(pm.color, 0.3),
+                borderColor: `status.${pm.role}.border`,
               }}
             >
               <Typography
-                fontSize="9px"
-                fontWeight={700}
+                fontSize="12px"
+                fontWeight={600}
                 sx={{
-                  color: pm.color,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.05em",
+                  color: `status.${pm.role}.fg`,
+                  textTransform: "none",
+                  letterSpacing: 0,
                 }}
               >
                 {pm.label}
@@ -2272,7 +2536,7 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
             </Typography>
           </Stack>
           <Typography
-            fontSize="11px"
+            fontSize="12px"
             color="text.disabled"
             noWrap
             sx={{ mt: 0.2 }}
@@ -2281,7 +2545,11 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
           </Typography>
         </Stack>
         <Iconify
-          icon={expanded ? "mdi:chevron-up" : "mdi:chevron-down"}
+          icon={
+            expanded
+              ? "solar:alt-arrow-up-linear"
+              : "solar:alt-arrow-down-linear"
+          }
           width={16}
           sx={{ color: "text.disabled", flexShrink: 0 }}
         />
@@ -2301,12 +2569,9 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
           <Stack gap={1.5}>
             {/* Description */}
             <Box>
-              <RecSectionLabel
-                icon="mdi:text-box-outline"
-                label="Description"
-              />
+              <RecSectionLabel icon="solar:notes-linear" label="Description" />
               <Typography
-                fontSize="11.5px"
+                fontSize="12px"
                 color="text.primary"
                 sx={{ lineHeight: 1.65 }}
               >
@@ -2317,21 +2582,21 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
             {/* Immediate Fix */}
             <Box>
               <RecSectionLabel
-                icon="mdi:wrench-outline"
-                label="Immediate Fix"
+                icon="solar:toolbox-linear"
+                label="Immediate fix"
               />
               <Box
                 sx={{
                   px: 1.25,
                   py: 1,
                   borderRadius: "6px",
-                  bgcolor: isDark ? alpha("#fff", 0.04) : alpha("#000", 0.03),
+                  bgcolor: "action.hover",
                   border: "1px solid",
                   borderColor: "divider",
                 }}
               >
                 <Typography
-                  fontSize="11.5px"
+                  fontSize="12px"
                   color="text.primary"
                   sx={{
                     lineHeight: 1.65,
@@ -2348,11 +2613,11 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
             {rec.insights && (
               <Box>
                 <RecSectionLabel
-                  icon="mdi:lightbulb-outline"
+                  icon="solar:lightbulb-linear"
                   label="Insights"
                 />
                 <Typography
-                  fontSize="11.5px"
+                  fontSize="12px"
                   color="text.primary"
                   sx={{ lineHeight: 1.65 }}
                 >
@@ -2364,7 +2629,10 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
             {/* Evidence */}
             {rec.evidence?.length > 0 && (
               <Box>
-                <RecSectionLabel icon="mdi:magnify" label="Evidence" />
+                <RecSectionLabel
+                  icon="solar:magnifier-linear"
+                  label="Evidence"
+                />
                 <Stack gap={0.55}>
                   {rec.evidence.map((e, i) => (
                     <Stack
@@ -2384,7 +2652,7 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
                         }}
                       />
                       <Typography
-                        fontSize="11px"
+                        fontSize="12px"
                         color="text.primary"
                         sx={{ lineHeight: 1.6 }}
                       >
@@ -2399,7 +2667,10 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
             {/* Root Cause link */}
             {linkedCause && (
               <Box>
-                <RecSectionLabel icon="mdi:magnify-scan" label="Root Cause" />
+                <RecSectionLabel
+                  icon="solar:magnifier-linear"
+                  label="Root Cause"
+                />
                 <Stack
                   direction="row"
                   alignItems="flex-start"
@@ -2408,16 +2679,14 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
                     px: 1.25,
                     py: 0.9,
                     borderRadius: "6px",
-                    bgcolor: isDark
-                      ? alpha("#fff", 0.03)
-                      : alpha("#000", 0.025),
+                    bgcolor: "action.hover",
                     border: "1px solid",
                     borderColor: "divider",
                   }}
                 >
                   <Typography
-                    fontSize="10px"
-                    fontWeight={700}
+                    fontSize="12px"
+                    fontWeight={600}
                     color="text.disabled"
                     sx={{ flexShrink: 0, mt: "1px" }}
                   >
@@ -2425,7 +2694,7 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
                   </Typography>
                   <Stack gap={0.2} minWidth={0}>
                     <Typography
-                      fontSize="11.5px"
+                      fontSize="12px"
                       fontWeight={600}
                       color="text.primary"
                       noWrap
@@ -2433,7 +2702,7 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
                       {linkedCause.title}
                     </Typography>
                     <Typography
-                      fontSize="11px"
+                      fontSize="12px"
                       color="text.secondary"
                       sx={{ lineHeight: 1.55 }}
                     >
@@ -2452,22 +2721,14 @@ function RecommendationCard({ rec, rootCauses, isDark }) {
 RecommendationCard.propTypes = {
   rec: PropTypes.object.isRequired,
   rootCauses: PropTypes.array,
-  isDark: PropTypes.bool,
 };
 
 function Recommendations({ recs, rootCauses }) {
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   if (!recs?.length) return null;
   return (
     <Stack gap={0.75}>
       {recs.map((rec) => (
-        <RecommendationCard
-          key={rec.id}
-          rec={rec}
-          rootCauses={rootCauses}
-          isDark={isDark}
-        />
+        <RecommendationCard key={rec.id} rec={rec} rootCauses={rootCauses} />
       ))}
     </Stack>
   );
@@ -2481,7 +2742,7 @@ Recommendations.propTypes = {
 function DeepAnalysisResults({ rootCauses, recommendations }) {
   if (!rootCauses?.length && !recommendations?.length) {
     return (
-      <Typography fontSize="11px" color="text.disabled" sx={{ py: 1 }}>
+      <Typography fontSize="12px" color="text.disabled" sx={{ py: 1 }}>
         Deep analysis completed but found no issues worth surfacing.
       </Typography>
     );
@@ -2489,14 +2750,14 @@ function DeepAnalysisResults({ rootCauses, recommendations }) {
   return (
     <Stack gap={1.75}>
       {rootCauses?.length > 0 && (
-        <SectionCard title="Probable Root Cause" icon="mdi:magnify-scan">
+        <SectionCard title="Probable Root Cause" icon="solar:magnifier-linear">
           <RootCauses causes={rootCauses} />
         </SectionCard>
       )}
       {recommendations?.length > 0 && (
         <SectionCard
           title="Recommendations & Fixes"
-          icon="mdi:lightbulb-on-outline"
+          icon="solar:lightbulb-linear"
         >
           <Recommendations recs={recommendations} rootCauses={rootCauses} />
         </SectionCard>
@@ -2510,18 +2771,28 @@ DeepAnalysisResults.propTypes = {
 };
 
 // ── Main OverviewTab ──────────────────────────────────────────────────────────
-export default function OverviewTab({ _error: currentError }) {
-  const [leftWidth, setLeftWidth] = useState(347);
+export default function OverviewTab({
+  _error: currentError,
+  onOpenFix,
+  onOpenTraces,
+}) {
+  const [leftWidth, setLeftWidth] = useState(276);
+  const [traceFilter, setTraceFilter] = useState("");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerInitialSpanId, setDrawerInitialSpanId] = useState(null);
+  const [claimPopover, setClaimPopover] = useState({ anchorEl: null, phrase: "", prov: null });
   const containerRef = useRef(null);
   const isDraggingRef = useRef(false);
-  const theme = useTheme();
-  const isDark = theme.palette.mode === "dark";
   const clusterId = currentError?.cluster_id;
   // A cluster's modality (text vs voice) decides the per-trace surface —
   // the BE derives it from the project's voice agent definition.
   const isVoice = currentError?.modality === "voice";
-  const { data: overview, isLoading: isOverviewLoading } =
-    useErrorFeedOverview(clusterId);
+  const shared = useSharedIssue();
+  const { data: fetchedOverview, isLoading: isFetchingOverview } =
+    useErrorFeedOverview(shared ? null : clusterId);
+  const overview = shared ? shared.overview : fetchedOverview;
+  const isOverviewLoading = shared ? false : isFetchingOverview;
+  useEndErrorFeedTabTimer(isOverviewLoading);
   const traces = useMemo(
     () => overview?.representative_traces ?? [],
     [overview],
@@ -2553,11 +2824,25 @@ export default function OverviewTab({ _error: currentError }) {
   }, [clusterId, traces, selectedTraceId, setSelectedTraceId]);
 
   const eventsOverTime = overview?.events_over_time ?? null;
-  const patternSummary = overview?.pattern_summary ?? null;
+  const totalEventsInWindow = useMemo(
+    () => (eventsOverTime || []).reduce((acc, d) => acc + Number(d.errors || 0), 0),
+    [eventsOverTime],
+  );
+  const managerSummary = trace?.omega_deep?.manager_summary || null;
+  const impactText = managerSummary?.user_impact || currentError?.rca?.user_impact || "";
+  const rootCauseText =
+    managerSummary?.why_it_happened || currentError?.rca?.synthesis || currentError?.description || "";
+  const suggestedFixText = managerSummary?.recommended_fix || currentError?.rca?.fix || "";
 
   const selectTrace = (i) => {
     const next = traces[i];
     if (next && clusterId) setSelectedTraceId(clusterId, next.id);
+  };
+
+  const openNativeTraceDrawer = (spanId = null) => {
+    setClaimPopover({ anchorEl: null, phrase: "", prov: null });
+    setDrawerInitialSpanId(spanId || trace?.origin_span_id || null);
+    setDrawerOpen(true);
   };
 
   // Draggable divider handlers
@@ -2565,7 +2850,7 @@ export default function OverviewTab({ _error: currentError }) {
     const onMove = (e) => {
       if (!isDraggingRef.current || !containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
-      const newW = Math.min(Math.max(e.clientX - rect.left, 220), 600);
+      const newW = Math.min(Math.max(e.clientX - rect.left, 230), 540);
       setLeftWidth(newW);
     };
     const onUp = () => {
@@ -2582,119 +2867,206 @@ export default function OverviewTab({ _error: currentError }) {
   }, []);
 
   return (
-    <Stack gap={1.5} sx={{ minHeight: 0 }}>
-      {/* ── Patterns across the cluster ── */}
-      {(patternSummary?.insights ?? []).some((i) => i && i.title) && (
-        <SectionCard
-          title="Patterns across the cluster"
-          icon="mdi:clipboard-text-outline"
+    <Stack gap={2} sx={{ minHeight: 0 }}>
+      {(impactText || rootCauseText || suggestedFixText) && (
+        <Stack
+          gap={0.85}
+          sx={{
+            px: 2,
+            py: 1.5,
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: "8px",
+            bgcolor: "background.paper",
+          }}
         >
-          <PatternSummary summary={patternSummary} />
-        </SectionCard>
+          {impactText && (
+            <Stack direction={{ xs: "column", sm: "row" }} alignItems="baseline" gap={{ xs: 0.25, sm: 2 }}>
+              <Typography typography="s3" color="text.tertiary" sx={{ width: 88, flexShrink: 0 }}>
+                Impact
+              </Typography>
+              <Typography typography="s1" fontWeight={500} color="text.primary" sx={{ lineHeight: 1.5 }}>
+                {impactText}
+              </Typography>
+            </Stack>
+          )}
+          {rootCauseText && (
+            <Stack direction={{ xs: "column", sm: "row" }} alignItems="baseline" gap={{ xs: 0.25, sm: 2 }}>
+              <Typography typography="s3" color="text.tertiary" sx={{ width: 88, flexShrink: 0 }}>
+                Root cause
+              </Typography>
+              <Typography typography="s1" color="text.secondary" sx={{ lineHeight: 1.5 }}>
+                {rootCauseText}
+              </Typography>
+            </Stack>
+          )}
+          {suggestedFixText && (
+            <Stack direction={{ xs: "column", sm: "row" }} alignItems="baseline" gap={{ xs: 0.25, sm: 2 }}>
+              <Typography typography="s3" color="text.tertiary" sx={{ width: 88, flexShrink: 0 }}>
+                Suggested fix
+              </Typography>
+              <Stack
+                direction={{ xs: "column", md: "row" }}
+                alignItems={{ xs: "flex-start", md: "baseline" }}
+                justifyContent="space-between"
+                gap={1.25}
+                sx={{ flex: 1, minWidth: 0 }}
+              >
+                <Typography
+                  typography="s1"
+                  color="text.secondary"
+                  sx={{
+                    lineHeight: 1.5,
+                    display: "-webkit-box",
+                    WebkitLineClamp: 2,
+                    WebkitBoxOrient: "vertical",
+                    overflow: "hidden",
+                  }}
+                >
+                  {suggestedFixText}
+                </Typography>
+                {onOpenFix && (
+                  <Button
+                    size="small"
+                    variant="text"
+                    onClick={onOpenFix}
+                    endIcon={<Iconify icon="solar:arrow-right-linear" width={13} />}
+                    sx={{ px: 0, minWidth: 0, flexShrink: 0, whiteSpace: "nowrap" }}
+                  >
+                    Review & verify fix
+                  </Button>
+                )}
+              </Stack>
+            </Stack>
+          )}
+        </Stack>
       )}
 
+      {/* Master-detail workspace — flat DS surfaces with 1px hairline borders */}
       <Box
         ref={containerRef}
         sx={{
           display: "flex",
           gap: 0,
-          height: "calc(100vh - 360px)",
-          minHeight: 420,
-          border: "1px solid",
-          borderColor: "divider",
-          borderRadius: "8px",
+          minHeight: 540,
+          flex: 1,
           overflow: "hidden",
-          bgcolor: isDark ? alpha("#fff", 0.015) : "background.paper",
+          bgcolor: "background.paper",
         }}
       >
-        {/* ── LEFT PANEL: chart + trace list ── */}
         <Stack
           sx={{
             width: leftWidth,
             flexShrink: 0,
             overflow: "hidden",
+            border: "1px solid",
+            borderColor: "divider",
+            borderRadius: "8px",
+            bgcolor: "background.paper",
           }}
         >
-          {/* Events/Users chart — flat (no own border) */}
-          <Box
-            sx={{
-              flexShrink: 0,
-              borderBottom: "1px solid",
-              borderColor: "divider",
-            }}
-          >
-            <EventsUsersChart
-              flat
-              data={eventsOverTime}
-              deployMarkers={[]}
-              loading={isOverviewLoading && !overview}
-            />
+          {/* Show chart only when enough volume; otherwise a clean 1-line 7d summary */}
+          <Box sx={{ flexShrink: 0 }}>
+            {totalEventsInWindow >= 5 ? (
+              <EventsUsersChart
+                flat
+                data={eventsOverTime}
+                deployMarkers={[]}
+                loading={isOverviewLoading && !overview}
+              />
+            ) : (
+              <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ px: 1.5, pt: 1.25, pb: 0.5 }}>
+                <Typography typography="s3" color="text.tertiary">
+                  Last 7 days
+                </Typography>
+                <Typography typography="s3" fontWeight={500} color="text.secondary" sx={{ fontVariantNumeric: "tabular-nums" }}>
+                  {repTotal.toLocaleString()} {repTotal === 1 ? "event" : "events"} ·{" "}
+                  {(currentError?.users_affected ?? 1).toLocaleString()}{" "}
+                  {(currentError?.users_affected ?? 1) === 1 ? "user" : "users"}
+                </Typography>
+              </Stack>
+            )}
           </Box>
 
-          {/* Traces heading */}
+          {/* Traces / Conversations heading + inline filter */}
           <Stack
-            direction="row"
-            alignItems="center"
             gap={0.75}
             sx={{
               px: 1.5,
-              py: 0.75,
+              py: 0.85,
               flexShrink: 0,
-              borderBottom: "1px solid",
-              borderColor: "divider",
             }}
           >
-            <Typography fontSize="11px" fontWeight={600} color="text.secondary">
-              Traces affected
-            </Typography>
-            {isOverviewLoading && !overview ? (
-              <Skeleton
-                width={28}
-                height={14}
-                sx={{
-                  borderRadius: "4px",
-                  bgcolor: isDark ? alpha("#fff", 0.06) : alpha("#000", 0.05),
-                }}
+            <Stack direction="row" alignItems="center" justifyContent="space-between" gap={0.75}>
+              <Stack direction="row" alignItems="center" gap={0.65}>
+                <Typography fontSize="12px" fontWeight={600} color="text.secondary">
+                  Traces affected
+                </Typography>
+                {isOverviewLoading && !overview ? (
+                  <Skeleton width={28} height={14} sx={{ borderRadius: "4px", bgcolor: "action.selected" }} />
+                ) : (
+                  <Typography
+                    fontSize="11px"
+                    fontWeight={600}
+                    sx={{
+                      color: "text.secondary",
+                      bgcolor: "action.selected",
+                      px: 0.7,
+                      py: 0.1,
+                      borderRadius: "4px",
+                      fontVariantNumeric: "tabular-nums",
+                    }}
+                  >
+                    {repTotal.toLocaleString()}
+                  </Typography>
+                )}
+              </Stack>
+              {onOpenTraces && (
+                <Button
+                  size="small"
+                  variant="text"
+                  onClick={onOpenTraces}
+                  sx={{ minWidth: 0, px: 0.5, py: 0, color: "text.secondary" }}
+                >
+                  All traces →
+                </Button>
+              )}
+            </Stack>
+
+            {traces.length > 2 && (
+              <FormSearchField
+                searchQuery={traceFilter}
+                onChange={(e) => setTraceFilter(e.target.value)}
+                placeholder="Filter traces or conversations"
               />
-            ) : (
-              <Typography
-                fontSize="11px"
-                fontWeight={600}
-                sx={{
-                  color: "text.disabled",
-                  bgcolor: isDark ? alpha("#fff", 0.06) : alpha("#000", 0.05),
-                  px: 0.75,
-                  py: 0.1,
-                  borderRadius: "4px",
-                }}
-              >
-                {repTotal.toLocaleString()}
-              </Typography>
             )}
           </Stack>
 
-          {/* Scrollable trace list */}
+          {/* Scrollable trace / conversation list */}
           <Box sx={{ flex: 1, overflow: "auto" }}>
             <TraceList
               traces={traces}
               selectedIndex={traceIndex}
               onSelect={selectTrace}
+              filterQuery={traceFilter}
               loading={isOverviewLoading && !overview}
             />
             {repTotal > traces.length && (
-              <Typography
-                fontSize="11px"
-                color="text.disabled"
-                sx={{ px: 1.5, py: 1, textAlign: "center" }}
-              >
-                Showing the {traces.length} most recent — all{" "}
-                {repTotal.toLocaleString()} are in the Traces tab
-              </Typography>
+              <Stack alignItems="center" sx={{ px: 1.5, py: 1.25 }}>
+                <Typography fontSize="12px" color="text.disabled" sx={{ textAlign: "center" }}>
+                  Showing {traces.length} most recent of {repTotal.toLocaleString()}
+                </Typography>
+                {onOpenTraces && (
+                  <Button size="small" variant="text" onClick={onOpenTraces} sx={{ mt: 0.25 }}>
+                    Browse all in Traces tab →
+                  </Button>
+                )}
+              </Stack>
             )}
           </Box>
         </Stack>
 
-        {/* ── DRAG HANDLE ── */}
+        {/* ── QUIET DRAG HANDLE (invisible until hovered — zero vertical border clutter) ── */}
         <Box
           onMouseDown={(e) => {
             e.preventDefault();
@@ -2703,21 +3075,19 @@ export default function OverviewTab({ _error: currentError }) {
             document.body.style.userSelect = "none";
           }}
           sx={{
-            width: 5,
+            width: 8,
             flexShrink: 0,
             cursor: "col-resize",
             bgcolor: "transparent",
-            borderLeft: "1px solid",
-            borderColor: "divider",
             position: "relative",
+            borderRadius: "4px",
             transition: "background 0.15s",
             "&:hover": {
-              bgcolor: isDark ? alpha("#7857FC", 0.18) : alpha("#7857FC", 0.1),
+              bgcolor: "action.hover",
             },
             "&:hover .drag-dots": { opacity: 1 },
           }}
         >
-          {/* Grip dots */}
           <Stack
             className="drag-dots"
             alignItems="center"
@@ -2739,83 +3109,168 @@ export default function OverviewTab({ _error: currentError }) {
                   width: 3,
                   height: 3,
                   borderRadius: "50%",
-                  bgcolor: isDark ? alpha("#fff", 0.35) : alpha("#000", 0.25),
+                  bgcolor: "text.disabled",
                 }}
               />
             ))}
           </Stack>
         </Box>
 
-        {/* ── RIGHT PANEL: trace detail ── */}
+        {/* ── RIGHT PANEL: Flush Trace Evidence Canvas (zero enclosing box!) ── */}
         <Box sx={{ flex: 1, minWidth: 0, overflow: "auto" }}>
           {isOverviewLoading && !trace ? (
-            <Stack gap={1.5} sx={{ p: 1.75 }}>
-              <Skeleton
-                variant="rectangular"
-                height={56}
-                sx={{ borderRadius: "6px" }}
-              />
-              <Skeleton
-                variant="rectangular"
-                height={140}
-                sx={{ borderRadius: "8px" }}
-              />
-              <Skeleton
-                variant="rectangular"
-                height={260}
-                sx={{ borderRadius: "8px" }}
-              />
-              <Skeleton
-                variant="rectangular"
-                height={200}
-                sx={{ borderRadius: "8px" }}
-              />
+            <Stack gap={1.5} sx={{ p: 2 }}>
+              <Skeleton variant="rectangular" height={56} sx={{ borderRadius: "8px" }} />
+              <Skeleton variant="rectangular" height={140} sx={{ borderRadius: "8px" }} />
+              <Skeleton variant="rectangular" height={260} sx={{ borderRadius: "8px" }} />
             </Stack>
           ) : !trace ? (
-            <Stack
-              alignItems="center"
-              justifyContent="center"
-              sx={{ height: "100%", p: 4 }}
-            >
-              <Iconify
-                icon="mdi:file-search-outline"
-                width={40}
-                sx={{ color: "text.disabled", mb: 1.5 }}
-              />
-              <Typography fontSize="13px" color="text.disabled">
-                No trace evidence available for this cluster yet.
-              </Typography>
-            </Stack>
+            <EmptyState
+              icon="solar:file-search-linear"
+              title="No trace evidence yet"
+              description="No trace evidence available for this cluster yet."
+              sx={{ pt: 6, pb: 6 }}
+            />
+          ) : currentError?.source === "eval" ? (
+            <Box sx={{ p: 1.5 }}>
+              <SectionCard
+                title={isVoice ? "Voice call" : "Input / Output"}
+                icon={isVoice ? "solar:phone-linear" : "solar:code-linear"}
+                collapsible
+              >
+                {isVoice && !shared ? (
+                  <VoiceEvalPanel
+                    trace={trace}
+                    evalScore={trace?.eval_score}
+                    successTraceId={currentError?.success_trace?.trace_id}
+                    projectId={currentError?.project_id}
+                  />
+                ) : (
+                  <EvalIOPanel trace={trace} evalScore={trace?.eval_score} />
+                )}
+              </SectionCard>
+            </Box>
           ) : (
-            <Stack gap={1.5} sx={{ p: 1.75 }}>
-              {currentError?.source === "eval" ? (
-                <SectionCard
-                  title={isVoice ? "Voice call" : "Input / Output"}
-                  icon={isVoice ? "mdi:phone-outline" : "mdi:code-tags"}
-                  collapsible
-                >
-                  {isVoice ? (
-                    <VoiceEvalPanel
-                      trace={trace}
-                      evalScore={trace?.eval_score}
-                      successTraceId={currentError?.success_trace?.trace_id}
-                    />
-                  ) : (
-                    <EvalIOPanel trace={trace} evalScore={trace?.eval_score} />
-                  )}
-                </SectionCard>
-              ) : (
-                <TraceEvidence
-                  evidence={trace.evidence ?? {}}
-                  trace={trace}
-                  traceId={trace.id}
-                  workingTraceId={currentError?.success_trace?.trace_id}
-                />
-              )}
-            </Stack>
+            <TraceEvidence
+              key={trace.id}
+              evidence={trace.evidence ?? {}}
+              trace={trace}
+              traceId={trace.id}
+              workingTraceId={currentError?.success_trace?.trace_id}
+              projectId={currentError?.project_id}
+              onInspectSpan={openNativeTraceDrawer}
+              onClaimClick={(anchorEl, phrase, prov) =>
+                setClaimPopover({ anchorEl, phrase, prov })
+              }
+            />
           )}
         </Box>
       </Box>
+
+      {/* ── Interactive Claim-to-Source Popover (jumps straight into native TraceDetailDrawerV2!) ── */}
+      <Popover
+        open={Boolean(claimPopover.anchorEl && claimPopover.prov)}
+        anchorEl={claimPopover.anchorEl}
+        onClose={() => setClaimPopover({ anchorEl: null, phrase: "", prov: null })}
+        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
+        transformOrigin={{ vertical: "top", horizontal: "left" }}
+        PaperProps={{
+          sx: {
+            width: 340,
+            p: 1.75,
+            mt: 0.75,
+            borderRadius: "8px",
+            border: "1px solid",
+            borderColor: "divider",
+            bgcolor: "background.paper",
+          },
+        }}
+      >
+        {claimPopover.prov && (
+          <Stack gap={1.25}>
+            <Stack gap={0.25}>
+              <Typography typography="s3" fontWeight={600} color="status.danger.fg">
+                Contradicted claim{claimPopover.prov.entity_label ? ` · ${claimPopover.prov.entity_label}` : ""}
+              </Typography>
+              <Typography typography="s1" fontWeight={500} color="text.primary">
+                “{claimPopover.phrase || claimPopover.prov.claimed_text}”
+              </Typography>
+            </Stack>
+
+            <Stack gap={0.6} sx={{ pt: 0.75, borderTop: "1px solid", borderColor: "divider" }}>
+              {claimPopover.prov.facts.map((fact) => (
+                <Stack key={fact.label} direction="row" alignItems="baseline" justifyContent="space-between" gap={1}>
+                  <Typography typography="s3" color="text.secondary">
+                    {fact.label}
+                  </Typography>
+                  <Typography typography="s3" fontWeight={600} color="text.primary">
+                    {fact.value}
+                  </Typography>
+                </Stack>
+              ))}
+            </Stack>
+
+            <Stack direction="row" justifyContent="space-between" gap={1} sx={{ pt: 0.5 }}>
+              <Button
+                size="small"
+                variant="outlined"
+                onClick={() => {
+                  const st = (trace?.omega_deep?.story_steps || []).find(
+                    (s) => s.span_alias === claimPopover.prov.tool_alias,
+                  );
+                  openNativeTraceDrawer(st?.span_id || trace?.origin_span_id || null);
+                }}
+                sx={{ borderColor: "divider", color: "text.primary" }}
+              >
+                Open tool span ({claimPopover.prov.tool_alias})
+              </Button>
+              <Button
+                size="small"
+                variant="text"
+                onClick={() => {
+                  const st = (trace?.omega_deep?.story_steps || []).find(
+                    (s) => s.span_alias === claimPopover.prov.reply_alias,
+                  );
+                  openNativeTraceDrawer(st?.span_id || null);
+                }}
+                sx={{ color: "text.secondary" }}
+              >
+                Open reply ({claimPopover.prov.reply_alias})
+              </Button>
+            </Stack>
+          </Stack>
+        )}
+      </Popover>
+
+      {drawerOpen && Boolean(trace?.id) && (
+        <TraceDetailDrawerV2
+          traceId={trace.id}
+          initialSpanId={drawerInitialSpanId}
+          open
+          onClose={() => setDrawerOpen(false)}
+          projectId={currentError?.project_id}
+          clusterId={clusterId}
+          defaultCompressed
+          readOnly={!!shared}
+          sharedToken={shared?.token ?? null}
+          hasPrev={traceIndex > 0}
+          hasNext={traceIndex < traces.length - 1}
+          onPrev={() => {
+            if (traceIndex > 0) {
+              const prevTrace = traces[traceIndex - 1];
+              selectTrace(traceIndex - 1);
+              setDrawerInitialSpanId(prevTrace?.origin_span_id || null);
+            }
+          }}
+          onNext={() => {
+            if (traceIndex < traces.length - 1) {
+              const nextTrace = traces[traceIndex + 1];
+              selectTrace(traceIndex + 1);
+              setDrawerInitialSpanId(nextTrace?.origin_span_id || null);
+            }
+          }}
+        />
+      )}
     </Stack>
   );
 }
@@ -2823,10 +3278,20 @@ export default function OverviewTab({ _error: currentError }) {
 OverviewTab.propTypes = {
   _error: PropTypes.shape({
     cluster_id: PropTypes.string,
+    project_id: PropTypes.string,
     source: PropTypes.string,
     modality: PropTypes.string,
+    description: PropTypes.string,
+    users_affected: PropTypes.number,
+    rca: PropTypes.shape({
+      user_impact: PropTypes.string,
+      synthesis: PropTypes.string,
+      fix: PropTypes.string,
+    }),
     success_trace: PropTypes.shape({
       trace_id: PropTypes.string,
     }),
   }),
+  onOpenFix: PropTypes.func,
+  onOpenTraces: PropTypes.func,
 };

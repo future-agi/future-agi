@@ -16,10 +16,9 @@ import pytest
 from django.utils import timezone
 from rest_framework import status
 
-from conftest import create_categorical_label
-
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from conftest import create_categorical_label
 from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
@@ -62,8 +61,6 @@ QUEUE_URL = "/model-hub/annotation-queues/"
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
 
 
 def _create_queue(auth_client, name, **extra):
@@ -159,7 +156,8 @@ def _allow_automation_rule_entitlements_if_available():
         entitlements_available = (
             importlib.util.find_spec("ee.usage.services.entitlements") is not None
         )
-    except ModuleNotFoundError:
+    except (ModuleNotFoundError, ValueError):
+        # ValueError: OSS stub has __spec__=None; see test_annotation_advanced_api.py.
         entitlements_available = False
 
     if entitlements_available:
@@ -261,10 +259,13 @@ class TestAutomationRulesE2E:
                 }
             return response
 
-        with patch(
-            "tfc.temporal.drop_in.runner.start_activity_sync",
-            side_effect=_inline_run,
-        ), patch.object(APIClient, "post", _post):
+        with (
+            patch(
+                "tfc.temporal.drop_in.runner.start_activity_sync",
+                side_effect=_inline_run,
+            ),
+            patch.object(APIClient, "post", _post),
+        ):
             yield
 
     # -----------------------------------------------------------------------
@@ -276,9 +277,9 @@ class TestAutomationRulesE2E:
         """Create 3 traces, evaluate a rule with no conditions, assert all 3
         are added as queue items."""
         project = _create_project(organization, workspace)
-        t1 = _create_trace(project, name="trace-1")
-        t2 = _create_trace(project, name="trace-2")
-        t3 = _create_trace(project, name="trace-3")
+        _create_trace(project, name="trace-1")
+        _create_trace(project, name="trace-2")
+        _create_trace(project, name="trace-3")
 
         queue_id = _create_queue(auth_client, name="Trace Q1")
         # Scope queue to this project so we only pick up our traces
@@ -306,11 +307,53 @@ class TestAutomationRulesE2E:
         assert result["matched"] == 3
         assert result["added"] == 3
         assert result["duplicates"] == 0
-        assert set(
-            QueueItem.objects.filter(queue_id=queue_id).values_list(
-                "workspace_id", flat=True
-            )
-        ) == {workspace.id}
+        items = QueueItem.objects.filter(queue_id=queue_id)
+        assert set(items.values_list("workspace_id", flat=True)) == {workspace.id}
+        # The denormalized project_id is stamped on rule-created items too, so the
+        # continuously-fed queue stays scope-able by the render read (TH-6864).
+        assert set(items.values_list("project_id", flat=True)) == {project.id}
+
+    def test_evaluate_switched_off_rule_is_refused(
+        self, auth_client, organization, workspace
+    ):
+        """A manual run of a switched-off rule answers 409 and adds nothing;
+        once the rule is switched on, the same run adds its traces."""
+        project = _create_project(organization, workspace, name="Off Project")
+        _create_trace(project, name="off-trace-1")
+        _create_trace(project, name="off-trace-2")
+
+        queue_id = _create_queue(auth_client, name="Off Q1")
+        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
+
+        resp = auth_client.post(
+            _rules_url(queue_id),
+            {
+                "name": "Switched off",
+                "source_type": "trace",
+                "conditions": {},
+                "enabled": False,
+            },
+            format="json",
+        )
+        assert resp.status_code == status.HTTP_201_CREATED
+        rule_id = resp.data["id"]
+        evaluate_url = f"{_rule_detail_url(queue_id, rule_id)}evaluate/"
+
+        resp = auth_client.post(evaluate_url, format="json")
+        assert resp.status_code == status.HTTP_409_CONFLICT
+        assert "switched off" in str(resp.data)
+        assert not QueueItem.objects.filter(queue_id=queue_id).exists()
+
+        resp = auth_client.patch(
+            _rule_detail_url(queue_id, rule_id), {"enabled": True}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK
+
+        resp = auth_client.post(evaluate_url, format="json")
+        assert resp.status_code == status.HTTP_200_OK
+        result = resp.data.get("result", resp.data)
+        assert result["added"] == 2
+        assert QueueItem.objects.filter(queue_id=queue_id).count() == 2
 
     # -----------------------------------------------------------------------
     # 2. Conditions-based filtering
@@ -531,7 +574,7 @@ class TestAutomationRulesE2E:
     ):
         """Soft-deleted traces must NOT be matched by evaluate_rule."""
         project = _create_project(organization, workspace, name="Del Project")
-        t1 = _create_trace(project, name="alive-trace")
+        _create_trace(project, name="alive-trace")
         t2 = _create_trace(project, name="dead-trace")
 
         # Soft-delete t2
@@ -607,22 +650,18 @@ class TestAutomationRulesE2E:
         never saw truncation and every filter-mode rule fell to the sync
         path — even huge ones.
         """
-        from datetime import datetime as _dt
-
-        from unittest.mock import patch as _patch
+        from model_hub.models.annotation_queues import AutomationRule
+        from model_hub.services.bulk_selection import ResolveResult
+        from model_hub.utils import annotation_queue_helpers as _h
 
         project = _create_project(organization, workspace, name="Trunc Project")
-        # Two traces, but we'll cap to 1 to force truncation.
-        _create_trace(project, name="trunc-trace-1")
-        _create_trace(project, name="trunc-trace-2")
+        t1 = _create_trace(project, name="trunc-trace-1")
 
         queue_id = _create_queue(auth_client, name="Trunc Queue")
         AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
 
         # Filter-mode rule (`conditions.filter` payload) → resolver path
-        # → _add_source_ids_to_queue. Use an explicit time filter so the
-        # CH path engages if CH is available; the PG fallback also exercises
-        # the same dry-run early return.
+        # → _add_source_ids_to_queue's dry-run early return.
         resp = auth_client.post(
             _rules_url(queue_id),
             {
@@ -646,24 +685,62 @@ class TestAutomationRulesE2E:
         )
         rule_id = resp.data["id"]
 
-        # Force the peek to see truncation by patching the evaluator's cap.
-        from model_hub.utils import annotation_queue_helpers as _h
-
-        original_eval = _h.evaluate_rule
-
-        def _capped_eval(rule, dry_run=False, user=None, cap=None):
-            return original_eval(rule, dry_run=dry_run, user=user, cap=1)
-
-        with _patch.object(_h, "evaluate_rule", side_effect=_capped_eval):
-            from model_hub.models.annotation_queues import AutomationRule
-
-            rule = AutomationRule.objects.get(pk=rule_id)
+        rule = AutomationRule.objects.get(pk=rule_id)
+        # The CH resolver reports truncation (its cap+1 sentinel tripped); the
+        # dry-run early return must surface that flag, not swallow it.
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
+            return_value=ResolveResult(ids=[t1.id], total_matching=2, truncated=True),
+        ):
             result = _h.evaluate_rule(rule, dry_run=True, cap=1)
 
         assert result.get("truncated") is True, (
-            f"dry_run with cap=1 against 2 matches must set truncated=True; "
-            f"got {result!r}"
+            f"dry_run must propagate truncated from the resolver; got {result!r}"
         )
+
+    def test_filter_mode_overflow_is_all_or_nothing(
+        self, auth_client, organization, workspace
+    ):
+        """A cap+1 match proof must fail before creating any queue item."""
+        from model_hub.services.bulk_selection import ResolveResult
+        from model_hub.utils.annotation_queue_helpers import (
+            AUTOMATION_RULE_MATCH_LIMIT_ERROR,
+        )
+
+        project = _create_project(organization, workspace, name="Overflow Project")
+        trace = _create_trace(project, name="overflow-trace")
+        queue_id = _create_queue(auth_client, name="Overflow Queue")
+        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
+        response = auth_client.post(
+            _rules_url(queue_id),
+            {
+                "name": "Overflow rule",
+                "source_type": "trace",
+                "conditions": {"filter": [], "scope": {"project_id": str(project.id)}},
+                "enabled": True,
+            },
+            format="json",
+        )
+        rule = AutomationRule.objects.get(pk=response.data["id"])
+
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
+            return_value=ResolveResult(
+                ids=[trace.id],
+                total_matching=10_001,
+                truncated=True,
+            ),
+        ):
+            result = evaluate_rule(rule, cap=10_000)
+
+        assert result == {
+            "matched": 10_001,
+            "added": 0,
+            "duplicates": 0,
+            "truncated": True,
+            "error": AUTOMATION_RULE_MATCH_LIMIT_ERROR,
+        }
+        assert not QueueItem.objects.filter(queue_id=queue_id).exists()
 
     def test_preview_rule_requires_queue_manager(
         self, auth_client, organization, workspace
@@ -875,17 +952,8 @@ class TestAutomationRulesE2E:
         assert rule.last_triggered_at is not None
         assert rule.trigger_count == 1
 
-        # Back-date last_triggered_at past the 30s multi-click guard so the
-        # next evaluation isn't 409'd as a duplicate run.
-        from datetime import timedelta as _td
-
-        from django.utils import timezone as _tz
-
-        AutomationRule.objects.filter(pk=rule_id).update(
-            last_triggered_at=_tz.now() - _td(minutes=5)
-        )
-
-        # Evaluate again — trigger_count should increment
+        # A completed sync run isn't blocked, so it can be re-run immediately —
+        # no cooldown to wait out. trigger_count increments again.
         resp = auth_client.post(
             f"{_rule_detail_url(queue_id, rule_id)}evaluate/",
             format="json",
@@ -1271,8 +1339,8 @@ class TestAutomationRulesE2E:
         from tracer.models.trace_session import TraceSession
 
         project = _create_project(organization, workspace, name="Session Project")
-        s1 = TraceSession.objects.create(project=project, name="session-1")
-        s2 = TraceSession.objects.create(project=project, name="session-2")
+        TraceSession.objects.create(project=project, name="session-1")
+        TraceSession.objects.create(project=project, name="session-2")
 
         queue_id = _create_queue(auth_client, name="Session Q1")
         AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
@@ -1631,9 +1699,7 @@ class TestAutomationRulesE2E:
         )
 
         queue_id = _create_queue(auth_client, name="Simulation eval filter Q")
-        AnnotationQueue.objects.filter(pk=queue_id).update(
-            agent_definition=agent_def
-        )
+        AnnotationQueue.objects.filter(pk=queue_id).update(agent_definition=agent_def)
 
         resp = auth_client.post(
             _rules_url(queue_id),
@@ -1786,76 +1852,40 @@ class TestAutomationRulesE2E:
         )
 
     def test_evaluate_rule_trace_observe_filter_payload(
-        self, auth_client, organization, workspace, user
+        self, auth_client, organization, workspace
     ):
-        """Trace rules support Observe filters for span attrs, evals, annotations."""
+        """Trace filter-mode rules resolve via ClickHouse; verify the rule→queue
+        plumbing (an Observe payload mixing span-attr / eval / annotation filters
+        is accepted and the resolved id is added).
+
+        Trace resolution is ClickHouse-only, so the CH resolver is mocked here;
+        filter-translation correctness lives in the trace builder tests, the
+        ``test_bulk_selection_*_ch.py`` wiring suites (and, for eval-choice
+        filters, ``test_clickhouse_eval_choice_filter_accepts_config_id_and_multiselect``
+        below) plus the ``ch_rehearsal`` parity suite — a PG-seeded ``matched``
+        assertion here would only re-test the mock.
+        """
         from model_hub.models.evals_metric import EvalTemplate
-        from model_hub.models.score import Score
+        from model_hub.services.bulk_selection import ResolveResult
         from tracer.models.custom_eval_config import CustomEvalConfig
-        from tracer.models.observation_span import EvalLogger, ObservationSpan
 
         project = _create_project(organization, workspace, name="Trace Filter Rule")
-        label = _create_label(organization, workspace, name="trace_rule_quality", label_type="numeric")
-        template = EvalTemplate.objects.create(
-            name="trace_rule_eval",
-            organization=organization,
-            workspace=workspace,
+        label = _create_label(
+            organization, workspace, name="trace_rule_quality", label_type="numeric"
         )
         config = CustomEvalConfig.objects.create(
             name="Trace Rule Eval",
-            eval_template=template,
+            eval_template=EvalTemplate.objects.create(
+                name="trace_rule_eval",
+                organization=organization,
+                workspace=workspace,
+                config={"output": "choices"},
+                choices=["Fast", "Slow"],
+            ),
             project=project,
         )
+        # A real PG trace keeps the QueueItem FK valid; resolution is mocked.
         match = _create_trace(project, "match-trace")
-        skip = _create_trace(project, "skip-trace")
-        match_span = ObservationSpan.objects.create(
-            id=f"rule-root-{match.id.hex}",
-            project=project,
-            trace=match,
-            name="match-root",
-            observation_type="chain",
-            span_attributes={"customer_tier": "vip"},
-            parent_span_id=None,
-        )
-        skip_span = ObservationSpan.objects.create(
-            id=f"rule-root-{skip.id.hex}",
-            project=project,
-            trace=skip,
-            name="skip-root",
-            observation_type="chain",
-            span_attributes={"customer_tier": "free"},
-            parent_span_id=None,
-        )
-        EvalLogger.objects.create(
-            trace=match,
-            observation_span=match_span,
-            custom_eval_config=config,
-            output_float=0.93,
-        )
-        EvalLogger.objects.create(
-            trace=skip,
-            observation_span=skip_span,
-            custom_eval_config=config,
-            output_float=0.95,
-        )
-        Score.objects.create(
-            source_type="trace",
-            trace=match,
-            label=label,
-            value={"value": 91},
-            annotator=user,
-            organization=organization,
-            workspace=workspace,
-        )
-        Score.objects.create(
-            source_type="trace",
-            trace=skip,
-            label=label,
-            value={"value": 95},
-            annotator=user,
-            organization=organization,
-            workspace=workspace,
-        )
 
         queue_id = _create_queue(auth_client, name="Trace observe filter rule")
         AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
@@ -1880,9 +1910,9 @@ class TestAutomationRulesE2E:
                         {
                             "column_id": str(config.id),
                             "filter_config": {
-                                "filter_type": "number",
-                                "filter_op": "greater_than_or_equal",
-                                "filter_value": 80,
+                                "filter_type": "categorical",
+                                "filter_op": "in",
+                                "filter_value": ["Fast"],
                                 "col_type": "EVAL_METRIC",
                             },
                         },
@@ -1902,103 +1932,18 @@ class TestAutomationRulesE2E:
             },
             format="json",
         )
+        assert resp.status_code == status.HTTP_201_CREATED
         rule_id = resp.data["id"]
-        resp = auth_client.post(
-            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-        )
 
-        result = resp.data.get("result", resp.data)
-        assert result["matched"] == 1
-        assert result["added"] == 1
-        assert QueueItem.objects.get(queue_id=queue_id).trace_id == match.id
-
-    def test_evaluate_rule_trace_eval_choice_multiselect_filter(
-        self, auth_client, organization, workspace
-    ):
-        """Trace rules must honor eval choice filters sent as multi-select `in`.
-
-        This is the payload produced when a user checks one or more choices in
-        the Observe-style filter picker. It must not collapse to zero matches.
-        """
-        from model_hub.models.evals_metric import EvalTemplate
-        from tracer.models.custom_eval_config import CustomEvalConfig
-        from tracer.models.observation_span import EvalLogger, ObservationSpan
-
-        project = _create_project(organization, workspace, name="Trace Choice Rule")
-        template = EvalTemplate.objects.create(
-            name="Trace Choice Eval",
-            organization=organization,
-            workspace=workspace,
-            config={"output": "choices"},
-            choices=["Fast", "Slow"],
-        )
-        config = CustomEvalConfig.objects.create(
-            name="Trace Choice Config",
-            eval_template=template,
-            project=project,
-        )
-        match = _create_trace(project, "choice-match")
-        skip = _create_trace(project, "choice-skip")
-        match_span = ObservationSpan.objects.create(
-            id=f"choice-root-{match.id.hex}",
-            project=project,
-            trace=match,
-            name="choice-match-root",
-            observation_type="chain",
-            parent_span_id=None,
-        )
-        skip_span = ObservationSpan.objects.create(
-            id=f"choice-root-{skip.id.hex}",
-            project=project,
-            trace=skip,
-            name="choice-skip-root",
-            observation_type="chain",
-            parent_span_id=None,
-        )
-        EvalLogger.objects.create(
-            trace=match,
-            observation_span=match_span,
-            custom_eval_config=config,
-            output_str_list=["Fast"],
-        )
-        EvalLogger.objects.create(
-            trace=skip,
-            observation_span=skip_span,
-            custom_eval_config=config,
-            output_str_list=["Slow"],
-        )
-
-        queue_id = _create_queue(auth_client, name="Trace choice filter rule")
-        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
-        resp = auth_client.post(
-            _rules_url(queue_id),
-            {
-                "name": "Fast traces",
-                "source_type": "trace",
-                "conditions": {
-                    "operator": "and",
-                    "rules": [],
-                    "filter": [
-                        {
-                            "column_id": str(config.id),
-                            "filter_config": {
-                                "filter_type": "categorical",
-                                "filter_op": "in",
-                                "filter_value": ["Fast"],
-                                "col_type": "EVAL_METRIC",
-                            },
-                        },
-                    ],
-                    "scope": {"project_id": str(project.id)},
-                },
-                "enabled": True,
-            },
-            format="json",
-        )
-        rule_id = resp.data["id"]
-        resp = auth_client.post(
-            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-        )
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
+            return_value=ResolveResult(
+                ids=[match.id], total_matching=1, truncated=False
+            ),
+        ):
+            resp = auth_client.post(
+                f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
+            )
 
         result = resp.data.get("result", resp.data)
         assert result["matched"] == 1
@@ -2052,36 +1997,20 @@ class TestAutomationRulesE2E:
     def test_evaluate_rule_voice_trace_scope_has_no_implicit_time_window(
         self, auth_client, organization, workspace
     ):
-        """Voice rules should scan all matching calls unless date is explicit."""
-        from tracer.models.observation_span import ObservationSpan
-        from tracer.models.trace import Trace
+        """A voice rule with no explicit date must scan ALL history, not the CH
+        builders' default now-30d window.
+
+        Under the ClickHouse-only resolver this is enforced by injecting an
+        all-history ``start_time`` bound (``_all_history_time_filter``). Assert the
+        voice resolver is dispatched WITH that bound — the inverse of the old
+        pre-CH contract, which skipped CH and scanned Postgres for no-date rules.
+        """
+        from model_hub.services.bulk_selection import ResolveResult
 
         project = _create_project(organization, workspace, name="Voice All Time Rule")
-        old_time = timezone.now() - timedelta(days=4000)
+        # Real traces keep the QueueItem FK valid; resolution is mocked.
         old_trace = _create_trace(project, "old-voice-call")
         new_trace = _create_trace(project, "new-voice-call")
-        old_span = ObservationSpan.objects.create(
-            id=str(uuid.uuid4()),
-            project=project,
-            trace=old_trace,
-            name="old-root",
-            observation_type="conversation",
-            parent_span_id=None,
-            start_time=old_time,
-            end_time=old_time + timedelta(minutes=1),
-        )
-        ObservationSpan.objects.create(
-            id=str(uuid.uuid4()),
-            project=project,
-            trace=new_trace,
-            name="new-root",
-            observation_type="conversation",
-            parent_span_id=None,
-            start_time=timezone.now(),
-            end_time=timezone.now() + timedelta(minutes=1),
-        )
-        Trace.objects.filter(id=old_trace.id).update(created_at=old_time)
-        ObservationSpan.objects.filter(id=old_span.id).update(created_at=old_time)
 
         queue_id = _create_queue(auth_client, name="Voice all time rule")
         AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
@@ -2105,13 +2034,30 @@ class TestAutomationRulesE2E:
         )
         rule_id = resp.data["id"]
 
+        captured: dict = {}
+
+        def _capture(**kwargs):
+            captured.update(kwargs)
+            return ResolveResult(
+                ids=[old_trace.id, new_trace.id], total_matching=2, truncated=False
+            )
+
         with patch(
             "model_hub.services.bulk_selection._resolve_voice_call_ids_clickhouse",
-            side_effect=AssertionError("rules without date must not use CH time range"),
+            side_effect=_capture,
         ):
             resp = auth_client.post(
                 f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
             )
+
+        # The no-date rule must widen to all-history rather than inherit the
+        # builders' now-30d default: the voice resolver is dispatched with a
+        # 1971-lower-bound start_time filter.
+        injected = [
+            f for f in captured.get("filters", []) if f.get("column_id") == "start_time"
+        ]
+        assert len(injected) == 1, captured
+        assert injected[0]["filter_config"]["filter_value"][0].startswith("1971")
 
         result = resp.data.get("result", resp.data)
         assert result["matched"] == 2
@@ -2122,89 +2068,27 @@ class TestAutomationRulesE2E:
             )
         ) == {old_trace.id, new_trace.id}
 
-    def test_evaluate_rule_voice_trace_duration_filter(
-        self, auth_client, organization, workspace
-    ):
-        """Voice Trace rules must honor the Duration system metric."""
-        from tracer.models.observation_span import ObservationSpan
-
-        project = _create_project(organization, workspace, name="Voice Duration Rule")
-        short_trace = _create_trace(project, "short-call")
-        long_trace = _create_trace(project, "long-call")
-        now = timezone.now()
-        ObservationSpan.objects.create(
-            id=str(uuid.uuid4()),
-            project=project,
-            trace=short_trace,
-            name="short-root",
-            observation_type="conversation",
-            parent_span_id=None,
-            span_attributes={"call.duration": 12},
-            start_time=now,
-            end_time=now + timedelta(seconds=12),
-        )
-        ObservationSpan.objects.create(
-            id=str(uuid.uuid4()),
-            project=project,
-            trace=long_trace,
-            name="long-root",
-            observation_type="conversation",
-            parent_span_id=None,
-            span_attributes={"call.duration": 45},
-            start_time=now,
-            end_time=now + timedelta(seconds=45),
-        )
-
-        queue_id = _create_queue(auth_client, name="Voice duration rule")
-        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
-        resp = auth_client.post(
-            _rules_url(queue_id),
-            {
-                "name": "Short calls",
-                "source_type": "trace",
-                "conditions": {
-                    "operator": "and",
-                    "rules": [],
-                    "filter": [
-                        {
-                            "column_id": "duration",
-                            "filter_config": {
-                                "filter_type": "number",
-                                "filter_op": "less_than_or_equal",
-                                "filter_value": 20,
-                                "col_type": "SYSTEM_METRIC",
-                            },
-                        }
-                    ],
-                    "scope": {
-                        "project_id": str(project.id),
-                        "is_voice_call": True,
-                    },
-                },
-                "enabled": True,
-            },
-            format="json",
-        )
-        rule_id = resp.data["id"]
-        resp = auth_client.post(
-            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-        )
-
-        result = resp.data.get("result", resp.data)
-        assert result["matched"] == 1
-        assert result["added"] == 1
-        assert QueueItem.objects.get(queue_id=queue_id).trace_id == short_trace.id
-
     def test_evaluate_rule_span_observe_filter_payload(
         self, auth_client, organization, workspace, user
     ):
-        """Span rules support the same Observe-style filter payloads."""
-        from model_hub.models.score import Score
+        """Span filter-mode rules resolve via ClickHouse; verify the rule→queue
+        plumbing (Observe-style payload accepted, resolved id added).
+
+        Span resolution is ClickHouse-only, so the CH resolver is mocked here and
+        the filter-translation semantics (span attributes, eval metrics,
+        annotation labels) are covered by ``test_bulk_selection_span_ch.py`` and
+        the ``ch_rehearsal`` parity suite — a PG-seeded ``matched`` assertion
+        would only re-test the mock.
+        """
+        from model_hub.services.bulk_selection import ResolveResult
         from tracer.models.observation_span import ObservationSpan
 
         project = _create_project(organization, workspace, name="Span Filter Rule")
         trace = _create_trace(project, "span-rule-trace")
-        label = _create_label(organization, workspace, name="span_rule_quality", label_type="numeric")
+        label = _create_label(
+            organization, workspace, name="span_rule_quality", label_type="numeric"
+        )
+        # A real PG span keeps the QueueItem FK valid; resolution is mocked.
         match = ObservationSpan.objects.create(
             id=str(uuid.uuid4()),
             project=project,
@@ -2213,33 +2097,6 @@ class TestAutomationRulesE2E:
             observation_type="llm",
             span_attributes={"customer_tier": "vip"},
             parent_span_id=None,
-        )
-        skip = ObservationSpan.objects.create(
-            id=str(uuid.uuid4()),
-            project=project,
-            trace=trace,
-            name="skip-span",
-            observation_type="tool",
-            span_attributes={"customer_tier": "free"},
-            parent_span_id=None,
-        )
-        Score.objects.create(
-            source_type="observation_span",
-            observation_span=match,
-            label=label,
-            value={"value": 92},
-            annotator=user,
-            organization=organization,
-            workspace=workspace,
-        )
-        Score.objects.create(
-            source_type="observation_span",
-            observation_span=skip,
-            label=label,
-            value={"value": 96},
-            annotator=user,
-            organization=organization,
-            workspace=workspace,
         )
 
         queue_id = _create_queue(auth_client, name="Span observe filter rule")
@@ -2278,98 +2135,18 @@ class TestAutomationRulesE2E:
             },
             format="json",
         )
+        assert resp.status_code == status.HTTP_201_CREATED
         rule_id = resp.data["id"]
-        resp = auth_client.post(
-            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-        )
 
-        result = resp.data.get("result", resp.data)
-        assert result["matched"] == 1
-        assert result["added"] == 1
-        assert QueueItem.objects.get(queue_id=queue_id).observation_span_id == match.id
-
-    def test_evaluate_rule_span_eval_choice_multiselect_filter(
-        self, auth_client, organization, workspace
-    ):
-        """Span rules must honor eval choice filters sent as multi-select `in`."""
-        from model_hub.models.evals_metric import EvalTemplate
-        from tracer.models.custom_eval_config import CustomEvalConfig
-        from tracer.models.observation_span import EvalLogger, ObservationSpan
-
-        project = _create_project(organization, workspace, name="Span Choice Rule")
-        trace = _create_trace(project, "span-choice-trace")
-        template = EvalTemplate.objects.create(
-            name="Span Choice Eval",
-            organization=organization,
-            workspace=workspace,
-            config={"output": "choices"},
-            choices=["Fast", "Slow"],
-        )
-        config = CustomEvalConfig.objects.create(
-            name="Span Choice Config",
-            eval_template=template,
-            project=project,
-        )
-        match = ObservationSpan.objects.create(
-            id=str(uuid.uuid4()),
-            project=project,
-            trace=trace,
-            name="span-choice-match",
-            observation_type="llm",
-            parent_span_id=None,
-        )
-        skip = ObservationSpan.objects.create(
-            id=str(uuid.uuid4()),
-            project=project,
-            trace=trace,
-            name="span-choice-skip",
-            observation_type="tool",
-            parent_span_id=None,
-        )
-        EvalLogger.objects.create(
-            trace=trace,
-            observation_span=match,
-            custom_eval_config=config,
-            output_str_list=["Fast"],
-        )
-        EvalLogger.objects.create(
-            trace=trace,
-            observation_span=skip,
-            custom_eval_config=config,
-            output_str_list=["Slow"],
-        )
-
-        queue_id = _create_queue(auth_client, name="Span choice filter rule")
-        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
-        resp = auth_client.post(
-            _rules_url(queue_id),
-            {
-                "name": "Fast spans",
-                "source_type": "observation_span",
-                "conditions": {
-                    "operator": "and",
-                    "rules": [],
-                    "filter": [
-                        {
-                            "column_id": str(config.id),
-                            "filter_config": {
-                                "filter_type": "categorical",
-                                "filter_op": "in",
-                                "filter_value": ["Fast"],
-                                "col_type": "EVAL_METRIC",
-                            },
-                        },
-                    ],
-                    "scope": {"project_id": str(project.id)},
-                },
-                "enabled": True,
-            },
-            format="json",
-        )
-        rule_id = resp.data["id"]
-        resp = auth_client.post(
-            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-        )
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_span_ids",
+            return_value=ResolveResult(
+                ids=[match.id], total_matching=1, truncated=False
+            ),
+        ):
+            resp = auth_client.post(
+                f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
+            )
 
         result = resp.data.get("result", resp.data)
         assert result["matched"] == 1
@@ -2382,12 +2159,18 @@ class TestAutomationRulesE2E:
     def test_evaluate_rule_trace_filter_scope_without_filter_rows(
         self, auth_client, organization, workspace
     ):
-        """Rules UI can save scope with an empty filter array; scope must apply."""
+        """Rules UI can save scope with an empty filter array; the scope's
+        project must route to the resolver and its rows land in the queue.
+
+        Trace resolution is ClickHouse-only, so the resolver is mocked and its
+        ``project_id`` kwarg asserted — the scope routing is the behavior under
+        test, not CH filtering."""
+        from model_hub.services.bulk_selection import ResolveResult
+
         project1 = _create_project(organization, workspace, name="Scope Only One")
-        project2 = _create_project(organization, workspace, name="Scope Only Two")
-        _create_trace(project1, "scope-only-1")
-        _create_trace(project1, "scope-only-2")
-        _create_trace(project2, "scope-only-other")
+        _create_project(organization, workspace, name="Scope Only Two")
+        t1 = _create_trace(project1, "scope-only-1")
+        t2 = _create_trace(project1, "scope-only-2")
 
         queue_id = _create_queue(auth_client, name="Trace scope-only Q")
 
@@ -2407,9 +2190,25 @@ class TestAutomationRulesE2E:
             format="json",
         )
         rule_id = resp.data["id"]
-        resp = auth_client.post(
-            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-        )
+
+        captured: dict = {}
+
+        def _capture(**kwargs):
+            captured.update(kwargs)
+            return ResolveResult(ids=[t1.id, t2.id], total_matching=2, truncated=False)
+
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
+            side_effect=_capture,
+        ):
+            resp = auth_client.post(
+                f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
+            )
+
+        # The scope's project — not the queue's — is what reaches the resolver,
+        # even with an empty filter list.
+        assert str(captured.get("project_id")) == str(project1.id)
+
         result = resp.data.get("result", resp.data)
         assert result["matched"] == 2
         assert result["added"] == 2
@@ -2418,11 +2217,6 @@ class TestAutomationRulesE2E:
                 "workspace_id", flat=True
             )
         ) == {workspace.id}
-        assert QueueItem.objects.filter(
-            queue_id=queue_id,
-            trace__project=project2,
-            deleted=False,
-        ).count() == 0
 
     def test_evaluate_rule_dataset_filter_scope_without_filter_rows(
         self, auth_client, organization, workspace
@@ -2462,11 +2256,14 @@ class TestAutomationRulesE2E:
         result = resp.data.get("result", resp.data)
         assert result["matched"] == 2
         assert result["added"] == 2
-        assert QueueItem.objects.filter(
-            queue_id=queue_id,
-            dataset_row__dataset=ds2,
-            deleted=False,
-        ).count() == 0
+        assert (
+            QueueItem.objects.filter(
+                queue_id=queue_id,
+                dataset_row__dataset=ds2,
+                deleted=False,
+            ).count()
+            == 0
+        )
 
     # -----------------------------------------------------------------------
     # 24. Scheduled frequency evaluator
@@ -2636,6 +2433,7 @@ class TestAutomationRulesE2E:
         assert summary["evaluated"] == 1
         assert mocked_evaluate_rule.call_count == 1
         assert mocked_evaluate_rule.call_args.args[0].name == "Hourly rule"
+        assert mocked_evaluate_rule.call_args.kwargs["cap"] == 10_000
 
     # -----------------------------------------------------------------------
     # 28. Temporal schedule wiring
@@ -2808,12 +2606,12 @@ class TestAutomationRulesE2E:
         )
 
         for source_type in SOURCE_MODEL_MAP:
-            assert (
-                source_type in FIELD_MAPPING
-            ), f"FIELD_MAPPING missing for source_type={source_type}"
-            assert (
-                len(FIELD_MAPPING[source_type]) > 0
-            ), f"FIELD_MAPPING for {source_type} is empty"
+            assert source_type in FIELD_MAPPING, (
+                f"FIELD_MAPPING missing for source_type={source_type}"
+            )
+            assert len(FIELD_MAPPING[source_type]) > 0, (
+                f"FIELD_MAPPING for {source_type} is empty"
+            )
 
     # -----------------------------------------------------------------------
     # 31. Queue scope is authoritative — rule scope can't redirect inserts
@@ -2938,10 +2736,25 @@ class TestAutomationRulesE2E:
         )
         rule_id = resp.data["id"]
 
-        resp = auth_client.post(
-            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-        )
+        from model_hub.services.bulk_selection import ResolveResult
+
+        captured: dict = {}
+
+        def _capture(**kwargs):
+            captured.update(kwargs)
+            return ResolveResult(ids=[match.id], total_matching=1, truncated=False)
+
+        # Trace resolution is ClickHouse-only; mock it and assert the resolver
+        # got the rule's scoped project (not the queue's bound project).
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
+            side_effect=_capture,
+        ):
+            resp = auth_client.post(
+                f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
+            )
         assert resp.status_code == status.HTTP_200_OK
+        assert str(captured.get("project_id")) == str(project_b.id)
         result = resp.data.get("result", resp.data)
         assert result["matched"] == 1
         assert result["added"] == 1
@@ -3105,12 +2918,7 @@ class TestAutomationRulesE2E:
     # -----------------------------------------------------------------------
     # 34. Concurrent evaluators of the same rule don't double-add
     # -----------------------------------------------------------------------
-    @pytest.mark.xfail(
-        reason="Pre-existing: concurrent evaluators raise Organization "
-        "DoesNotExist due to thread-local workspace context not being "
-        "set on the spawned threads. Test infra issue, not a real backend "
-        "race condition."
-    )
+    @pytest.mark.django_db(transaction=True)
     def test_concurrent_evaluators_serialise(
         self, auth_client, organization, workspace
     ):
@@ -3118,14 +2926,17 @@ class TestAutomationRulesE2E:
         Two simultaneous evaluations of the same rule are expected to add
         each matching row exactly once and not raise IntegrityError."""
         from threading import Thread
+
         from django.db import close_old_connections
 
         from model_hub.models.annotation_queues import AutomationRule, QueueItem
+        from model_hub.services.bulk_selection import ResolveResult
         from model_hub.utils.annotation_queue_helpers import evaluate_rule
 
         project = _create_project(organization, workspace, name="Race Project")
-        for i in range(5):
-            _create_trace(project, name=f"race-trace-{i}")
+        trace_ids = [
+            _create_trace(project, name=f"race-trace-{i}").id for i in range(5)
+        ]
 
         queue_id = _create_queue(auth_client, name="Race Q")
         AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
@@ -3146,6 +2957,10 @@ class TestAutomationRulesE2E:
         errors: list[str] = []
 
         def fire():
+            # Spawned threads get fresh connections that don't inherit the
+            # test's thread-local workspace context — set it so the org-scoped
+            # queries inside evaluate_rule resolve.
+            set_workspace_context(workspace=workspace, organization=organization)
             try:
                 results.append(evaluate_rule(rule))
             except Exception as exc:  # pragma: no cover - shouldn't fire
@@ -3153,20 +2968,27 @@ class TestAutomationRulesE2E:
             finally:
                 close_old_connections()
 
-        threads = [Thread(target=fire) for _ in range(3)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        # Trace resolution is ClickHouse-only; mock it so all racers resolve the
+        # same 5 ids and the select_for_update serialization is what's under test
+        # (dedup to exactly 5 queue items, no IntegrityError).
+        with patch(
+            "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
+            return_value=ResolveResult(
+                ids=list(trace_ids), total_matching=5, truncated=False
+            ),
+        ):
+            threads = [Thread(target=fire) for _ in range(3)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
 
         assert not errors, f"concurrent evaluators raised: {errors}"
         # Exactly one of the racers should report 5 added; the others see 0
         # added (because the locked-out runs hit "all matching items already
         # in queue"). The DB must end up with exactly 5 distinct queue
         # items either way.
-        item_count = QueueItem.objects.filter(
-            queue_id=queue_id, deleted=False
-        ).count()
+        item_count = QueueItem.objects.filter(queue_id=queue_id, deleted=False).count()
         assert item_count == 5, (
             f"expected 5 queue items, got {item_count}; results={results}"
         )
@@ -3238,22 +3060,26 @@ class TestAutomationRulesE2E:
             agent_definition=agent_def,
         )
         CallExecution.objects.create(
-            test_execution=test_exec, scenario=scenario,
-            status="completed", simulation_call_type="voice",
+            test_execution=test_exec,
+            scenario=scenario,
+            status="completed",
+            simulation_call_type="voice",
         )
         CallExecution.objects.create(
-            test_execution=test_exec, scenario=scenario,
-            status="failed", simulation_call_type="voice",
+            test_execution=test_exec,
+            scenario=scenario,
+            status="failed",
+            simulation_call_type="voice",
         )
         CallExecution.objects.create(
-            test_execution=test_exec, scenario=scenario,
-            status="completed", simulation_call_type="text",
+            test_execution=test_exec,
+            scenario=scenario,
+            status="completed",
+            simulation_call_type="text",
         )
 
         queue_id = _create_queue(auth_client, name="Filter Q")
-        AnnotationQueue.objects.filter(pk=queue_id).update(
-            agent_definition=agent_def
-        )
+        AnnotationQueue.objects.filter(pk=queue_id).update(agent_definition=agent_def)
 
         resp = auth_client.post(
             _rules_url(queue_id),
@@ -3305,9 +3131,7 @@ class TestAutomationRulesE2E:
             languages=["en"],
         )
         queue_id = _create_queue(auth_client, name="Unsup Q")
-        AnnotationQueue.objects.filter(pk=queue_id).update(
-            agent_definition=agent_def
-        )
+        AnnotationQueue.objects.filter(pk=queue_id).update(agent_definition=agent_def)
 
         resp = auth_client.post(
             _rules_url(queue_id),
@@ -3383,13 +3207,16 @@ class TestAutomationRuleEvaluateAsyncContract:
         )
         rule_id = resp.data["id"]
 
-        with patch(
-            "model_hub.utils.annotation_queue_helpers.RULE_RUN_SYNC_THRESHOLD",
-            0,
-        ), patch(
-            "tfc.temporal.drop_in.runner.start_activity_sync",
-            return_value="wf-test-12345",
-        ) as mock_start:
+        with (
+            patch(
+                "model_hub.utils.annotation_queue_helpers.RULE_RUN_SYNC_THRESHOLD",
+                0,
+            ),
+            patch(
+                "tfc.temporal.drop_in.runner.start_activity_sync",
+                return_value="wf-test-12345",
+            ) as mock_start,
+        ):
             resp = auth_client.post(
                 f"{_rule_detail_url(queue_id, rule_id)}evaluate/",
                 format="json",
@@ -3399,14 +3226,66 @@ class TestAutomationRuleEvaluateAsyncContract:
         assert resp.data["status"] == "scheduled"
         assert resp.data["workflow_id"] == "wf-test-12345"
         assert "email" in resp.data["message"].lower()
+        assert "10,000" in resp.data["message"]
+        assert "nothing will be added" in resp.data["message"].lower()
 
         mock_start.assert_called_once()
         call_kwargs = mock_start.call_args.kwargs
         assert call_kwargs["activity_name"] == "evaluate_rule_manual_async"
         assert call_kwargs["queue"] == "tasks_l"
         assert call_kwargs["kwargs"]["rule_id"] == rule_id
-        assert call_kwargs["task_id"].startswith(
-            f"automation-rule-eval-{rule_id}-"
+        # Stable per-rule id (no per-click suffix) is what lets Temporal dedup
+        # a second click while this run is still open.
+        assert call_kwargs["task_id"] == f"automation-rule-eval-{rule_id}"
+
+    def test_async_overflow_email_reports_zero_write_ceiling(
+        self, auth_client, organization, workspace
+    ):
+        from model_hub.services.bulk_selection import ResolveResult
+        from model_hub.tasks.annotation_automation import evaluate_rule_manual_async
+        from model_hub.utils.annotation_queue_helpers import (
+            AUTOMATION_RULE_MATCH_LIMIT_ERROR,
+        )
+
+        project = _create_project(organization, workspace, name="Async Overflow")
+        trace = _create_trace(project, name="async-overflow-trace")
+        queue_id = _create_queue(auth_client, name="Async Overflow Queue")
+        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
+        response = auth_client.post(
+            _rules_url(queue_id),
+            {
+                "name": "Async overflow rule",
+                "source_type": "trace",
+                "conditions": {"filter": [], "scope": {"project_id": str(project.id)}},
+                "enabled": True,
+            },
+            format="json",
+        )
+        rule_id = response.data["id"]
+        activity = getattr(
+            evaluate_rule_manual_async,
+            "_original_func",
+            evaluate_rule_manual_async,
+        )
+
+        with (
+            patch(
+                "model_hub.services.bulk_selection.resolve_filtered_trace_ids",
+                return_value=ResolveResult(
+                    ids=[trace.id], total_matching=10_001, truncated=True
+                ),
+            ),
+            patch(
+                "model_hub.utils.annotation_queue_helpers.send_rule_completion_email"
+            ) as send_email,
+        ):
+            result = activity(str(rule_id))
+
+        assert result["added"] == 0
+        assert result["error"] == AUTOMATION_RULE_MATCH_LIMIT_ERROR
+        assert not QueueItem.objects.filter(queue_id=queue_id).exists()
+        assert send_email.call_args.kwargs["error_message"] == (
+            AUTOMATION_RULE_MATCH_LIMIT_ERROR
         )
 
     def test_evaluate_small_run_returns_200_inline(
@@ -3434,9 +3313,7 @@ class TestAutomationRuleEvaluateAsyncContract:
         )
         rule_id = resp.data["id"]
 
-        with patch(
-            "tfc.temporal.drop_in.runner.start_activity_sync"
-        ) as mock_start:
+        with patch("tfc.temporal.drop_in.runner.start_activity_sync") as mock_start:
             resp = auth_client.post(
                 f"{_rule_detail_url(queue_id, rule_id)}evaluate/",
                 format="json",
@@ -3450,27 +3327,26 @@ class TestAutomationRuleEvaluateAsyncContract:
         # Sync path must not touch Temporal at all.
         mock_start.assert_not_called()
 
-    def test_evaluate_second_click_within_30s_returns_409(
+    def test_sync_rerun_after_completion_is_not_blocked(
         self, auth_client, organization, workspace
     ):
-        """Rapid double-click on Run Now should 409, not fire a second run.
+        """A completed sync run can be re-run immediately.
 
-        Backend uses the rule's ``last_triggered_at`` as a 30s lockout. The
-        QueueItem unique constraint already prevents data corruption, but
-        without this guard a double-click on the async path would spawn two
-        workflows + two completion emails, which is both confusing and
-        wasteful.
+        Regression: the guard used to key on ``last_triggered_at``, which bumps
+        on completion, so a just-finished sync run looked "in progress" and a
+        second click 409'd for 30s even though nothing was running. Sync runs
+        finish inline and are idempotent, so an immediate re-run is allowed.
         """
-        project = _create_project(organization, workspace, name="Spam Project")
-        _create_trace(project, name="spam-trace-1")
+        project = _create_project(organization, workspace, name="Rerun Sync Project")
+        _create_trace(project, name="rerun-sync-trace")
 
-        queue_id = _create_queue(auth_client, name="Spam Queue")
+        queue_id = _create_queue(auth_client, name="Rerun Sync Queue")
         AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
 
         resp = auth_client.post(
             _rules_url(queue_id),
             {
-                "name": "Spam rule",
+                "name": "Rerun sync rule",
                 "source_type": "trace",
                 "conditions": {},
                 "enabled": True,
@@ -3479,7 +3355,67 @@ class TestAutomationRuleEvaluateAsyncContract:
         )
         rule_id = resp.data["id"]
 
-        with patch("tfc.temporal.drop_in.runner.start_activity_sync"):
+        first = auth_client.post(
+            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
+        )
+        assert first.status_code == status.HTTP_200_OK
+
+        # Immediate re-click, no clock advance — must NOT 409.
+        second = auth_client.post(
+            f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
+        )
+        assert second.status_code == status.HTTP_200_OK
+
+    def test_async_in_flight_run_blocks_duplicate(
+        self, auth_client, organization, workspace
+    ):
+        """While an async run is genuinely in flight, a second click 409s so it
+        can't spawn a duplicate workflow + duplicate completion email.
+
+        The id is stable per rule, so Temporal rejects the second start with
+        WorkflowAlreadyStartedError while the first run is still open, and the
+        view maps that to a 409. Fail-on-revert: both scheduling calls must use
+        the *same* task_id (re-adding a per-click suffix would let the duplicate
+        through), and the except must map the error to 409, not 500.
+        """
+        from temporalio.exceptions import WorkflowAlreadyStartedError
+
+        project = _create_project(organization, workspace, name="Inflight Project")
+        _create_trace(project, name="inflight-trace")
+
+        queue_id = _create_queue(auth_client, name="Inflight Queue")
+        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
+
+        resp = auth_client.post(
+            _rules_url(queue_id),
+            {
+                "name": "Inflight rule",
+                "source_type": "trace",
+                "conditions": {},
+                "enabled": True,
+            },
+            format="json",
+        )
+        rule_id = resp.data["id"]
+
+        # Force the async path (threshold 0). First schedule succeeds; the
+        # second raises WorkflowAlreadyStartedError exactly as Temporal does when
+        # a workflow with the same (stable) id is still running.
+        with (
+            patch(
+                "model_hub.utils.annotation_queue_helpers.RULE_RUN_SYNC_THRESHOLD",
+                0,
+            ),
+            patch(
+                "tfc.temporal.drop_in.runner.start_activity_sync",
+                side_effect=[
+                    "wf-inflight",
+                    WorkflowAlreadyStartedError(
+                        f"automation-rule-eval-{rule_id}", "TaskRunnerWorkflow"
+                    ),
+                ],
+            ) as mock_start,
+        ):
             first = auth_client.post(
                 f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
             )
@@ -3487,111 +3423,27 @@ class TestAutomationRuleEvaluateAsyncContract:
                 f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
             )
 
-        assert first.status_code == status.HTTP_200_OK
+        assert first.status_code == status.HTTP_202_ACCEPTED
         assert second.status_code == status.HTTP_409_CONFLICT
-        # 409 body should carry a human-readable message so the FE can
-        # surface it as a warning toast rather than a generic error.
+        # 409 body should carry a human-readable message so the FE can surface
+        # it as a warning toast rather than a generic error.
         body = second.data
         msg = body.get("result") or body.get("detail") or ""
         assert "in progress" in str(msg).lower() or "already" in str(msg).lower()
 
-    def test_evaluate_again_after_30s_lockout_succeeds(
+        # Both clicks must target the SAME workflow id — that stable id is what
+        # lets Temporal dedup; a per-click suffix would defeat it.
+        assert mock_start.call_count == 2
+        task_ids = {c.kwargs["task_id"] for c in mock_start.call_args_list}
+        assert task_ids == {f"automation-rule-eval-{rule_id}"}
+
+    def test_async_schedule_failure_returns_500(
         self, auth_client, organization, workspace
     ):
-        """After the 30s lockout expires, the rule can be re-run normally."""
-        project = _create_project(organization, workspace, name="ReRun Project")
-        _create_trace(project, name="rerun-trace-1")
-
-        queue_id = _create_queue(auth_client, name="ReRun Queue")
-        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
-
-        resp = auth_client.post(
-            _rules_url(queue_id),
-            {
-                "name": "ReRun rule",
-                "source_type": "trace",
-                "conditions": {},
-                "enabled": True,
-            },
-            format="json",
-        )
-        rule_id = resp.data["id"]
-
-        with patch("tfc.temporal.drop_in.runner.start_activity_sync"):
-            first = auth_client.post(
-                f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-            )
-        assert first.status_code == status.HTTP_200_OK
-
-        # Simulate clock advancing past the 30s window.
-        from datetime import timedelta as _td
-
-        from django.utils import timezone as _tz
-
-        AutomationRule.objects.filter(pk=rule_id).update(
-            last_triggered_at=_tz.now() - _td(minutes=1)
-        )
-
-        with patch("tfc.temporal.drop_in.runner.start_activity_sync"):
-            second = auth_client.post(
-                f"{_rule_detail_url(queue_id, rule_id)}evaluate/", format="json"
-            )
-        assert second.status_code == status.HTTP_200_OK
-
-    def test_async_path_reserves_rule_before_scheduling(
-        self, auth_client, organization, workspace
-    ):
-        """For async runs, ``last_triggered_at`` must be bumped *before* the
-        workflow is scheduled, not later inside the activity. Otherwise two
-        clicks arriving within the worker's pickup window both pass the 30s
-        multi-click guard and spawn duplicate workflows/emails. Regression
-        guard for Codex P2 finding.
+        """A non-conflict scheduling failure surfaces as 500, not a swallowed
+        409. Guards the except ordering: only WorkflowAlreadyStartedError maps to
+        409; any other error stays a real 500.
         """
-        project = _create_project(organization, workspace, name="Reserve Project")
-        _create_trace(project, name="reserve-trace")
-
-        queue_id = _create_queue(auth_client, name="Reserve Queue")
-        AnnotationQueue.objects.filter(pk=queue_id).update(project=project)
-
-        resp = auth_client.post(
-            _rules_url(queue_id),
-            {
-                "name": "Reserve rule",
-                "source_type": "trace",
-                "conditions": {},
-                "enabled": True,
-            },
-            format="json",
-        )
-        rule_id = resp.data["id"]
-
-        rule_before = AutomationRule.objects.get(pk=rule_id)
-        assert rule_before.last_triggered_at is None
-
-        with patch(
-            "model_hub.utils.annotation_queue_helpers.RULE_RUN_SYNC_THRESHOLD",
-            0,
-        ), patch(
-            "tfc.temporal.drop_in.runner.start_activity_sync",
-            return_value="wf-async",
-        ):
-            resp = auth_client.post(
-                f"{_rule_detail_url(queue_id, rule_id)}evaluate/",
-                format="json",
-            )
-        assert resp.status_code == status.HTTP_202_ACCEPTED
-
-        # last_triggered_at was reserved synchronously by the view, not by
-        # the (mocked-away) worker. The 30s guard now has something to fire on.
-        rule_after = AutomationRule.objects.get(pk=rule_id)
-        assert rule_after.last_triggered_at is not None
-
-    def test_async_schedule_failure_releases_reservation(
-        self, auth_client, organization, workspace
-    ):
-        """If start_activity_sync fails, the reservation must be rolled back
-        so the user can retry immediately instead of waiting out the 30s
-        lockout."""
         project = _create_project(organization, workspace, name="Rollback Project")
         _create_trace(project, name="rollback-trace")
 
@@ -3610,12 +3462,15 @@ class TestAutomationRuleEvaluateAsyncContract:
         )
         rule_id = resp.data["id"]
 
-        with patch(
-            "model_hub.utils.annotation_queue_helpers.RULE_RUN_SYNC_THRESHOLD",
-            0,
-        ), patch(
-            "tfc.temporal.drop_in.runner.start_activity_sync",
-            side_effect=RuntimeError("temporal unreachable"),
+        with (
+            patch(
+                "model_hub.utils.annotation_queue_helpers.RULE_RUN_SYNC_THRESHOLD",
+                0,
+            ),
+            patch(
+                "tfc.temporal.drop_in.runner.start_activity_sync",
+                side_effect=RuntimeError("temporal unreachable"),
+            ),
         ):
             resp = auth_client.post(
                 f"{_rule_detail_url(queue_id, rule_id)}evaluate/",
@@ -3623,6 +3478,3 @@ class TestAutomationRuleEvaluateAsyncContract:
             )
 
         assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
-        rule_after = AutomationRule.objects.get(pk=rule_id)
-        # Schedule failed → reservation rolled back so user can retry now.
-        assert rule_after.last_triggered_at is None

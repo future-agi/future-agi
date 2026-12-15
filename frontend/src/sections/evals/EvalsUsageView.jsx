@@ -1,15 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import EvalsWrapper from "./EvalsWrapper";
 import ApexCharts from "apexcharts";
-import { format } from "date-fns";
+import {
+  evalDateText,
+  evalDateTimeText,
+} from "src/sections/evals/summaryFormat";
 import PropTypes from "prop-types";
 import { useNavigate } from "react-router";
 import { useDebounce } from "src/hooks/use-debounce";
+import { seriesColor } from "src/theme/data-colors";
 import { preventHeaderSelection } from "src/utils/utils";
 import axios, { endpoints } from "src/utils/axios";
 import { Box, Button, Typography, useTheme } from "@mui/material";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import { AgGridReact } from "ag-grid-react";
+import "src/utils/ag-grid-setup";
 import { useAgThemeWith } from "src/hooks/use-ag-theme";
 import { AG_THEME_OVERRIDES } from "src/theme/ag-theme";
 import { ShowComponent } from "src/components/show";
@@ -24,12 +30,12 @@ import { APP_CONSTANTS } from "src/utils/constants";
 const ApexChartRenderer = ({ data, type, max }) => {
   const muiTheme = useTheme();
   const chartRef = useRef(null);
-  const color = type == "chart1" ? "#E2A6F1" : "#AE9AFD";
+  const color = seriesColor(muiTheme, type == "chart1" ? 4 : 0);
 
   useEffect(() => {
     if (chartRef.current && data) {
       const dates = data?.map((item) =>
-        format(new Date(item?.timestamp), "dd/MM/yyyy"),
+        evalDateText(item?.timestamp),
       );
       const values = data?.map((item) => item.value);
 
@@ -105,7 +111,7 @@ const ApexChartRenderer = ({ data, type, max }) => {
         chart.destroy();
       };
     }
-  }, [data]);
+  }, [data, color]);
 
   return <div ref={chartRef} style={{ height: "32px" }} />;
 };
@@ -142,7 +148,7 @@ const EvalsUsageView = () => {
           const payload = {
             search_text: debouncedSearchQuery?.length
               ? debouncedSearchQuery
-              : null,
+              : "",
             current_page_index: pageNumber,
             page_size: pageSize,
             sort: request?.sortModel?.map(({ colId, sort }) => ({
@@ -218,20 +224,17 @@ const EvalsUsageView = () => {
       },
       {
         headerName: "30 Days run",
-        field: "last_30_run",
+        // The API names the count `last30_run`; the sort key the backend maps
+        // (SQL_queries.get_all_templates) stays `last_30_run`.
+        colId: "last_30_run",
+        field: "last30_run",
         flex: 1,
       },
       {
         headerName: "Updated",
         field: "updated_at",
         flex: 1,
-        valueFormatter: (p) => {
-          if (!p.value) return "";
-          const date = new Date(p.value);
-          return isNaN(date.getTime())
-            ? ""
-            : format(date, "dd/MM/yyyy, h:mm a");
-        },
+        valueFormatter: (p) => (p.value ? evalDateTimeText(p.value) : ""),
       },
     ],
     [],
@@ -264,13 +267,7 @@ const EvalsUsageView = () => {
   return (
     <EvalsWrapper currentTab="usage">
       <ShowComponent condition={hasData}>
-        <Box
-          sx={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
-        >
+        <ListToolbar flexWrap="wrap" rowGap={1} sx={{ pt: 0, pb: 0 }}>
           <FormSearchField
             size="small"
             placeholder="Search"
@@ -280,6 +277,7 @@ const EvalsUsageView = () => {
             searchQuery={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
           />
+          <Box sx={{ flex: 1 }} />
           <Box>
             <Button
               variant="contained"
@@ -288,15 +286,11 @@ const EvalsUsageView = () => {
               onClick={() => {
                 navigate("/dashboard/evaluations");
               }}
-              sx={{
-                px: "24px",
-                typography: "s1",
-              }}
             >
               Create Evaluation
             </Button>
           </Box>
-        </Box>
+        </ListToolbar>
         <Box
           className="ag-theme-quartz"
           style={{ height: "calc(100% - 40px)", paddingTop: "12px" }}

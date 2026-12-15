@@ -227,67 +227,6 @@ export const AGGridCellDataType = {
   // image: "text",
 };
 
-export const AllModelOptions = [
-  "gpt-4",
-  "gpt-4o",
-  "gpt-4o-audio-preview",
-  "gpt-4o-audio-preview-2024-10-01",
-  "gpt-4o-mini",
-  "gpt-4o-mini-2024-07-18",
-  "o1-mini",
-  "o1-mini-2024-09-12",
-  "o1-preview",
-  "o1-preview-2024-09-12",
-  "chatgpt-4o-latest",
-  "gpt-4o-2024-05-13",
-  "gpt-4o-2024-08-06",
-  "gpt-4-turbo-preview",
-  "gpt-4-0314",
-  "gpt-4-0613",
-  "gpt-4-32k",
-  "gpt-4-32k-0314",
-  "gpt-4-32k-0613",
-  "gpt-4-turbo",
-  "gpt-4-turbo-2024-04-09",
-  "gpt-4-1106-preview",
-  "gpt-4-0125-preview",
-  "gpt-4-vision-preview",
-  "gpt-4-1106-vision-preview",
-  "gpt-3.5-turbo",
-  "gpt-3.5-turbo-0301",
-  "gpt-3.5-turbo-0613",
-  "gpt-3.5-turbo-1106",
-  "gpt-3.5-turbo-0125",
-  "gpt-3.5-turbo-16k",
-  "gpt-3.5-turbo-16k-0613",
-  "ft:gpt-3.5-turbo",
-  "ft:gpt-3.5-turbo-0125",
-  "ft:gpt-3.5-turbo-1106",
-  "ft:gpt-3.5-turbo-0613",
-  "ft:gpt-4-0613",
-  "ft:gpt-4o-2024-08-06",
-  "ft:gpt-4o-mini-2024-07-18",
-  "text-embedding-3-large",
-  "text-embedding-3-small",
-  "text-embedding-ada-002",
-  "text-embedding-ada-002-v2",
-  "text-moderation-stable",
-  "text-moderation-007",
-  "text-moderation-latest",
-  "256-x-256/dall-e-2",
-  "512-x-512/dall-e-2",
-  "1024-x-1024/dall-e-2",
-  "hd/1024-x-1792/dall-e-3",
-  "hd/1792-x-1024/dall-e-3",
-  "hd/1024-x-1024/dall-e-3",
-  "standard/1024-x-1792/dall-e-3",
-  "standard/1792-x-1024/dall-e-3",
-  "standard/1024-x-1024/dall-e-3",
-  "whisper-1",
-  "tts-1",
-  "tts-1-hd",
-];
-
 export const RunPromptOutputTypeOptions = [
   { value: "string", label: "String" },
   { value: "array", label: "Array" },
@@ -296,17 +235,26 @@ export const RunPromptOutputTypeOptions = [
 ];
 
 export const SpanChipColors = {
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   chain: { backgroundColor: "#FF3EFA14", borderColor: "#FF3EFA29" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   retriever: { backgroundColor: "#2F7CF714", borderColor: "#2F7CF729" },
-  generation: { backgroundColor: "#4CAF5014", borderColor: "#4CAF5029" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   llm: { backgroundColor: "#FF950014", borderColor: "#FF950029" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   tool: { backgroundColor: "#F5E65F29", borderColor: "#F5E65F" },
   agent: { backgroundColor: "action.selected", borderColor: "primary.light" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   embedding: { backgroundColor: "#4CAF5014", borderColor: "#4CAF5029" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   reranker: { backgroundColor: "#E9690C1F", borderColor: "#E9690C66" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   unknown: { backgroundColor: "#D92D201F", borderColor: "#D92D2066" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
   guardrail: { backgroundColor: "#8237941F", borderColor: "#82379466" },
   evaluator: { backgroundColor: "background.neutral", borderColor: "divider" },
+  // eslint-disable-next-line no-restricted-syntax -- ds: encoding (span type)
+  conversation: { backgroundColor: "#0EA5E91F", borderColor: "#0EA5E966" },
 };
 
 export const SpanTypes = [
@@ -319,6 +267,8 @@ export const SpanTypes = [
   { label: "Reranker", value: "reranker" },
   { label: "Guardrail", value: "guardrail" },
   { label: "Evaluator", value: "evaluator" },
+  { label: "Conversation", value: "conversation" },
+  { label: "Unknown", value: "unknown" },
 ];
 
 export const AllowedEvalSpanTypes = [

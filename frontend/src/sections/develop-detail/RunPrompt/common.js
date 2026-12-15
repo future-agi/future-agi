@@ -1,6 +1,7 @@
 import _ from "lodash";
 import { normalizeForComparison } from "src/sections/workbench/createPrompt/Playground/common";
 import { getRandomId } from "src/utils/utils";
+import { canonicalResponseFormat } from "src/utils/responseFormat";
 import { z } from "zod";
 
 function getIdFromObject(obj) {
@@ -67,26 +68,17 @@ export const transformDefaultData = (editConfigData, allColumns) => {
           };
         }
 
-        // Handle media content (image, pdf, audio) with nested keys
-        const mediaTypes = {
-          image_url: "imageUrl",
-          pdf_url: "pdfUrl",
-          audio_url: "audioUrl",
-        };
-
-        if (mediaTypes[part?.type] && part[mediaTypes[part?.type]]) {
-          const original = part?.[mediaTypes?.[part?.type]];
-          const converted = Object?.fromEntries(
-            Object.entries(original)?.map(([key, value]) => [
+        const MEDIA_TYPES = ["image_url", "pdf_url", "audio_url"];
+        if (MEDIA_TYPES.includes(part?.type) && part[part.type]) {
+          const original = part[part.type];
+          const converted = Object.fromEntries(
+            Object.entries(original).map(([key, value]) => [
               _.snakeCase(key),
               value,
             ]),
           );
 
-          return {
-            ...part,
-            [mediaTypes[part.type]]: converted,
-          };
+          return { ...part, [part.type]: converted };
         }
 
         return part;
@@ -137,11 +129,13 @@ export const transformDefaultData = (editConfigData, allColumns) => {
   const resolvedModelType =
     runPromptConfig?.model_type || runPromptConfig?.modelType;
 
+  // Prompts saved elsewhere store the backend's `json` spelling; map it onto
+  // the menu's `json_object` row.
   const rawResponseFormat = editConfigData?.response_format;
   const resolvedResponseFormat =
     typeof rawResponseFormat === "object"
       ? rawResponseFormat?.name ?? "text"
-      : rawResponseFormat ?? "text";
+      : canonicalResponseFormat(rawResponseFormat ?? "text");
 
   let voiceInputColumn = "";
   if (resolvedModelType === MODEL_TYPES.STT) {
@@ -167,7 +161,11 @@ export const transformDefaultData = (editConfigData, allColumns) => {
       },
       modelType: resolvedModelType || MODEL_TYPES.LLM,
       voiceInputColumn,
-      outputFormat: editConfigData?.outputFormat || "string",
+      // retrieve_run_prompt_column_config returns output_format.
+      outputFormat:
+        editConfigData?.output_format ||
+        editConfigData?.outputFormat ||
+        "string",
       concurrency: editConfigData?.concurrency || "5",
       messages: (() => {
         const msgs = editConfigData?.messages
@@ -274,8 +272,9 @@ export const extractVariableFromAllCols = (
 
       // For images columns, add indexed access based on max_images_count from jsonSchemas
       const imagesSchema = jsonSchemas?.[col?.field];
-      if (col?.dataType === "images" && imagesSchema?.maxImagesCount) {
-        for (let idx = 0; idx < imagesSchema.maxImagesCount; idx++) {
+      // json-schema sends max_images_count / max_array_count (snake_case).
+      if (col?.dataType === "images" && imagesSchema?.max_images_count) {
+        for (let idx = 0; idx < imagesSchema.max_images_count; idx++) {
           const indexedPath = `${col.headerName}[${idx}]`;
           if (!res[indexedPath]) {
             res[indexedPath] = ["1"];
@@ -285,8 +284,8 @@ export const extractVariableFromAllCols = (
 
       // For json/text columns with top-level array data, add indexed access
       const colSchema = jsonSchemas?.[col?.field];
-      if (col?.dataType !== "images" && colSchema?.maxArrayCount) {
-        const count = Math.min(colSchema.maxArrayCount, 2);
+      if (col?.dataType !== "images" && colSchema?.max_array_count) {
+        const count = Math.min(colSchema.max_array_count, 2);
         for (let idx = 0; idx < count; idx++) {
           const indexedPath = `${col.headerName}[${idx}]`;
           if (!res[indexedPath]) {
@@ -356,8 +355,8 @@ export const getDropdownOptionsFromCols = (
 
     // If this is an images column with max_images_count, add indexed options
     const imagesSchema = jsonSchemas?.[col?.field];
-    if (col?.dataType === "images" && imagesSchema?.maxImagesCount) {
-      for (let idx = 0; idx < imagesSchema.maxImagesCount; idx++) {
+    if (col?.dataType === "images" && imagesSchema?.max_images_count) {
+      for (let idx = 0; idx < imagesSchema.max_images_count; idx++) {
         options.push({
           id: `${col?.field}[${idx}]`,
           value: `${col?.headerName}[${idx}]`,
@@ -370,8 +369,8 @@ export const getDropdownOptionsFromCols = (
 
     // If this is a json/text column with top-level array data, add indexed options
     const colSchema = jsonSchemas?.[col?.field];
-    if (col?.dataType !== "images" && colSchema?.maxArrayCount) {
-      const count = Math.min(colSchema.maxArrayCount, 2);
+    if (col?.dataType !== "images" && colSchema?.max_array_count) {
+      const count = Math.min(colSchema.max_array_count, 2);
       for (let idx = 0; idx < count; idx++) {
         options.push({
           id: `${col?.field}[${idx}]`,
@@ -502,20 +501,20 @@ export function findInvalidVariables(
       );
 
       if (column?.dataType === "images") {
-        // Images column found - check if index is within maxImagesCount
+        // Images column found - check if index is within max_images_count
         const imagesSchema = jsonSchemas?.[column?.field];
         if (
-          imagesSchema?.maxImagesCount &&
-          index < imagesSchema.maxImagesCount
+          imagesSchema?.max_images_count &&
+          index < imagesSchema.max_images_count
         ) {
           return;
         }
-        // Even if index exceeds maxImagesCount, allow it (will resolve to empty at runtime)
+        // Even if index exceeds max_images_count, allow it (will resolve to empty at runtime)
         return;
       }
 
       // Allow indexed access for json/text columns with top-level array data
-      if (column && jsonSchemas?.[column.field]?.maxArrayCount) {
+      if (column && jsonSchemas?.[column.field]?.max_array_count) {
         return;
       }
     }
@@ -533,7 +532,7 @@ export const TextContent = z.object({
 
 export const ImageContent = z.object({
   type: z.literal("image_url"),
-  imageUrl: z.object({
+  image_url: z.object({
     img_name: z.string().optional(),
     url: z.string(),
     img_size: z.number().optional(),
@@ -542,7 +541,7 @@ export const ImageContent = z.object({
 
 export const PdfContent = z.object({
   type: z.literal("pdf_url"),
-  pdfUrl: z.object({
+  pdf_url: z.object({
     pdf_name: z.string().optional(),
     file_name: z.string().optional(),
     url: z.string(),
@@ -552,7 +551,7 @@ export const PdfContent = z.object({
 
 export const AudioContent = z.object({
   type: z.literal("audio_url"),
-  audioUrl: z.object({
+  audio_url: z.object({
     audio_name: z.string().optional(),
     url: z.string(),
     audio_size: z.number().optional(),
@@ -728,7 +727,7 @@ export const replaceVariablesWithFields = (
       // Allow indexed access for images columns and json/text columns with top-level arrays
       if (
         matchedColumn?.dataType === "images" ||
-        (matchedColumn && jsonSchemas?.[matchedColumn.field]?.maxArrayCount)
+        (matchedColumn && jsonSchemas?.[matchedColumn.field]?.max_array_count)
       ) {
         const replacePattern = new RegExp(
           `{{\\s*${rawVar.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*}}`,
@@ -818,4 +817,77 @@ export const getReasoningFormValues = (reasoningConfig, savedValues) => {
     ),
     showReasoningProcess: savedValues?.showReasoningProcess ?? true,
   };
+};
+
+// Saved prompt references to a column that was deleted after the prompt was
+// saved, or that is not this dataset's. retrieve_run_prompt_column_config
+// lists them as deleted_column_references ([{ id, name }]); the prompt keeps
+// each as {{<id>}}. They are not unknown variables: they are shown as chips
+// and sent back unchanged, and the server refuses only references an edit adds.
+const variableBase = (rawVar) =>
+  String(rawVar ?? "")
+    .trim()
+    .split(/[.[]/)[0]
+    .toLowerCase();
+
+export const deletedColumnReferenceIds = (references) =>
+  (Array.isArray(references) ? references : [])
+    .map((reference) => String(reference?.id ?? "").toLowerCase())
+    .filter(Boolean);
+
+export const isDeletedColumnReference = (rawVar, deletedIds) =>
+  Boolean(rawVar) &&
+  Boolean(deletedIds?.length) &&
+  deletedIds.includes(variableBase(rawVar));
+
+export const stripDeletedColumnReferences = (text, deletedIds) => {
+  if (!text || !deletedIds?.length) return text;
+  return text.replace(/{{\s*([^{}]+?)\s*}}/g, (match, rawVar) =>
+    isDeletedColumnReference(rawVar, deletedIds) ? "" : match,
+  );
+};
+
+// The listed references still present in the messages (removed ones drop out).
+export const deletedColumnReferencesInMessages = (references, messages) => {
+  const deletedIds = deletedColumnReferenceIds(references);
+  if (!deletedIds.length) return [];
+  const present = new Set();
+  (messages || [])
+    .flatMap((message) =>
+      Array.isArray(message?.content) ? message.content : [],
+    )
+    .filter((part) => part?.type === "text" && typeof part.text === "string")
+    .forEach((part) => {
+      for (const match of part.text.matchAll(/{{\s*([^{}]+?)\s*}}/g)) {
+        if (isDeletedColumnReference(match[1], deletedIds)) {
+          present.add(variableBase(match[1]));
+        }
+      }
+    });
+  return references.filter((reference) =>
+    present.has(String(reference?.id ?? "").toLowerCase()),
+  );
+};
+
+// What Test says while the prompt still uses a deleted column. A column with
+// no name to show is named by its {{<id>}}, as the chip box shows it.
+export const deletedColumnTestWarning = (references) => {
+  const names = (references || []).map(
+    (reference) => reference?.name || `{{${reference?.id}}}`,
+  );
+  return names.length === 1
+    ? `This prompt uses a deleted column: ${names[0]}. Remove it to test.`
+    : `This prompt uses deleted columns: ${names.join(", ")}. Remove them to test.`;
+};
+
+// The sample dataset's Run Prompt column comes preselected with the built-in
+// gpt-4o-mini, so ask for an OpenAI key before running it when none is
+// configured. The seeded column saves no provider, so a missing provider
+// counts as built-in. A custom model with the same name under another
+// provider brings its own credentials and needs no OpenAI key.
+export const needsOpenAiKey = (config, apiKeysStatus) => {
+  if (config?.model !== "gpt-4o-mini") return false;
+  const provider = config?.run_prompt_config?.providers;
+  if (provider && provider !== "openai") return false;
+  return !apiKeysStatus?.find((key) => key.provider === "openai")?.hasKey;
 };

@@ -32,10 +32,10 @@ const CompareDataRightSection = ({
   // const [selectedColumns, setSelectedColumns] = useState([]);
   const [unselectedColumns] = useState([]);
   const columnButtonRef = useRef(null);
+  const prevColumnKeyRef = useRef(null);
   const { diffMode, handleToggleDiffMode } = useDevelopDetailContext();
   const { role } = useAuthContext();
 
-  // Initialize all columns as selected when the component mounts or columns prop changes
   useEffect(() => {
     const temp = [];
     for (const col of columns) {
@@ -46,10 +46,14 @@ const CompareDataRightSection = ({
         }
       }
     }
-    setSelectedColumn(temp);
-    // setUnselectedColumns([]);
-  }, [columns]);
 
+    const columnKey = temp.join(",");
+
+    if (columnKey !== prevColumnKeyRef.current) {
+      prevColumnKeyRef.current = columnKey;
+      setSelectedColumn(temp);
+    }
+  }, [columns]);
   const handleColumnClick = () => {
     setColumnPopoverOpen(true);
   };
@@ -173,7 +177,6 @@ const CompareDataRightSection = ({
         size="small"
         sx={{
           color: "text.secondary",
-          borderRadius: 1,
         }}
       >
         <img
@@ -213,7 +216,7 @@ const CompareDataRightSection = ({
         >
           <Iconify
             width={16}
-            icon="material-symbols:info-outline-rounded"
+            icon="solar:info-circle-linear"
             sx={{ color: "text.secondary", marginLeft: 0.5 }}
           />
         </CustomTooltip>
@@ -228,20 +231,7 @@ const CompareDataRightSection = ({
         variant="contained"
         color="primary"
         size="small"
-        sx={{
-          px: "16px",
-          py: "6px",
-          color: "common.white",
-        }}
-        startIcon={
-          <Iconify
-            sx={{
-              height: "16px",
-              width: "16px",
-            }}
-            icon="material-symbols:check-circle-outline"
-          />
-        }
+        startIcon={<Iconify width={16} icon="solar:check-circle-linear" />}
         onClick={() =>
           onRunEvaluation({
             selectedColumns,
@@ -263,12 +253,10 @@ const CompareDataRightSection = ({
         size="small"
         sx={{
           color: "text.secondary",
-          borderRadius: 1,
-          paddingX: 1,
         }}
         onClick={handleDownloadCompareDataset}
       >
-        <Iconify icon="material-symbols:download" />
+        <Iconify icon="solar:download-minimalistic-linear" />
       </IconButton>
 
       {/* Column Selector Popover */}

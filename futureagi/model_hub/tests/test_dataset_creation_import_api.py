@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.validators import FileExtensionValidator
 from rest_framework import status
 
 from accounts.models.workspace import Workspace
@@ -52,7 +53,7 @@ def _synthetic_create_payload(name, num_rows=10, columns=None, regenerate=None):
             "name": name,
             "description": "Dataset",
             "objective": "Generate rows",
-            "patterns": [],
+            "patterns": "",
         },
     }
     if regenerate is not None:
@@ -77,7 +78,7 @@ def _synthetic_add_rows_payload(num_rows=10):
         "dataset": {
             "description": "Dataset",
             "objective": "Generate rows",
-            "patterns": [],
+            "patterns": "",
         },
     }
 
@@ -257,6 +258,54 @@ def test_create_dataset_from_local_file_sets_workspace_and_progress_scope(
 
 
 @pytest.mark.django_db
+def test_local_file_django_validation_error_returns_bad_request(
+    auth_client, workspace, monkeypatch
+):
+    validate_extension = FileExtensionValidator(["csv"], message="Upload a CSV file.")
+    monkeypatch.setattr(
+        "model_hub.validators.dataset_validators.validate_file_size", validate_extension
+    )
+    usage_calls = _patch_usage(monkeypatch, file_upload.__name__)
+
+    response = auth_client.post(
+        "/model-hub/develops/create-dataset-from-local-file/",
+        {"file": _csv_file(name="rows.txt"), "model_type": "GenerativeLLM"},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["message"] == "Upload a CSV file."
+    assert usage_calls == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("fields", "error_field"),
+    [
+        ({"model_type": "unsupported"}, "model_type"),
+        ({}, "model_type"),
+        ({"model_type": "GenerativeLLM", "source": "unsupported"}, "source"),
+        ({"model_type": "GenerativeLLM", "new_dataset_name": "x" * 2001}, "name"),
+    ],
+    ids=["model-choice", "missing-model", "source-choice", "name-length"],
+)
+def test_local_file_invalid_dataset_fields_do_not_charge(
+    auth_client, workspace, monkeypatch, fields, error_field
+):
+    usage_calls = _patch_usage(monkeypatch, file_upload.__name__)
+
+    response = auth_client.post(
+        "/model-hub/develops/create-dataset-from-local-file/",
+        {"file": _csv_file(), **fields},
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST
+    assert response.json()["details"][error_field]
+    assert usage_calls == []
+
+
+@pytest.mark.django_db
 def test_create_dataset_from_local_file_duplicate_name_does_not_charge(
     auth_client, organization, workspace, user, monkeypatch
 ):
@@ -369,6 +418,64 @@ def test_add_rows_from_file_rejects_other_workspace_before_usage_charge(
     assert usage_calls == []
     assert Row.no_workspace_objects.filter(dataset=dataset, deleted=False).count() == 0
     assert Cell.no_workspace_objects.filter(dataset=dataset, deleted=False).count() == 0
+
+
+@pytest.mark.django_db
+def test_add_rows_from_file_rejects_ssrf_url_for_image_column(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    """TH-5648 follow-up: adding rows to a dataset whose column is already
+    typed Image used to upload straight from the user-supplied URL with no
+    validation at all -- a wide open SSRF surface, separate from (and missed
+    by) the original "convert column type" fix. This pins that it's now
+    validated the same way.
+    """
+    dataset = Dataset.no_workspace_objects.create(
+        name="Image Row Import SSRF Dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        column_order=[],
+        column_config={},
+    )
+    Column.no_workspace_objects.create(
+        name="image_col",
+        dataset=dataset,
+        data_type=DataTypeChoices.IMAGE.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    usage_calls = _patch_usage(monkeypatch, "model_hub.views.develop_dataset")
+    upload_calls = []
+    monkeypatch.setattr(
+        "model_hub.views.develop_dataset.upload_image_to_s3",
+        lambda *a, **kw: (
+            upload_calls.append((a, kw))
+            or "https://s3.bucket/should-not-be-reached.png"
+        ),
+    )
+
+    response = auth_client.post(
+        "/model-hub/develops/add_rows_from_file/",
+        {
+            "dataset_id": str(dataset.id),
+            "file": _csv_file(
+                name="ssrf_rows.csv",
+                content=(
+                    b"image_col,other\nhttp://169.254.169.254/latest/meta-data/,x\n"
+                ),
+            ),
+        },
+        format="multipart",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert len(usage_calls) == 1
+    # upload_image_to_s3 must never be reached -- validate_file_url should
+    # have rejected the SSRF target before any fetch/upload was attempted.
+    assert upload_calls == []
+    column = Column.no_workspace_objects.get(dataset=dataset, name="image_col")
+    cell = Cell.no_workspace_objects.get(dataset=dataset, column=column)
+    assert not cell.value
 
 
 def _create_experiment_dataset_fixture(
@@ -895,48 +1002,11 @@ def test_add_huggingface_rows_sets_columns_and_appends_after_max_order(
     assert queued_row_orders == {11, 12}
 
 
-@pytest.mark.django_db
-def test_create_synthetic_dataset_sets_workspace_and_does_not_charge_invalid_request(
-    auth_client, workspace, monkeypatch
-):
-    _allow_synthetic_entitlement(monkeypatch)
-    usage_calls = _patch_usage(
-        monkeypatch,
-        "model_hub.views.datasets.create.synthetic",
-    )
-    queued_tasks = []
-    monkeypatch.setattr(
-        "model_hub.views.datasets.create.synthetic.create_synthetic_dataset.delay",
-        lambda *args, **kwargs: queued_tasks.append((args, kwargs)),
-    )
-
-    invalid_response = auth_client.post(
-        "/model-hub/develops/create-synthetic-dataset/",
-        _synthetic_create_payload("Invalid Synthetic Dataset", num_rows=9),
-        format="json",
-    )
-
-    assert invalid_response.status_code == status.HTTP_400_BAD_REQUEST
-    assert usage_calls == []
-    assert queued_tasks == []
-
-    response = auth_client.post(
-        "/model-hub/develops/create-synthetic-dataset/",
-        _synthetic_create_payload("Workspace Synthetic Dataset"),
-        format="json",
-    )
-
-    assert response.status_code == status.HTTP_200_OK
-    dataset_id = response.json()["result"]["data"]["id"]
-    dataset = Dataset.no_workspace_objects.get(id=dataset_id)
-    assert dataset.workspace_id == workspace.id
-    assert dataset.synthetic_dataset_config["dataset"]["name"] == dataset.name
-    assert Row.no_workspace_objects.filter(dataset=dataset, deleted=False).count() == 10
-    assert (
-        Column.no_workspace_objects.filter(dataset=dataset, deleted=False).count() == 1
-    )
-    assert len(usage_calls) == 2
-    assert queued_tasks
+# NOTE: ``test_create_synthetic_dataset_sets_workspace_and_does_not_charge
+# _invalid_request`` was moved to
+# ``ee/agenthub/synthetic_data_agent/tests/test_synthetic_dataset_creation.py``
+# because it exercises the EE-only ``SyntheticDataAgent`` end-to-end. See
+# the ee-repo companion PR under TH-7128.
 
 
 @pytest.mark.django_db
@@ -1067,3 +1137,171 @@ def test_update_synthetic_invalid_regenerate_does_not_mutate_dataset(
     assert Row.objects.filter(dataset=dataset, deleted=False).count() == 1
     assert Column.objects.filter(dataset=dataset, deleted=False).count() == 1
     assert Cell.objects.filter(dataset=dataset, deleted=False).count() == 1
+
+
+@pytest.mark.django_db
+def test_update_synthetic_row_limit_refusal_does_not_mutate_dataset(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    original_config = _synthetic_create_payload(
+        "Limited Synthetic Dataset",
+        columns=[
+            {
+                "name": "question",
+                "data_type": "text",
+                "description": "Question",
+                "property": "question",
+            },
+            {
+                "name": "answer",
+                "data_type": "text",
+                "description": "Answer",
+                "property": "answer",
+            },
+        ],
+    )
+    dataset = Dataset.objects.create(
+        name="Limited Synthetic Dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        synthetic_dataset_config=original_config,
+        column_order=[],
+        column_config={},
+    )
+    question = Column.objects.create(
+        name="question",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    answer = Column.objects.create(
+        name="answer",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    column_order = [str(question.id), str(answer.id)]
+    dataset.column_order = column_order
+    dataset.column_config = {
+        col_id: {"is_visible": True, "is_frozen": None} for col_id in column_order
+    }
+    dataset.save(update_fields=["column_order", "column_config"])
+    for i in range(10):
+        row = Row.objects.create(dataset=dataset, order=i)
+        Cell.objects.create(dataset=dataset, column=question, row=row, value=f"q{i}")
+        Cell.objects.create(dataset=dataset, column=answer, row=row, value=f"a{i}")
+    original_column_config = dict(dataset.column_config)
+
+    usage_calls = []
+
+    class _LimitReachedCallLog:
+        status = "resource_limit"
+
+        def save(self):
+            return None
+
+    def refuse_usage(*args, **kwargs):
+        usage_calls.append((args, kwargs))
+        return _LimitReachedCallLog()
+
+    monkeypatch.setattr(
+        "model_hub.views.datasets.create.synthetic."
+        "log_and_deduct_cost_for_resource_request",
+        refuse_usage,
+    )
+    queued_tasks = []
+    monkeypatch.setattr(
+        "model_hub.views.datasets.create.synthetic.generate_new_rows.delay",
+        lambda *args, **kwargs: queued_tasks.append((args, kwargs)),
+    )
+
+    response = auth_client.put(
+        f"/model-hub/develops/{dataset.id}/update-synthetic-config/",
+        _synthetic_create_payload(
+            "Renamed Synthetic Dataset",
+            num_rows=31,
+            columns=[original_config["columns"][0]],
+            regenerate=False,
+        ),
+        format="json",
+    )
+
+    # A plan limit, not a rate limit: retrying later will not help.
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert response.data["code"] == "plan_limit"
+    assert len(usage_calls) == 1
+    assert queued_tasks == []
+    dataset.refresh_from_db()
+    assert dataset.name == "Limited Synthetic Dataset"
+    assert dataset.synthetic_dataset_config == original_config
+    assert dataset.column_order == column_order
+    assert dataset.column_config == original_column_config
+    assert Row.objects.filter(dataset=dataset, deleted=False).count() == 10
+    assert Column.objects.filter(dataset=dataset, deleted=False).count() == 2
+    answer.refresh_from_db()
+    assert answer.deleted is False
+    assert sorted(
+        Cell.objects.filter(column=answer, deleted=False).values_list(
+            "value", flat=True
+        )
+    ) == sorted(f"a{i}" for i in range(10))
+
+
+@pytest.mark.django_db
+def test_add_synthetic_data_accepts_columns_without_skip_or_is_new(
+    auth_client, organization, workspace, user, monkeypatch
+):
+    dataset = Dataset.objects.create(
+        name="Minimal Column Payload Dataset",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        column_order=[],
+        column_config={},
+    )
+    column = Column.objects.create(
+        name="answer",
+        dataset=dataset,
+        data_type=DataTypeChoices.TEXT.value,
+        source=SourceChoices.OTHERS.value,
+    )
+    dataset.column_order = [str(column.id)]
+    dataset.column_config = {str(column.id): {"is_visible": True, "is_frozen": None}}
+    dataset.save(update_fields=["column_order", "column_config"])
+    queued_tasks = []
+    monkeypatch.setattr(
+        "model_hub.views.datasets.add_rows.synthetic.generate_new_rows.delay",
+        lambda *args, **kwargs: queued_tasks.append(("add_rows", args, kwargs)),
+    )
+    monkeypatch.setattr(
+        "model_hub.views.datasets.add_rows.synthetic.generate_new_columns.delay",
+        lambda *args, **kwargs: queued_tasks.append(("gen_cols", args, kwargs)),
+    )
+
+    payload = {
+        "num_rows": 10,
+        "fill_existing_rows": False,
+        "columns": [
+            {
+                "name": "answer",
+                "data_type": "text",
+                "description": "Answer",
+                "property": "answer",
+            }
+        ],
+        "dataset": {
+            "description": "Dataset",
+            "objective": "Generate rows",
+            "patterns": "",
+        },
+    }
+
+    response = auth_client.post(
+        f"/model-hub/develops/{dataset.id}/add_synthetic_data/",
+        payload,
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.json()
+    assert any(name == "add_rows" for name, _, _ in queued_tasks)

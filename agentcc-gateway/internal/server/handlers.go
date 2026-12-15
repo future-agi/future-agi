@@ -3,31 +3,41 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/accountpool"
 	"github.com/futureagi/agentcc-gateway/internal/async"
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
+	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
+	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/modeldb"
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
+	capbudget "github.com/futureagi/agentcc-gateway/internal/plugins/budget"
+	creditsplugin "github.com/futureagi/agentcc-gateway/internal/plugins/credits"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 	"github.com/futureagi/agentcc-gateway/internal/responses"
 	"github.com/futureagi/agentcc-gateway/internal/routing"
+	"github.com/futureagi/agentcc-gateway/internal/routing/affinity"
 	"github.com/futureagi/agentcc-gateway/internal/scheduled"
-	"github.com/futureagi/agentcc-gateway/internal/streaming"
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/video"
+	"github.com/futureagi/agentcc-gateway/internal/video/lifecycle"
 )
 
 // maxSessionIDLen is the maximum allowed byte length for a session ID.
@@ -39,9 +49,24 @@ const maxSessionIDLen = 255
 type Handlers struct {
 	registry       *providers.Registry
 	engine         *pipeline.Engine
+	catalogue      *modeldb.Catalogue
+	runCharges     runChargeStore // Assistants runs awaiting their charge (run_charges.go)
 	healthMonitor  *routing.HealthMonitor
 	maxBodySize    int64
 	defaultTimeout time.Duration
+
+	// Nil native hooks cannot authorize controlled native dispatch.
+	nativeCaps        NativeCapHooks
+	computerUseSource ComputerUseSource
+
+	// maxTimeout is the ceiling resolveTimeout clamps to, the same one
+	// middleware.Timeout puts on the request context. Zero means no clamp,
+	// for a Handlers built without it.
+	maxTimeout time.Duration
+
+	// captureStreamContent reassembles streamed completions so post-plugins
+	// see the text. Set when a sink is configured to record bodies.
+	captureStreamContent bool
 
 	// Streaming guardrail support.
 	guardrailEngine    *guardrails.Engine
@@ -55,12 +80,57 @@ type Handlers struct {
 	tenantStore      *tenant.Store
 	orgProviderCache *providers.OrgProviderCache
 
+	// Enterprise multi-account credential pooling.
+	accountPoolMgr    *accountpool.Manager
+	accountPoolCaller accountpool.CallerResolver
+
 	// Key store for early org_id peek (before auth plugin runs).
 	keyStore *authpkg.KeyStore
+
+	// Managed models: the managed providers' catalogs and the markup billed
+	// on what they serve (see managed.go).
+	catalog                *catalog.Store
+	managedMarkupPercent   float64
+	orgLedger              *creditsplugin.OrgLedger
+	requireManagedCredits  bool
+	managedUpstreamKeyMode string
+	modelOverrides         atomic.Pointer[map[string]modeldb.ModelOverride]
+	// reserveDefaultOutputTokens is managed.reserve_default_output_tokens:
+	// the output a hold assumes for a request with no max output, below the
+	// model's own maximum (heldResponsesUsage, as the credits plugin's hold).
+	reserveDefaultOutputTokens int
+	// mixedBillingChains is managed.mixed_billing_chains: whether one
+	// request's attempts may change billing mode (managed to byok or back).
+	// Off, mixedBillingRefusal skips every such hop (mixed_billing.go).
+	mixedBillingChains bool
+
+	// The model shutdown calendar (catalog/deprecations.json) and each
+	// configured provider's calendar host (modeldb.DeprecationHost of its
+	// api_format and base URL, or a managed provider's type), set at wiring.
+	// Eligibility rule 4 and the image handler
+	// refuse a model past its shutdown date with 410 model_expired.
+	deprecations  *modeldb.Deprecations
+	providerHosts map[string]string
+	// thoughtSignatureModels is catalog.thought_signature_models as the
+	// operator set it, passed into every eligibility input; nil (unset)
+	// leaves the engine's own rule (eligibility.ThoughtSignatureFromGeneration).
+	thoughtSignatureModels []string
+
+	// Decision calls by internal callers: the upstream for each dialect taken
+	// from config.yaml (its base_url only), and the providers built for the
+	// keys those callers bring.
+	decisionBaseURLs       map[string]string
+	keyedDecisionProviders keyedDecisionProviders
 
 	// Async inference support.
 	asyncStore  *async.Store
 	asyncWorker *async.Worker
+	// asyncKeyRequired is set by server wiring when license auth is enabled
+	// without API-key auth: async jobs then have no anonymous owner.
+	asyncKeyRequired bool
+	// resultIPACL holds the global network rules applied when stored results
+	// (async jobs, batches, admin video jobs) are read or changed.
+	resultIPACL config.IPACLConfig
 
 	// Responses API store.
 	responsesStore *responses.Store
@@ -69,7 +139,10 @@ type Handlers struct {
 	fileStore *files.Store
 
 	// Video generation store.
-	videoStore video.Store
+	videoIPACL    config.IPACLConfig
+	videoStore    video.Store
+	videoService  *lifecycle.Service
+	videoSyncWait time.Duration
 
 	// Phase 12A: Advanced routing components.
 	complexityAnalyzer   *routing.ComplexityAnalyzer
@@ -89,6 +162,26 @@ type Handlers struct {
 	conditionalRouter atomic.Pointer[routing.ConditionalRouter]
 	modelTimeouts     atomic.Pointer[map[string]time.Duration]
 	mirror            atomic.Pointer[routing.Mirror]
+
+	// runBudgetReleased is set when Shutdown removes an installed run budget,
+	// so a call that starts afterwards is refused (runBudgetCap).
+	runBudgetReleased atomic.Bool
+
+	// Request-path seams: injected dependencies, billing hooks,
+	// the generation recorder and the hook observer, each in its own file.
+	injectedDepsHolder
+	billingHolder
+	generationHolder
+	hookTrace
+	idempotencyHolder
+
+	// mirrorSlots counts in-flight mirror requests across reloads: the
+	// requests a replaced mirror started still count against the new one.
+	mirrorSlots *routing.MirrorSlots
+
+	// Sticky prompt_cache_key -> provider affinity (bounded LRU with TTL).
+	promptCacheOnce sync.Once
+	promptCache     *affinity.PromptCacheStore
 }
 
 // orgModelMatches checks if an org provider's registered model matches the
@@ -108,18 +201,61 @@ func orgModelMatches(registeredModel, requestedModel, providerID string) bool {
 	return false
 }
 
+// applyCacheHeaders copies the cache request headers into the metadata the
+// cache plugin reads. Every route that runs the cache plugin calls it.
+func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
+	if v := r.Header.Get("x-agentcc-cache-ttl"); v != "" {
+		rc.Metadata["cache_ttl"] = v
+	}
+	if v := r.Header.Get("x-agentcc-cache-namespace"); v != "" {
+		rc.Metadata["cache_namespace"] = v
+	}
+	if r.Header.Get("x-agentcc-cache-force-refresh") == "true" {
+		rc.Metadata["cache_force_refresh"] = "true"
+	}
+	if v := r.Header.Get("Cache-Control"); v != "" {
+		rc.Metadata["cache_control"] = v
+	}
+}
+
 func setAuthMetadataFromRequest(rc *models.RequestContext, r *http.Request) {
-	if authHeader := r.Header.Get("Authorization"); authHeader != "" {
-		rc.Metadata["authorization"] = authHeader
+	if middleware.ApplyInternalServiceIdentity(r.Context(), rc) {
 		return
 	}
-	if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
-		rc.Metadata["authorization"] = "Bearer " + apiKey
+	if rc.EndpointType == "files" {
+		if key := middleware.RequestAPIKey(r); key != "" {
+			rc.Metadata["authorization"] = "Bearer " + key
+		}
+		return
+	}
+	authHeader := r.Header.Get("Authorization")
+	if authHeader == "" {
+		if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
+			authHeader = "Bearer " + apiKey
+		}
+	}
+	if authHeader != "" {
+		rc.Metadata["authorization"] = authHeader
+	}
+}
+
+// readGuardrailPolicyHeader puts the request's X-Guardrail-Policy on rc,
+// where the guardrail plugin applies it under the key's
+// allow_policy_override (refused before the provider without it), on every
+// route a check on the request reads: chat and completions, /v1/messages and
+// its count, /v1beta and /v1/responses.
+func readGuardrailPolicyHeader(rc *models.RequestContext, r *http.Request) {
+	if v := r.Header.Get("X-Guardrail-Policy"); v != "" {
+		rc.Metadata["x-guardrail-policy"] = v
 	}
 }
 
 func cloneRequestHeaders(r *http.Request) http.Header {
 	headers := r.Header.Clone()
+	// A caller's own provider key is for one decision call. Whatever route it
+	// was sent to, the copy kept for logs, spans and plugins never carries it.
+	headers.Del(models.ProviderKeyHeader)
+	headers.Del("X-Gateway-Admin-Token")
 	if headers.Get("Authorization") == "" {
 		if apiKey := headers.Get("x-api-key"); apiKey != "" {
 			headers.Set("Authorization", "Bearer "+apiKey)
@@ -144,71 +280,119 @@ func shouldApplyOrgProviderOverride(rc *models.RequestContext) bool {
 	return true
 }
 
-func mergeModelObjects(globalModels, orgModels []models.ModelObject) []models.ModelObject {
-	if len(orgModels) == 0 {
-		return globalModels
-	}
-	merged := append([]models.ModelObject{}, globalModels...)
-	indexByID := make(map[string]int, len(merged))
-	for i, model := range merged {
-		indexByID[model.ID] = i
-	}
-	for _, model := range orgModels {
-		if idx, ok := indexByID[model.ID]; ok {
-			merged[idx] = model
-			continue
-		}
-		indexByID[model.ID] = len(merged)
-		merged = append(merged, model)
-	}
-	return merged
-}
-
-func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, error) {
-	if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-		for providerID, provCfg := range orgCfg.Providers {
-			if provCfg == nil || !provCfg.Enabled || !provCfg.HasCredentials() {
-				continue
-			}
-			for _, m := range provCfg.Models {
-				if orgModelMatches(m, model, providerID) {
-					orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg)
-					if err == nil {
-						rc.Provider = providerID
-						rc.Metadata["org_provider_model_match"] = model
-						return orgProvider, nil
-					}
-				}
-			}
-		}
-	}
-
-	provider, err := h.resolveProvider(ctx, rc, model)
+func (h *Handlers) resolveProviderWithOrgFallback(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	provider, upstreamModel, err := h.resolveProviderOrgFirst(ctx, rc, orgID, orgCfg, model)
 	if err != nil {
-		if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-			if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, model); orgP != nil {
-				rc.Provider = providerID
-				rc.Metadata["org_provider"] = "true"
-				return orgP, nil
-			}
-		}
-		return nil, err
+		return nil, "", err
 	}
 
+	// A call the org's own key serves is the org's own call (byok), even when
+	// it was resolved through the Future AGI provider's id, as chat's route
+	// is (resolveRoute): it is never billed to Future AGI credits.
 	if shouldApplyOrgProviderOverride(rc) {
+		resolved := provider
 		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
+		if provider != resolved {
+			rc.Metadata["billing_mode"] = billingBYOK
+		}
 	}
-	return provider, nil
+	return provider, upstreamModel, nil
 }
+
+// resolveProviderOrgFirst resolves model to the org's own provider for it when
+// there is one (orgRouteFor), and otherwise through resolveProvider. A chat
+// request mapped to an alias of a one-model provider carries that model on
+// rc.Request. When the org's providers for the model all fail to build and
+// the key may use only those, it reports that failure without trying them
+// again.
+//
+// The org's provider is sent the id the org registered for it, the one its
+// host takes ("gpt-4o-mini" for "openai/gpt-4o-mini"), in the form its
+// adapter needs (orgModelFor); chat gets it on rc.Request too, and rc.Model
+// keeps the model the caller asked for. The registered id is recorded on rc
+// when it differs (metaOrgUpstreamModel).
+func (h *Handlers) resolveProviderOrgFirst(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	if p, upstreamModel, err := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, model); err == nil {
+		return p, upstreamModel, nil
+	} else {
+		// Retry with the base model when the caller supplied a routing variant
+		// suffix such as `:nitro` or `:floor` and no provider registered the
+		// suffixed ID verbatim. Managed catalog listings never strip variants:
+		// managed variants are served only when listed verbatim.
+		if base, variant, hasVariant := stripModelVariantSuffix(model); hasVariant {
+			prevProvider := rc.Provider
+			if p, upstreamModel, baseErr := h.resolveProviderOrgFirstExact(ctx, rc, orgID, orgCfg, base); baseErr == nil {
+				if !h.registry.IsManaged(rc.Provider) {
+					rc.Metadata["routing_variant"] = variant
+					rc.ResolvedModel = upstreamModel
+					if rc.Request != nil {
+						rc.Request.Model = upstreamModel
+					}
+					return p, upstreamModel, nil
+				}
+				rc.Provider = prevProvider
+			}
+		}
+		return nil, "", err
+	}
+}
+
+type orgBuildErrorKey struct{}
+
+func withOrgBuildError(ctx context.Context, err error) context.Context {
+	return context.WithValue(ctx, orgBuildErrorKey{}, err)
+}
+
+func orgBuildErrorFromContext(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	err, _ := ctx.Value(orgBuildErrorKey{}).(error)
+	return err
+}
+
+func (h *Handlers) resolveProviderOrgFirstExact(ctx context.Context, rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	if orgID != "" {
+		p, providerID, upstream, host, err := h.orgRouteFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil)
+		if p != nil {
+			rc.Provider = providerID
+			rc.Metadata["org_provider_model_match"] = model
+			rc.Metadata["billing_mode"] = billingBYOK
+			noteOrgUpstreamModel(rc, model, host)
+			if rc.Request != nil {
+				rc.Request.Model = upstream
+			}
+			return p, upstream, nil
+		}
+		if err != nil && h.orgProvidersOnly(ctx, rc) {
+			primaryErr := orgProviderError(model, providerID, err)
+			if rc.Request == nil {
+				return nil, "", primaryErr
+			}
+			return h.resolveProviderFor(withOrgBuildError(ctx, primaryErr), rc, orgCfg, model)
+		}
+	}
+	if p, upstream, ok, err := h.resolveAccountPoolProviderWithErr(ctx, rc, orgID, model); err != nil {
+		return nil, "", err
+	} else if ok {
+		return p, upstream, nil
+	}
+	return h.resolveProviderFor(ctx, rc, orgCfg, model)
+}
+
+// SetCaptureStreamContent enables reassembly of streamed completions. Off by
+// default: without a sink that records bodies, the assembly is wasted work.
+func (h *Handlers) SetCaptureStreamContent(v bool) { h.captureStreamContent = v }
 
 // NewHandlers creates a Handlers instance.
-func NewHandlers(registry *providers.Registry, engine *pipeline.Engine, maxBodySize int64, defaultTimeout time.Duration, failover *routing.Failover, modelFallbacks *routing.ModelFallbacks, conditionalRouter *routing.ConditionalRouter, healthMonitor *routing.HealthMonitor, modelTimeouts map[string]time.Duration, mirror *routing.Mirror, guardrailEngine *guardrails.Engine, policyStore *policy.Store, streamGuardrailCfg config.StreamingGuardrailConfig, mdbPtr *atomic.Pointer[modeldb.ModelDB], tenantStore *tenant.Store, orgProviderCache *providers.OrgProviderCache, keyStore *authpkg.KeyStore) *Handlers {
+func NewHandlers(registry *providers.Registry, engine *pipeline.Engine, maxBodySize int64, defaultTimeout, maxTimeout time.Duration, failover *routing.Failover, modelFallbacks *routing.ModelFallbacks, conditionalRouter *routing.ConditionalRouter, healthMonitor *routing.HealthMonitor, modelTimeouts map[string]time.Duration, mirror *routing.Mirror, guardrailEngine *guardrails.Engine, policyStore *policy.Store, streamGuardrailCfg config.StreamingGuardrailConfig, mdbPtr *atomic.Pointer[modeldb.ModelDB], tenantStore *tenant.Store, orgProviderCache *providers.OrgProviderCache, keyStore *authpkg.KeyStore) *Handlers {
 	h := &Handlers{
 		registry:           registry,
 		engine:             engine,
 		healthMonitor:      healthMonitor,
 		maxBodySize:        maxBodySize,
 		defaultTimeout:     defaultTimeout,
+		maxTimeout:         maxTimeout,
 		guardrailEngine:    guardrailEngine,
 		policyStore:        policyStore,
 		streamGuardrailCfg: streamGuardrailCfg,
@@ -218,46 +402,48 @@ func NewHandlers(registry *providers.Registry, engine *pipeline.Engine, maxBodyS
 		keyStore:           keyStore,
 	}
 	h.failover.Store(failover)
-	h.modelFallbacks.Store(modelFallbacks)
+	h.setNodeFallbackPlans(modelFallbacks)
 	h.conditionalRouter.Store(conditionalRouter)
 	if len(modelTimeouts) > 0 {
 		h.modelTimeouts.Store(&modelTimeouts)
 	}
+	h.mirrorSlots = &routing.MirrorSlots{}
+	mirror.ShareSlots(h.mirrorSlots)
 	h.mirror.Store(mirror)
+	h.deps.Store(h.defaultInjectedDeps())
 	return h
 }
 
 // ReloadRouting rebuilds all routing components from new config and atomically swaps them.
 func (h *Handlers) ReloadRouting(cfg *config.Config, registry *providers.Registry) error {
-	// Rebuild model database and update shared pointer.
-	if h.modelDB != nil {
-		newDB := modeldb.New(modeldb.BundledModels, ConvertModelOverrides(cfg.ModelDatabase.Overrides))
-		h.modelDB.Store(newDB)
+	// Build the routing pieces that can fail before anything is swapped, so a
+	// refused reload leaves the gateway whole on its old state. The registry
+	// swaps its router only once the new one is built.
+	cr, err := routing.NewConditionalRouter(cfg.Routing.ConditionalRoutes)
+	if err != nil {
+		return fmt.Errorf("reload conditional routes: %w", err)
 	}
-
-	// Rebuild router in registry.
-	if err := registry.ReloadRouter(cfg.Routing); err != nil {
+	if err := registry.ReloadRouter(cfg.Routing, h.healthMonitor); err != nil {
 		return fmt.Errorf("reload router: %w", err)
 	}
 
-	// Rebuild conditional router.
-	if len(cfg.Routing.ConditionalRoutes) > 0 {
-		cr, err := routing.NewConditionalRouter(cfg.Routing.ConditionalRoutes)
-		if err != nil {
-			return fmt.Errorf("reload conditional routes: %w", err)
-		}
-		h.conditionalRouter.Store(cr)
-	} else {
-		h.conditionalRouter.Store(nil)
+	// Rebuild model database and update shared pointer. The catalogue keeps
+	// the last fetched models; rebuilding from BundledModels would drop them.
+	if h.catalogue != nil {
+		overrides := ConvertModelOverrides(cfg.ModelDatabase.Overrides)
+		h.modelOverrides.Store(&overrides)
+		h.catalogue.SetOverrides(overrides)
+	} else if h.modelDB != nil {
+		overrides := ConvertModelOverrides(cfg.ModelDatabase.Overrides)
+		h.modelOverrides.Store(&overrides)
+		h.modelDB.Store(BuildModelDB(overrides, h.catalog))
 	}
 
+	// Swap in the conditional router (nil when the file has no routes).
+	h.conditionalRouter.Store(cr)
+
 	// Rebuild model fallbacks.
-	if len(cfg.Routing.ModelFallbacks) > 0 {
-		mf := routing.NewModelFallbacks(cfg.Routing.ModelFallbacks)
-		h.modelFallbacks.Store(mf)
-	} else {
-		h.modelFallbacks.Store(nil)
-	}
+	h.setNodeFallbackPlans(nodeFallbackPlans(&cfg.Routing))
 
 	// Rebuild failover chain (retry → circuit breaker → failover).
 	var retryer *routing.Retryer
@@ -266,9 +452,15 @@ func (h *Handlers) ReloadRouting(cfg *config.Config, registry *providers.Registr
 	}
 
 	var cbReg *routing.CircuitBreakerRegistry
-	if cfg.Routing.CircuitBreaker.Enabled && registry.Router() != nil {
-		cbReg = routing.NewCircuitBreakerRegistry(cfg.Routing.CircuitBreaker, registry.Router().SetHealthy)
+	if cfg.Routing.CircuitBreaker.Enabled {
+		var onChange func(string, bool)
+		if router := registry.Router(); router != nil {
+			onChange = router.SetHealthy
+		}
+		cbReg = routing.NewCircuitBreakerRegistry(cfg.Routing.CircuitBreaker, onChange)
 	}
+	// Observe the same breakers that the failover chain updates.
+	h.healthMonitor.SetCircuitBreakerRegistry(cbReg)
 
 	if registry.Router() != nil && cfg.Routing.Failover.Enabled {
 		fo := routing.NewFailover(cfg.Routing.Failover, registry.Router(), retryer, cbReg)
@@ -287,10 +479,8 @@ func (h *Handlers) ReloadRouting(cfg *config.Config, registry *providers.Registr
 
 	// Rebuild mirror.
 	if cfg.Routing.Mirror.Enabled && len(cfg.Routing.Mirror.Rules) > 0 {
-		mirrorLookup := func(providerID string) (routing.MirrorProvider, bool) {
-			return registry.GetProvider(providerID)
-		}
-		m := routing.NewMirror(cfg.Routing.Mirror, mirrorLookup)
+		m := routing.NewMirror(cfg.Routing.Mirror, mirrorLookup(registry))
+		m.ShareSlots(h.mirrorSlots)
 		h.mirror.Store(m)
 	} else {
 		h.mirror.Store(nil)
@@ -305,7 +495,62 @@ func (h *Handlers) resolveOrgConfig(rc *models.RequestContext) (string, *tenant.
 	if h.tenantStore == nil {
 		return "", nil
 	}
-	return h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	orgID, orgCfg := h.tenantStore.ResolveOrgConfig(rc.Metadata)
+	rc.AddLogSecrets(orgCfg.ProviderSecrets()...)
+	return orgID, orgCfg
+}
+
+// lookupRequestKey returns a read-only snapshot of the API key the request
+// presented, or nil. It does not authenticate and must not be used for credits.
+func (h *Handlers) lookupRequestKey(rc *models.RequestContext) *authpkg.APIKey {
+	if h.keyStore == nil {
+		return nil
+	}
+	authHeader := rc.Metadata["authorization"]
+	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
+		return nil
+	}
+	rawKey := strings.TrimPrefix(authHeader, "Bearer ")
+	if rawKey == "" {
+		return nil
+	}
+	return h.keyStore.Snapshot(h.keyStore.Lookup(rawKey))
+}
+
+// callerOrgID is the org of the API key that KeyAuth authenticated for this
+// request, as KeyAuth recorded it: the owner of the jobs, files and stored
+// responses that key creates and the only org whose objects it may read. It is
+// "" for keys without an org, for license-authorized requests, and when auth
+// is off (single tenant).
+//
+// When auth is on and KeyAuth authenticated nothing for this request, it
+// writes 401 and returns false: such a request must not fall into the no-org
+// tenant. It never looks the key up again, so a key revoked, expired or
+// re-synced after KeyAuth cannot change the answer.
+func (h *Handlers) callerOrgID(w http.ResponseWriter, r *http.Request) (string, bool) {
+	id, ok := h.callerIdentity(r)
+	if !ok {
+		models.WriteError(w, middleware.ErrUnauthorizedKey(middleware.RequestAPIKey(r)))
+		return "", false
+	}
+	return id.OrgID, true
+}
+
+// callerIdentity is the identity of the API key KeyAuth authenticated for this
+// request, under callerOrgID's rule: the zero identity (no key, no org) when
+// auth is off or a license authorized the request, and ok false when auth is
+// on and KeyAuth authenticated nothing. It never looks the key up again.
+func (h *Handlers) callerIdentity(r *http.Request) (authpkg.Identity, bool) {
+	if h.keyStore == nil {
+		return authpkg.Identity{}, true
+	}
+	if id, ok := middleware.KeyIdentity(r.Context()); ok {
+		return id, true
+	}
+	if middleware.IsLicenseAuthorized(r.Context()) {
+		return authpkg.Identity{}, true
+	}
+	return authpkg.Identity{}, false
 }
 
 // peekKeyOrgID does a lightweight key lookup to extract org_id from the API key
@@ -314,23 +559,37 @@ func (h *Handlers) resolveOrgConfig(rc *models.RequestContext) (string, *tenant.
 // inside engine.Process, after org config resolution.
 //
 // The auth plugin still performs full validation (status, expiry, IP, model access).
-// This peek is read-only and only copies the org_id; it does NOT authenticate.
+// This peek is read-only and does NOT authenticate. Besides the org_id it
+// copies the key's provider and model ACL (recordKeyACL), so the provider-ACL
+// exits and eligibility apply them before the provider is called.
 func (h *Handlers) peekKeyOrgID(rc *models.RequestContext) {
+	found := h.lookupRequestKey(rc)
+	if found == nil {
+		return
+	}
+	h.applyPeekedKey(rc, found)
+}
+
+func (h *Handlers) peekBatchKey(ctx context.Context, rc *models.RequestContext) bool {
 	if h.keyStore == nil {
-		return
+		return false
 	}
-	authHeader := rc.Metadata["authorization"]
-	if authHeader == "" || !strings.HasPrefix(authHeader, "Bearer ") {
-		return
+	bkID, bkOrg, ok := authpkg.BatchKeyPrincipal(ctx)
+	if !ok {
+		return false
 	}
-	rawKey := strings.TrimPrefix(authHeader, "Bearer ")
-	if rawKey == "" {
-		return
+	found := h.keyStore.Get(bkID)
+	if found == nil || !found.IsActive() || h.keyStore.Identity(found).OrgID != bkOrg {
+		return true
 	}
-	apiKey := h.keyStore.Lookup(rawKey)
-	if apiKey == nil {
-		return
-	}
+	h.applyPeekedKey(rc, found)
+	return true
+}
+
+func (h *Handlers) applyPeekedKey(rc *models.RequestContext, found *authpkg.APIKey) {
+	// Read under the store lock: an admin key update may run alongside.
+	apiKey := h.keyStore.Peek(found)
+	recordKeyACL(rc, apiKey)
 	if orgID, ok := apiKey.Metadata["org_id"]; ok && orgID != "" {
 		rc.Metadata["key_org_id"] = orgID
 	}
@@ -344,30 +603,56 @@ func (h *Handlers) peekKeyOrgID(rc *models.RequestContext) {
 	if ag, ok := apiKey.Metadata["access_groups"]; ok && ag != "" {
 		rc.Metadata["key_access_groups"] = ag
 	}
+	// The key's content mode, for step 5. Copied whenever the key is
+	// found, empty included, so resolveContentMode never looks the key up
+	// again. Step 5 and the logging plugin keep an empty copy out of the log.
+	rc.Metadata[privacy.KeyLogContentRequestMetadata] = apiKey.Metadata[privacy.KeyLogContentMetadata]
 }
 
-// applyOrgProviderOverride checks if the org has a custom API key for the
-// resolved provider and returns a provider instance with the org's key.
-// If no override exists, returns the original provider unchanged.
-func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider) providers.Provider {
+// orgProviderOverride returns the org's own provider instance for providerID
+// when the org has enabled credentials for it. It returns (nil, nil) when no
+// enabled org credentials exist for providerID, or (nil, err) when they do but
+// building the provider instance fails.
+func (h *Handlers) orgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, dryRun ...bool) (providers.Provider, error) {
 	if orgCfg == nil || h.orgProviderCache == nil || orgID == "" {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the org has a custom config for this provider.
 	provCfg, ok := orgCfg.Providers[providerID]
 	if !ok || provCfg == nil || !provCfg.HasCredentials() {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the provider is enabled for this org.
 	if !provCfg.Enabled {
-		return provider
+		return nil, nil
 	}
 
 	// Get or create a cached provider instance with the org's API key.
-	orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg)
+	orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg, dryRun...)
 	if err != nil {
+		return nil, err
+	}
+
+	if len(dryRun) == 0 || !dryRun[0] {
+		slog.Debug("using per-org provider API key",
+			"org_id", orgID,
+			"provider", providerID,
+		)
+	}
+	return orgProvider, nil
+}
+
+// applyOrgProviderOverride checks if the org has a custom API key for the
+// resolved provider and returns a provider instance with the org's key.
+// If no override exists, returns the original provider unchanged.
+func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider, dryRun ...bool) providers.Provider {
+	orgProvider, err := h.orgProviderOverride(orgID, orgCfg, providerID, dryRun...)
+	if err != nil {
+		if len(dryRun) > 0 && dryRun[0] {
+			return provider
+		}
 		slog.Warn("failed to create org provider override, using base provider",
 			"org_id", orgID,
 			"provider", providerID,
@@ -375,181 +660,210 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 		)
 		return provider
 	}
-
-	slog.Debug("using per-org provider API key",
-		"org_id", orgID,
-		"provider", providerID,
-	)
+	if orgProvider == nil {
+		return provider
+	}
 	return orgProvider
 }
 
-// resolveOrgProvider tries to find a provider for the given model in the org's
-// provider config. It checks each enabled provider's model list and creates a
-// cached provider instance with the org's API key.
-func (h *Handlers) resolveOrgProvider(orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string) {
-	if orgCfg == nil || h.orgProviderCache == nil {
-		return nil, ""
+// resolveOrgProvider finds the org's own provider for model (orgRouteFor)
+// for a handler that does not apply the org's model_map: a model_map alias
+// whose provider would be sent another model name is not taken here, so it
+// resolves as before the map was read. It returns the provider, its ID and
+// the model to send it (the id the org registered, in the form its adapter
+// needs: orgModelFor), which the caller puts on its request, and records the
+// id the org registered on rc when it differs from model
+// (metaOrgUpstreamModel).
+func (h *Handlers) resolveOrgProvider(rc *models.RequestContext, orgID string, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, string) {
+	p, providerID, upstream, host, _ := h.orgRouteFor(orgID, orgCfg, model)
+	if p == nil {
+		return nil, "", ""
 	}
-	for providerID, pcfg := range orgCfg.Providers {
-		if pcfg == nil || !pcfg.Enabled || !pcfg.HasCredentials() {
+	if host == "" && upstream != model {
+		return nil, "", ""
+	}
+	noteOrgUpstreamModel(rc, model, host)
+	return p, providerID, upstream
+}
+
+// orgProviderFor returns the org's own provider for model (orgRouteFor's
+// rule), its ID, and the id it lists that model matched (orgModelMatches):
+// the id its host takes, model itself or model without its "<provider>/"
+// prefix; "" for a model_map route to a provider that does not list model.
+// When it cannot be built, it returns the failure and that provider's ID
+// instead.
+func (h *Handlers) orgProviderFor(orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, error) {
+	p, providerID, _, host, err := h.orgRouteFor(orgID, orgCfg, model, dryRun...)
+	return p, providerID, host, err
+}
+
+// orgRouteFor returns the org's own provider for model, its ID, the model
+// name to send it and the id the org registered that model matched:
+//  1. When the org's model_map maps model to one of its own enabled
+//     providers with credentials, that provider: model is sent as named when
+//     the provider lists it or lists several models, and as the provider's
+//     only model when it lists exactly one and not this name (an alias). A
+//     map entry naming any other provider (one of the gateway's) is not the
+//     org's and is skipped here.
+//  2. Else, for a "<provider>/<model>" id, the org's enabled provider with
+//     credentials that its prefix names, when that provider lists the id
+//     (orgPrefixProvider): it wins over any other provider that lists the
+//     whole id as its own model name.
+//  3. Else the org's enabled providers with credentials whose model list
+//     matches model, in sorted provider-id order (byte order): the first that
+//     builds.
+//
+// A provider that lists model is sent the id it registered for it
+// (orgProviderListing), in the form its adapter needs (orgModelFor), and
+// that id is the fourth result; it is "" when the provider does not list
+// model (rule 1's alias and several-models cases).
+//
+// When the provider it chose (or every one that lists model) fails to build,
+// it returns the first failure and that provider's ID instead.
+func (h *Handlers) orgRouteFor(orgID string, orgCfg *tenant.OrgConfig, model string, dryRun ...bool) (providers.Provider, string, string, string, error) {
+	return h.orgRouteForExcluding(orgID, orgCfg, model, nil, dryRun...)
+}
+
+func (h *Handlers) orgRouteForExcluding(orgID string, orgCfg *tenant.OrgConfig, model string, excluded map[string]bool, dryRun ...bool) (providers.Provider, string, string, string, error) {
+	if orgCfg == nil || h.orgProviderCache == nil {
+		return nil, "", model, "", nil
+	}
+	if providerID, upstream, ok := orgMappedRoute(orgCfg, model); ok && !excluded[providerID] {
+		pcfg := orgCfg.Providers[providerID]
+		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+		if err != nil {
+			if len(dryRun) == 0 || !dryRun[0] {
+				slog.Warn("failed to create org provider for mapped model",
+					"org_id", orgID, "provider", providerID, "model", model, "error", err)
+			}
+			return nil, providerID, model, "", err
+		}
+		if host, ok := orgProviderListing(pcfg, providerID, model); ok {
+			return p, providerID, orgModelFor(p, model, host), host, nil
+		}
+		return p, providerID, upstream, "", nil
+	}
+	if providerID, pcfg := orgPrefixProvider(orgCfg, model); pcfg != nil && !excluded[providerID] {
+		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+		if err != nil {
+			if len(dryRun) == 0 || !dryRun[0] {
+				slog.Warn("failed to create org provider for model",
+					"org_id", orgID, "provider", providerID, "model", model, "error", err)
+			}
+			return nil, providerID, model, "", err
+		}
+		host, _ := orgProviderListing(pcfg, providerID, model)
+		return p, providerID, orgModelFor(p, model, host), host, nil
+	}
+	var failedID string
+	var firstErr error
+	for after, started := "", false; ; started = true {
+		providerID, pcfg := nextOrgProviderListing(orgCfg, model, after, started)
+		if pcfg == nil {
+			return nil, failedID, model, "", firstErr
+		}
+		after = providerID
+		if excluded[providerID] {
 			continue
 		}
-		for _, m := range pcfg.Models {
-			if orgModelMatches(m, model, providerID) {
-				p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg)
-				if err != nil {
-					slog.Warn("failed to create org provider for model",
-						"org_id", orgID, "provider", providerID, "model", model, "error", err)
-					continue
-				}
-				return p, providerID
+		p, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, pcfg.APIKey, pcfg, dryRun...)
+		if err != nil {
+			if len(dryRun) == 0 || !dryRun[0] {
+				slog.Warn("failed to create org provider for model",
+					"org_id", orgID, "provider", providerID, "model", model, "error", err)
 			}
-		}
-	}
-	return nil, ""
-}
-
-func (h *Handlers) effectiveFailover(orgCfg *tenant.OrgConfig) *routing.Failover {
-	if orgCfg != nil && orgCfg.Routing != nil && (orgCfg.Routing.FallbackEnabled || (orgCfg.Routing.Failover != nil && orgCfg.Routing.Failover.Enabled)) {
-		foCfg := h.buildOrgFailoverConfig(orgCfg.Routing)
-		var retryer *routing.Retryer
-		if orgCfg.Routing.Retry != nil && orgCfg.Routing.Retry.Enabled {
-			retryer = routing.NewRetryer(h.buildOrgRetryConfig(orgCfg.Routing.Retry))
-		}
-		return routing.NewFailover(foCfg, h.registry.Router(), retryer, nil)
-	}
-	return h.failover.Load()
-}
-
-func (h *Handlers) resolveFallbackProvider(orgID string, orgCfg *tenant.OrgConfig, rc *models.RequestContext, fallbackModel string) (providers.Provider, string, string, bool) {
-	if orgProvider, orgProviderID := h.resolveOrgProvider(orgID, orgCfg, fallbackModel); orgProvider != nil {
-		return orgProvider, orgProviderID, fallbackModel, true
-	}
-
-	fbResult, fbErr := h.registry.ResolveWithRouting(fallbackModel)
-	if fbErr != nil {
-		return nil, "", fallbackModel, false
-	}
-	fbProvider := fbResult.Provider
-	if shouldApplyOrgProviderOverride(rc) {
-		fbProvider = h.applyOrgProviderOverride(orgID, orgCfg, fbResult.Provider.ID(), fbResult.Provider)
-	}
-	resolvedModel := fallbackModel
-	if fbResult.ModelOverride != "" {
-		resolvedModel = fbResult.ModelOverride
-	}
-	return fbProvider, fbResult.Provider.ID(), resolvedModel, true
-}
-
-// applyOrgRoutingOverrides applies per-org routing config to the request context.
-// This includes default model mapping and routing strategy metadata.
-func (h *Handlers) applyOrgRoutingOverrides(orgCfg *tenant.OrgConfig, rc *models.RequestContext) {
-	if orgCfg == nil || orgCfg.Routing == nil {
-		return
-	}
-
-	routing := orgCfg.Routing
-
-	// If the org has a default model and the request model isn't explicitly
-	// mapped in the registry, use the org's default as a hint.
-	if routing.DefaultModel != "" {
-		rc.Metadata["org_default_model"] = routing.DefaultModel
-	}
-
-	// Record the org's preferred routing strategy for observability.
-	if routing.Strategy != "" {
-		rc.Metadata["org_routing_strategy"] = routing.Strategy
-	}
-
-	// Apply per-org model fallbacks: store in metadata for downstream use.
-	if len(routing.ModelFallbacks) > 0 {
-		rc.Metadata["org_has_fallbacks"] = "true"
-		rc.OrgModelFallbacks = routing.ModelFallbacks
-	}
-
-	// Advanced routing: complexity routing override.
-	if routing.Complexity != nil && routing.Complexity.Enabled {
-		rc.Metadata["org_complexity_routing"] = "true"
-	}
-
-	// Advanced routing: fastest response / race mode.
-	if routing.Fastest != nil && routing.Fastest.Enabled {
-		rc.Metadata["org_fastest_response"] = "true"
-	}
-
-	// Advanced routing: adaptive routing.
-	if routing.Adaptive != nil && routing.Adaptive.Enabled {
-		rc.Metadata["org_adaptive_routing"] = "true"
-	}
-
-	// Advanced routing: provider lock.
-	if routing.ProviderLock != nil && routing.ProviderLock.Enabled {
-		rc.Metadata["org_provider_lock"] = "true"
-	}
-
-	// Reliability: circuit breaker.
-	if routing.CircuitBreaker != nil && routing.CircuitBreaker.Enabled {
-		rc.Metadata["org_circuit_breaker"] = "true"
-	}
-
-	// Reliability: retry.
-	if routing.Retry != nil && routing.Retry.Enabled {
-		rc.Metadata["org_retry"] = "true"
-	}
-}
-
-func (h *Handlers) buildOrgFailoverConfig(r *tenant.RoutingConfig) config.FailoverConfig {
-	cfg := config.FailoverConfig{
-		Enabled:     true,
-		MaxAttempts: 3,
-		OnTimeout:   true,
-	}
-
-	if r.Failover != nil {
-		if r.Failover.MaxAttempts > 0 {
-			cfg.MaxAttempts = r.Failover.MaxAttempts
-		}
-		cfg.OnStatusCodes = r.Failover.OnStatusCodes
-		cfg.OnTimeout = r.Failover.OnTimeout
-		if r.Failover.PerAttemptTimeout != "" {
-			if d, err := time.ParseDuration(r.Failover.PerAttemptTimeout); err == nil {
-				cfg.PerAttemptTimeout = d
+			if firstErr == nil {
+				failedID, firstErr = providerID, err
 			}
+			continue
 		}
+		host, _ := orgProviderListing(pcfg, providerID, model)
+		return p, providerID, orgModelFor(p, model, host), host, nil
 	}
-
-	// Legacy flat fields as fallback.
-	if len(cfg.OnStatusCodes) == 0 && len(r.FallbackStatusCodes) > 0 {
-		cfg.OnStatusCodes = r.FallbackStatusCodes
-	}
-	if len(cfg.OnStatusCodes) == 0 {
-		cfg.OnStatusCodes = routing.DefaultFailoverStatusCodes
-	}
-
-	return cfg
 }
 
-func (h *Handlers) buildOrgRetryConfig(r *tenant.RetryConfig) config.RetryConfig {
-	cfg := config.RetryConfig{
-		Enabled:    r.Enabled,
-		MaxRetries: r.MaxRetries,
-		Multiplier: r.Multiplier,
-		OnTimeout:  r.OnTimeout,
+// orgPrefixProvider is the org's usable provider that a "<provider>/<model>"
+// id names by its prefix (compared without case, as orgModelMatches does) and
+// that lists the id, bare or whole; "" and nil when there is none. Such an id
+// reaches that provider ahead of any other provider that lists the whole id
+// as its own model name (orgRouteFor rule 2). With several ids that differ
+// only in case, the smallest.
+func orgPrefixProvider(orgCfg *tenant.OrgConfig, model string) (string, *tenant.ProviderConfig) {
+	idx := strings.IndexByte(model, '/')
+	if orgCfg == nil || idx <= 0 {
+		return "", nil
 	}
-	if r.InitialDelay != "" {
-		if d, err := time.ParseDuration(r.InitialDelay); err == nil {
-			cfg.InitialDelay = d
+	prefix := model[:idx]
+	var bestID string
+	var best *tenant.ProviderConfig
+	for providerID, pcfg := range orgCfg.Providers {
+		if !strings.EqualFold(providerID, prefix) || (best != nil && providerID >= bestID) {
+			continue
+		}
+		if orgProviderUsable(pcfg) && orgProviderLists(pcfg, providerID, model) {
+			bestID, best = providerID, pcfg
 		}
 	}
-	if r.MaxDelay != "" {
-		if d, err := time.ParseDuration(r.MaxDelay); err == nil {
-			cfg.MaxDelay = d
+	return bestID, best
+}
+
+// orgProviderUsable reports whether an org provider can serve a customer
+// key: enabled and with credentials.
+func orgProviderUsable(pcfg *tenant.ProviderConfig) bool {
+	return pcfg != nil && pcfg.Enabled && pcfg.HasCredentials()
+}
+
+// orgProviderListing returns the id the org provider providerID lists that
+// model matches (orgModelMatches: model itself or model without its
+// "<provider>/" prefix), and whether it lists model.
+func orgProviderListing(pcfg *tenant.ProviderConfig, providerID, model string) (string, bool) {
+	for _, m := range pcfg.Models {
+		if orgModelMatches(m, model, providerID) {
+			return m, true
 		}
 	}
-	if len(r.OnStatusCodes) > 0 {
-		cfg.OnStatusCodes = r.OnStatusCodes
+	return "", false
+}
+
+// orgProviderLists reports whether the org provider providerID lists model.
+func orgProviderLists(pcfg *tenant.ProviderConfig, providerID, model string) bool {
+	_, ok := orgProviderListing(pcfg, providerID, model)
+	return ok
+}
+
+// orgMappedRoute is model_map's entry for model when it names one of the
+// org's own usable providers: that provider's ID and the model to send it
+// (orgRouteFor rule 1).
+func orgMappedRoute(orgCfg *tenant.OrgConfig, model string) (string, string, bool) {
+	providerID, ok := orgCfg.ModelMap[model]
+	if !ok {
+		return "", "", false
 	}
-	return cfg
+	pcfg := orgCfg.Providers[providerID]
+	if !orgProviderUsable(pcfg) {
+		return "", "", false
+	}
+	if len(pcfg.Models) == 1 && !orgProviderLists(pcfg, providerID, model) {
+		return providerID, pcfg.Models[0], true
+	}
+	return providerID, model, true
+}
+
+// nextOrgProviderListing returns the usable org provider with the smallest
+// ID that lists model and sorts after after (any ID when started is false),
+// and nil when there is none: sorted provider-id order without allocating.
+func nextOrgProviderListing(orgCfg *tenant.OrgConfig, model, after string, started bool) (string, *tenant.ProviderConfig) {
+	var bestID string
+	var best *tenant.ProviderConfig
+	for providerID, pcfg := range orgCfg.Providers {
+		if (started && providerID <= after) || (best != nil && providerID >= bestID) {
+			continue
+		}
+		if orgProviderUsable(pcfg) && orgProviderLists(pcfg, providerID, model) {
+			bestID, best = providerID, pcfg
+		}
+	}
+	return bestID, best
 }
 
 // applyOrgCacheOverrides applies per-org cache config to the request context.
@@ -598,6 +912,28 @@ func (h *Handlers) applyOrgRateLimitOverrides(orgCfg *tenant.OrgConfig, rc *mode
 	if rl.PerUserRPM > 0 {
 		rc.Metadata["org_rate_limit_per_user_rpm"] = fmt.Sprintf("%d", rl.PerUserRPM)
 	}
+	// The rate-limit plugin reads these; only the handler stamps them.
+	if rl.PerKeyTPM > 0 {
+		rc.Metadata["org_rate_limit_per_key_tpm"] = strconv.Itoa(rl.PerKeyTPM)
+	}
+	if rl.PerKeyMaxParallel > 0 {
+		rc.Metadata["org_rate_limit_per_key_max_parallel"] = strconv.Itoa(rl.PerKeyMaxParallel)
+	}
+	if rl.PerModelRPM > 0 {
+		rc.Metadata["org_rate_limit_per_model_rpm"] = perModelRPMStamp(rc.Model, rl.PerModelRPM)
+	}
+}
+
+// perModelRPMStamp is org_rate_limit_per_model_rpm: a compact JSON object of
+// model -> requests per minute, keys sorted. The org config's per_model_rpm
+// is one limit that applies to each model, so the object holds the
+// request's model (rc.Model when the overrides are applied).
+func perModelRPMStamp(model string, rpm int) string {
+	name, err := json.Marshal(model)
+	if err != nil { // a string always marshals
+		name = []byte(`""`)
+	}
+	return "{" + string(name) + ":" + strconv.Itoa(rpm) + "}"
 }
 
 // applyOrgBudgetOverrides applies per-org budget config to the request context.
@@ -782,41 +1118,220 @@ func (h *Handlers) applyOrgModelMapOverrides(orgCfg *tenant.OrgConfig, rc *model
 	}
 }
 
-// resolveTimeout returns the effective timeout for a request.
-// Priority: x-agentcc-timeout header > model-specific > server default.
+// orgModelTimeout returns the timeout the request's org set for rc.Model in
+// its stored config. Handlers resolve the timeout before they apply org
+// overrides, so this reads the org from the request's key instead of from
+// rc, and writes nothing. Delegation comes only from the verified in-process
+// context, never from an org header or user-controlled request metadata.
+func (h *Handlers) orgModelTimeout(rc *models.RequestContext, r *http.Request) (time.Duration, bool) {
+	if h.tenantStore == nil {
+		return 0, false
+	}
+	apiKey := authpkg.DelegatedPrincipal(r.Context())
+	if apiKey == nil && h.keyStore != nil {
+		if bkID, bkOrg, ok := authpkg.BatchKeyPrincipal(r.Context()); ok {
+			if k := h.keyStore.Get(bkID); k != nil && k.IsActive() && h.keyStore.Identity(k).OrgID == bkOrg {
+				apiKey = h.keyStore.Snapshot(k)
+			}
+		}
+	}
+	if apiKey == nil {
+		apiKey = h.lookupRequestKey(rc)
+	}
+	if apiKey == nil {
+		return 0, false
+	}
+	return orgModelTimeoutFor(h.tenantStore.Get(apiKey.Metadata["org_id"]), rc.Model)
+}
+
+// orgModelTimeoutFor returns the timeout orgCfg sets for model: the
+// effective org config on chat (call-order step 4 may have chosen a rollout
+// candidate).
+func orgModelTimeoutFor(orgCfg *tenant.OrgConfig, model string) (time.Duration, bool) {
+	if orgCfg == nil || orgCfg.Routing == nil {
+		return 0, false
+	}
+	raw, ok := orgCfg.Routing.ModelTimeouts[model]
+	if !ok {
+		return 0, false
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		slog.Warn("org model timeout is not a positive duration, ignoring it",
+			"model", model,
+			"value", raw,
+		)
+		return 0, false
+	}
+	return d, true
+}
+
+// appliedTimeoutMs narrows the resolved timeout to the one that really bounded
+// the call. The provider holds its own client timeout, which covers the whole
+// exchange including a streamed body, so the shorter of the two is what the
+// caller gets. Reporting the resolved value alone advertises a limit nothing
+// enforces, which is how a per-model timeout above a provider's own came to
+// look like it had been applied.
+//
+// resolved is already formatted; it is returned unchanged when the provider
+// states no timeout. Callers that retry pass the instance that served the response.
+func appliedTimeoutMs(provider providers.Provider, resolved string) string {
+	ms, err := strconv.ParseInt(resolved, 10, 64)
+	if err != nil || ms <= 0 {
+		return resolved
+	}
+	reporter, ok := provider.(providers.ClientTimeoutReporter)
+	if !ok {
+		return resolved
+	}
+	ceiling := reporter.ClientTimeout()
+	if ceiling <= 0 || ceiling.Milliseconds() >= ms {
+		return resolved
+	}
+	return strconv.FormatInt(ceiling.Milliseconds(), 10)
+}
+
+// orgInstanceServed reports whether the org's own provider instance served the
+// request, rather than the operator's base provider.
+//
+// Two of the three resolve paths leave a marker. The third,
+// applyOrgProviderOverride, leaves none — but it runs exactly when
+// shouldApplyOrgProviderOverride allows it, so asking that same question here
+// keeps one answer in one place. The case it rules out is an internal key: it
+// keeps the base provider even when its org has an instance of its own.
+func orgInstanceServed(rc *models.RequestContext) bool {
+	return rc.Metadata["org_provider"] == "true" ||
+		rc.Metadata["org_provider_model_match"] != "" ||
+		shouldApplyOrgProviderOverride(rc)
+}
+
+// recordServedBy records p as the provider instance that answered rc, for
+// post-plugins that judge the response by its instance (reported cost). p is
+// usually a narrower interface over the same instance.
+func recordServedBy(rc *models.RequestContext, p any) {
+	if served, ok := p.(providers.Provider); ok && served != nil {
+		rc.ServedBy = served
+		if rc.Request != nil {
+			noteRouteDrops(nil, rc, served, rc.Request)
+		}
+	}
+	followServedModel(rc)
+}
+
+// followServedModel books an alias's spend under the model the serving
+// attempt sent (OME-1005): when a routing override renamed the request
+// (rc.RoutedModel) and a failover or model fallback served it as another
+// model, RoutedModel follows rc.Request.Model, the model that attempt sent,
+// so the routed model that failed is not charged for it. A request no
+// override renamed is left as it is. Admission checks have already run.
+func followServedModel(rc *models.RequestContext) {
+	if rc.RoutedModel == "" || rc.Request == nil {
+		return
+	}
+	sent := rc.Request.Model
+	if sent == "" || sent == rc.RoutedModel || (rc.RoutedSent != "" && sent == rc.RoutedSent) {
+		return
+	}
+	if sent == rc.Model {
+		rc.RoutedModel = ""
+		return
+	}
+	rc.RoutedModel = sent
+}
+
+// servingProvider resolves the instance for handlers without chat retries.
+// Chat response writers retain the successful instance instead, since retries
+// can switch between base and org providers with the same ID.
+func (h *Handlers) servingProvider(rc *models.RequestContext) (providers.Provider, bool) {
+	if rc.Provider == "" {
+		return nil, false
+	}
+	if h.orgProviderCache != nil && orgInstanceServed(rc) {
+		if orgID := rc.Metadata["org_id"]; orgID != "" {
+			if p := h.orgProviderCache.Get(orgID, rc.Provider); p != nil {
+				return p, true
+			}
+		}
+	}
+	if h.registry == nil {
+		return nil, false
+	}
+	return h.registry.GetProvider(rc.Provider)
+}
+
+// requestTimeout is the timeout a request asks for under the stored config
+// of its key's org, before any ceiling. Priority: request header > the org's
+// model timeout for rc.Model > the node's own timeout for it
+// (nodeModelTimeout: config.yaml model timeout > server default).
+// resolveTimeout holds it at server.max_request_timeout; an async job runs to
+// it (AsyncMiddleware).
+func (h *Handlers) requestTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
+	if d, ok := middleware.RequestTimeoutHeader(r); ok {
+		return d
+	}
+	if d, ok := h.orgModelTimeout(rc, r); ok {
+		return d
+	}
+	return h.nodeModelTimeout(rc.Model)
+}
+
+// requestTimeoutFor is requestTimeout under orgCfg, the org config the
+// request is routed by: the effective one on chat.
+func (h *Handlers) requestTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
+	if d, ok := middleware.RequestTimeoutHeader(r); ok {
+		return d
+	}
+	if d, ok := orgModelTimeoutFor(orgCfg, rc.Model); ok {
+		return d
+	}
+	return h.nodeModelTimeout(rc.Model)
+}
+
+// resolveTimeout returns the effective timeout for a request under the
+// stored config of its key's org: requestTimeout, never above
+// server.max_request_timeout. The clamp is what keeps the answer honest: the
+// request context carries that same maximum, so a larger value here would be
+// a number nothing enforces.
 func (h *Handlers) resolveTimeout(rc *models.RequestContext, r *http.Request) time.Duration {
-	// 1. Request header override (Go duration string, e.g. "30s", "2m", "500ms").
-	if v := r.Header.Get("x-agentcc-timeout"); v != "" {
-		if d, err := time.ParseDuration(v); err == nil && d > 0 {
-			return d
-		}
-	}
+	return h.clampTimeout(h.requestTimeout(rc, r))
+}
 
-	// 2. Per-model timeout from config.
-	if mt := h.modelTimeouts.Load(); mt != nil {
-		if d, ok := (*mt)[rc.Model]; ok && d > 0 {
-			return d
-		}
-	}
+// resolveTimeoutFor is resolveTimeout under orgCfg, the org config the
+// request is routed by: the effective one on chat. It is held at the same
+// ceiling.
+func (h *Handlers) resolveTimeoutFor(rc *models.RequestContext, r *http.Request, orgCfg *tenant.OrgConfig) time.Duration {
+	return h.clampTimeout(h.requestTimeoutFor(rc, r, orgCfg))
+}
 
-	// 3. Server default.
-	return h.defaultTimeout
+// clampTimeout holds d at server.max_request_timeout, the ceiling
+// middleware.Timeout puts on every request context. A zero maxTimeout means
+// no clamp, for a Handlers built without it.
+func (h *Handlers) clampTimeout(d time.Duration) time.Duration {
+	if h.maxTimeout > 0 {
+		return min(d, h.maxTimeout)
+	}
+	return d
 }
 
 // ChatCompletion handles POST /v1/chat/completions.
 func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc := models.AcquireRequestContext()
 	defer rc.Release()
+	defer rc.RunFinalizers()
+	w, finishIdempotency := h.captureIdempotency(w, r, rc)
+	defer finishIdempotency()
 
 	rc.RequestID = models.GetRequestID(r.Context())
 	rc.TraceID = w.Header().Get("x-agentcc-trace-id")
 	rc.RequestHeaders = cloneRequestHeaders(r)
 	body, err := io.ReadAll(io.LimitReader(r.Body, h.maxBodySize+1))
 	if err != nil {
+		setFailedChargeEvidenceHeaders(w, rc)
 		models.WriteError(w, models.ErrBadRequest("read_error", "Failed to read request body"))
 		return
 	}
 	if int64(len(body)) > h.maxBodySize {
+		setFailedChargeEvidenceHeaders(w, rc)
 		models.WriteError(w, &models.APIError{
 			Status:  http.StatusRequestEntityTooLarge,
 			Type:    models.ErrTypeInvalidRequest,
@@ -828,17 +1343,42 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 
 	var req models.ChatCompletionRequest
 	if err := json.Unmarshal(body, &req); err != nil {
-		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+err.Error()))
+		setFailedChargeEvidenceHeaders(w, rc)
+		models.WriteError(w, models.ErrBadRequest("invalid_json", "Invalid JSON in request body: "+models.DescribeJSONError(err)))
 		return
+	}
+
+	// Allow OpenRouter-style requests that omit top-level `model` and supply
+	// `models: [...]` instead; leave `models` and `fallbacks` in req.Extra for
+	// applyRoutingOptions (reqopts.Parse) to validate and populate rc.Routing.Models.
+	if req.Model == "" && len(req.Extra) > 0 {
+		if rawModels, ok := req.Extra["models"]; ok {
+			var list []string
+			if json.Unmarshal(rawModels, &list) == nil {
+				for _, m := range list {
+					if m = strings.TrimSpace(m); m != "" {
+						req.Model = m
+						break
+					}
+				}
+			}
+		}
 	}
 
 	// Validate required fields.
 	if req.Model == "" {
+		setFailedChargeEvidenceHeaders(w, rc)
 		models.WriteError(w, models.ErrBadRequest("missing_model", "model is required"))
 		return
 	}
 	if len(req.Messages) == 0 {
+		setFailedChargeEvidenceHeaders(w, rc)
 		models.WriteError(w, models.ErrBadRequest("missing_messages", "messages is required and must not be empty"))
+		return
+	}
+	if req.N != nil && (*req.N < 1 || *req.N > 128) {
+		setFailedChargeEvidenceHeaders(w, rc)
+		models.WriteError(w, models.ErrBadRequest("invalid_n", "n must be between 1 and 128"))
 		return
 	}
 
@@ -846,10 +1386,17 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	rc.Request = &req
 	rc.IsStream = req.Stream
 	rc.UserID = req.User
+	if !completeChatWire(body) {
+		rc.GuardrailInputUnsupported = "chat request contains unknown message fields"
+	}
 
 	// Ensure streaming requests always include usage in the final chunk
-	// so post-plugins (cost, logging) have accurate token counts.
+	// so post-plugins (cost, logging) have accurate token counts. Whether
+	// the client asked for it is kept first: only then does the client get
+	// the usage chunk; another client gets the usage on the finish chunk
+	// (handleStream, finishHold).
 	if req.Stream {
+		rc.Flags.ClientIncludeUsage = req.StreamOptions != nil && req.StreamOptions.IncludeUsage
 		if req.StreamOptions == nil {
 			req.StreamOptions = &models.StreamOptions{IncludeUsage: true}
 		} else {
@@ -858,25 +1405,21 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Extract client IP for IP ACL and audit.
-	rc.Metadata["client_ip"] = extractClientIP(r)
+	rc.Metadata["client_ip"] = middleware.ClientIP(r)
 
 	// Pass Authorization header for auth plugin.
 	setAuthMetadataFromRequest(rc, r)
 
-	// Extract Agentcc metadata from headers (with security key blocklist).
-	if meta := r.Header.Get("x-agentcc-metadata"); meta != "" {
-		var m map[string]string
-		if err := json.Unmarshal([]byte(meta), &m); err == nil {
-			for k, v := range m {
-				if isBlockedMetadataKey(k) {
-					continue
-				}
-				rc.Metadata[k] = v
-			}
-		}
+	// Caller dimensions, from the x-agentcc-metadata header and the body's
+	// own metadata field (with security key blocklist).
+	applyCallerMetadata(rc, r, req.Extra["metadata"])
+	applyCallerExtras(rc, req.Extra)
+	if pck := extractPromptCacheKeyFromExtra(r, req.Extra); pck != "" {
+		rc.Metadata[metaPromptCacheKey] = pck
 	}
 	if sid := r.Header.Get("x-agentcc-session-id"); sid != "" {
 		if len(sid) > maxSessionIDLen {
+			setFailedChargeEvidenceHeaders(w, rc)
 			models.WriteError(w, models.ErrBadRequest("session_id_too_long",
 				fmt.Sprintf("x-agentcc-session-id exceeds maximum length of %d characters", maxSessionIDLen)))
 			return
@@ -887,6 +1430,7 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	if rc.SessionID == "" {
 		if sid := extractBodySessionID(req.Extra); sid != "" {
 			if len(sid) > maxSessionIDLen {
+				setFailedChargeEvidenceHeaders(w, rc)
 				models.WriteError(w, models.ErrBadRequest("session_id_too_long",
 					fmt.Sprintf("metadata.session_id exceeds maximum length of %d characters", maxSessionIDLen)))
 				return
@@ -896,194 +1440,79 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Extract guardrail policy override header.
-	if v := r.Header.Get("X-Guardrail-Policy"); v != "" {
-		rc.Metadata["x-guardrail-policy"] = v
+	readGuardrailPolicyHeader(rc, r)
+
+	applyCacheHeaders(rc, r)
+
+	// Request retry headers: they only tighten the org's retries and
+	// reach the retry loop on the request context, for stream and non-stream.
+	retryOverrides, apiErr := routing.ParseRetryOverrides(r.Header)
+	if apiErr != nil {
+		setFailedChargeEvidenceHeaders(w, rc)
+		models.WriteError(w, apiErr)
+		return
 	}
 
-	// Extract cache-related headers into metadata for cache plugin.
-	if v := r.Header.Get("x-agentcc-cache-ttl"); v != "" {
-		rc.Metadata["cache_ttl"] = v
-	}
-	if v := r.Header.Get("x-agentcc-cache-namespace"); v != "" {
-		rc.Metadata["cache_namespace"] = v
-	}
-	if r.Header.Get("x-agentcc-cache-force-refresh") == "true" {
-		rc.Metadata["cache_force_refresh"] = "true"
-	}
-	if v := r.Header.Get("Cache-Control"); v != "" {
-		rc.Metadata["cache_control"] = v
+	// The stored org config's timeout stands until step 4 has chosen the
+	// effective config, so gateway headers rendered inside steps 1 to 10
+	// carry x-agentcc-timeout-ms. requested is that timeout before the
+	// ceiling, which an async job of this request runs to (AsyncMiddleware).
+	// Both are resolved on the model the client asked for, before routing
+	// (step 11) can rename it.
+	requested := h.requestTimeout(rc, r)
+	timeout := h.clampTimeout(requested)
+	rc.Metadata["timeout_ms"] = strconv.FormatInt(timeout.Milliseconds(), 10)
+
+	// Call-order steps 1 to 10 (hook_chain.go): runtime identity, the org,
+	// the agent context, the effective org config and its overrides, content
+	// mode, routing options, presets, idempotency and the run budget.
+	orgCfg, ok := h.chatPreRoute(w, r, rc, &req, body)
+	if !ok {
+		return
 	}
 
-	// Resolve effective timeout (header > model > default) and apply.
-	timeout := h.resolveTimeout(rc, r)
-	ctx, cancel := context.WithTimeout(r.Context(), timeout)
+	// The effective config's timeout (header > its model timeout > the
+	// node's) bounds everything from routing on; steps 1 to 10 ran on
+	// r.Context(). Only a rollout candidate's config differs from the stored
+	// one the stable timeout was read from.
+	if rc.Evidence.PolicyVariant == tenant.PolicyVariantCandidate {
+		requested = h.requestTimeoutFor(rc, r, orgCfg)
+		if effective := h.clampTimeout(requested); effective != timeout {
+			timeout = effective
+			rc.Metadata["timeout_ms"] = strconv.FormatInt(timeout.Milliseconds(), 10)
+		}
+	}
+	retryOverrides = mergeConfigRetryOverrides(r.Context(), retryOverrides, orgCfg)
+	outerTimeout := timeout
+	if h.hasOuterFallbackPlan(rc) {
+		if ot, _ := h.resolveOuterRequestTimeout(rc, r); ot > outerTimeout {
+			outerTimeout = ot
+		}
+	}
+	ctx, cancel := context.WithTimeout(routing.WithRetryOverrides(r.Context(), retryOverrides), outerTimeout)
 	defer cancel()
-	rc.Metadata["timeout_ms"] = fmt.Sprintf("%d", timeout.Milliseconds())
-
-	// Early org_id extraction: auth plugin hasn't run yet but resolveOrgConfig
-	// needs key_org_id. Peek at the API key metadata to populate it.
-	h.peekKeyOrgID(rc)
-
-	orgID, orgCfg := h.resolveOrgConfig(rc)
-	if orgID != "" {
-		rc.Metadata["org_id"] = orgID
-	}
-
-	// Apply per-org overrides (routing, cache, rate limits).
-	h.applyOrgRoutingOverrides(orgCfg, rc)
-	h.applyOrgCacheOverrides(orgCfg, rc)
-	h.applyOrgRateLimitOverrides(orgCfg, rc)
-	h.applyOrgBudgetOverrides(orgCfg, rc)
-	h.applyOrgCostTrackingOverrides(orgCfg, rc)
-	h.applyOrgIPACLOverrides(orgCfg, rc)
-	h.applyOrgAlertingOverrides(orgCfg, rc)
-	h.applyOrgPrivacyOverrides(orgCfg, rc)
-	h.applyOrgToolPolicyOverrides(orgCfg, rc)
-	h.applyOrgMCPOverrides(orgCfg, rc)
-	h.applyOrgAuditOverrides(orgCfg, rc)
-	h.applyOrgA2AOverrides(orgCfg, rc)
-	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
-	h.applyOrgModelMapOverrides(orgCfg, rc)
 
 	// --- Phase 12A: Advanced routing pipeline ---
-
-	// 1. Model access group alias resolution and access check.
-	keyGroups := splitCSV(rc.Metadata["key_access_groups"])
-	if h.accessGroupChecker.IsEnabled() && len(keyGroups) > 0 {
-		resolved := h.accessGroupChecker.ResolveAlias(rc.Model, keyGroups)
-		if resolved != rc.Model {
-			rc.SetMetadata("model_alias", rc.Model)
-			rc.Model = resolved
-			req.Model = resolved
-		}
-		matchedGroup, allowed := h.accessGroupChecker.Check(rc.Model, keyGroups)
-		if !allowed {
-			desc := h.accessGroupChecker.DescribeAllowed(keyGroups)
-			models.WriteError(w, models.ErrForbidden(
-				fmt.Sprintf("Model %q is not available for this API key. %s", rc.Model, desc)))
-			return
-		}
-		if matchedGroup != "" {
-			rc.SetMetadata("access_group_matched", matchedGroup)
-		}
+	// A refusal from here to the pipeline is a route-stage refusal
+	// (routeRefusal): logged once the key authenticates.
+	provider, _, err := h.resolveRoute(ctx, r, rc, orgCfg, "chat")
+	if err != nil {
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, providerFailure(rc, err)))
+		return
+	}
+	if apiErr := h.checkRoutedRequest(rc); apiErr != nil { // Managed routing fields and allowlist
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
+		return
+	}
+	if apiErr := capbudget.QualifyCapChat(rc, h.Deps().Prices, int(math.Round(h.managedMarkupPercent*100)), 4096); apiErr != nil {
+		h.failChat(w, rc, h.routeRefusal(ctx, rc, apiErr))
+		return
 	}
 
-	// 2. Provider locking — bypasses all routing if set.
-	var providerLocked bool
-	var lockedProvider providers.Provider
-	if h.providerLockResolver.IsEnabled() {
-		lockTarget := h.providerLockResolver.ExtractLock(rc, r.Header)
-		if lockTarget != "" {
-			if err := h.providerLockResolver.Validate(lockTarget); err != nil {
-				models.WriteError(w, models.ErrForbidden(err.Error()))
-				return
-			}
-			p, ok := h.registry.GetProvider(lockTarget)
-			if !ok {
-				models.WriteError(w, models.ErrNotFound("provider_not_found",
-					fmt.Sprintf("Locked provider %q not found", lockTarget)))
-				return
-			}
-			providerLocked = true
-			lockedProvider = p
-			rc.Provider = lockTarget
-			rc.SetMetadata("provider_locked", "true")
-			rc.SetMetadata("provider_lock_target", lockTarget)
-		}
-	}
-
-	// 3. Complexity-based routing (only if not provider-locked).
-	if !providerLocked && h.complexityAnalyzer.IsEnabled() && !strings.Contains(rc.Model, "/") {
-		if override := r.Header.Get("x-agentcc-complexity-override"); override != "" {
-			rc.SetMetadata("complexity_override", override)
-		}
-		result := h.complexityAnalyzer.Analyze(rc.Request)
-		originalModel := rc.Model
-		rc.Model = result.Model
-		req.Model = result.Model
-		routing.SetComplexityMetadata(rc, result, originalModel)
-		if result.Provider != "" {
-			rc.SetMetadata("complexity_provider", result.Provider)
-		}
-	}
-
-	// Resolve provider (with load balancing and failover if configured).
-	var provider providers.Provider
-	var orgModelResolved bool
-
-	// Check if the org has a provider that specifically registers this model.
-	if !providerLocked && orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-		slog.Info("checking org providers for model", "model", req.Model, "org_providers_count", len(orgCfg.Providers))
-		for providerID, provCfg := range orgCfg.Providers {
-			if provCfg == nil || !provCfg.Enabled || !provCfg.HasCredentials() {
-				slog.Info("skipping org provider", "provider", providerID, "nil", provCfg == nil, "enabled", provCfg != nil && provCfg.Enabled, "has_credentials", provCfg != nil && provCfg.HasCredentials())
-				continue
-			}
-			for _, m := range provCfg.Models {
-				if orgModelMatches(m, req.Model, providerID) {
-					slog.Info("org provider model match, creating override", "provider", providerID, "model", m)
-					orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg)
-					if err == nil {
-						provider = orgProvider
-						rc.Provider = providerID
-						rc.Metadata["org_provider_model_match"] = req.Model
-						orgModelResolved = true
-						break
-					}
-				}
-			}
-			if orgModelResolved {
-				break
-			}
-		}
-	}
-
-	if providerLocked {
-		provider = lockedProvider
-	} else if !orgModelResolved {
-		var err error
-		provider, err = h.resolveProvider(ctx, rc, req.Model)
-		if err != nil {
-			// Try org provider model lists before giving up.
-			if orgCfg != nil && orgID != "" && h.orgProviderCache != nil {
-				if orgP, providerID := h.resolveOrgProvider(orgID, orgCfg, req.Model); orgP != nil {
-					provider = orgP
-					rc.Provider = providerID
-					rc.Metadata["org_provider"] = "true"
-					err = nil
-				}
-			}
-			if err != nil {
-				models.WriteErrorFromError(w, err)
-				return
-			}
-		}
-	}
-
-	// Internal service keys: skip org provider override and ACL enforcement.
-	// They resolve from global config.yaml providers only.
-	if shouldApplyOrgProviderOverride(rc) {
-		provider = h.applyOrgProviderOverride(orgID, orgCfg, rc.Provider, provider)
-	}
-	if rc.Metadata["key_type"] != "internal" {
-		// Enforce provider ACL after routing (auth plugin stores allowed providers).
-		if allowedCSV, ok := rc.Metadata["auth_allowed_providers"]; ok && rc.Provider != "" {
-			allowed := false
-			for _, p := range splitCSV(allowedCSV) {
-				if p == rc.Provider {
-					allowed = true
-					break
-				}
-			}
-			if !allowed {
-				models.WriteError(w, models.ErrForbidden("API key does not have access to provider: "+rc.Provider))
-				return
-			}
-		}
-	}
-
-	// Check for async inference request.
-	if h.AsyncMiddleware(w, r, rc) {
+	// Check for async inference request. The job runs on the provider
+	// resolved above, as this request would, and to the timeout resolved
+	// before routing.
+	if h.AsyncMiddleware(w, r, rc, provider, orgCfg, requested) {
 		return
 	}
 
@@ -1101,61 +1530,252 @@ func (h *Handlers) ChatCompletion(w http.ResponseWriter, r *http.Request) {
 	// Note: x-agentcc-timeout-ms is set via setAgentccHeaders (before WriteHeader)
 	// using rc.Metadata["timeout_ms"] which was populated above.
 
-	// Record provider latency for routing (after response).
-	if router := h.registry.Router(); router != nil {
-		if d, ok := rc.Timings["provider"]; ok {
-			router.RecordLatency(rc.Provider, d)
-		}
-	}
+	// Provider health and latency for routing are recorded per upstream
+	// attempt (callChat, openRoutedStream and the stream's end, through
+	// recordProviderOutcome), never for a request its client cancelled.
 
-	// Record health metrics.
-	if h.healthMonitor != nil && rc.Provider != "" {
-		if len(rc.Errors) > 0 {
-			h.healthMonitor.RecordError(rc.Provider, rc.Errors[0])
-		} else {
-			h.healthMonitor.RecordSuccess(rc.Provider)
-		}
-	}
-
-	// Traffic mirroring (async, fire-and-forget).
-	// Copy request fields before rc is released to the pool.
-	if m := h.mirror.Load(); m != nil && len(rc.Errors) == 0 && !rc.IsStream {
-		reqCopy := *rc.Request
-
-		// Build production info for shadow result capture.
-		var prod *routing.ProductionInfo
-		if m.Store != nil {
-			prodTokens := 0
-			prodResponse := ""
-			if rc.Response != nil {
-				if rc.Response.Usage != nil {
-					prodTokens = rc.Response.Usage.TotalTokens
-				}
-				prodResponse = routing.ExtractResponseText(rc.Response)
-			}
-			prod = &routing.ProductionInfo{
-				RequestID:  rc.RequestID,
-				Model:      rc.Model,
-				Response:   prodResponse,
-				LatencyMs:  time.Since(rc.StartTime).Milliseconds(),
-				Tokens:     prodTokens,
-				StatusCode: 200,
-			}
-		}
-		m.ExecuteAsync(&reqCopy, rc.Provider, rc.Model, prod)
+	// Traffic mirroring (async, fire-and-forget): global routing.mirror or
+	// per-request x-agentcc-config mirror, never to a managed provider and
+	// never across billing modes (mirror_guard.go).
+	if len(rc.Errors) == 0 && rc.Response != nil && !rc.IsStream && capbudget.RequestAdmission(rc) == nil {
+		h.dispatchChatMirror(ctx, r.Context(), rc, orgCfg)
 	}
 }
 
-// resolveProvider resolves the provider for a model, with failover support for non-streaming.
-// For failover, it tries providers sequentially until one succeeds at the provider call level.
-func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, error) {
+// applyOrgOverrides applies the org config's per-org overrides (routing,
+// cache, rate limits, budgets, cost tracking, IP ACL, alerting, privacy, tool
+// policy, MCP, audit, A2A, model database and model map) to rc.
+func (h *Handlers) applyOrgOverrides(orgCfg *tenant.OrgConfig, rc *models.RequestContext) {
+	h.applyOrgRoutingOverrides(orgCfg, rc)
+	h.applyOrgCacheOverrides(orgCfg, rc)
+	h.applyOrgRateLimitOverrides(orgCfg, rc)
+	h.applyOrgBudgetOverrides(orgCfg, rc)
+	h.applyOrgCostTrackingOverrides(orgCfg, rc)
+	h.applyOrgIPACLOverrides(orgCfg, rc)
+	h.applyOrgAlertingOverrides(orgCfg, rc)
+	h.applyOrgPrivacyOverrides(orgCfg, rc)
+	h.applyOrgToolPolicyOverrides(orgCfg, rc)
+	h.applyOrgMCPOverrides(orgCfg, rc)
+	h.applyOrgAuditOverrides(orgCfg, rc)
+	h.applyOrgA2AOverrides(orgCfg, rc)
+	h.applyOrgModelDatabaseOverrides(orgCfg, rc)
+	h.applyOrgModelMapOverrides(orgCfg, rc)
+}
+
+// unavailableModelError explains why a non-internal key cannot use model
+// under orgCfg, the org config the request is routed by. When one of the
+// org's own providers lists the model but cannot be built (its base_url was
+// refused, say) that is the reason to report: the generic answer would send
+// the caller looking at their API key instead. Otherwise modelNotServed
+// tells a key restriction, Future AGI credits being off and an unknown
+// model apart.
+func (h *Handlers) unavailableModelError(rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) error {
+	if orgID := rc.Metadata[tenant.MetadataKeyOrgID]; orgID != "" {
+		if _, providerID, _, err := h.orgProviderFor(orgID, orgCfg, model, rc.Flags.AdmissionDryRun != nil); err != nil {
+			return orgProviderError(model, providerID, err)
+		}
+	}
+	if err := h.unavailableRouterCreditError(rc, orgCfg, model); err != nil {
+		return err
+	}
+	return h.modelNotServed(rc, orgCfg, model)
+}
+
+// errModelNotAvailable is the 403 for a model that only providers the key
+// may not use serve (modelNotServed's last answer).
+func errModelNotAvailable(model string) *models.APIError {
+	return models.ErrForbidden(fmt.Sprintf("model %q is not available for this API key", model))
+}
+
+// orgProviderError turns an org provider that could not be built into the
+// error the caller sees. Only a refused base_url is explained in detail; other
+// build errors can carry config the caller should not see (orgProviderFor
+// logs them).
+func orgProviderError(model, providerID string, err error) *models.APIError {
+	var configErr *providers.ConfigurationError
+	if errors.As(err, &configErr) {
+		return &models.APIError{
+			Status:  http.StatusBadRequest,
+			Type:    models.ErrTypeInvalidRequest,
+			Code:    "provider_configuration_error",
+			Message: configErr.Error(),
+		}
+	}
+	var urlErr *providers.BaseURLError
+	if errors.As(err, &urlErr) {
+		status, errType, code := http.StatusForbidden, models.ErrTypePermission, "provider_base_url_blocked"
+		if urlErr.Reason == providers.BaseURLInvalid || urlErr.Reason == providers.BaseURLUnresolvable {
+			status, errType, code = http.StatusBadGateway, models.ErrTypeServer, "provider_base_url_unusable"
+		}
+		return &models.APIError{
+			Status: status,
+			Type:   errType,
+			Code:   code,
+			Message: fmt.Sprintf("model %q is served by your organization's provider %q, but the gateway will not call it: %s.",
+				model, providerID, urlErr.PublicMessage()),
+		}
+	}
+	return &models.APIError{
+		Status:  http.StatusBadGateway,
+		Type:    models.ErrTypeServer,
+		Code:    "provider_unavailable",
+		Message: fmt.Sprintf("model %q is served by your organization's provider %q, but the gateway could not set that provider up; check its configuration.", model, providerID),
+	}
+}
+
+// credentialSourceOf names whose credentials p calls its upstream with, for
+// a request of orgID: "org" when p was built from that org's own provider
+// config, "platform" when it is one of the gateway's own providers.
+func credentialSourceOf(p providers.Provider, orgID string) string {
+	if providers.IsOrgInstance(p, orgID) {
+		return "org"
+	}
+	return "platform"
+}
+
+// orgProvidersOnly reports whether rc's key may use only its org's own
+// providers: any key but an internal one, unless a license authorized the
+// request.
+func (h *Handlers) orgProvidersOnly(ctx context.Context, rc *models.RequestContext) bool {
+	// A model-only probe uses the same restrictive org routing as service
+	// chat, without retaining its caller's service, license or key identity.
+	// In particular auth.enabled=false must not grant operator routing.
+	if rc.Flags.AdmissionDryRun != nil {
+		return true
+	}
+	return h.orgProvidersOnlyForKeyType(ctx, rc.Metadata["key_type"])
+}
+
+// orgProvidersOnlyForKeyType is the rule behind orgProvidersOnly for callers
+// that have a key type but no request context, such as the model listings.
+func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType string) bool {
+	if middleware.IsInternalService(ctx) {
+		return true
+	}
+	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
+}
+
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
+}
+
+// resolveProvider resolves the provider for a model under the stored config
+// of the request's org: resolveProviderFor for the handlers that do not run
+// call-order step 4.
+func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContext, model string) (providers.Provider, string, error) {
+	var orgCfg *tenant.OrgConfig
+	if h.orgProvidersOnly(ctx, rc) {
+		_, orgCfg = h.resolveOrgConfig(rc)
+	}
+	return h.resolveProviderFor(ctx, rc, orgCfg, model)
+}
+
+// resolveProviderFor resolves the provider for a model and the model name to
+// send it. The two names differ when a managed model, a conditional route or
+// a routing target overrides the requested model, or a chat request takes a
+// model fallback. Chat also gets the name on rc.Request; every other endpoint
+// has no rc.Request and puts the returned name on its own request.
+// orgCfg decides managed models for a key limited to its org's providers:
+// the effective org config on chat, so a rollout candidate's managed_models
+// applies to candidate traffic.
+func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestContext, orgCfg *tenant.OrgConfig, model string) (providers.Provider, string, error) {
+	if err := h.unbuiltOrgError(rc, orgCfg); err != nil {
+		return nil, "", err
+	}
 	// Non-internal keys must not resolve to global (FutureAGI-credentialed) providers.
 	// This guard runs first so no code path (model map, conditional routes, registry)
 	// can bypass it for user keys.
-	if h.keyStore != nil && rc.Metadata["key_type"] != "internal" {
-		return nil, models.ErrForbidden(
-			fmt.Sprintf("model %q is not available for this API key", model),
-		)
+	if h.orgProvidersOnly(ctx, rc) {
+		orgErr := orgBuildErrorFromContext(ctx)
+		if orgErr == nil {
+			if p, upstream, ok := h.resolveManaged(rc, orgCfg, model); ok {
+				return p, upstream, nil
+			}
+			if p, upstream, ok, err := h.resolveOnOrgKeyUnderManagedID(ctx, rc, orgCfg, model); ok {
+				return p, upstream, err
+			}
+			if apiErr := h.ambiguousManagedModel(rc, orgCfg, model); apiErr != nil {
+				return nil, "", apiErr
+			}
+		}
+		primaryErr := orgErr
+		if primaryErr == nil {
+			primaryErr = h.unavailableModelError(rc, orgCfg, model)
+		}
+		// Only a 5xx org-provider setup failure (e.g. unresolvable base_url)
+		// falls back at resolution time; local availability/permission denials
+		// (unavailableModelError, SSRF/config blocks) must reject the request.
+		var orgAPIErr *models.APIError
+		if rc.Request != nil && orgErr != nil && (!errors.As(orgErr, &orgAPIErr) || orgAPIErr.Status >= http.StatusInternalServerError) {
+			orgID := rc.Metadata["org_id"]
+			refusedProviders := make(map[string]bool)
+			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+				before := saveHopRouting(rc)
+				fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
+				if !ok {
+					before.restore(rc)
+					continue
+				}
+				var apiErr *models.APIError
+				h.withKeyIdentity(rc, func() {
+					if !h.keyProviderAllowed(rc, fbProviderID) {
+						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
+						refusedProviders[fbProviderID] = true
+						return
+					}
+					if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
+						apiErr = err
+						refusedProviders[fbProviderID] = true
+						if rc.RefusedFallbackProvider == "" {
+							rc.RefusedFallbackProvider = fbProviderID
+						}
+						return
+					}
+					apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
+				})
+				if apiErr != nil {
+					before.restore(rc)
+					continue
+				}
+				rc.Provider = fbProviderID
+				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
+				rc.Request.Model = upstreamModel
+				rc.Flags.FallbackUsed = true
+				rc.Metadata["original_model"] = model
+				rc.Metadata["fallback_model"] = fbModel
+				return fbP, upstreamModel, nil
+			}
+		}
+		return nil, "", primaryErr
 	}
 
 	// Check per-org model map first — allows orgs to alias model names to providers.
@@ -1166,7 +1786,7 @@ func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContex
 				rc.Provider = providerID
 				rc.Metadata["model_map_matched"] = model
 				rc.Metadata["model_map_provider"] = providerID
-				return p, nil
+				return p, model, nil
 			}
 			slog.Warn("org model map matched but provider not found, falling through",
 				"model", model, "provider", providerID)
@@ -1180,686 +1800,312 @@ func (h *Handlers) resolveProvider(ctx context.Context, rc *models.RequestContex
 			if ok {
 				rc.Provider = action.Provider
 				rc.Metadata["routing_rule"] = action.Name
+				rc.SetMetadata(routing.RouteReasonConditional, action.Name)
 				if action.ModelOverride != "" {
-					rc.Request.Model = action.ModelOverride
+					noteRoutedModel(rc, action.Provider, model, action.ModelOverride)
+					if rc.Request != nil {
+						rc.Request.Model = action.ModelOverride
+					}
+					return p, action.ModelOverride, nil
 				}
-				return p, nil
+				return p, model, nil
 			}
 			slog.Warn("conditional route matched but provider not found",
 				"rule", action.Name, "provider", action.Provider)
 		}
 	}
 
-	// Try primary model first.
-	// Non-internal keys must not resolve to global (FutureAGI-credentialed) providers —
-	// they should only use org-configured providers (resolved above) or be rejected.
-	if h.keyStore != nil && rc.Metadata["key_type"] != "internal" {
-		return nil, fmt.Errorf("model %q is not available for this API key: configure provider access via the control plane", model)
+	// Try primary model first, honoring any sticky prompt_cache_key affinity
+	// and scheduled replay target exclusions.
+	if isScheduledReplay(ctx) {
+		excluded, exclErr := scheduledExcludedTargets(h.withScheduledTargetGroups(ctx, rc), h.registry, model)
+		if exclErr != nil {
+			return nil, "", exclErr
+		}
+		result, unrestricted, err := h.registry.ResolveForScopeWithUnrestricted(model, excluded, nil)
+		if (err != nil || result.StrategyName == "") && scheduledResolutionRefused(unrestricted, excluded) {
+			return nil, "", models.ErrForbidden(scheduled.ErrNotAuthorized.Error())
+		}
+		if err == nil {
+			rc.Provider = result.Provider.ID()
+			if result.StrategyName != "" {
+				rc.Metadata["routing_strategy"] = result.StrategyName
+			} else if result.ModelMapAfterRouting {
+				rc.Flags.ModelMapLookup = true
+			}
+			if result.ModelOverride != "" {
+				rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: model, Upstream: result.ModelOverride}
+				if result.Routed {
+					noteRoutedModel(rc, rc.Provider, model, result.ModelOverride)
+				}
+				if rc.Request != nil {
+					rc.Request.Model = result.ModelOverride
+				}
+				return result.Provider, result.ModelOverride, nil
+			}
+			return result.Provider, model, nil
+		}
+		if rc.Request != nil {
+			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+				return nil, "", refusal
+			}
+			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+				if h.keyModelAllowed(rc, fbModel) != nil {
+					continue
+				}
+				fbExcluded := make(map[string]bool)
+				for ctx.Err() == nil {
+					p, id, upstream, ok := h.resolveFallbackProviderExcluding(ctx, rc.Metadata["org_id"], orgCfg, rc, fbModel, fbExcluded)
+					if !ok || fbExcluded[id] {
+						break
+					}
+					refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, upstream, id)
+					if stop {
+						return nil, "", refusal
+					}
+					if refusal != nil || !h.keyProviderAllowed(rc, id) {
+						fbExcluded[id] = true
+						continue
+					}
+					rc.Provider = id
+					rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fbModel, Upstream: upstream}
+					rc.Flags.FallbackAccessGroupModel = fbModel
+					rc.FallbackModel = fbModel
+					rc.FallbackRefusal = err
+					rc.Flags.FallbackUsed = true
+					rc.Metadata["original_model"] = model
+					rc.Metadata["fallback_model"] = upstream
+					if rc.Request != nil {
+						rc.Request.Model = upstream
+					}
+					return p, upstream, nil
+				}
+			}
+		}
+		return nil, "", err
 	}
-
-	result, err := h.registry.ResolveWithRouting(model)
+	result, err := h.resolveRegistryModelPreferred(model, h.stickyPromptCacheProvider(rc, model))
 	if err == nil {
 		rc.Provider = result.Provider.ID()
 		if result.StrategyName != "" {
 			rc.Metadata["routing_strategy"] = result.StrategyName
 		}
 		if result.ModelOverride != "" {
-			rc.Request.Model = result.ModelOverride
+			if result.Routed {
+				noteRoutedModel(rc, rc.Provider, model, result.ModelOverride)
+			}
+			if rc.Request != nil {
+				rc.Request.Model = result.ModelOverride
+			}
+			return result.Provider, result.ModelOverride, nil
 		}
-		return result.Provider, nil
+		return result.Provider, model, nil
 	}
 
-	// Try model fallbacks: org-level first, then global.
-	var effectiveFallbacks *routing.ModelFallbacks
-	if len(rc.OrgModelFallbacks) > 0 {
-		effectiveFallbacks = routing.NewModelFallbacks(rc.OrgModelFallbacks)
-	} else if mf := h.modelFallbacks.Load(); mf != nil {
-		effectiveFallbacks = mf
-	}
-
-	if effectiveFallbacks != nil && effectiveFallbacks.HasFallbacks(model) {
-		for _, fbModel := range effectiveFallbacks.GetChain(model) {
-			fbResult, fbErr := h.registry.ResolveWithRouting(fbModel)
+	// Try the request's model fallback plan (fallback_plan.go), the one
+	// admission judges and dispatch walks. Routing has not fixed the route
+	// yet (it is choosing the first attempt), so the plan is resolved on a
+	// provisional route for model.
+	// Only chat and native GenAI routes take a model fallback here: other
+	// non-chat requests (embeddings, rerank, images, audio, OCR) served by
+	// another model than the one named would answer in another model's terms,
+	// and an embedding would land in another vector space.
+	if allowsResolutionFallback(rc) {
+		// refused is the first refusal of a skipped entry: when every entry
+		// that resolves is refused, the request gets the answer a direct
+		// request for it gets, not the resolution error.
+		var refused *models.APIError
+		refusedProviders := make(map[string]bool)
+		for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
+			fbResult, fbErr := h.resolveRegistryModel(fbModel)
 			if fbErr == nil {
+				if refusedProviders[fbResult.Provider.ID()] {
+					continue
+				}
+				upstreamModel, routed := fbModel, ""
+				if fbResult.ModelOverride != "" {
+					upstreamModel = fbResult.ModelOverride
+					if fbResult.Routed {
+						routed = upstreamModel
+					}
+				}
+				var apiErr *models.APIError
+				h.withKeyIdentity(rc, func() {
+					if !h.keyProviderAllowed(rc, fbResult.Provider.ID()) {
+						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbResult.Provider.ID()))
+						refusedProviders[fbResult.Provider.ID()] = true
+						return
+					}
+					if err := h.engine.AdmitProvider(ctx, rc, fbResult.Provider.ID()); err != nil {
+						apiErr = err
+						refusedProviders[fbResult.Provider.ID()] = true
+						if rc.RefusedFallbackProvider == "" {
+							rc.RefusedFallbackProvider = fbResult.Provider.ID()
+						}
+						return
+					}
+					apiErr = h.hopPolicyRefusal(rc, fbResult.Provider.ID(), fbModel, routed)
+				})
+				if apiErr != nil {
+					if refused == nil {
+						refused = apiErr
+					}
+					continue
+				}
 				rc.Provider = fbResult.Provider.ID()
-				rc.Request.Model = fbModel
+				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
+				if rc.Request != nil {
+					rc.Request.Model = upstreamModel
+				}
 				rc.Flags.FallbackUsed = true
 				rc.Metadata["original_model"] = model
 				rc.Metadata["fallback_model"] = fbModel
 				if fbResult.StrategyName != "" {
 					rc.Metadata["routing_strategy"] = fbResult.StrategyName
 				}
-				if fbResult.ModelOverride != "" {
-					rc.Request.Model = fbResult.ModelOverride
-				}
-				return fbResult.Provider, nil
+				return fbResult.Provider, upstreamModel, nil
 			}
-		}
-	}
-
-	return nil, err
-}
-
-func (h *Handlers) handleNonStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) {
-	// Determine effective failover: org routing config takes priority over global.
-	effectiveFailover := h.effectiveFailover(orgCfg)
-
-	if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
-		h.handleNonStreamWithFailover(ctx, w, rc, effectiveFailover, orgCfg)
-		return
-	}
-
-	// Resolve model fallback chain (org-level first, then global).
-	var modelChain []string
-	if len(rc.OrgModelFallbacks) > 0 {
-		modelChain = rc.OrgModelFallbacks[rc.Model]
-	} else if mf := h.modelFallbacks.Load(); mf != nil {
-		modelChain = mf.GetChain(rc.Model)
-	}
-
-	originalModel := rc.Request.Model
-	orgID := rc.Metadata["org_id"]
-
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		resp, err := provider.ChatCompletion(ctx, rc.Request)
-		if err == nil {
-			rc.Response = resp
-			rc.ResolvedModel = resp.Model
-			return nil
-		}
-
-		if len(modelChain) == 0 || effectiveFailover == nil || !effectiveFailover.ShouldFailover(err) {
-			return err
-		}
-
-		for _, fbModel := range modelChain {
-			fbProvider, fbProviderID, resolvedModel, ok := h.resolveFallbackProvider(orgID, orgCfg, rc, fbModel)
-			if !ok {
-				continue
-			}
-
-			rc.Provider = fbProviderID
-			rc.Request.Model = resolvedModel
-
-			fbResp, fbCallErr := fbProvider.ChatCompletion(ctx, rc.Request)
-			if fbCallErr == nil {
-				rc.Response = fbResp
-				rc.ResolvedModel = fbResp.Model
-				rc.Flags.FallbackUsed = true
-				rc.Metadata["original_model"] = originalModel
-				rc.Metadata["fallback_model"] = resolvedModel
-				return nil
-			}
-		}
-
-		return err
-	}
-
-	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
-		return
-	}
-
-	if rc.Response == nil {
-		models.WriteError(w, models.ErrInternal("no response from provider"))
-		return
-	}
-
-	h.setAgentccHeaders(w, rc)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.Response)
-}
-
-func (h *Handlers) handleNonStreamWithFailover(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, fo *routing.Failover, orgCfg *tenant.OrgConfig) {
-	originalModel := rc.Request.Model
-	orgID := rc.Metadata["org_id"]
-
-	// Wrap the failover loop inside engine.Process so pre-plugins run once,
-	// then the failover retries only the provider call, then post-plugins run once.
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		foResult, err := fo.Execute(ctx, rc.Model, func(ctx context.Context, providerID string, modelOverride string) error {
-			p, ok := h.registry.GetProvider(providerID)
-			if !ok {
-				return fmt.Errorf("provider %q not found", providerID)
-			}
-
-			if shouldApplyOrgProviderOverride(rc) {
-				p = h.applyOrgProviderOverride(orgID, orgCfg, providerID, p)
-			}
-
-			// Reset for this attempt.
-			rc.Provider = providerID
-			rc.Response = nil
-			rc.ResolvedModel = ""
-			if modelOverride != "" {
-				rc.Request.Model = modelOverride
-			} else {
-				rc.Request.Model = originalModel
-			}
-
-			resp, err := p.ChatCompletion(ctx, rc.Request)
-			if err != nil {
-				return err
-			}
-			rc.Response = resp
-			rc.ResolvedModel = resp.Model
-			return nil
-		})
-
-		if err != nil {
-			// Provider failover exhausted — try model fallback chain.
-			var modelChain []string
-			if len(rc.OrgModelFallbacks) > 0 {
-				modelChain = rc.OrgModelFallbacks[originalModel]
-			} else if mf := h.modelFallbacks.Load(); mf != nil {
-				modelChain = mf.GetChain(originalModel)
-			}
-
-			for _, fbModel := range modelChain {
-				// Resolve fallback model: check org providers first, then global registry.
-				fbProvider, fbProviderID, resolvedModel, ok := h.resolveFallbackProvider(orgID, orgCfg, rc, fbModel)
-				if !ok {
-					continue
-				}
-
-				rc.Provider = fbProviderID
-				rc.Request.Model = resolvedModel
-
-				fbResp, fbCallErr := fbProvider.ChatCompletion(ctx, rc.Request)
-				if fbCallErr == nil {
-					rc.Response = fbResp
-					rc.ResolvedModel = fbResp.Model
-					rc.Flags.FallbackUsed = true
-					rc.Metadata["original_model"] = originalModel
-					rc.Metadata["fallback_model"] = resolvedModel
-					return nil
-				}
-			}
-
-			return err
-		}
-
-		// Record failover metadata.
-		if foResult.FallbackUsed {
-			rc.Flags.FallbackUsed = true
-			rc.Metadata["failover_original_provider"] = foResult.OriginalProvider
-		}
-		rc.Metadata["failover_attempts"] = fmt.Sprintf("%d", foResult.Attempts)
-		if foResult.StrategyName != "" {
-			rc.Metadata["routing_strategy"] = foResult.StrategyName
-		}
-		return nil
-	}
-
-	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
-		return
-	}
-
-	if rc.Response == nil {
-		models.WriteError(w, models.ErrInternal("no response from provider"))
-		return
-	}
-
-	h.setAgentccHeaders(w, rc)
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(rc.Response)
-}
-
-func (h *Handlers) handleStream(ctx context.Context, w http.ResponseWriter, rc *models.RequestContext, provider providers.Provider, orgCfg *tenant.OrgConfig) {
-	sseWriter := streaming.NewSSEWriter(w)
-	if sseWriter == nil {
-		models.WriteError(w, models.ErrInternal("streaming not supported by server"))
-		return
-	}
-
-	var chunks <-chan models.StreamChunk
-	var errCh <-chan error
-	var firstChunk *models.StreamChunk
-	var upstreamStreamCancel context.CancelFunc
-	defer func() {
-		if upstreamStreamCancel != nil {
-			upstreamStreamCancel()
-		}
-	}()
-	effectiveFailover := h.effectiveFailover(orgCfg)
-
-	openStream := func(callCtx context.Context, callProvider providers.Provider) error {
-		attemptCtx, attemptCancel := context.WithCancel(callCtx)
-		candidateChunks, candidateErrCh := callProvider.StreamChatCompletion(attemptCtx, rc.Request)
-		if candidateChunks == nil {
-			attemptCancel()
-			return models.ErrUpstreamProvider(http.StatusBadGateway, "upstream provider returned no stream")
-		}
-
-		chunk, err := waitForFirstStreamChunk(attemptCtx, candidateChunks, candidateErrCh)
-		if err != nil {
-			cancelAndDrainStream(attemptCancel, candidateChunks)
-			return err
-		}
-
-		if upstreamStreamCancel != nil {
-			cancelAndDrainStream(upstreamStreamCancel, chunks)
-		}
-		upstreamStreamCancel = attemptCancel
-		chunks = candidateChunks
-		errCh = candidateErrCh
-		firstChunk = chunk
-		return nil
-	}
-
-	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
-		originalModel := rc.Request.Model
-		orgID := rc.Metadata["org_id"]
-
-		tryModelFallbacks := func(firstErr error) error {
-			if effectiveFailover == nil || !effectiveFailover.ShouldFailover(firstErr) {
-				return firstErr
-			}
-
-			var modelChain []string
-			if len(rc.OrgModelFallbacks) > 0 {
-				modelChain = rc.OrgModelFallbacks[originalModel]
-			} else if mf := h.modelFallbacks.Load(); mf != nil {
-				modelChain = mf.GetChain(originalModel)
-			}
-
-			for _, fbModel := range modelChain {
-				fallbackModel := fbModel
-				fbProvider, fbProviderID, resolvedModel, ok := h.resolveFallbackProvider(orgID, orgCfg, rc, fallbackModel)
-				if !ok {
-					continue
-				}
-
-				rc.Provider = fbProviderID
-				rc.Request.Model = resolvedModel
-				if err := openStream(ctx, fbProvider); err == nil {
-					rc.Flags.FallbackUsed = true
-					rc.Metadata["original_model"] = originalModel
-					rc.Metadata["fallback_model"] = resolvedModel
-					return nil
-				}
-			}
-
-			rc.Request.Model = originalModel
-			return firstErr
-		}
-
-		if effectiveFailover != nil && effectiveFailover.IsEnabled() && h.registry.Router() != nil && h.registry.Router().HasTargets(rc.Model) {
-			result, err := effectiveFailover.Execute(ctx, rc.Model, func(callCtx context.Context, providerID string, modelOverride string) error {
-				p, ok := h.registry.GetProvider(providerID)
-				if !ok {
-					return models.ErrUpstreamProvider(http.StatusBadGateway, fmt.Sprintf("provider %q not found", providerID))
-				}
-				if shouldApplyOrgProviderOverride(rc) {
-					p = h.applyOrgProviderOverride(orgID, orgCfg, providerID, p)
-				}
-				if modelOverride != "" {
-					rc.Request.Model = modelOverride
-				} else {
-					rc.Request.Model = originalModel
-				}
-				return openStream(callCtx, p)
-			})
-			if err != nil {
-				return tryModelFallbacks(err)
-			}
-			if result != nil {
-				rc.Provider = result.ProviderID
-				if result.ModelOverride != "" {
-					rc.Request.Model = result.ModelOverride
-				}
-				if result.FallbackUsed {
-					rc.Flags.FallbackUsed = true
-					rc.Metadata["original_provider"] = result.OriginalProvider
-					rc.Metadata["fallback_provider"] = result.ProviderID
-				}
-				if result.StrategyName != "" {
-					rc.Metadata["routing_strategy"] = result.StrategyName
-				}
-			}
-			return nil
-		}
-
-		if err := openStream(ctx, provider); err != nil {
-			return tryModelFallbacks(err)
-		}
-		return nil
-	}
-
-	// Run pre-plugins before opening the upstream stream.
-	if err := h.engine.Process(ctx, rc, providerCall); err != nil {
-		models.WriteErrorFromError(w, err)
-		return
-	}
-
-	if rc.Flags.ShortCircuited && rc.Response != nil {
-		// Short-circuited (e.g., cache hit) - return as JSON even if stream was requested.
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		json.NewEncoder(w).Encode(rc.Response)
-		return
-	}
-
-	if chunks == nil {
-		models.WriteError(w, models.ErrInternal("no stream from provider"))
-		return
-	}
-
-	// Set Prism headers after pre-plugins have run but before the streaming body starts.
-	h.setAgentccHeaders(w, rc)
-	sseWriter.WriteHeaders()
-
-	// Create a cancellable context for stream guardrail checks.
-	// Cancelling this ensures spawned guardrail goroutines are stopped on exit.
-	streamCtx, streamCancel := context.WithCancel(ctx)
-	defer streamCancel()
-
-	// Track the last usage from stream chunks so we can populate rc.Response
-	// after the stream completes (providers send usage in the final chunk).
-	var lastUsage *models.Usage
-	var streamID string
-	var streamCreated int64
-
-	// finalizeStream populates rc.Response with accumulated usage and runs
-	// post-plugins (cost, credits, logging, otel, prometheus). Must be called
-	// before every return from the streaming loop. When detach is true, uses
-	// a background context so post-plugins run even after client disconnect.
-	finalizeStream := func(detach bool) *models.StreamChunk {
-		rc.Response = &models.ChatCompletionResponse{
-			Model: rc.ResolvedModel,
-			Usage: lastUsage, // nil is OK — means provider didn't send usage
-		}
-		pluginCtx := ctx
-		if detach {
-			pluginCtx = context.Background()
-		}
-		h.engine.RunPostPlugins(pluginCtx, rc)
-		if detach {
-			return nil
-		}
-		return h.buildStreamingMetadataChunk(rc, streamID, streamCreated, lastUsage)
-	}
-
-	// Set up streaming guardrail checker if enabled.
-	var streamChecker *guardrails.StreamGuardrailChecker
-	if h.streamGuardrailCfg.Enabled && h.guardrailEngine != nil && h.guardrailEngine.PostCount() > 0 {
-		var keyPolicy *policy.Policy
-		if keyID := rc.Metadata["auth_key_id"]; keyID != "" && h.policyStore != nil {
-			keyPolicy = h.policyStore.Get(keyID)
-		}
-		rp := policy.RequestPolicyNone
-		if rpStr := rc.Metadata["x-guardrail-policy"]; rpStr != "" {
-			if parsed, ok := policy.ParseRequestPolicy(rpStr); ok {
-				rp = parsed
-			}
-		}
-		streamChecker = guardrails.NewStreamChecker(
-			h.guardrailEngine, h.streamGuardrailCfg,
-			keyPolicy, rp, rc.Request, rc.Metadata,
-		)
-	}
-
-	for {
-		if firstChunk != nil {
-			chunk := *firstChunk
-			firstChunk = nil
-			if streamID == "" && chunk.ID != "" {
-				streamID = chunk.ID
-			}
-			if streamCreated == 0 && chunk.Created != 0 {
-				streamCreated = chunk.Created
-			}
-			if len(chunk.Choices) > 0 && rc.ResolvedModel == "" {
-				rc.ResolvedModel = chunk.Model
-			}
-			if chunk.Usage != nil {
-				lastUsage = chunk.Usage
-			}
-
-			if streamChecker != nil {
-				if res := streamChecker.ProcessChunk(streamCtx, chunk); res.Blocked {
-					rc.Flags.GuardrailTriggered = true
-					sseWriter.WriteError(models.ErrGuardrailBlocked("stream_blocked", res.Message))
-					finalizeStream(false)
-					return
-				}
-			}
-
-			if err := sseWriter.WriteChunk(chunk); err != nil {
-				slog.Warn("error writing stream chunk",
-					"request_id", rc.RequestID,
-					"error", err,
-				)
-				finalizeStream(false)
-				return
-			}
-			continue
-		}
-
-		select {
-		case chunk, ok := <-chunks:
-			if !ok {
-				// Stream complete — run final guardrail check.
-				if streamChecker != nil {
-					if res := streamChecker.Finish(streamCtx); res.Blocked {
-						sseWriter.WriteError(models.ErrGuardrailBlocked("stream_blocked", res.Message))
-					} else if res.Disclaimer != "" {
-						disclaimer := res.Disclaimer
-						disclaimerChunk := models.StreamChunk{
-							Choices: []models.StreamChoice{
-								{Delta: models.Delta{Content: &disclaimer}},
-							},
+			if orgCfg != nil && !h.orgProvidersOnly(ctx, rc) {
+				if orgProv, orgProvID, upstreamModel, _, _ := h.orgRouteForExcluding(rc.Metadata["org_id"], orgCfg, fbModel, refusedProviders); orgProv != nil {
+					var apiErr *models.APIError
+					h.withKeyIdentity(rc, func() {
+						if !h.keyProviderAllowed(rc, orgProvID) {
+							apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", orgProvID))
+							refusedProviders[orgProvID] = true
+							return
 						}
-						sseWriter.WriteChunk(disclaimerChunk)
+						if err := h.engine.AdmitProvider(ctx, rc, orgProvID); err != nil {
+							apiErr = err
+							refusedProviders[orgProvID] = true
+							if rc.RefusedFallbackProvider == "" {
+								rc.RefusedFallbackProvider = orgProvID
+							}
+							return
+						}
+						apiErr = h.hopPolicyRefusal(rc, orgProvID, fbModel, "")
+					})
+					if apiErr != nil {
+						if refused == nil {
+							refused = apiErr
+						}
+						continue
 					}
-				}
-				metadataChunk := finalizeStream(false)
-				if metadataChunk != nil {
-					if err := sseWriter.WriteChunk(*metadataChunk); err != nil {
-						slog.Warn("error writing final stream metadata chunk",
-							"request_id", rc.RequestID,
-							"error", err,
-						)
+					rc.Provider = orgProvID
+					rc.Metadata["billing_mode"] = billingBYOK
+					noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, ""), upstreamModel)
+					if rc.Request != nil {
+						rc.Request.Model = upstreamModel
 					}
-				}
-				sseWriter.WriteDone()
-				return
-			}
-			if streamID == "" && chunk.ID != "" {
-				streamID = chunk.ID
-			}
-			if streamCreated == 0 && chunk.Created != 0 {
-				streamCreated = chunk.Created
-			}
-			if len(chunk.Choices) > 0 && rc.ResolvedModel == "" {
-				rc.ResolvedModel = chunk.Model
-			}
-			if chunk.Usage != nil {
-				lastUsage = chunk.Usage
-			}
-
-			// Run streaming guardrail check.
-			if streamChecker != nil {
-				if res := streamChecker.ProcessChunk(streamCtx, chunk); res.Blocked {
-					rc.Flags.GuardrailTriggered = true
-					sseWriter.WriteError(models.ErrGuardrailBlocked("stream_blocked", res.Message))
-					finalizeStream(false)
-					return
+					rc.Flags.FallbackUsed = true
+					rc.Metadata["original_model"] = model
+					rc.Metadata["fallback_model"] = fbModel
+					return orgProv, upstreamModel, nil
 				}
 			}
-
-			if err := sseWriter.WriteChunk(chunk); err != nil {
-				slog.Warn("error writing stream chunk",
-					"request_id", rc.RequestID,
-					"error", err,
-				)
-				finalizeStream(false)
-				return
-			}
-
-		case err, ok := <-errCh:
-			if ok && err != nil {
-				if apiErr, isAPI := err.(*models.APIError); isAPI {
-					sseWriter.WriteError(apiErr)
-				} else {
-					sseWriter.WriteError(models.ErrInternal(err.Error()))
-				}
-				finalizeStream(false)
-				return
-			}
-
-		case <-ctx.Done():
-			// Client disconnected — streamCancel() in defer will stop guardrail goroutines.
-			// Drain remaining chunks to unblock the provider goroutine.
-			go func() {
-				for range chunks {
-				}
-			}()
-			// Run post-plugins synchronously with detached context to avoid
-			// data race with defer rc.Release() in the caller.
-			finalizeStream(true)
-			return
 		}
+		if refused != nil && declaresFallbackPlan(rc) {
+			return nil, "", refused
+		}
+	}
+
+	return nil, "", err
+}
+
+func allowsResolutionFallback(rc *models.RequestContext) bool {
+	if rc == nil {
+		return false
+	}
+	if rc.Request != nil {
+		return true
+	}
+	switch rc.EndpointType {
+	case "genai_generate", "genai_stream", "genai_embed", "genai_count_tokens":
+		return true
+	default:
+		return false
 	}
 }
 
-func (h *Handlers) buildStreamingMetadataChunk(rc *models.RequestContext, streamID string, streamCreated int64, usage *models.Usage) *models.StreamChunk {
-	model := rc.ResolvedModel
-	if model == "" && rc.Request != nil {
-		model = rc.Request.Model
+// waitForFirstStreamChunkWithErrCh waits for the first chunk or a startup error.
+// If an error is observed while a chunk is already buffered on chunks, the
+// stream has produced output: it returns that chunk, an error channel still
+// carrying any saved terminal error, and a nil startup error so the caller
+// forwards and accounts for the queued output before reporting the error.
+func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, <-chan error, error) {
+	isEmptyAck := func(c models.StreamChunk) bool {
+		return c.Acknowledgement && len(c.Choices) == 0 && c.Usage == nil
 	}
-	if streamID == "" {
-		streamID = rc.RequestID
-	}
-	if streamCreated == 0 {
-		streamCreated = time.Now().Unix()
-	}
-
-	var cost float64
-	if rawCost, ok := rc.Metadata["cost"]; ok {
-		if parsed, err := strconv.ParseFloat(rawCost, 64); err == nil {
-			cost = parsed
+	// Handle a queued failure exactly like one selected while waiting. A
+	// provider queues its output before its terminal error, while an empty
+	// acknowledgement carries no payload and must not suppress startup fallback.
+	onError := func(err error) (*models.StreamChunk, <-chan error, error) {
+		for {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					return nil, errCh, err
+				}
+				if isEmptyAck(chunk) {
+					continue
+				}
+				saved := make(chan error, 1)
+				saved <- err
+				close(saved)
+				return &chunk, saved, nil
+			default:
+				return nil, errCh, err
+			}
 		}
 	}
-
-	chunk := &models.StreamChunk{
-		ID:      streamID,
-		Object:  "chat.completion.chunk",
-		Created: streamCreated,
-		Model:   model,
-		Choices: []models.StreamChoice{},
-		Usage:   usage,
+	if err := pendingStreamOutcome(errCh); err != nil {
+		return onError(err)
 	}
-	if include := rc.RequestHeaders.Get("x-agentcc-include-metadata"); include == "1" || strings.EqualFold(include, "true") {
-		chunk.AgentccMetadata = &models.AgentccStreamMetadata{
-			Cost:      cost,
-			LatencyMs: rc.Elapsed().Milliseconds(),
-		}
-	}
-	return chunk
-}
 
-func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, error) {
 	for {
 		select {
 		case chunk, ok := <-chunks:
 			if !ok {
-				return nil, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+				// A provider sends its error before it closes chunks, and
+				// sends none once ctx is done; see closedStreamError.
+				if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil {
+					return nil, errCh, outcome.err
+				}
+				return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
 			}
-			return &chunk, nil
+			if isEmptyAck(chunk) {
+				if err := pendingStreamOutcome(errCh); err != nil {
+					return onError(err)
+				}
+			}
+			return &chunk, errCh, nil
 		case err, ok := <-errCh:
 			if !ok {
 				errCh = nil
 				continue
 			}
 			if err != nil {
-				return nil, err
+				return onError(err)
 			}
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return nil, errCh, closedStreamOutcome(ctx, errCh).err
 		}
 	}
 }
 
-func cancelAndDrainStream(cancel context.CancelFunc, chunks <-chan models.StreamChunk) {
-	if cancel != nil {
-		cancel()
-	}
-	if chunks == nil {
+// noteRoutedModel records on rc the model a routing override (a
+// routing.targets entry's or a conditional route's model_override) sends
+// the request to in place of model, the model it named (OME-1005): the
+// policy plugins (auth's allowed_models, RBAC, budget) and resolveRoute's
+// routedModelACL then hold the request to both names (PolicyModels), and
+// per-model spend is booked under the one sent (SpendModel). rc.Model keeps
+// the requested name for the request log and audit. An override that names
+// the same model, bare or with providerID's prefix, renames nothing.
+func noteRoutedModel(rc *models.RequestContext, providerID, model, override string) {
+	if override == "" || override == model || override == rc.Model ||
+		providerID+"/"+override == model || override == providerID+"/"+model {
 		return
 	}
-	go func() {
-		for range chunks {
-		}
-	}()
-}
-
-func (h *Handlers) setAgentccHeaders(w http.ResponseWriter, rc *models.RequestContext) {
-	w.Header().Set("x-agentcc-provider", rc.Provider)
-	if rc.ResolvedModel != "" {
-		w.Header().Set("x-agentcc-model-used", rc.ResolvedModel)
-	}
-
-	latency := rc.Elapsed()
-	w.Header().Set("x-agentcc-latency-ms", latencyString(latency))
-
-	if cost, ok := rc.Metadata["cost"]; ok {
-		w.Header().Set("x-agentcc-cost", cost)
-	}
-	if status, ok := rc.Metadata["cache_status"]; ok && status != "" {
-		w.Header().Set("x-agentcc-cache", status)
-	} else if rc.Flags.CacheHit {
-		w.Header().Set("x-agentcc-cache", "hit")
-	}
-	if rc.Flags.GuardrailTriggered {
-		w.Header().Set("x-agentcc-guardrail-triggered", "true")
-	}
-	if rc.Flags.FallbackUsed {
-		w.Header().Set("x-agentcc-fallback-used", "true")
-	}
-	if strategy, ok := rc.Metadata["routing_strategy"]; ok {
-		w.Header().Set("x-agentcc-routing-strategy", strategy)
-	}
-	if timeout, ok := rc.Metadata["timeout_ms"]; ok {
-		w.Header().Set("x-agentcc-timeout-ms", timeout)
-	}
-
-	// Advanced routing headers.
-	if _, ok := rc.Metadata["provider_locked"]; ok {
-		w.Header().Set("x-agentcc-provider-locked", rc.Metadata["provider_lock_target"])
-	}
-	if tier, ok := rc.Metadata["complexity_tier"]; ok {
-		w.Header().Set("x-agentcc-complexity-tier", tier)
-	}
-	if winner, ok := rc.Metadata["race_winner"]; ok {
-		w.Header().Set("x-agentcc-race-winner", winner)
-	}
-
-	// Credit headers for managed keys.
-	if v, ok := rc.Metadata["credits_used"]; ok {
-		w.Header().Set("x-agentcc-credits-used", v)
-	}
-	if v, ok := rc.Metadata["credits_remaining"]; ok {
-		w.Header().Set("x-agentcc-credits-remaining", v)
-	}
-
-	// Rate limit headers.
-	if v, ok := rc.Metadata["ratelimit_limit"]; ok {
-		w.Header().Set("x-ratelimit-limit-requests", v)
-	}
-	if v, ok := rc.Metadata["ratelimit_remaining"]; ok {
-		w.Header().Set("x-ratelimit-remaining-requests", v)
-	}
-	if v, ok := rc.Metadata["ratelimit_reset"]; ok {
-		w.Header().Set("x-ratelimit-reset-requests", v)
-	}
-}
-
-func latencyString(d time.Duration) string {
-	return strconv.FormatInt(d.Milliseconds(), 10)
+	rc.RoutedModel = override
 }
 
 func splitCSV(s string) []string {
@@ -1873,77 +2119,6 @@ func splitCSV(s string) []string {
 	return result
 }
 
-// isBlockedMetadataKey returns true for metadata keys that must not be
-// set by external callers via x-agentcc-metadata header. These keys are
-// reserved for internal use by auth, budget, rate-limiting, and other plugins.
-func isBlockedMetadataKey(key string) bool {
-	lower := strings.ToLower(key)
-	for _, prefix := range []string{
-		"auth_", "key_", "org_", "budget_", "ratelimit_",
-		"cost", "cache_", "guardrail_", "credit_",
-	} {
-		if strings.HasPrefix(lower, prefix) {
-			return true
-		}
-	}
-	// Block specific keys that don't follow a prefix pattern.
-	switch lower {
-	case "authorization", "client_ip", "timeout_ms":
-		return true
-	}
-	return false
-}
-
-// extractClientIP extracts the client IP address from the request.
-// It checks X-Forwarded-For, X-Real-IP, and falls back to RemoteAddr.
-func extractClientIP(r *http.Request) string {
-	// Check X-Forwarded-For (may contain multiple IPs: client, proxy1, proxy2).
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		parts := strings.Split(xff, ",")
-		if ip := strings.TrimSpace(parts[0]); ip != "" {
-			return ip
-		}
-	}
-
-	// Check X-Real-IP.
-	if xri := r.Header.Get("X-Real-IP"); xri != "" {
-		return xri
-	}
-
-	// Fall back to RemoteAddr (strip port).
-	addr := r.RemoteAddr
-	if idx := strings.LastIndex(addr, ":"); idx > 0 {
-		// Handle IPv6 in brackets: [::1]:8080
-		if addr[0] == '[' {
-			if bracketIdx := strings.Index(addr, "]"); bracketIdx > 0 {
-				return addr[1:bracketIdx]
-			}
-		}
-		return addr[:idx]
-	}
-	return addr
-}
-
-// extractBodySessionID extracts session_id from the request body's "metadata"
-// field (which lands in Extra for chat completion requests).
-func extractBodySessionID(extra map[string]json.RawMessage) string {
-	if extra == nil {
-		return ""
-	}
-	raw, ok := extra["metadata"]
-	if !ok {
-		return ""
-	}
-	var meta map[string]interface{}
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		return ""
-	}
-	if sid, ok := meta["session_id"].(string); ok && sid != "" {
-		return sid
-	}
-	return ""
-}
-
 // ModelDB returns the current model database.
 func (h *Handlers) ModelDB() *modeldb.ModelDB {
 	if h.modelDB == nil {
@@ -1952,152 +2127,12 @@ func (h *Handlers) ModelDB() *modeldb.ModelDB {
 	return h.modelDB.Load()
 }
 
-// ListModels handles GET /v1/models.
-func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
-	allModels := h.registry.ListAllModels()
-	db := h.ModelDB()
-
-	if scopedModels, ok := h.orgScopedModels(r); ok {
-		allModels = mergeModelObjects(allModels, scopedModels)
-	}
-
-	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
-	for _, m := range allModels {
-		em := models.EnrichedModelObject{
-			ID:      m.ID,
-			Object:  m.Object,
-			Created: m.Created,
-			OwnedBy: m.OwnedBy,
-		}
-
-		if db != nil {
-			if info, ok := db.Get(m.ID); ok {
-				em.Mode = string(info.Mode)
-				em.MaxInputTokens = info.MaxInputTokens
-				em.MaxOutputTokens = info.MaxOutputTokens
-				if info.DeprecationDate != "" {
-					em.Deprecated = true
-				}
-				if info.Pricing.HasPricing() {
-					em.Pricing = &models.ModelPricingAPI{
-						InputPerMTokens:       info.Pricing.InputPerMTok(),
-						OutputPerMTokens:      info.Pricing.OutputPerMTok(),
-						CachedInputPerMTokens: info.Pricing.CachedInputPerToken * 1_000_000,
-					}
-				}
-				em.Capabilities = &models.ModelCapsAPI{
-					Vision:          info.Capabilities.Vision,
-					FunctionCalling: info.Capabilities.FunctionCalling,
-					Streaming:       info.Capabilities.Streaming,
-					ResponseSchema:  info.Capabilities.ResponseSchema,
-					PromptCaching:   info.Capabilities.PromptCaching,
-					Reasoning:       info.Capabilities.Reasoning,
-				}
-			}
-		}
-
-		enriched = append(enriched, em)
-	}
-
-	resp := models.EnrichedModelListResponse{
-		Object: "list",
-		Data:   enriched,
-	}
-
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(resp)
-}
-
-func (h *Handlers) orgScopedModels(r *http.Request) ([]models.ModelObject, bool) {
-	if h.tenantStore == nil || h.keyStore == nil {
-		return nil, false
-	}
-	rawKey := ""
-	if authHeader := r.Header.Get("Authorization"); strings.HasPrefix(authHeader, "Bearer ") {
-		rawKey = strings.TrimPrefix(authHeader, "Bearer ")
-	} else if apiKey := r.Header.Get("x-api-key"); apiKey != "" {
-		rawKey = apiKey
-	}
-	if rawKey == "" {
-		return nil, false
-	}
-	ki := h.keyStore.Lookup(rawKey)
-	if ki == nil {
-		return nil, false
-	}
-	orgID := ki.Metadata["org_id"]
-	if orgID == "" {
-		return nil, false
-	}
-	orgCfg := h.tenantStore.Get(orgID)
-	if orgCfg == nil || orgCfg.Providers == nil {
-		return nil, false
-	}
-
-	seen := make(map[string]bool)
-	result := make([]models.ModelObject, 0)
-	for providerName, pc := range orgCfg.Providers {
-		if !pc.Enabled {
-			continue
-		}
-		for _, modelID := range pc.Models {
-			if seen[modelID] {
-				continue
-			}
-			seen[modelID] = true
-			result = append(result, models.ModelObject{
-				ID:      modelID,
-				Object:  "model",
-				OwnedBy: providerName,
-			})
-		}
-	}
-	if len(result) == 0 {
-		return nil, false
-	}
-	return result, true
-}
-
-// GetModel handles GET /v1/models/{model}.
-func (h *Handlers) GetModel(w http.ResponseWriter, r *http.Request) {
-	modelID := r.URL.Query().Get("model")
-	if modelID == "" {
-		models.WriteError(w, models.ErrBadRequest("missing_model", "model ID is required"))
-		return
-	}
-
-	if scopedModels, ok := h.orgScopedModels(r); ok {
-		for _, m := range scopedModels {
-			if m.ID == modelID {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(m)
-				return
-			}
-		}
-	}
-
-	// Check global registry for non-tenant deployments.
-	allModels := h.registry.ListAllModels()
-	for _, m := range allModels {
-		if m.ID == modelID {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			json.NewEncoder(w).Encode(m)
-			return
-		}
-	}
-
-	models.WriteError(w, models.ErrNotFound("model_not_found", "Model '"+modelID+"' not found"))
-}
-
 // NotImplemented returns 501 for endpoints that are registered but not yet built.
 func NotImplemented(w http.ResponseWriter, r *http.Request) {
 	models.WriteError(w, &models.APIError{
 		Status:  http.StatusNotImplemented,
 		Type:    models.ErrTypeServer,
 		Code:    "not_implemented",
-		Message: "This endpoint is not yet implemented",
+		Message: "This endpoint is not available in this release",
 	})
 }

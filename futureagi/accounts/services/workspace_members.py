@@ -1,9 +1,12 @@
 import structlog
-from django.db import models
 
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
-from accounts.models.organization_membership import OrganizationMembership
+from accounts.models.organization_membership import (
+    OrganizationMembership,
+    org_admin_q,
+)
 from accounts.models.workspace import WorkspaceMembership
+from accounts.utils import build_invite_links
 from tfc.constants.levels import Level
 
 logger = structlog.get_logger(__name__)
@@ -31,6 +34,7 @@ def _member_row(
     member_type,
     org_level=None,
     auto_access=False,
+    invite_link=None,
 ):
     """Single source of the member-row shape (was hand-built in 3 places).
 
@@ -39,7 +43,7 @@ def _member_row(
     invite sources. Shape is contracted by
     ``accounts.serializers.rbac.WorkspaceMemberRowSerializer``.
     """
-    return {
+    row = {
         "id": str(row_id),
         "name": name or "",
         "email": email,
@@ -52,6 +56,10 @@ def _member_row(
         "type": member_type,
         "auto_access": auto_access,
     }
+    # Omitted rather than nulled, matching the organization member list.
+    if invite_link:
+        row["invite_link"] = invite_link
+    return row
 
 
 def list_workspace_members(
@@ -64,10 +72,16 @@ def list_workspace_members(
     sort="-created_at",
     page=1,
     limit=20,
+    viewer_org_level=0,
 ):
+    if workspace is None or organization is None:
+        raise ValueError("workspace and organization are required")
+    if workspace.organization_id != organization.id:
+        raise ValueError("workspace does not belong to organization")
+
     rows, explicit_user_ids = _explicit_members(workspace, organization)
     rows.extend(_auto_access_admins(organization, explicit_user_ids))
-    rows = _merge_pending_invites(rows, organization, workspace)
+    rows = _merge_pending_invites(rows, organization, workspace, viewer_org_level)
     rows = _apply_filters(rows, search, filter_status, filter_role)
     rows = _apply_sort(rows, sort)
 
@@ -81,38 +95,103 @@ def list_workspace_members(
     }
 
 
-def _explicit_members(workspace, organization):
-    ws_memberships = (
-        WorkspaceMembership.objects.filter(
-            workspace=workspace, is_active=True, user__is_active=True
-        )
-        .exclude(organization_membership__is_active=False)
-        .select_related("user", "organization_membership")
-    )
+def seats_still_in_organization(ws_memberships, organization):
+    """The workspace seats in ``ws_memberships`` whose user still belongs to
+    ``organization``, by the rule of the workspace member list.
+
+    ``ws_memberships`` should select ``user`` and ``organization_membership``.
+    """
+    seats = _seats_with_org_membership(ws_memberships, organization)
+    return [ws_mem for ws_mem, _org_mem, _null_link in seats]
+
+
+def _seats_with_org_membership(ws_memberships, organization):
+    """``(ws_mem, org_mem, null_link)`` for each seat kept, in input order.
+
+    Keep a workspace row only while its user still belongs to the
+    organization: an active, non-deleted membership, or the legacy case of an
+    account with no membership row of any state (as get_membership_level),
+    whose ``org_mem`` is None.
+    """
     org_membership_by_user = {
         om.user_id: om
         for om in OrganizationMembership.objects.filter(
-            organization=organization, is_active=True
+            organization=organization, is_active=True, deleted=False
         )
     }
+
+    resolved = []
+    legacy_candidates = {}
+    for ws_mem in ws_memberships:
+        user = ws_mem.user
+        linked = ws_mem.organization_membership
+        org_mem = None
+        if (
+            linked is not None
+            and linked.is_active
+            and not linked.deleted
+            and linked.organization_id == organization.id
+        ):
+            org_mem = linked
+        else:
+            org_mem = org_membership_by_user.get(user.id)
+        if org_mem is None and user.organization_id == organization.id:
+            legacy_candidates[user.id] = user
+        resolved.append((ws_mem, org_mem, linked is None))
+
+    users_with_any_row = set()
+    if legacy_candidates:
+        users_with_any_row = set(
+            OrganizationMembership._base_manager.filter(
+                organization=organization, user_id__in=list(legacy_candidates)
+            ).values_list("user_id", flat=True)
+        )
+
+    kept = []
+    for ws_mem, org_mem, null_link in resolved:
+        user_id = ws_mem.user.id
+        if org_mem is None and (
+            user_id not in legacy_candidates or user_id in users_with_any_row
+        ):
+            continue
+        kept.append((ws_mem, org_mem, null_link))
+    return kept
+
+
+def _explicit_members(workspace, organization):
+    # The workspace is already authorized by the caller; the ambient request
+    # workspace must not narrow it further. This manager also leaves out
+    # soft-deleted rows.
+    ws_memberships = WorkspaceMembership.no_workspace_objects.filter(
+        workspace=workspace,
+        is_active=True,
+        deleted=False,
+        user__is_active=True,
+    ).select_related("user", "organization_membership")
+    seats = _seats_with_org_membership(ws_memberships, organization)
 
     rows = []
     explicit_user_ids = set()
     fallback_user_ids = []
-    for ws_mem in ws_memberships:
+    for ws_mem, org_mem, null_link in seats:
         user = ws_mem.user
+        if org_mem is not None:
+            org_level = org_mem.level_or_legacy
+            if null_link:
+                fallback_user_ids.append(str(user.id))
+        else:
+            # A legacy account with no membership row for the organization.
+            org_level = Level.ORG_STRING_TO_LEVEL.get(
+                user.organization_role or "", Level.VIEWER
+            )
         explicit_user_ids.add(user.id)
-        org_mem = ws_mem.organization_membership
-        if org_mem is None:
-            org_mem = org_membership_by_user.get(user.id)
-            fallback_user_ids.append(str(user.id))
         rows.append(
             _member_row(
                 row_id=user.id,
                 name=user.name,
                 email=user.email,
                 ws_level=ws_mem.level_or_legacy,
-                org_level=org_mem.level_or_legacy if org_mem else None,
+                org_level=org_level,
                 status="Active",
                 created_at=(
                     ws_mem.created_at.isoformat()
@@ -139,10 +218,7 @@ def _auto_access_admins(organization, explicit_user_ids):
         OrganizationMembership.objects.filter(
             organization=organization, is_active=True, user__is_active=True
         )
-        .filter(
-            models.Q(level__gte=Level.ADMIN)
-            | models.Q(level__isnull=True, role__in=["Admin", "Owner"])
-        )
+        .filter(org_admin_q())
         .select_related("user")
     )
     rows = []
@@ -166,20 +242,22 @@ def _auto_access_admins(organization, explicit_user_ids):
     return rows
 
 
-def _merge_pending_invites(member_rows, organization, workspace):
-    invites = _pending_invites(organization, workspace)
+def _merge_pending_invites(member_rows, organization, workspace, viewer_org_level=0):
+    invites = _pending_invites(organization, workspace, viewer_org_level)
     invited_emails = {inv["email"] for inv in invites}
     deduped = [r for r in member_rows if r["email"] not in invited_emails]
     deduped.extend(invites)
     return deduped
 
 
-def _pending_invites(organization, workspace):
+def _pending_invites(organization, workspace, viewer_org_level=0):
     qs = OrganizationInvite.objects.filter(
         organization=organization, status=InviteStatus.PENDING
     )
+    invites = list(qs)
+    invite_links = build_invite_links(invites)
     results = []
-    for inv in qs:
+    for inv in invites:
         ws_match = None
         if inv.workspace_access:
             for entry in inv.workspace_access:
@@ -195,6 +273,15 @@ def _pending_invites(organization, workspace):
             if ws_match
             else Level.WORKSPACE_ADMIN
         )
+        # The link claims the invite, so whoever reads one can take that seat.
+        # Compare against the invite's own level rather than a fixed rank: a
+        # workspace admin must not receive the link for a MEMBER invite they
+        # could never create, and an org admin must not receive one for an
+        # Owner invite.
+        invite_link = None
+        if viewer_org_level >= inv.level:
+            invite_link = invite_links.get(inv.pk)
+
         results.append(
             _member_row(
                 row_id=inv.id,
@@ -205,6 +292,7 @@ def _pending_invites(organization, workspace):
                 status=inv.effective_status,
                 created_at=inv.created_at.isoformat() if inv.created_at else "",
                 member_type="invite",
+                invite_link=invite_link,
             )
         )
     return results

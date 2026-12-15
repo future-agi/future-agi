@@ -7,48 +7,25 @@ import PropTypes from "prop-types";
 import { useController } from "react-hook-form";
 import SvgColor from "src/components/svg-color";
 import { ShowComponent } from "src/components/show";
+import {
+  createScenarioFileDropHandler,
+  MAX_SCENARIO_FILE_SIZE,
+} from "./common";
 
 const CallChatSOPOption = ({ control }) => {
   const fieldName = "config.sopUrl";
   const { enqueueSnackbar } = useSnackbar();
-  const { field } = useController({
+  const { field, fieldState } = useController({
     name: fieldName,
     control,
   });
 
   const scriptUrl = field?.value;
 
-  const handleFileChange = (acceptedFiles) => {
-    const files = Array.from(acceptedFiles);
-    const maxSize = 5 * 1024 * 1024; // 5MB
-
-    const filesLargerThanMaxSize = files.filter((file) => file?.size > maxSize);
-
-    if (filesLargerThanMaxSize.length > 0) {
-      enqueueSnackbar("File size is too large", {
-        variant: "error",
-      });
-      return;
-    }
-
-    const validFiles = files.filter((file) => file.size <= maxSize);
-
-    // Process each file to create preview URLs and metadata
-    const processedFiles = validFiles.map((file) => {
-      //   const fileId = getRandomId();
-      //   const previewUrl = URL.createObjectURL(file);
-
-      return {
-        file: file,
-        name: file.name,
-        size: file.size,
-      };
-    });
-
-    if (field?.onChange) {
-      field.onChange(processedFiles?.[0]);
-    }
-  };
+  const handleFileChange = createScenarioFileDropHandler({
+    enqueueSnackbar,
+    onChange: field?.onChange,
+  });
   return (
     <Box>
       <ShowComponent condition={scriptUrl}>
@@ -106,7 +83,7 @@ const CallChatSOPOption = ({ control }) => {
         <RHFUpload
           control={control}
           showDropRejection={false}
-          name="fieldName"
+          name={fieldName}
           hidePreview={true}
           uploadIcon={
             <SvgColor
@@ -117,7 +94,15 @@ const CallChatSOPOption = ({ control }) => {
           heading="Call/Chat SOP"
           description="Upload Call/Chat SOP (TEXT/PDF)"
           actionButton={
-            <Button size="small" variant="outlined" color="primary">
+            // field.ref lets a failed Create focus and scroll to this button
+            // when the SOP file is missing.
+            <Button
+              ref={field.ref}
+              aria-invalid={fieldState.invalid || undefined}
+              size="small"
+              variant="outlined"
+              color="primary"
+            >
               Browse Files
             </Button>
           }
@@ -126,6 +111,8 @@ const CallChatSOPOption = ({ control }) => {
             "text/plain": [".txt"],
             "application/pdf": [".pdf"],
           }}
+          maxSize={MAX_SCENARIO_FILE_SIZE}
+          minSize={1}
           sx={{ paddingY: (theme) => theme.spacing(3) }}
           onDrop={handleFileChange}
         />

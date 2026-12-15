@@ -16,6 +16,15 @@ import {
   Divider,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
+import { EnterpriseMark } from "src/components/capability-gate";
+import {
+  CONTACT_URL,
+  UPGRADE_CTA,
+} from "src/components/oss-upgrade-gate/constants";
+import {
+  CAPABILITY,
+  useOptionalFeatureDenied,
+} from "src/hooks/useCapabilities";
 
 const SEVERITIES = [
   { value: "info", label: "Info" },
@@ -36,6 +45,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
   const config = audit || {};
   const categories = config.categories || [];
   const sinks = config.sinks || [];
+  const auditLogsDenied = useOptionalFeatureDenied(CAPABILITY.AUDIT_LOGS);
 
   const [newHeaderKey, setNewHeaderKey] = useState("");
   const [newHeaderValue, setNewHeaderValue] = useState("");
@@ -91,19 +101,41 @@ const AuditConfigTab = ({ audit, onChange }) => {
   return (
     <Box>
       <Stack direction="row" alignItems="center" spacing={1} sx={{ mb: 2 }}>
-        <Icon icon="mdi:file-document-edit-outline" width={24} />
+        <Icon icon="solar:pen-new-square-linear" width={24} />
         <Typography variant="h6">Audit Logging</Typography>
+        {auditLogsDenied && <EnterpriseMark />}
       </Stack>
 
-      <Alert severity="info" sx={{ mb: 2 }}>
-        Configure per-organization audit logging. Control which events are
-        logged, minimum severity level, and where audit logs are sent.
-      </Alert>
+      {auditLogsDenied ? (
+        <Alert
+          severity="info"
+          sx={{ mb: 2 }}
+          action={
+            <Button
+              size="small"
+              variant="outlined"
+              href={CONTACT_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              {UPGRADE_CTA}
+            </Button>
+          }
+        >
+          Audit log export sinks require Future AGI Enterprise.
+        </Alert>
+      ) : (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          Configure per-organization audit logging. Control which events are
+          logged, minimum severity level, and where audit logs are sent.
+        </Alert>
+      )}
 
       <FormControlLabel
         control={
           <Switch
             checked={config.enabled || false}
+            disabled={auditLogsDenied}
             onChange={(e) => update("enabled", e.target.checked)}
           />
         }
@@ -132,7 +164,7 @@ const AuditConfigTab = ({ audit, onChange }) => {
 
           {/* ===== CATEGORIES ===== */}
           <Paper variant="outlined" sx={{ p: 2 }}>
-            <Typography variant="subtitle1" fontWeight="bold" sx={{ mb: 1 }}>
+            <Typography variant="subtitle1" fontWeight={400} sx={{ mb: 1 }}>
               Event Categories
             </Typography>
             <Typography
@@ -168,14 +200,14 @@ const AuditConfigTab = ({ audit, onChange }) => {
               alignItems="center"
               sx={{ mb: 2 }}
             >
-              <Typography variant="subtitle1" fontWeight="bold">
+              <Typography variant="subtitle1" fontWeight="600">
                 Audit Sinks
               </Typography>
               <Button
                 size="small"
                 variant="outlined"
                 onClick={handleAddSink}
-                startIcon={<Icon icon="mdi:plus" width={16} />}
+                startIcon={<Icon icon="solar:add-linear" width={16} />}
               >
                 Add Sink
               </Button>
@@ -241,14 +273,11 @@ const AuditConfigTab = ({ audit, onChange }) => {
                     )}
 
                     <IconButton
+                      sx={{ color: "status.danger.fg" }}
                       size="small"
                       onClick={() => handleRemoveSink(idx)}
                     >
-                      <Icon
-                        icon="mdi:delete-outline"
-                        width={18}
-                        color="#d32f2f"
-                      />
+                      <Icon icon="solar:trash-bin-trash-linear" width={18} />
                     </IconButton>
                   </Stack>
 

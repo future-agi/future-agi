@@ -1,0 +1,693 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.pave.com",
+    "sha256": "e3616ba2f8a3c728a8dd846b66416bcf582d97df71081dd8fce3aa7adfacd2cc"
+  },
+  "tools": [
+    {
+      "name": "list_comp_bands",
+      "title": "List Pave comp bands",
+      "description": "Retrieve a paginated list of comp bands from Pave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compensation-bands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum comp bands per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_comp_band",
+      "title": "Get Pave comp band",
+      "description": "Fetch full details for one Pave comp band by comp_band_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/compensation-bands/{comp_band_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comp_band_id": {
+            "type": "string",
+            "description": "Pave comp band identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "comp_band_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_comp_band",
+      "title": "Create Pave comp band",
+      "description": "Create a new comp band record in Pave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/compensation-bands"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_family": {
+            "type": "string",
+            "description": "Job family name"
+          },
+          "level": {
+            "type": "string",
+            "description": "Career level code"
+          },
+          "location_tier": {
+            "type": "string",
+            "description": "Geo tier"
+          },
+          "base_midpoint": {
+            "type": "number",
+            "description": "Midpoint base salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "job_family",
+          "level",
+          "location_tier",
+          "base_midpoint"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_comp_band",
+      "title": "Update Pave comp band",
+      "description": "Update fields on an existing Pave comp band.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/compensation-bands/{comp_band_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comp_band_id": {
+            "type": "string",
+            "description": "Pave comp band identifier"
+          },
+          "job_family": {
+            "type": "string",
+            "description": "Job family name"
+          },
+          "level": {
+            "type": "string",
+            "description": "Career level code"
+          },
+          "location_tier": {
+            "type": "string",
+            "description": "Geo tier"
+          },
+          "base_midpoint": {
+            "type": "number",
+            "description": "Midpoint base salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "comp_band_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_comp_band",
+      "title": "Delete Pave comp band",
+      "description": "Permanently delete a comp band from Pave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/compensation-bands/{comp_band_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "comp_band_id": {
+            "type": "string",
+            "description": "Pave comp band identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "comp_band_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_pave_employees",
+      "title": "List Pave pave employees",
+      "description": "Retrieve a paginated list of pave employees from Pave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum pave employees per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_pave_employee",
+      "title": "Get Pave pave employee",
+      "description": "Fetch full details for one Pave pave employee by pave_employee_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/employees/{pave_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pave_employee_id": {
+            "type": "string",
+            "description": "Pave pave employee identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "pave_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_pave_employee",
+      "title": "Create Pave pave employee",
+      "description": "Create a new pave employee record in Pave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/employees"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "External HRIS ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "base_salary": {
+            "type": "number",
+            "description": "Annual base salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "employee_id",
+          "email",
+          "base_salary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_pave_employee",
+      "title": "Update Pave pave employee",
+      "description": "Update fields on an existing Pave pave employee.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/employees/{pave_employee_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "pave_employee_id": {
+            "type": "string",
+            "description": "Pave pave employee identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "External HRIS ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Work email"
+          },
+          "base_salary": {
+            "type": "number",
+            "description": "Annual base salary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "pave_employee_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_equity_grants",
+      "title": "List Pave equity grants",
+      "description": "Retrieve a paginated list of equity grants from Pave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/equity-grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum equity grants per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_equity_grant",
+      "title": "Get Pave equity grant",
+      "description": "Fetch full details for one Pave equity grant by equity_grant_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/equity-grants/{equity_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "equity_grant_id": {
+            "type": "string",
+            "description": "Pave equity grant identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "equity_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_equity_grant",
+      "title": "Create Pave equity grant",
+      "description": "Create a new equity grant record in Pave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/equity-grants"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "share_count": {
+            "type": "integer",
+            "description": "Granted shares or options"
+          },
+          "vesting_schedule": {
+            "type": "string",
+            "description": "Vesting schedule slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "employee_id",
+          "share_count",
+          "vesting_schedule"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_equity_grant",
+      "title": "Update Pave equity grant",
+      "description": "Update fields on an existing Pave equity grant.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/equity-grants/{equity_grant_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "equity_grant_id": {
+            "type": "string",
+            "description": "Pave equity grant identifier"
+          },
+          "employee_id": {
+            "type": "string",
+            "description": "Employee ID"
+          },
+          "share_count": {
+            "type": "integer",
+            "description": "Granted shares or options"
+          },
+          "vesting_schedule": {
+            "type": "string",
+            "description": "Vesting schedule slug"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "equity_grant_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_visual_offers",
+      "title": "List Pave visual offers",
+      "description": "Retrieve a paginated list of visual offers from Pave.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum visual offers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_visual_offer",
+      "title": "Get Pave visual offer",
+      "description": "Fetch full details for one Pave visual offer by visual_offer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/offers/{visual_offer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "visual_offer_id": {
+            "type": "string",
+            "description": "Pave visual offer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "visual_offer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_visual_offer",
+      "title": "Create Pave visual offer",
+      "description": "Create a new visual offer record in Pave.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/offers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "candidate_email": {
+            "type": "string",
+            "description": "Candidate email"
+          },
+          "base_salary": {
+            "type": "number",
+            "description": "Offered salary"
+          },
+          "equity_shares": {
+            "type": "integer",
+            "description": "Offered shares"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "candidate_email",
+          "base_salary"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_pave_market_benchmark",
+      "title": "Fetch Pave market comp benchmark",
+      "description": "Query real-time 50th and 75th percentile salary and equity bands.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/benchmarks/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_family": {
+            "type": "string",
+            "description": "Job family"
+          },
+          "level": {
+            "type": "string",
+            "description": "Level (L3-L7)"
+          },
+          "location": {
+            "type": "string",
+            "description": "Metro area"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "job_family",
+          "level",
+          "location"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "publish_total_rewards_portal",
+      "title": "Publish Pave Total Rewards",
+      "description": "Release updated merit and equity statements to employee portals.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/cycles/{cycle_id}/publish"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cycle_id": {
+            "type": "string",
+            "description": "Compensation cycle ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.pave.com",
+        "required": [
+          "cycle_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

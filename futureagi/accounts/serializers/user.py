@@ -1,14 +1,19 @@
-from django.core.validators import EmailValidator
+from django.contrib.auth.password_validation import (
+    validate_password as django_validate_password,
+)
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import models
 from rest_framework import serializers
 
 from accounts.models import User
 from accounts.serializers.organization import OrganizationSerializer
 from tfc.constants.roles import OrganizationRoles
+from tfc.utils.email_fields import IDNAEmailField
 
 
 class UpdateUserSerializer(serializers.Serializer):
     user_id = serializers.UUIDField()
-    email = serializers.EmailField(required=False)
+    email = IDNAEmailField(required=False)
     name = serializers.CharField(required=False)
     organization_role = serializers.ChoiceField(
         choices=OrganizationRoles.choices, required=False
@@ -16,12 +21,24 @@ class UpdateUserSerializer(serializers.Serializer):
 
 
 class UserSignupSerializer(serializers.ModelSerializer):
+    serializer_field_mapping = {
+        **serializers.ModelSerializer.serializer_field_mapping,
+        models.EmailField: IDNAEmailField,
+    }
     company_name = serializers.CharField(write_only=True, allow_blank=True)
     full_name = serializers.CharField(write_only=True)
 
     class Meta:
         model = User
         fields = ["email", "full_name", "password", "company_name"]
+
+    def validate(self, attrs):
+        candidate = User(email=attrs["email"], name=attrs["full_name"])
+        try:
+            django_validate_password(attrs["password"], user=candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": exc.messages}) from exc
+        return attrs
 
     def create(self, validated_data):
         validated_data.pop("company_name")
@@ -91,43 +108,8 @@ class UserSerializer(serializers.ModelSerializer):
         return "Active"
 
 
-class UserCreateSerializer(serializers.Serializer):
-    email = serializers.EmailField(
-        validators=[EmailValidator()], max_length=255, required=True
-    )
-    password = serializers.CharField(
-        min_length=8, max_length=128, required=True, write_only=True
-    )
-    organization_name = serializers.CharField(max_length=255, required=True)
-    send_credential = serializers.BooleanField(required=True)
-
-    def validate_email(self, value):
-        # You can add custom email validation here if needed
-        return value.lower()
-
-    def validate_password(self, value):
-        # You can add custom password validation here if needed
-        return value
-
-    def validate_organization_name(self, value):
-        # You can add custom organization name validation here if needed
-        return value.strip()
-
-
-class PasswordValidationSerializer(serializers.Serializer):
-    password = serializers.CharField(
-        min_length=8, max_length=128, required=True, write_only=True
-    )
-
-    def validate_password(self, value):
-        # You can add custom password validation here if needed
-        return value
-
-
 class CreateMemberSerializer(serializers.Serializer):
-    email = serializers.EmailField(
-        validators=[EmailValidator()], max_length=255, required=True
-    )
+    email = IDNAEmailField(max_length=255, required=True)
 
     # Support both 'role' (new format) and 'organization_role' (old format) for backward compatibility
     role = serializers.ChoiceField(
@@ -205,12 +187,6 @@ class TeamCreateRequestSerializer(serializers.Serializer):
     org_name = serializers.CharField(max_length=255, required=False, allow_blank=True)
     workspace = TeamWorkspaceInputSerializer(required=False)
     members = CreateMemberSerializer(many=True, required=False, default=list)
-
-
-class SOSLoginSerializer(serializers.Serializer):
-    email = serializers.EmailField(
-        validators=[EmailValidator()], max_length=255, required=True
-    )
 
 
 class UserOnboardingSerializer(serializers.Serializer):

@@ -13,6 +13,29 @@ import {
   StatusCell,
 } from "../components/AlertsListView/AlertCells";
 import { useAlertSheetStore } from "./useAlertSheetStore";
+import { useAlertStore } from "./useAlertStore";
+import { useAlertSheetFilterStore } from "./useAlertSheetFilterStore";
+import { buildFilterParams } from "./alertFilterState";
+import { buildAlertTraceLink } from "../alertTraceLink";
+
+// The window "View trace" should scope to. A row action names one fire and uses
+// its window. The header names none, so it spans every fire, taken from the
+// rule-level window_start/window_end the details endpoint aggregates before its
+// type filter and pagination — reading the newest row out of logs.results would
+// instead follow whichever slice the issues grid last requested.
+export const pickTraceWindow = (alertRuleDetails, clickedLog) => {
+  if (clickedLog) {
+    return {
+      windowStart: clickedLog.time_window_start,
+      windowEnd: clickedLog.time_window_end,
+    };
+  }
+  return {
+    windowStart:
+      alertRuleDetails?.windowStart ?? alertRuleDetails?.window_start,
+    windowEnd: alertRuleDetails?.windowEnd ?? alertRuleDetails?.window_end,
+  };
+};
 
 // Custom hook that combines Zustand store with React hooks and mutations
 export const useAlertSheetView = () => {
@@ -20,12 +43,61 @@ export const useAlertSheetView = () => {
   const navigate = useNavigate();
 
   const { mutate: resolveAlerts, isPending: isResolving } = useMutation({
-    mutationFn: (data) => axios.post(endpoints.project.resolveAlerts, data),
+    mutationFn: async ({ monitor, log_ids }) => {
+      let ids = log_ids;
+      if (monitor) {
+        // The resolve endpoint treats select_all as workspace-wide. Enumerate
+        // this monitor instead, and do not resolve anything until every page
+        // has loaded. Keeping this inside the mutation also keeps it pending.
+        const selectedIds = new Set();
+        let pageNumber = 0;
+        let totalPages = 1;
+        do {
+          const { data } = await axios.get(
+            endpoints.project.getAlertDetails(monitor.id),
+            {
+              params: {
+                ...monitor.params,
+                page_number: pageNumber,
+                page_size: 100,
+              },
+            },
+          );
+          const logs = data?.result?.logs;
+          if (
+            !Array.isArray(logs?.results) ||
+            !Number.isInteger(logs?.metadata?.total_pages) ||
+            logs.metadata.total_pages < 0
+          ) {
+            throw new Error("Could not load the selected issues");
+          }
+          // Bound the walk to the first response rather than chasing new fires.
+          if (pageNumber === 0) totalPages = logs.metadata.total_pages;
+          if (pageNumber < totalPages && logs.results.length === 0) {
+            throw new Error("Could not load the selected issues");
+          }
+          for (const log of logs.results) {
+            if (!log?.id) throw new Error("Could not load the selected issues");
+            if (!monitor.excludingIds.has(log.id)) selectedIds.add(log.id);
+          }
+          pageNumber += 1;
+        } while (pageNumber < totalPages);
+        ids = Array.from(selectedIds);
+      }
+      if (!ids?.length) return null;
+      return axios.post(endpoints.project.resolveAlerts, { log_ids: ids });
+    },
     onSuccess: (data) => {
+      if (!data) return;
       enqueueSnackbar(data.data.result, { variant: "success" });
       store.handleClearSelection();
       refreshGrid();
       handleCancelSelection();
+    },
+    onError: () => {
+      enqueueSnackbar("Failed to resolve issues. Please try again.", {
+        variant: "error",
+      });
     },
   });
 
@@ -57,18 +129,39 @@ export const useAlertSheetView = () => {
     }
   }, [store]);
 
-  const handleViewTrace = useCallback(() => {
-    if (!store?.alertRuleDetails?.project) return;
-    const basePath = `/dashboard/observe/${store?.alertRuleDetails?.project}/llm-tracing`;
-    navigate(basePath);
-    return;
-  }, [navigate, store?.alertRuleDetails?.project]);
+  const handleViewTrace = useCallback(
+    (clickedLog) => {
+      const details = store?.alertRuleDetails;
+      if (!details?.project) return;
+      const { windowStart, windowEnd } = pickTraceWindow(details, clickedLog);
+      navigate(
+        buildAlertTraceLink({
+          projectId: details.project,
+          windowStart,
+          windowEnd,
+          monitorFilters: details.filters,
+          metricType: details.metric_type,
+        }),
+      );
+    },
+    [navigate, store?.alertRuleDetails],
+  );
 
   const handleResolveAlerts = () => {
     if (store?.selectedAll) {
+      const monitorId = useAlertStore.getState().openSheetView;
+      if (!monitorId || monitorId !== store?.alertRuleDetails?.id) return;
       resolveAlerts({
-        select_all: true,
-        exclude_ids: Array.from(store?.excludingIds),
+        monitor: {
+          id: monitorId,
+          params: {
+            search_text: store.searchQuery,
+            ...buildFilterParams(
+              useAlertSheetFilterStore.getState().activeFilters,
+            ),
+          },
+          excludingIds: new Set(store.excludingIds),
+        },
       });
       trackEvent(Events.alertIssueResolvedClicked, {
         [PropertyName.id]: store?.alertRuleDetails?.id,
@@ -86,6 +179,9 @@ export const useAlertSheetView = () => {
 
   // Initialize column definitions
   useEffect(() => {
+    // A chip column never shrinks below its widest chip: the 12 px label, 24 px
+    // of dot, gap and padding, and the cell's 16 px on each side. Wider windows
+    // still share the row by flex.
     const columnDefs = [
       {
         headerName: "Issue",
@@ -98,6 +194,8 @@ export const useAlertSheetView = () => {
         headerName: "Trigger type",
         field: "type",
         flex: 1,
+        // Room for "Warning", the longest trigger type label.
+        minWidth: 108,
         cellRenderer: StatusCell,
         cellRendererParams: (params) => ({
           ...params,
@@ -108,11 +206,16 @@ export const useAlertSheetView = () => {
         headerName: "Status",
         field: "resolved",
         flex: 1,
+        // Room for "Resolved", the longer status label.
+        minWidth: 114,
         cellRenderer: StatusCell,
-        cellRendererParams: (params) => ({
-          ...params,
-          value: params?.data?.resolved === true ? "resolved" : "",
-        }),
+        cellRendererParams: (params) => {
+          let value = "";
+          if (params?.data) {
+            value = params.data.resolved === true ? "resolved" : "open";
+          }
+          return { ...params, value };
+        },
       },
       {
         headerName: "Triggered at",
@@ -186,7 +289,7 @@ export const useAlertSheetView = () => {
                   [PropertyName.list]: [params?.data?.id],
                 });
               } else if (action === "view_trace") {
-                handleViewTrace();
+                handleViewTrace(params?.data);
               }
             },
           };

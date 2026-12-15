@@ -1,8 +1,11 @@
 package ratelimit
 
 import (
+	"math"
 	"sync"
 	"time"
+
+	"github.com/futureagi/agentcc-gateway/internal/redisstate"
 )
 
 // Limiter defines the rate limiting interface.
@@ -13,10 +16,26 @@ type Limiter interface {
 	Stop()
 }
 
+// TokenLimiter is implemented by a limiter that can also hold a token budget.
+//
+// Tokens cannot be counted in advance: a request's cost is known only once the
+// provider has answered. So the budget is checked before the call and charged
+// after it, which lets one request cross the limit before the next is
+// refused. A limit meant to bound spend tolerates that; a limit meant to bound
+// a single request does not, and is not what this is.
+type TokenLimiter interface {
+	// AllowTokens reports whether the window still has budget. It charges
+	// nothing: AddTokens does that once the cost is known.
+	AllowTokens(key string, limit int) (allowed bool, remaining int, resetSeconds int)
+
+	// AddTokens charges tokens against the window.
+	AddTokens(key string, tokens int)
+}
+
 const (
-	windowDuration   = 60 * time.Second
-	cleanupInterval  = 5 * time.Minute
-	staleThreshold   = 2 * windowDuration // evict entries idle for 2 full windows
+	windowDuration  = 60 * time.Second
+	cleanupInterval = 5 * time.Minute
+	staleThreshold  = 2 * windowDuration // evict entries idle for 2 full windows
 )
 
 type windowState struct {
@@ -28,6 +47,7 @@ type windowState struct {
 type RateLimiter struct {
 	mu      sync.Mutex
 	windows map[string]*windowState
+	leases  map[string]map[string]time.Time // in-flight leases by key, then id
 	stopCh  chan struct{}
 }
 
@@ -70,6 +90,40 @@ func (r *RateLimiter) evictStale() {
 	}
 }
 
+// window returns the key's current window, starting a new one when the last
+// has run out. Callers hold r.mu.
+func (r *RateLimiter) window(key string, now time.Time) (w *windowState, resetSeconds int) {
+	w, ok := r.windows[key]
+	if !ok {
+		w = &windowState{windowStart: now}
+		r.windows[key] = w
+	}
+
+	elapsed := now.Sub(w.windowStart)
+	if elapsed >= windowDuration {
+		w.count = 0
+		w.windowStart = now
+		elapsed = 0
+	}
+
+	// Rounded up: a client that waits this long, as Retry-After tells it to,
+	// must land in the next window. Truncating sent it back a fraction of a
+	// second before the reset, to be refused again.
+	resetSeconds = int(math.Ceil((windowDuration - elapsed).Seconds()))
+	if resetSeconds < 1 {
+		resetSeconds = 1
+	}
+	return w, resetSeconds
+}
+
+func remainingUnder(limit int, count int64) int {
+	remaining := int(int64(limit) - count)
+	if remaining < 0 {
+		remaining = 0
+	}
+	return remaining
+}
+
 // Allow checks whether a request is allowed under the given RPM limit.
 // Returns (allowed, remaining, resetSeconds).
 func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
@@ -78,34 +132,91 @@ func (r *RateLimiter) Allow(key string, limit int) (bool, int, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	w, ok := r.windows[key]
-	if !ok {
-		w = &windowState{windowStart: now}
-		r.windows[key] = w
-	}
-
-	// Reset window if expired.
-	elapsed := now.Sub(w.windowStart)
-	if elapsed >= windowDuration {
-		w.count = 0
-		w.windowStart = now
-		elapsed = 0
-	}
-
-	resetSeconds := int((windowDuration - elapsed).Seconds())
-	if resetSeconds < 1 {
-		resetSeconds = 1
-	}
-
+	w, resetSeconds := r.window(key, now)
 	if w.count >= int64(limit) {
 		return false, 0, resetSeconds
 	}
 
 	w.count++
-	remaining := int(int64(limit) - w.count)
-	if remaining < 0 {
-		remaining = 0
-	}
+	return true, remainingUnder(limit, w.count), resetSeconds
+}
 
-	return true, remaining, resetSeconds
+// AllowTokens reports whether the key's token window still has budget.
+func (r *RateLimiter) AllowTokens(key string, limit int) (bool, int, int) {
+	now := time.Now()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	w, resetSeconds := r.window(key, now)
+	if w.count >= int64(limit) {
+		return false, 0, resetSeconds
+	}
+	return true, remainingUnder(limit, w.count), resetSeconds
+}
+
+// AddTokens charges tokens against the key's token window.
+func (r *RateLimiter) AddTokens(key string, tokens int) {
+	if tokens <= 0 {
+		return
+	}
+	now := time.Now()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	w, _ := r.window(key, now)
+	w.count += int64(tokens)
+}
+
+// AllowN admits a request only when every check fits under its limit, and
+// then adds each check's cost (redisstate.MultiLimiter). A refused request
+// adds nothing. Window is the decision's time, which Settle reads back to
+// leave a counter whose window has rolled since alone.
+func (r *RateLimiter) AllowN(checks []redisstate.LimitCheck) redisstate.LimitDecision {
+	now := time.Now()
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for i := range checks {
+		w, reset := r.window(checks[i].Key, now)
+		checks[i].ResetSeconds = reset
+		if w.count >= checks[i].Limit {
+			checks[i].Remaining = 0
+			return redisstate.LimitDecision{Refused: i, Window: now.UnixNano()}
+		}
+	}
+	for i := range checks {
+		w := r.windows[checks[i].Key]
+		w.count += checks[i].Cost
+		checks[i].Remaining = checks[i].Limit - w.count
+		if checks[i].Remaining < 0 {
+			checks[i].Remaining = 0
+		}
+	}
+	return redisstate.LimitDecision{Allowed: true, Refused: -1, Window: now.UnixNano()}
+}
+
+// Settle adds delta to each key's counter, never below 0, when the key's
+// window is still the one AllowN added to at window (a time in UnixNano).
+func (r *RateLimiter) Settle(keys []string, window int64, delta int64, _ bool) {
+	if delta == 0 {
+		return
+	}
+	at := time.Unix(0, window)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for _, key := range keys {
+		w, ok := r.windows[key]
+		if !ok || w.windowStart.After(at) {
+			continue // the window rolled: the reservation went with it
+		}
+		w.count += delta
+		if w.count < 0 {
+			w.count = 0
+		}
+	}
 }

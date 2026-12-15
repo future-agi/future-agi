@@ -157,7 +157,7 @@ function resolveRef(ref) {
 }
 
 function schemaCacheKey(name, options = {}) {
-  return `${name}:coercePrimitives=${Boolean(options.coercePrimitives)}`;
+  return `${name}:${Boolean(options.requestBody)}:${Boolean(options.coercePrimitives)}:${Boolean(options.multipart)}`;
 }
 
 function enumSchema(values) {
@@ -167,8 +167,30 @@ function enumSchema(values) {
   return z.union(literals);
 }
 
+// Real recursive JSON value — scalars, arrays, and objects of JSON values.
+// Used for x-json-value so those fields validate as "any valid JSON" rather
+// than z.any(): a malformed cell (undefined, function, class instance leaking
+// into the payload) fails instead of silently passing.
+const JSON_VALUE_SCHEMA = z.lazy(() =>
+  z.union([
+    z.string(),
+    z.number(),
+    z.boolean(),
+    z.null(),
+    z.array(JSON_VALUE_SCHEMA),
+    z.record(JSON_VALUE_SCHEMA),
+  ]),
+);
+
 function schemaToZod(schema, options = {}) {
   if (!schema || typeof schema !== "object") return z.any();
+
+  if (schema["x-anyOf"]) {
+    return nullableIfNeeded(
+      z.union(schema["x-anyOf"].map((alternative) => schemaToZod(alternative, options))),
+      schema,
+    );
+  }
 
   if (schema["x-string-or-object"]) {
     const { "x-string-or-object": _extension, ...objectSchema } = schema;
@@ -178,8 +200,18 @@ function schemaToZod(schema, options = {}) {
     );
   }
 
+  if (schema["x-string-or-array"]) {
+    return nullableIfNeeded(
+      z.union([z.string(), z.array(z.unknown())]),
+      schema,
+    );
+  }
+
   if (schema["x-json-value"]) {
-    return nullableIfNeeded(z.any(), schema);
+    if (schema["x-nullable"] === false) {
+      return JSON_VALUE_SCHEMA.refine((value) => value !== null);
+    }
+    return nullableIfNeeded(JSON_VALUE_SCHEMA, schema);
   }
 
   if (schema.$ref) {
@@ -193,6 +225,23 @@ function schemaToZod(schema, options = {}) {
       );
     }
     return nullableIfNeeded(definitionSchemaCache.get(cacheKey), schema);
+  }
+
+  // Swagger 2 carries response unions as vendor extensions. Compile the
+  // referenced branches rather than accepting the placeholder object type.
+  const oneOf = schema.oneOf ?? schema["x-oneOf"];
+  if (Array.isArray(oneOf) && oneOf.length) {
+    const branches = oneOf.map((branch) => schemaToZod(branch, options));
+    const union = branches.length === 1 ? branches[0] : z.union(branches);
+    return nullableIfNeeded(
+      union.refine(
+        (value) =>
+          branches.filter((branch) => branch.safeParse(value).success)
+            .length === 1,
+        "Expected exactly one response shape",
+      ),
+      schema,
+    );
   }
 
   if (Array.isArray(schema.enum)) {
@@ -227,9 +276,21 @@ function schemaToZod(schema, options = {}) {
       compiled = options.coercePrimitives
         ? z.coerce.number().int()
         : z.number().int();
+      if (typeof schema.minimum === "number") {
+        compiled = compiled.min(schema.minimum);
+      }
+      if (typeof schema.maximum === "number") {
+        compiled = compiled.max(schema.maximum);
+      }
       break;
     case "number":
       compiled = options.coercePrimitives ? z.coerce.number() : z.number();
+      if (typeof schema.minimum === "number") {
+        compiled = compiled.min(schema.minimum);
+      }
+      if (typeof schema.maximum === "number") {
+        compiled = compiled.max(schema.maximum);
+      }
       break;
     case "boolean":
       compiled = options.coercePrimitives
@@ -239,6 +300,8 @@ function schemaToZod(schema, options = {}) {
     case "string":
       compiled = z.string();
       if (schema.format === "uuid") compiled = compiled.uuid();
+      if (typeof schema.pattern === "string")
+        compiled = compiled.regex(new RegExp(schema.pattern));
       if (Number.isInteger(schema.minLength))
         compiled = compiled.min(schema.minLength);
       if (Number.isInteger(schema.maxLength))
@@ -255,7 +318,21 @@ function schemaToZod(schema, options = {}) {
   return nullableIfNeeded(compiled, schema);
 }
 
-function objectSchemaToZod(schema, options) {
+// Multipart object fields are JSON text on the wire. Decode only the part,
+// then check its contents as ordinary JSON (without form primitive coercion).
+const jsonPart = z.string().transform((text, ctx) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Expected valid JSON",
+    });
+    return z.NEVER;
+  }
+});
+
+function objectSchemaToZod(schema, { multipart, ...options }) {
   const properties = schema.properties || {};
   const required = new Set(schema.required || []);
   const keys = Object.keys(properties);
@@ -284,7 +361,13 @@ function objectSchemaToZod(schema, options) {
       if (isReadOnlyRequestField) {
         return [key, z.any().optional()];
       }
-      let field = schemaToZod(property, options);
+      const part = multipart && (resolveRef(property.$ref)?.schema ?? property);
+      let field =
+        part?.type === "object" &&
+        !part["x-string-or-object"] &&
+        !part["x-json-value"]
+          ? jsonPart.pipe(schemaToZod(property, { requestBody: true }))
+          : schemaToZod(property, options);
       if (!required.has(key)) field = field.optional();
       return [key, field];
     }),
@@ -297,6 +380,20 @@ function objectSchemaToZod(schema, options) {
     compiled = compiled.strict();
   } else {
     compiled = compiled.passthrough();
+  }
+  // Swagger 2 cannot express conditional required/non-null fields natively.
+  for (const [trigger, rule] of Object.entries(
+    schema["x-required-when"] || {},
+  )) {
+    for (const field of rule.fields) {
+      compiled = compiled.refine(
+        (value) => value[trigger] !== rule.value || value[field] != null,
+        {
+          path: [field],
+          message: `Required when ${trigger} is ${rule.value}.`,
+        },
+      );
+    }
   }
   return compiled;
 }
@@ -327,7 +424,30 @@ function parseMaybeJsonBody(data, headers = {}) {
     return Object.fromEntries(data.entries());
   }
 
-  if (typeof data !== "string") return data;
+  if (typeof data !== "string") {
+    // Validate the wire shape, not the in-memory object: axios serializes
+    // plain-object and array bodies with JSON.stringify, which drops
+    // undefined-valued keys (e.g. run_prompt_config.id: undefined).
+    // Validating the raw object would reject payloads whose serialized form
+    // is perfectly valid. Scoped to exactly the shapes axios JSON-serializes
+    // — Blob/File/ArrayBuffer bodies are sent raw and stay untouched here.
+    if (
+      Array.isArray(data) ||
+      (data &&
+        typeof data === "object" &&
+        (Object.getPrototypeOf(data) === Object.prototype ||
+          Object.getPrototypeOf(data) === null))
+    ) {
+      try {
+        return JSON.parse(JSON.stringify(data));
+      } catch {
+        // Circular refs / BigInt — fall back to the raw object, matching
+        // the pre-normalization behavior.
+        return data;
+      }
+    }
+    return data;
+  }
   const contentType =
     headers["Content-Type"] ||
     headers["content-type"] ||
@@ -421,6 +541,8 @@ export function validateContractedRequestConfig(config) {
   const { requestBody, queryParameters } = endpoint.contract;
   if (requestBody) {
     const schema = schemaToZod(requestBody, {
+      multipart:
+        typeof FormData !== "undefined" && config.data instanceof FormData,
       coercePrimitives: isFormLikeBody(config.data),
       requestBody: true,
     });
@@ -497,6 +619,14 @@ export function validateContractedResponse(response) {
     response?.config?.method,
   );
   if (!endpoint) return { ok: true, skipped: true };
+
+  // An empty 204 has no body to check, whatever success schema the endpoint declares.
+  if (
+    Number(response?.status) === 204 &&
+    (response.data == null || response.data === "")
+  ) {
+    return { ok: true, skipped: true, endpoint };
+  }
 
   const schema = responseSchemaFor(endpoint, response?.status);
   if (!schema) return { ok: true, skipped: true, endpoint };

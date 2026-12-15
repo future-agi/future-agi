@@ -1,12 +1,5 @@
-import React, {
-  useMemo,
-  useCallback,
-  useEffect,
-  useRef,
-  startTransition,
-} from "react";
-import PropTypes from "prop-types";
-import { Box, Paper, useTheme, CircularProgress, Alert } from "@mui/material";
+import React, { useMemo, useCallback, useEffect, useRef } from "react";
+import { Box, Paper, useTheme, Alert } from "@mui/material";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router";
 
 import { useObserveHeader } from "../project/context/ObserveHeaderContext";
@@ -29,38 +22,21 @@ import {
 } from "./SessionsView/ReplaySessions/store";
 import { resetTraceGridStore } from "./LLMTracing/states";
 import { resetTabStore } from "./LLMTracing/tabStore";
-
-// Loading component for tab content
-const TabContentLoader = () => (
-  <Box
-    sx={{
-      display: "flex",
-      justifyContent: "center",
-      alignItems: "center",
-      height: "200px",
-      backgroundColor: "background.paper",
-    }}
-  >
-    <CircularProgress />
-  </Box>
-);
-
-// Error boundary component
-const TabErrorBoundary = ({ children }) => {
-  return (
-    <React.Suspense fallback={<TabContentLoader />}>{children}</React.Suspense>
-  );
-};
-
-TabErrorBoundary.propTypes = {
-  children: PropTypes.node.isRequired,
-};
+import { withLiveGridApi } from "src/utils/gridApi";
+import { startObserveTabTimer } from "./LLMTracing/observeActionTimers";
+import ResourceUnavailable from "src/sections/common/ResourceUnavailable/ResourceUnavailable";
+import { getResourceUnavailableKind } from "src/sections/common/ResourceUnavailable/resourceUnavailableKind";
+import { paths } from "src/routes/paths";
+import TabErrorBoundary from "src/components/tab-error-boundary";
+import { OldPageMovedNotice } from "src/sections/insights-hub/MovedToInsightsNotice";
 
 // Map observe tab keys to route + URL params
 const TAB_TO_ROUTE = {
   traces: { route: "llm-tracing", params: { selectedTab: "trace" } },
   sessions: { route: "sessions", params: {} },
   users: { route: "users", params: {} },
+  query: { route: "query", params: {} },
+  insights: { route: "insights", params: {} },
 };
 
 const ObservePage = React.memo(() => {
@@ -69,7 +45,8 @@ const ObservePage = React.memo(() => {
   const location = useLocation();
   const navigate = useNavigate();
   const { observeId } = useParams();
-  const { data: projectDetail } = useGetProjectDetails(observeId);
+  const { data: projectDetail, error: projectDetailError } =
+    useGetProjectDetails(observeId);
   const { data: savedViewsData } = useGetSavedViews(observeId);
   const queryClient = useQueryClient();
 
@@ -108,10 +85,14 @@ const ObservePage = React.memo(() => {
     // would be replaced by `tab=sessions` (or `tab=users`), wiping the
     // active-view-id needed by Save view.
     if (tab && tab.startsWith("view-")) return;
-    if (currentRouteSegment === "sessions") {
+    if (currentRouteSegment === "query") {
+      setActiveTab("query");
+    } else if (currentRouteSegment === "sessions") {
       setActiveTab("sessions");
     } else if (currentRouteSegment === "users") {
       setActiveTab("users");
+    } else if (currentRouteSegment === "insights") {
+      setActiveTab("insights");
     } else if (currentRouteSegment === "llm-tracing") {
       const selectedTab = params.get("selectedTab");
       if (selectedTab === "spans") {
@@ -169,15 +150,7 @@ const ObservePage = React.memo(() => {
         viewTabType = view?.tab_type ?? "traces";
       }
 
-      // Apply effects (activeViewConfig → apply effect → many setters) aren't
-      // urgent for tab responsiveness. Defer via startTransition so the
-      // navigation and URL update feel snappy while the filter apply runs as
-      // a non-blocking transition.
-      startTransition(() => {
-        setActiveViewConfig(activeConfig);
-      });
-
-      // Navigate to the appropriate route
+      let navTo = null;
       if (tabKey.startsWith("view-")) {
         const isUsersView =
           viewTabType === "users" || viewTabType === "user_detail";
@@ -252,9 +225,7 @@ const ObservePage = React.memo(() => {
           }
         }
 
-        navigate(`${basePath}?${params.toString()}`, {
-          replace: true,
-        });
+        navTo = `${basePath}?${params.toString()}`;
       } else {
         const config = TAB_TO_ROUTE[tabKey];
         if (config) {
@@ -262,11 +233,23 @@ const ObservePage = React.memo(() => {
           const params = new URLSearchParams();
           params.set("tab", tabKey);
           Object.entries(config.params).forEach(([k, v]) => params.set(k, v));
-          navigate(`${basePath}?${params.toString()}`, { replace: true });
+          navTo = `${basePath}?${params.toString()}`;
         }
       }
+
+      // Set config + navigate together so React batches them into one render — a
+      // deferred config set left the URL naming a view while config was null.
+      if (navTo && tabKey !== activeTab) {
+        if (tabKey.startsWith("view-")) {
+          startObserveTabTimer("saved_view", viewTabType);
+        } else {
+          startObserveTabTimer(tabKey);
+        }
+      }
+      setActiveViewConfig(activeConfig);
+      if (navTo) navigate(navTo, { replace: true });
     },
-    [observeId, navigate, queryClient, setActiveViewConfig],
+    [observeId, navigate, queryClient, setActiveViewConfig, activeTab],
   );
 
   // Memoized styles
@@ -319,7 +302,7 @@ const ObservePage = React.memo(() => {
       resetSessionsGridStore();
       resetTraceGridStore();
       resetTabStore();
-      headerConfig?.gridApi?.deselectAll();
+      withLiveGridApi(headerConfig?.gridApi, (api) => api.deselectAll?.());
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [observeId]);
@@ -330,6 +313,24 @@ const ObservePage = React.memo(() => {
         <Alert severity="error">
           Invalid observe ID. Please check the URL and try again.
         </Alert>
+      </Box>
+    );
+  }
+
+  // The legacy 400 can also mean a transient failure. Keep cached content in
+  // that case, but honor a definitive refusal even after a successful load.
+  const projectUnavailableKind = getResourceUnavailableKind(projectDetailError, {
+    acceptLegacy400: !projectDetail,
+  });
+  if (projectUnavailableKind) {
+    return (
+      <Box sx={containerStyles}>
+        <ResourceUnavailable
+          kind={projectUnavailableKind}
+          resourceLabel="project"
+          backTo={paths.dashboard.observe}
+          backLabel="Back to Observe"
+        />
       </Box>
     );
   }
@@ -359,6 +360,8 @@ const ObservePage = React.memo(() => {
           activeTab={activeTab}
           onTabChange={handleTabChange}
           projectSource={projectDetail?.source}
+          // The Ask page (Instant eval) has no list config to save as a view.
+          canSaveView={currentRouteSegment !== "ask"}
         />
       </Paper>
 
@@ -368,9 +371,15 @@ const ObservePage = React.memo(() => {
         sx={{ px: 2, flexShrink: 0, bgcolor: "background.paper" }}
       />
 
+      {/* The old Insights and Ask pages point to their Insights hub tabs. */}
+      <OldPageMovedNotice
+        segment={currentRouteSegment}
+        projectId={observeId}
+      />
+
       {/* Content Section */}
       <Box sx={contentStyles}>
-        <TabErrorBoundary>
+        <TabErrorBoundary resetKey={currentRouteSegment}>
           <Outlet />
         </TabErrorBoundary>
       </Box>

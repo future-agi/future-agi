@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import {
   alpha,
@@ -13,13 +13,16 @@ import {
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import ActionForm from "./ActionForm";
 import { enqueueSnackbar } from "notistack";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useWorkspacesList } from "src/api/workspaces/list";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { LoadingButton } from "@mui/lab";
 import axios, { endpoints } from "src/utils/axios";
 import { orgRoleOptions, wsRoleOptions, LEVELS } from "./constant";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { InviteLinksResult, normalizeInvites } from "./invite-links";
 import { ShowComponent } from "src/components/show";
 import { useAuthContext } from "src/auth/hooks";
 import ChipsInput from "src/components/ChipsInput/ChipsInput";
@@ -92,15 +95,31 @@ const editRoleSchema = zodResolver(
   }),
 );
 
+// The workspace role a Member or Viewer is given by default: no higher than
+// their organization role (Viewer -> Workspace Viewer, Member -> Workspace
+// Member). A higher workspace role stays possible as a deliberate choice.
+const defaultWorkspaceLevel = (orgLevel) =>
+  orgLevel === LEVELS.VIEWER
+    ? LEVELS.WORKSPACE_VIEWER
+    : LEVELS.WORKSPACE_MEMBER;
+
 const AllActionForm = ({
   openActionForm,
   onClose,
   userData,
   gridApi,
   workspaceId,
+  showInviteLinks = false,
 }) => {
   const theme = useTheme();
   const queryClient = useQueryClient();
+  // Opt-in, for mounts with no member list behind them to read links off.
+  const { isOSS, isSuccess: modeConfirmed } = useDeploymentMode();
+  const revealInviteLinks = showInviteLinks && modeConfirmed && isOSS;
+  const [inviteLinks, setInviteLinks] = useState(null);
+  const [deliveryWarning, setDeliveryWarning] = useState("");
+  // The request outlives a close, so the next open would show the old batch.
+  const awaitingInviteRef = useRef(false);
   const { user, orgLevel: actorOrgLevel } = useAuthContext();
   const { usersList } = useUserManagementStore();
   const existingEmails = usersList.map((u) => u.email);
@@ -123,25 +142,28 @@ const AllActionForm = ({
   }, [isOwner, isAdmin]);
 
   // Fetch workspace list for the org
-  const { data: workspacesData } = useQuery({
-    queryKey: ["workspace-list-for-invite"],
-    queryFn: () => axios.get(endpoints.workspace.workspaceList),
-    staleTime: 30000,
-  });
-  const allWorkspaces = useMemo(() => {
-    const list =
-      workspacesData?.data?.result?.results ||
-      workspacesData?.data?.results ||
-      [];
-    return list.map((ws) => ({ id: String(ws.id), name: ws.name }));
-  }, [workspacesData]);
+  const { data: workspacesData } = useWorkspacesList();
+  const allWorkspaces = useMemo(
+    () =>
+      (workspacesData || []).map((ws) => ({
+        id: String(ws.id),
+        name: ws.name,
+      })),
+    [workspacesData],
+  );
 
-  // Invite form
+  // Invite form — default workspace role matches the initial org role so a
+  // Viewer invite never silently grants Workspace Member write access.
+  const initialInviteOrgLevel =
+    isOwner || isAdmin ? undefined : LEVELS.VIEWER;
   const inviteForm = useForm({
     defaultValues: {
       emails: [],
-      orgLevel: isOwner || isAdmin ? undefined : LEVELS.VIEWER,
-      wsLevel: LEVELS.WORKSPACE_MEMBER,
+      orgLevel: initialInviteOrgLevel,
+      wsLevel:
+        initialInviteOrgLevel === LEVELS.VIEWER
+          ? LEVELS.WORKSPACE_VIEWER
+          : LEVELS.WORKSPACE_MEMBER,
       workspaceIds: workspaceId ? [workspaceId] : [],
     },
     mode: "onChange",
@@ -154,19 +176,44 @@ const AllActionForm = ({
       orgLevel: userData?.org_level ?? null,
       wsLevel: userData?.ws_level ?? null,
       workspaceIds: [],
-      wsLevel_edit: LEVELS.WORKSPACE_MEMBER,
+      wsLevel_edit: defaultWorkspaceLevel(userData?.org_level),
     },
     mode: "onChange",
     resolver: editRoleSchema,
   });
 
-  // Resend invite form (allows role change before resending)
+  // A workspace-member row omits grants; that is not an empty grant list.
+  const resendWorkspaceGrants = useMemo(
+    () =>
+      Array.isArray(userData?.workspaces)
+        ? userData.workspaces.map((ws) => ({
+            workspace_id: String(ws.workspace_id),
+            level: ws.ws_level,
+          }))
+        : null,
+    [userData],
+  );
+  const resendWorkspaceOptions = useMemo(() => {
+    const options = new Map(allWorkspaces.map((ws) => [ws.id, ws]));
+    (userData?.workspaces || []).forEach((ws) => {
+      const id = String(ws.workspace_id);
+      if (!options.has(id))
+        options.set(id, { id, name: ws.workspace_name || id });
+    });
+    return Array.from(options.values());
+  }, [allWorkspaces, userData]);
+
+  // Resend/renew retains grants, and requires an explicit lower-role landing.
   const resendForm = useForm({
     defaultValues: {
       orgLevel: userData?.org_level ?? LEVELS.VIEWER,
+      workspaceLevels: {},
+      workspaceIds: [],
     },
     mode: "onChange",
   });
+  const resendNeedsWorkspaces = resendForm.watch("orgLevel") < LEVELS.ADMIN;
+  const resendWorkspaceIds = resendForm.watch("workspaceIds") || [];
 
   // Workspace role edit form
   const wsEditForm = useForm({
@@ -178,6 +225,16 @@ const AllActionForm = ({
 
   // Watch edit form org level for workspace selector logic
   const watchedEditOrgLevel = editForm.watch("orgLevel");
+  const watchedEditWsLevel = editForm.watch("wsLevel_edit");
+
+  // A new organization role brings its default workspace role with it.
+  useEffect(() => {
+    if (watchedEditOrgLevel == null) return;
+    editForm.setValue(
+      "wsLevel_edit",
+      defaultWorkspaceLevel(watchedEditOrgLevel),
+    );
+  }, [watchedEditOrgLevel, editForm]);
 
   // Reset edit form when userData changes
   useEffect(() => {
@@ -186,7 +243,7 @@ const AllActionForm = ({
         orgLevel: userData?.org_level ?? null,
         wsLevel: userData?.ws_level ?? null,
         workspaceIds: [],
-        wsLevel_edit: LEVELS.WORKSPACE_MEMBER,
+        wsLevel_edit: defaultWorkspaceLevel(userData?.org_level),
       });
     }
   }, [userData, openActionForm?.action, editForm]);
@@ -205,9 +262,18 @@ const AllActionForm = ({
     if (userData && openActionForm?.action === "resend-invite") {
       resendForm.reset({
         orgLevel: userData?.org_level ?? LEVELS.VIEWER,
+        workspaceLevels: Object.fromEntries(
+          (resendWorkspaceGrants || []).map((grant) => [
+            grant.workspace_id,
+            grant.level,
+          ]),
+        ),
+        workspaceIds: (resendWorkspaceGrants || []).map(
+          (grant) => grant.workspace_id,
+        ),
       });
     }
-  }, [userData, openActionForm?.action, resendForm]);
+  }, [userData, openActionForm?.action, resendForm, resendWorkspaceGrants]);
 
   const refetchData = () => {
     queryClient.invalidateQueries({ queryKey: ["user-detail"] });
@@ -219,6 +285,9 @@ const AllActionForm = ({
     editForm.reset();
     wsEditForm.reset();
     resendForm.reset();
+    setInviteLinks(null);
+    setDeliveryWarning("");
+    awaitingInviteRef.current = false;
     onClose();
   };
 
@@ -232,6 +301,17 @@ const AllActionForm = ({
     onSuccess: (response, variables) => {
       const result = response?.data?.result;
 
+      if (result?.delivery_failed?.length) {
+        const warning = `Invitation saved, but email delivery failed for ${result.delivery_failed.length} recipient(s). Retry delivery from Members or copy an available invite link.`;
+        setDeliveryWarning(warning);
+        enqueueSnackbar(warning, { variant: "warning" });
+        refetchData();
+        if (revealInviteLinks && awaitingInviteRef.current) {
+          setInviteLinks(normalizeInvites(result, variables?.emails));
+        }
+        return;
+      }
+
       // Check if there are errors in the response
       if (result?.errors && result.errors.length > 0) {
         // Display all errors
@@ -242,27 +322,32 @@ const AllActionForm = ({
         return;
       }
 
-      // Success case - show success message only if invites were sent
+      trackEvent(Events.workspaceSendInviteClicked, {
+        [PropertyName.click]: "click",
+        invite_count: variables?.emails?.length ?? 0,
+        orgLevel: variables?.org_level,
+      });
+      refetchData();
+
+      if (revealInviteLinks && awaitingInviteRef.current) {
+        setInviteLinks(normalizeInvites(result, variables?.emails));
+        return;
+      }
+
       const successCount = result?.invited?.length || 0;
       if (successCount > 0) {
         enqueueSnackbar(`Successfully invited ${successCount} user(s)`, {
           variant: "success",
         });
       }
-
-      trackEvent(Events.workspaceSendInviteClicked, {
-        [PropertyName.click]: "click",
-        emails: variables?.emails,
-        orgLevel: variables?.org_level,
-      });
-      refetchData();
       handleOnClose();
     },
+    // `error.result`: the interceptor rejects with the flattened body.
+    meta: { errorHandled: true },
     onError: (error) => {
-      enqueueSnackbar(
-        error?.response?.data?.result || "Failed to send invite",
-        { variant: "error" },
-      );
+      enqueueSnackbar(error?.result || "Failed to send invite", {
+        variant: "error",
+      });
     },
   });
 
@@ -321,6 +406,10 @@ const AllActionForm = ({
 
   // Remove from workspace
   const [showOrgRemoveConfirm, setShowOrgRemoveConfirm] = useState(false);
+  // Removing someone from the organization needs an org Admin or Owner.
+  const canRemoveFromOrganization =
+    isOwner || isAdmin || user?.organization_role === "Admin";
+  const onlyWorkspaceNotice = `This is ${userData?.name || userData?.email || "the member"}'s only workspace, so only an organization Admin or Owner can remove them.`;
   const { mutate: removeWsMemberMutate, isPending: isWsRemovePending } =
     useMutation({
       meta: { errorHandled: true },
@@ -352,8 +441,11 @@ const AllActionForm = ({
     useMutation({
       meta: { errorHandled: true },
       mutationFn: (data) => axios.post(endpoints.rbac.inviteResend, data),
-      onSuccess: () => {
-        enqueueSnackbar("Invite resent successfully", { variant: "success" });
+      onSuccess: (response) => {
+        enqueueSnackbar(
+          response?.data?.result?.message || "Invitation updated",
+          { variant: "success" },
+        );
         refetchData();
         handleOnClose();
       },
@@ -464,7 +556,11 @@ const AllActionForm = ({
 
   const handleInvite = (formData) => {
     const orgLevel = formData.orgLevel ?? LEVELS.VIEWER;
-    const wsLevel = formData.wsLevel ?? LEVELS.WORKSPACE_MEMBER;
+    const defaultWsLevel =
+      orgLevel === LEVELS.VIEWER
+        ? LEVELS.WORKSPACE_VIEWER
+        : LEVELS.WORKSPACE_MEMBER;
+    const wsLevel = formData.wsLevel ?? defaultWsLevel;
     const workspaceIds = formData.workspaceIds || [];
 
     // Build workspace_access array
@@ -476,6 +572,7 @@ const AllActionForm = ({
             level: wsLevel,
           }));
 
+    awaitingInviteRef.current = true;
     inviteMutate({
       emails: formData.emails,
       org_level: orgLevel,
@@ -512,7 +609,8 @@ const AllActionForm = ({
     // the backend ends up keeping the URL-context workspace active even if
     // the user excluded it from their selection.
     if (needsWorkspaces && formData.workspaceIds?.length > 0) {
-      const wsLevel = formData.wsLevel_edit ?? LEVELS.WORKSPACE_MEMBER;
+      const wsLevel =
+        formData.wsLevel_edit ?? defaultWorkspaceLevel(formData.orgLevel);
       payload.workspace_access = formData.workspaceIds.map((wsId) => ({
         workspace_id: wsId,
         level: wsLevel,
@@ -538,6 +636,43 @@ const AllActionForm = ({
       if (formData?.orgLevel != null) {
         payload.org_level = formData.orgLevel;
       }
+      if (formData.orgLevel < LEVELS.ADMIN) {
+        const isDemotion = userData.org_level >= LEVELS.ADMIN;
+        if (resendWorkspaceGrants === null) {
+          // Never replace all grants with the current workspace's projection.
+          if (isDemotion) {
+            resendForm.setError("orgLevel", {
+              message:
+                "Use Organization Members to select workspace access before lowering this role.",
+            });
+            return;
+          }
+        } else {
+          const grants = (formData.workspaceIds || []).map((id) => ({
+            workspace_id: id,
+            level: formData.workspaceLevels?.[id] ?? LEVELS.WORKSPACE_MEMBER,
+          }));
+          const grantsChanged =
+            grants.length !== resendWorkspaceGrants.length ||
+            grants.some(
+              (grant) =>
+                !resendWorkspaceGrants.some(
+                  (original) =>
+                    original.workspace_id === grant.workspace_id &&
+                    original.level === grant.level,
+                ),
+            );
+          if ((isDemotion || grantsChanged) && !grants.length) {
+            resendForm.setError("workspaceIds", {
+              message: "Please select at least one workspace",
+            });
+            return;
+          }
+          // Omission preserves the stored grants exactly, even if the row is stale.
+          if (grantsChanged) payload.workspace_access = grants;
+        }
+      }
+      if (modeConfirmed && isOSS) payload.send_email = false;
       resendInviteMutate(payload);
     } else {
       legacyResendInvite();
@@ -567,16 +702,50 @@ const AllActionForm = ({
     reactivateMutate({ user_id: userData.id });
   };
 
-  // Watch org level to auto-disable ws fields
+  // Watch org level to auto-disable ws fields and keep default workspace role
+  // aligned (selecting Org Viewer defaults workspace role to Workspace Viewer).
   const watchedOrgLevel = inviteForm.watch("orgLevel");
   const isOrgAdminOrAbove =
     watchedOrgLevel != null && watchedOrgLevel >= LEVELS.ADMIN;
+
+  useEffect(() => {
+    if (watchedOrgLevel === LEVELS.VIEWER) {
+      inviteForm.setValue("wsLevel", LEVELS.WORKSPACE_VIEWER, {
+        shouldValidate: true,
+      });
+    } else if (watchedOrgLevel === LEVELS.MEMBER) {
+      inviteForm.setValue("wsLevel", LEVELS.WORKSPACE_MEMBER, {
+        shouldValidate: true,
+      });
+    }
+  }, [watchedOrgLevel, inviteForm]);
 
   // Show workspace selector for Member/Viewer in org-level edit
   const showEditWorkspaceSelector =
     openActionForm?.action === "edit-role" &&
     watchedEditOrgLevel != null &&
     watchedEditOrgLevel < LEVELS.ADMIN;
+  // A workspace role above the organization role is a deliberate grant: say so.
+  const showWorkspaceGrantNote =
+    showEditWorkspaceSelector &&
+    watchedEditWsLevel != null &&
+    watchedEditWsLevel > watchedEditOrgLevel;
+
+  if (inviteLinks) {
+    return (
+      <InviteLinksResult
+        open={Boolean(openActionForm)}
+        invites={inviteLinks}
+        onClose={handleOnClose}
+        onInviteMore={() => {
+          // Clear emails or the next submit re-invites the same batch.
+          inviteForm.resetField("emails");
+          setInviteLinks(null);
+          setDeliveryWarning("");
+        }}
+      />
+    );
+  }
 
   return (
     <Box>
@@ -597,6 +766,11 @@ const AllActionForm = ({
           title="Invite new users"
           formSection={
             <Box display="flex" flexDirection="column" gap={2}>
+              {deliveryWarning && (
+                <Typography role="alert" color="warning.main">
+                  {deliveryWarning}
+                </Typography>
+              )}
               {/* Emails */}
               <Box>
                 <Controller
@@ -629,7 +803,7 @@ const AllActionForm = ({
                 <FormSearchSelectFieldControl
                   control={inviteForm.control}
                   fieldName={"orgLevel"}
-                  label="Organization Role"
+                  label="Organization role"
                   required
                   options={filteredOrgRoleOptions}
                   showClear={false}
@@ -643,7 +817,7 @@ const AllActionForm = ({
                 <FormSearchSelectFieldControl
                   control={inviteForm.control}
                   fieldName={"wsLevel"}
-                  label="Workspace Role"
+                  label="Workspace role"
                   options={wsRoleOptions}
                   showClear={false}
                   size="small"
@@ -740,7 +914,7 @@ const AllActionForm = ({
               <FormSearchSelectFieldControl
                 control={editForm.control}
                 fieldName={"orgLevel"}
-                label="Organization Role"
+                label="Organization role"
                 options={
                   filteredOrgRoleOptions.length > 0
                     ? filteredOrgRoleOptions
@@ -756,7 +930,7 @@ const AllActionForm = ({
                 <FormSearchSelectFieldControl
                   control={editForm.control}
                   fieldName={"wsLevel"}
-                  label="Workspace Role"
+                  label="Workspace role"
                   options={wsRoleOptions}
                   showClear={false}
                   size="small"
@@ -774,12 +948,18 @@ const AllActionForm = ({
                   <FormSearchSelectFieldControl
                     control={editForm.control}
                     fieldName={"wsLevel_edit"}
-                    label="Workspace Role"
+                    label="Workspace role"
                     options={wsRoleOptions}
                     showClear={false}
                     size="small"
                     fullWidth
                   />
+                  {showWorkspaceGrantNote && (
+                    <Typography variant="body2" color="text.secondary">
+                      This workspace role is above their organization role, so
+                      they can still make changes in the selected workspaces.
+                    </Typography>
+                  )}
                   <Controller
                     name="workspaceIds"
                     control={editForm.control}
@@ -892,13 +1072,17 @@ const AllActionForm = ({
           userData={userData}
           showUserData
           showRoleInfo
-          title="Select role and resend invite"
+          title={
+            modeConfirmed && isOSS
+              ? "Renew invitation"
+              : "Select role and resend invite"
+          }
           formSection={
             <Box display="flex" flexDirection="column" gap={2}>
               <FormSearchSelectFieldControl
                 control={resendForm.control}
                 fieldName={"orgLevel"}
-                label="Organization Role"
+                label="Organization role"
                 options={
                   filteredOrgRoleOptions.length > 0
                     ? filteredOrgRoleOptions
@@ -908,6 +1092,70 @@ const AllActionForm = ({
                 size="small"
                 fullWidth
               />
+              {resendNeedsWorkspaces &&
+                (resendWorkspaceGrants !== null ? (
+                  <>
+                    <Controller
+                      name="workspaceIds"
+                      control={resendForm.control}
+                      render={({ field, fieldState }) => (
+                        <Autocomplete
+                          multiple
+                          size="small"
+                          options={resendWorkspaceOptions}
+                          getOptionLabel={(option) => option.name || ""}
+                          value={resendWorkspaceOptions.filter((ws) =>
+                            (field.value || []).includes(ws.id),
+                          )}
+                          onChange={(_, values) => {
+                            const ids = values.map((ws) => ws.id);
+                            ids.forEach((id) => {
+                              if (
+                                resendForm.getValues(`workspaceLevels.${id}`) ==
+                                null
+                              ) {
+                                resendForm.setValue(
+                                  `workspaceLevels.${id}`,
+                                  LEVELS.WORKSPACE_MEMBER,
+                                );
+                              }
+                            });
+                            field.onChange(ids);
+                          }}
+                          isOptionEqualToValue={(option, value) =>
+                            option.id === value.id
+                          }
+                          renderInput={(params) => (
+                            <TextField
+                              {...params}
+                              label="Workspaces"
+                              required
+                              error={!!fieldState.error}
+                              helperText={fieldState.error?.message}
+                            />
+                          )}
+                        />
+                      )}
+                    />
+                    {resendWorkspaceIds.map((id) => (
+                      <FormSearchSelectFieldControl
+                        key={id}
+                        control={resendForm.control}
+                        fieldName={`workspaceLevels.${id}`}
+                        label={`${resendWorkspaceOptions.find((ws) => ws.id === id)?.name || id} role`}
+                        options={wsRoleOptions}
+                        showClear={false}
+                        size="small"
+                        fullWidth
+                      />
+                    ))}
+                  </>
+                ) : (
+                  <Typography variant="body2" color="text.secondary">
+                    Existing workspace access will be kept. To change workspace
+                    access, use Organization Members.
+                  </Typography>
+                ))}
             </Box>
           }
           actionButton={
@@ -921,7 +1169,7 @@ const AllActionForm = ({
                 color="primary"
                 loading={isResendPending || isLegacyResendPending}
               >
-                Send
+                {modeConfirmed && isOSS ? "Renew invitation" : "Send"}
               </LoadingButton>
             </Box>
           }
@@ -947,7 +1195,7 @@ const AllActionForm = ({
           actionButton={
             <Box display="flex" gap={2}>
               <Button variant="outlined" onClick={handleOnClose}>
-                Cancel
+                Keep invite
               </Button>
               <LoadingButton
                 onClick={handleCancelInvite}
@@ -955,7 +1203,7 @@ const AllActionForm = ({
                 color="error"
                 loading={isCancelPending || isLegacyRemovePending}
               >
-                Remove
+                Cancel invite
               </LoadingButton>
             </Box>
           }
@@ -978,7 +1226,7 @@ const AllActionForm = ({
               <FormSearchSelectFieldControl
                 control={wsEditForm.control}
                 fieldName={"wsLevel"}
-                label="Workspace Role"
+                label="Workspace role"
                 options={wsRoleOptions}
                 showClear={false}
                 size="small"
@@ -1019,7 +1267,37 @@ const AllActionForm = ({
       {/* REMOVE FROM WORKSPACE */}
       {/* ============================================================ */}
       <ShowComponent condition={openActionForm?.action === "remove-ws-member"}>
-        {showOrgRemoveConfirm ? (
+        {showOrgRemoveConfirm && !canRemoveFromOrganization ? (
+          <ActionForm
+            open={Boolean(openActionForm)}
+            onClose={() => {
+              setShowOrgRemoveConfirm(false);
+              handleOnClose();
+            }}
+            userData={userData}
+            showUserData
+            showRole
+            title={onlyWorkspaceNotice}
+            actionButton={
+              <Box display="flex" gap={2}>
+                <Button
+                  variant="contained"
+                  onClick={() => {
+                    setShowOrgRemoveConfirm(false);
+                    handleOnClose();
+                  }}
+                >
+                  Close
+                </Button>
+                {/* The organization removal endpoint needs an org Admin or
+                    Owner (IsOrganizationAdmin); the notice above says so. */}
+                <LoadingButton variant="contained" color="error" disabled>
+                  Remove from organization
+                </LoadingButton>
+              </Box>
+            }
+          />
+        ) : showOrgRemoveConfirm ? (
           <ActionForm
             open={Boolean(openActionForm)}
             onClose={() => {
@@ -1128,4 +1406,5 @@ AllActionForm.propTypes = {
   onClose: PropTypes.func,
   gridApi: PropTypes.object,
   workspaceId: PropTypes.string,
+  showInviteLinks: PropTypes.bool,
 };

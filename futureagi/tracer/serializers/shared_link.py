@@ -1,17 +1,27 @@
 from rest_framework import serializers
 
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.email_fields import IDNAEmailField
 from tracer.models.shared_link import (
     AccessType,
     ResourceType,
     SharedLink,
     SharedLinkAccess,
 )
+from tracer.serializers.feed import (
+    FeedDetailCoreSerializer,
+    FeedSidebarSerializer,
+    OverviewResponseSerializer,
+    TracesTabResponseSerializer,
+    TrendsTabResponseSerializer,
+)
 
 SUPPORTED_SHARED_RESOURCE_TYPE_CHOICES = [
     (ResourceType.TRACE.value, ResourceType.TRACE.label),
     (ResourceType.DASHBOARD.value, ResourceType.DASHBOARD.label),
     (ResourceType.PROJECT.value, ResourceType.PROJECT.label),
+    (ResourceType.CALL_EXECUTION.value, ResourceType.CALL_EXECUTION.label),
+    (ResourceType.ERROR_FEED_ISSUE.value, ResourceType.ERROR_FEED_ISSUE.label),
 ]
 
 
@@ -47,6 +57,9 @@ class SharedLinkListSerializer(serializers.ModelSerializer):
         return obj.access_list.filter(deleted=False).count()
 
     def get_share_url(self, obj):
+        # A stored trace or session link holds no token, so it has no URL.
+        if not obj.token:
+            return None
         request = self.context.get("request")
         if request:
             return request.build_absolute_uri(f"/shared/{obj.token}")
@@ -63,7 +76,7 @@ class SharedLinkCreateSerializer(serializers.Serializer):
     )
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
     emails = serializers.ListField(
-        child=serializers.EmailField(),
+        child=IDNAEmailField(),
         required=False,
         default=list,
         help_text="Emails to grant access to (for restricted links).",
@@ -77,7 +90,7 @@ class SharedLinkUpdateSerializer(serializers.Serializer):
 
 
 class AddAccessSerializer(serializers.Serializer):
-    emails = serializers.ListField(child=serializers.EmailField(), min_length=1)
+    emails = serializers.ListField(child=IDNAEmailField(), min_length=1)
 
 
 class SharedLinkDetailSerializer(serializers.ModelSerializer):
@@ -104,6 +117,10 @@ class SharedLinkDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_share_url(self, obj):
+        # A trace or session link has a URL only in the response that issues
+        # its token; once stored it holds no token, so it has none.
+        if not obj.token:
+            return None
         request = self.context.get("request")
         if request:
             return request.build_absolute_uri(f"/shared/{obj.token}")
@@ -149,6 +166,11 @@ class SharedLinkResolvedDataSerializer(serializers.Serializer):
     updated_at = serializers.CharField(required=False, allow_null=True)
     widgets = serializers.ListField(child=serializers.JSONField(), required=False)
     widget_count = serializers.IntegerField(required=False)
+    issue = FeedDetailCoreSerializer(required=False)
+    overview = OverviewResponseSerializer(required=False, allow_null=True)
+    traces = TracesTabResponseSerializer(required=False, allow_null=True)
+    trends = TrendsTabResponseSerializer(required=False, allow_null=True)
+    sidebar = FeedSidebarSerializer(required=False, allow_null=True)
 
 
 class SharedLinkResolveResponseSerializer(serializers.Serializer):
@@ -160,3 +182,11 @@ class SharedLinkResolveResponseSerializer(serializers.Serializer):
 
 class SharedLinkResolveErrorSerializer(ApiTextErrorResponseSerializer):
     pass
+
+
+class SharedIssueTraceQuerySerializer(serializers.Serializer):
+    cluster_id = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional Error Feed cluster ID; responses remain restricted to the shared issue.",
+    )

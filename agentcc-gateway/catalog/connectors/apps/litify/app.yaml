@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "litify"
+version: "1.0.0"
+name: "Litify"
+description: "Enterprise legal operating platform built for high-volume intake, matter workflows, and firm KPIs."
+vendor:
+  name: "Litify"
+  domains:
+    - "litify.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "legal-practice"
+  - "legal-ops"
+  - "litigation"
+tags:
+  - "litify"
+  - "intake"
+  - "matter-plans"
+  - "law-firms"
+docsUrl: "https://www.litify.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.litify.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -20,6 +20,9 @@ export const extractVariables = (content, templateFormat) => {
 
   for (const item of content) {
     if (item.type === "text") {
+      if (typeof item.text !== "string") {
+        continue;
+      }
       if (templateFormat === "jinja") {
         // Jinja2 AST-based extraction (excludes loop/set scoped vars)
         extractJinjaVariables(item.text).forEach((v) => {
@@ -59,16 +62,16 @@ export function isContentNotEmpty(contentArray) {
 
   return contentArray?.some((item) => {
     if (item.type === "text") {
-      return item.text.trim() !== "";
+      return (item.text ?? "").trim() !== "";
     }
     if (item.type === "image_url") {
-      return item.imageUrl?.url?.trim() !== "";
+      return item.image_url?.url?.trim() !== "";
     }
     if (item.type === "audio_url") {
-      return item.audioUrl?.url?.trim() !== "";
+      return item.audio_url?.url?.trim() !== "";
     }
     if (item.type === "pdf_url") {
-      return item.pdfUrl?.url?.trim() !== "";
+      return item.pdf_url?.url?.trim() !== "";
     }
     return false;
   });
@@ -224,3 +227,10 @@ export const PROMPT_RESULT_TYPE_OPTIONS = [
   { label: "Raw", value: PROMPT_RESULT_TYPES.RAW },
   { label: "Markdown", value: PROMPT_RESULT_TYPES.MARKDOWN },
 ];
+
+// The Output view select is as wide as its longest label plus two characters
+// of room, whichever view is picked. Sized to the picked label's letter
+// count, it cut the last letter of "Markdown": wide letters ("M", "w") take
+// more room than an average character.
+export const PROMPT_RESULT_TYPE_INPUT_CH =
+  Math.max(...PROMPT_RESULT_TYPE_OPTIONS.map((o) => o.label.length)) + 2;

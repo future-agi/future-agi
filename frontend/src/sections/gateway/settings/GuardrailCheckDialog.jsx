@@ -1,7 +1,6 @@
 /* eslint-disable react/prop-types */
 import React, { useState, useEffect } from "react";
 import {
-  Dialog,
   DialogTitle,
   DialogContent,
   DialogActions,
@@ -18,11 +17,32 @@ import {
   Divider,
   CircularProgress,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 import axios, { endpoints } from "src/utils/axios";
 import { logger } from "src/utils/logger";
+import {
+  CHECK_ACTIONS,
+  builtinConfigHelp,
+  hasBuiltinConfigEditor,
+  keywordConfigErrors,
+  keywordConfigNeedsJson,
+  selectedConfigErrors,
+} from "./guardrailChecks";
+import { scoresOneOnMatch } from "../guardrails/catalog";
+import {
+  RUNS_AS_LOG,
+  actionChoices,
+  actionHelp,
+  actionName,
+  runsAsLog,
+} from "../guardrails/catalog/actions";
+import {
+  parseLineList,
+  parseTopicList,
+  topicListToText,
+} from "../guardrails/catalog/form-model";
 
-const ACTION_OPTIONS = ["block", "warn", "mask", "log"];
 const CREDENTIAL_MASK = "\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022";
 const CREDENTIAL_KEYS = new Set(["api_key", "secret_key", "access_key"]);
 
@@ -50,12 +70,31 @@ const GuardrailCheckDialog = ({
   checkName,
   initialData,
   providerMeta,
+  absentAction = "block",
+  absentThreshold = 0.8,
+  keywordPolicyEditor = false,
+  keywordPolicyActive = true,
+  selectedPolicyEditor = false,
+  selectedPolicyActive = true,
 }) => {
+  const policyEditor = selectedPolicyEditor || keywordPolicyEditor;
+  const policyActive = selectedPolicyEditor
+    ? selectedPolicyActive
+    : keywordPolicyActive;
+  const editPolicyKeyword = policyEditor && checkName === "keyword-blocklist";
+  const editPolicyBuiltin = policyEditor && hasBuiltinConfigEditor(checkName);
+  const [builtinJson, setBuiltinJson] = useState("{}");
+  const [builtinErrors, setBuiltinErrors] = useState({});
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [keywordConfig, setKeywordConfig] = useState({});
+  const [keywordJson, setKeywordJson] = useState(null);
+  const [keywordErrors, setKeywordErrors] = useState({});
   const [form, setForm] = useState({
     enabled: true,
     action: "block",
     confidence_threshold: 0.8,
   });
+  const [actionRefused, setActionRefused] = useState(false);
   const [providerFields, setProviderFields] = useState({});
   // Track which credential fields had existing values (to avoid overwriting with mask)
   const [maskedCredentials, setMaskedCredentials] = useState({});
@@ -66,14 +105,34 @@ const GuardrailCheckDialog = ({
   useEffect(() => {
     if (!open) return;
 
+    setActionRefused(false);
+
+    if (editPolicyBuiltin) {
+      const config = initialData?.config;
+      setBuiltinJson(
+        JSON.stringify(config === undefined ? {} : config, null, 2),
+      );
+      setBuiltinErrors({});
+    }
+
+    if (editPolicyKeyword) {
+      const config = initialData?.config;
+      setKeywordConfig(config === undefined ? {} : config);
+      setKeywordJson(
+        keywordConfigNeedsJson(config) ? JSON.stringify(config, null, 2) : null,
+      );
+      setKeywordErrors({});
+    }
+
+    setFieldErrors({});
     if (initialData) {
       setForm({
         enabled: initialData.enabled !== false,
-        action: initialData.action || "block",
+        action: initialData.action || absentAction,
         confidence_threshold:
           initialData.confidence_threshold ??
           initialData.confidenceThreshold ??
-          0.8,
+          absentThreshold,
       });
 
       // Extract provider-specific fields from initialData (check both top-level and config sub-object)
@@ -86,11 +145,15 @@ const GuardrailCheckDialog = ({
           if (CREDENTIAL_KEYS.has(key) && val) {
             pf[key] = CREDENTIAL_MASK;
             mc[key] = val; // remember original
-          } else if (type === "multiline-list") {
+          } else if (type === "multiline-list" || type === "line-list") {
             const listValue = Array.isArray(val)
               ? val.join("\n")
               : defaultValue ?? "";
             pf[key] = listValue;
+          } else if (type === "topic-list") {
+            pf[key] = topicListToText(val);
+          } else if (type === "multiselect" || type === "async-multiselect") {
+            pf[key] = Array.isArray(val) ? val : [];
           } else if (val !== undefined && val !== "") {
             pf[key] = val;
           } else {
@@ -108,8 +171,12 @@ const GuardrailCheckDialog = ({
       // Set defaults for provider fields
       if (providerMeta?.fields) {
         const pf = {};
-        providerMeta.fields.forEach(({ key, defaultValue }) => {
-          pf[key] = defaultValue ?? "";
+        providerMeta.fields.forEach(({ key, defaultValue, type }) => {
+          if (type === "multiselect" || type === "async-multiselect") {
+            pf[key] = Array.isArray(defaultValue) ? defaultValue : [];
+          } else {
+            pf[key] = defaultValue ?? "";
+          }
         });
         setProviderFields(pf);
       } else {
@@ -117,7 +184,15 @@ const GuardrailCheckDialog = ({
       }
       setMaskedCredentials({});
     }
-  }, [open, initialData, providerMeta]);
+  }, [
+    open,
+    initialData,
+    providerMeta,
+    absentAction,
+    absentThreshold,
+    editPolicyKeyword,
+    editPolicyBuiltin,
+  ]);
 
   // Fetch async options for async-select fields when dialog opens
   useEffect(() => {
@@ -166,20 +241,74 @@ const GuardrailCheckDialog = ({
   };
 
   const handleSave = () => {
-    const data = {
-      enabled: form.enabled,
-      action: form.action,
-      confidence_threshold: form.confidence_threshold,
-    };
-
-    // Add provider field
-    if (providerMeta?.provider) {
-      data.provider = providerMeta.provider;
+    // Policies accept only the actions the gateway runs. A saved Mask is not
+    // replaced silently: the operator chooses its replacement.
+    if (policyEditor && !CHECK_ACTIONS.includes(form.action)) {
+      setActionRefused(true);
+      return;
     }
 
-    // Add provider-specific fields inside config sub-object
-    if (providerMeta?.fields) {
-      const cfg = {};
+    const hadAction = Boolean(initialData?.action);
+    const hadThreshold =
+      initialData?.confidence_threshold !== undefined ||
+      initialData?.confidenceThreshold !== undefined;
+
+    const data = {
+      enabled: form.enabled,
+    };
+    if (!initialData || hadAction || form.action !== absentAction) {
+      data.action = form.action;
+    }
+    if (
+      !initialData ||
+      hadThreshold ||
+      form.confidence_threshold !== absentThreshold
+    ) {
+      data.confidence_threshold = form.confidence_threshold;
+    }
+
+    if (editPolicyKeyword) {
+      let config = keywordConfig;
+      if (keywordJson !== null) {
+        try {
+          config = JSON.parse(keywordJson);
+        } catch {
+          setKeywordErrors({
+            config: 'Enter valid JSON, for example {"words":["restricted"]}.',
+          });
+          return;
+        }
+      }
+      const errors =
+        form.enabled && policyActive ? keywordConfigErrors(config) : {};
+      setKeywordErrors(errors);
+      if (Object.keys(errors).length) return;
+      data.config = config;
+    }
+
+    if (editPolicyBuiltin) {
+      let config;
+      try {
+        config = JSON.parse(builtinJson);
+      } catch {
+        setBuiltinErrors({
+          config: "Enter valid JSON. Original edits are kept for correction.",
+        });
+        return;
+      }
+      const errors =
+        form.enabled && policyActive
+          ? selectedConfigErrors(checkName, config, form.confidence_threshold)
+          : {};
+      setBuiltinErrors(errors);
+      if (Object.keys(errors).length) return;
+      data.config = config;
+    }
+
+    // Selected policies use lossless config editors; org/provider editors keep
+    // their existing field contract without the selected-only strict validation.
+    if (providerMeta?.fields && !editPolicyKeyword && !editPolicyBuiltin) {
+      const cfg = { ...(initialData?.config || {}) };
       providerMeta.fields.forEach(({ key, type }) => {
         const val = providerFields[key];
         if (
@@ -190,13 +319,46 @@ const GuardrailCheckDialog = ({
           cfg[key] = maskedCredentials[key];
         } else if (type === "multiline-list") {
           const parsed = parseMultilineList(val);
-          if (parsed.length > 0) {
-            cfg[key] = parsed;
+          if (parsed.length > 0) cfg[key] = parsed;
+          else delete cfg[key];
+        } else if (type === "line-list") {
+          const parsed = parseLineList(val);
+          if (parsed.length > 0) cfg[key] = parsed;
+          else delete cfg[key];
+        } else if (type === "topic-list") {
+          const parsed = parseTopicList(val);
+          if (parsed.length > 0) cfg[key] = parsed;
+          else delete cfg[key];
+        } else if (type === "multiselect" || type === "async-multiselect") {
+          const list = Array.isArray(val) ? val : [];
+          if (list.length > 0) cfg[key] = list;
+          else delete cfg[key];
+        } else if (type === "number") {
+          if (val !== undefined && val !== null && val !== "") {
+            const num = Number(val);
+            if (!Number.isNaN(num)) cfg[key] = num;
+          } else {
+            delete cfg[key];
           }
         } else if (val !== undefined && val !== "") {
           cfg[key] = typeof val === "string" ? val.trim() : val;
+        } else {
+          delete cfg[key];
         }
       });
+
+      if (checkName === "input-validation" && form.enabled) {
+        const errs = selectedConfigErrors(
+          "input-validation",
+          cfg,
+          form.confidence_threshold,
+        );
+        if (Object.keys(errs).length > 0) {
+          setFieldErrors(errs);
+          return;
+        }
+      }
+      setFieldErrors({});
       if (Object.keys(cfg).length > 0) {
         data.config = cfg;
       }
@@ -206,9 +368,13 @@ const GuardrailCheckDialog = ({
     onClose();
   };
 
-  const displayName = (checkName || "")
-    .replace(/-/g, " ")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+  // Use the label so the title matches the list — deriving it from the slug
+  // mangles acronyms ("presidio-pii" -> "Presidio Pii").
+  const displayName =
+    providerMeta?.label ||
+    (checkName || "")
+      .replace(/-/g, " ")
+      .replace(/\b\w/g, (c) => c.toUpperCase());
 
   const renderProviderField = (field) => {
     const {
@@ -374,17 +540,26 @@ const GuardrailCheckDialog = ({
             key={key}
             label={label}
             type="number"
-            value={value !== "" ? value : field.defaultValue ?? ""}
-            onChange={(e) => handleFieldChange(key, Number(e.target.value))}
+            value={value !== "" && value !== undefined ? value : field.defaultValue ?? ""}
+            onChange={(e) =>
+              handleFieldChange(
+                key,
+                e.target.value === "" ? "" : Number(e.target.value),
+              )
+            }
             required={required}
             fullWidth
             size="small"
             inputProps={{ min, max, step }}
             placeholder={placeholder}
+            error={Boolean(fieldErrors[key])}
+            helperText={fieldErrors[key] || helperText}
           />
         );
 
       case "multiline-list":
+      case "line-list":
+      case "topic-list":
         return (
           <TextField
             key={key}
@@ -397,7 +572,8 @@ const GuardrailCheckDialog = ({
             multiline
             minRows={4}
             placeholder={placeholder}
-            helperText={helperText}
+            error={Boolean(fieldErrors[key])}
+            helperText={fieldErrors[key] || helperText}
           />
         );
 
@@ -418,10 +594,20 @@ const GuardrailCheckDialog = ({
     }
   };
 
-  const hideConfidence = providerMeta?.hideConfidence === true;
+  const hideConfidence =
+    providerMeta?.hideConfidence === true ||
+    scoresOneOnMatch(checkName, initialData);
+  const choices = actionChoices(checkName, form.action);
+  const actionRunsAsLog = runsAsLog(checkName, form.action);
 
   return (
-    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth>
+    <ClosableDialog
+      open={open}
+      onClose={onClose}
+      maxWidth={false}
+      PaperProps={{ sx: { maxWidth: 720 } }}
+      fullWidth
+    >
       <DialogTitle>
         Configure: {displayName}
         {providerMeta?.description && (
@@ -448,12 +634,28 @@ const GuardrailCheckDialog = ({
             select
             label="Action"
             value={form.action}
-            onChange={(e) => setForm((p) => ({ ...p, action: e.target.value }))}
+            onChange={(e) => {
+              setActionRefused(false);
+              setForm((p) => ({ ...p, action: e.target.value }));
+            }}
             fullWidth
+            error={actionRefused}
+            helperText={
+              actionRefused
+                ? "Choose Block, Warn or Log."
+                : actionRunsAsLog
+                  ? RUNS_AS_LOG
+                  : actionHelp(form.action)
+            }
+            SelectProps={{ renderValue: (action) => actionName(action) }}
           >
-            {ACTION_OPTIONS.map((a) => (
-              <MenuItem key={a} value={a}>
-                {a.charAt(0).toUpperCase() + a.slice(1)}
+            {choices.map((choice) => (
+              <MenuItem
+                key={choice.value}
+                value={choice.value}
+                disabled={choice.disabled}
+              >
+                {choice.label}
               </MenuItem>
             ))}
           </TextField>
@@ -481,23 +683,136 @@ const GuardrailCheckDialog = ({
             </Stack>
           )}
 
-          {/* Provider-specific fields */}
-          {providerMeta?.fields?.length > 0 && (
+          {editPolicyKeyword && (
             <>
               <Divider />
-              <Typography variant="subtitle2">Provider Settings</Typography>
-              {providerMeta.fields.map(renderProviderField)}
+              {keywordJson !== null ? (
+                <TextField
+                  label="Keyword configuration (JSON)"
+                  value={keywordJson}
+                  onChange={(event) => {
+                    setKeywordJson(event.target.value);
+                    setKeywordErrors({});
+                  }}
+                  multiline
+                  minRows={5}
+                  fullWidth
+                  size="small"
+                  error={Object.keys(keywordErrors).length > 0}
+                  helperText={
+                    Object.values(keywordErrors).join(" ") ||
+                    'Original configuration is shown without changes. Use a words array, for example {"words":["restricted"]}.'
+                  }
+                />
+              ) : (
+                <>
+                  <TextField
+                    label="Blocked Keywords"
+                    value={(keywordConfig.words || []).join("\n")}
+                    onChange={(event) => {
+                      const words =
+                        event.target.value === ""
+                          ? []
+                          : event.target.value.split("\n");
+                      setKeywordConfig((prev) => ({ ...prev, words }));
+                      setKeywordErrors({});
+                    }}
+                    multiline
+                    minRows={4}
+                    fullWidth
+                    size="small"
+                    error={Boolean(keywordErrors.words)}
+                    helperText={
+                      keywordErrors.words ||
+                      "One phrase per line; no blank lines. Spaces and commas are literal. Matching ignores case; * is a wildcard."
+                    }
+                  />
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={keywordConfig.whole_word === true}
+                        onChange={(_, wholeWord) =>
+                          setKeywordConfig((prev) => ({
+                            ...prev,
+                            whole_word: wholeWord,
+                          }))
+                        }
+                      />
+                    }
+                    label={<Typography variant="s1">Whole word</Typography>}
+                  />
+                  <TextField
+                    label="Max matches"
+                    type="number"
+                    value={keywordConfig.max_matches ?? ""}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setKeywordConfig((prev) => {
+                        const next = { ...prev };
+                        if (value === "") delete next.max_matches;
+                        else next.max_matches = Number(value);
+                        return next;
+                      });
+                      setKeywordErrors({});
+                    }}
+                    size="small"
+                    inputProps={{ min: 1, step: 1 }}
+                    error={Boolean(keywordErrors.max_matches)}
+                    helperText={
+                      keywordErrors.max_matches ||
+                      "Optional positive integer; defaults to 1. Match count divided by this value determines the score."
+                    }
+                  />
+                </>
+              )}
             </>
           )}
+
+          {editPolicyBuiltin && (
+            <>
+              <Divider />
+              <TextField
+                label={`${displayName} configuration (JSON)`}
+                value={builtinJson}
+                onChange={(event) => {
+                  setBuiltinJson(event.target.value);
+                  setBuiltinErrors({});
+                }}
+                multiline
+                minRows={6}
+                fullWidth
+                size="small"
+                error={Object.keys(builtinErrors).length > 0}
+                helperText={
+                  Object.values(builtinErrors).join(" ") ||
+                  "Original configuration is shown without changes. Unknown keys are preserved."
+                }
+              />
+              <Typography variant="s3" color="text.secondary">
+                {builtinConfigHelp(checkName)}
+              </Typography>
+            </>
+          )}
+
+          {/* Provider-specific fields */}
+          {!editPolicyKeyword &&
+            !editPolicyBuiltin &&
+            providerMeta?.fields?.length > 0 && (
+              <>
+                <Divider />
+                <Typography variant="subtitle2">Provider Settings</Typography>
+                {providerMeta.fields.map(renderProviderField)}
+              </>
+            )}
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <Button variant="contained" onClick={handleSave}>
+        <Button variant="contained" color="primary" onClick={handleSave}>
           Save
         </Button>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

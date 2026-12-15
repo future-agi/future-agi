@@ -1,4 +1,4 @@
-import { Box, Drawer, IconButton, Typography, Link } from "@mui/material";
+import { Box, IconButton, Typography, Link } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
@@ -12,7 +12,8 @@ import AddSDKModal from "./AddSDKModal";
 import SyntheticDataDrawer from "../AddRowDrawer/CreateSyntheticData";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
 import ExistingDatasetModal from "../AddRowDrawer/ExistingDatasetModal";
-import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { useFeatureLocked, CAPABILITY } from "src/hooks/useCapabilities";
+import SideDrawer from "src/components/side-drawer";
 
 const options = [
   {
@@ -89,8 +90,13 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
   const [syntheticDataDrawerOpen, setSyntheticDataDrawerOpen] = useState(false);
 
   const navigate = useNavigate();
-  const { isOSS } = useDeploymentMode();
-  const filteredOptions = isOSS
+  // Hide the Synthetic Data tile while capabilities load or when denied
+  // (fail closed) so it never flashes for a deployment/plan without it. The
+  // route is separately guarded by CapabilityGate for deep-links.
+  const { locked: syntheticLocked } = useFeatureLocked(
+    CAPABILITY.SYNTHETIC_DATA,
+  );
+  const filteredOptions = syntheticLocked
     ? options.filter((o) => o.id !== "synthetic-data")
     : options;
 
@@ -133,17 +139,15 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
         datasetId={null}
         refreshGrid={refreshGrid}
       />
-      <Drawer
-        anchor="right"
+      <SideDrawer
         open={open}
         onClose={onClose}
+        size="sm"
         PaperProps={{
           sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 9999,
-            borderRadius: "10px",
-            backgroundColor: "background.paper",
           },
         }}
         ModalProps={{
@@ -181,7 +185,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
                     <Link
                       href="https://docs.futureagi.com/docs/dataset"
                       underline="always"
-                      color="blue.500"
+                      color="status.info.fg"
                       target="_blank"
                       rel="noopener noreferrer"
                       fontWeight="fontWeightMedium"
@@ -198,7 +202,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
                   onClick={onClose}
                   sx={{ position: "absolute", top: "10px", right: "12px" }}
                 >
-                  <Iconify icon="mingcute:close-line" color="text.primary" />
+                  <Iconify icon="solar:close-linear" color="text.primary" />
                 </IconButton>
               </Box>
               <Box
@@ -270,7 +274,7 @@ const AddDatasetDrawer = ({ open, onClose, refreshGrid }) => {
             closeDrawer={onClose}
           />
         </Box>
-      </Drawer>
+      </SideDrawer>
     </>
   );
 };

@@ -2,15 +2,10 @@ import PropTypes from "prop-types";
 
 const collapsedHeight = "150px";
 const expandedHeight = "300px";
-const lineClamp = 6;
 
 export const collapsedStyles = {
   maxHeight: collapsedHeight,
-  display: "-webkit-box",
-  WebkitLineClamp: lineClamp,
-  WebkitBoxOrient: "vertical",
-  overflowY: "hidden",
-  textOverflow: "ellipsis",
+  overflow: "hidden",
 };
 
 export const expandedStyles = {
@@ -23,7 +18,8 @@ export const expandedStyles = {
 
 export const commonPropTypes = {
   value: PropTypes.any,
-  valueReason: PropTypes.array,
+  // CustomCellRender passes value_infos.reason as a string (toString()).
+  valueReason: PropTypes.oneOfType([PropTypes.string, PropTypes.array]),
   formattedValueReason: PropTypes.func.isRequired,
   originType: PropTypes.string,
   metadata: PropTypes.any,
@@ -64,6 +60,12 @@ export const DataTypes = {
   IMAGES: "images",
   FILE: "document",
   PERSONA: "persona",
+  // Round 2 (R2-SPEC P5 / P6): pass through the wire like `json`.
+  CONVERSATION: "conversation",
+  CHECKS: "checks",
+  TRACE: "trace",
+  ENUM: "enum",
+  VIDEO: "video",
 };
 
 export const OutputTypes = {
@@ -75,6 +77,16 @@ export const StatusTypes = {
   RUNNING: "running",
   ERROR: "error",
 };
+
+// Column-level statuses meaning the column is still computing. Shared with the
+// grid polling gate in DevelopDataV2.
+export const RefreshStatus = [
+  "Running",
+  "NotStarted",
+  "Editing",
+  "ExperimentEvaluation",
+  "PartialRun",
+];
 
 export const OriginTypes = {
   EVALUATION: "evaluation",

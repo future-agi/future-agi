@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "formance-mcp"
+version: "1.0.0"
+name: "Formance Ledger MCP"
+description: "Local stdio MCP server querying and posting double-entry Numscript transactions in Formance Ledger."
+vendor:
+  name: "Formance"
+  domains:
+    - "formance.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "ledgers"
+  - "payments"
+  - "open-source"
+tags:
+  - "formance"
+  - "numscript"
+  - "double-entry"
+  - "fintech"
+docsUrl: "https://docs.formance.com/api"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.formance.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

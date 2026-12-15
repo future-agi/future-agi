@@ -1,6 +1,8 @@
 import React from "react";
-import { Box } from "@mui/material";
-import StatusChip from "src/components/custom-status-chip/CustomStatusChip";
+import { Box, ButtonBase, Tooltip } from "@mui/material";
+import { useNavigate } from "react-router-dom";
+import StatusBadge from "src/components/status-badge";
+import { paths } from "src/routes/paths";
 import VersionCellRenderer from "src/sections/workbench/createPrompt/Metrics/CellRenderers/VersionCellRenderer";
 import LabelCellRenderer from "src/sections/workbench/createPrompt/Metrics/CellRenderers/LabelCellRenderer";
 import { interpolateColorTokenBasedOnScore } from "src/utils/utils";
@@ -20,6 +22,7 @@ import {
 import { useNavigationHandlers } from "./useNavigationHandlers";
 
 const CustomTraceRenderer = (params) => {
+  const navigate = useNavigate();
   const column = params.colDef.context?.sourceColumn;
   const colId = column?.id;
   const value = params.value;
@@ -29,6 +32,10 @@ const CustomTraceRenderer = (params) => {
   const isReason = column?.sourceField === "reason";
   const isEval = column?.groupBy === "Evaluation Metrics" && !isReason;
   const isAnnotation = column?.groupBy === "Annotation Metrics";
+
+  // Span-level cells carry a single span's eval (Pass/Fail is 0 or 100);
+  // trace/voice cells are aggregated (Pass/Fail arrives as an averaged rate).
+  const isSpanLevel = params.context?.entityType === "span";
 
   const projectId = data?.project_id;
   const traceIdFromRow = data?.trace_id;
@@ -72,7 +79,45 @@ const CustomTraceRenderer = (params) => {
   if (colId === CELL_TYPES.STATUS && value) {
     return (
       <Box paddingX={1.5}>
-        <StatusChip label={value} status={value} />
+        <StatusBadge label={value} status={value} />
+      </Box>
+    );
+  }
+
+  if (colId === "issues") {
+    const list = Array.isArray(value) ? value : [];
+    if (!list.length) return null;
+    const first = list[0];
+    const countLabel = list.length === 1 ? "1 issue" : `${list.length} issues`;
+    const tooltipText = list
+      .map((iss, idx) => `${idx + 1}. ${iss.title || "Error Feed issue"}`)
+      .join("\n");
+    return (
+      <Box
+        sx={{
+          display: "flex",
+          alignItems: "center",
+          height: "100%",
+          px: 1,
+        }}
+      >
+        <Tooltip
+          title={<Box sx={{ whiteSpace: "pre-line" }}>{tooltipText}</Box>}
+          arrow
+          placement="top"
+        >
+          <ButtonBase
+            onClick={(e) => {
+              e.stopPropagation();
+              if (first?.cluster_id) {
+                navigate(paths.dashboard.errorFeed.detail(first.cluster_id));
+              }
+            }}
+            sx={{ borderRadius: 0.5 }}
+          >
+            <StatusBadge role="danger" label={countLabel} size="sm" />
+          </ButtonBase>
+        </Tooltip>
       </Box>
     );
   }
@@ -82,7 +127,9 @@ const CustomTraceRenderer = (params) => {
   }
 
   if (RENDERER_CONFIG.timestampColumns?.includes(colId)) {
-    return <TimestampCell value={value} />;
+    return (
+      <TimestampCell value={value} compact={Boolean(params.context?.isPhone)} />
+    );
   }
 
   if (RENDERER_CONFIG.tagColumns?.includes(colId)) {
@@ -104,13 +151,19 @@ const CustomTraceRenderer = (params) => {
   if (isEval && column?.outputType === "Pass/Fail") {
     return (
       <div style={{ height: "100%", width: "100%", padding: 0, margin: 0 }}>
-        <EvaluationCell value={value} column={column} />
+        <EvaluationCell
+          value={value}
+          column={column}
+          isSpanLevel={isSpanLevel}
+        />
       </div>
     );
   }
 
   if (isEval) {
-    return <EvaluationCell value={value} column={column} />;
+    return (
+      <EvaluationCell value={value} column={column} isSpanLevel={isSpanLevel} />
+    );
   }
 
   if (isAnnotation) {
@@ -126,7 +179,7 @@ const CustomTraceRenderer = (params) => {
   }
 
   if (RENDERER_CONFIG.tokenColumns.includes(colId)) {
-    return <TokenCell value={value} data={data} />;
+    return <TokenCell value={value} data={data} colId={colId} />;
   }
 
   // Default cell renderer
@@ -138,7 +191,11 @@ const CustomTraceRenderer = (params) => {
       color={color}
       alignRight={alignRight}
       applyQuickFilters={params.applyQuickFilters}
+      // Set by the Traces and Spans grids (defaultColDef.cellRendererParams);
+      // other grids leave it off and keep the funnel at the tooltip level.
+      quickFilterBelowDrawers={params.quickFilterBelowDrawers}
       onCellClick={() => {
+        if (params.context?.disableCellNavigation) return;
         if (colId === CELL_TYPES.TRACE_ID) {
           handleTraceClick(traceIdFromCell);
         }

@@ -12,10 +12,17 @@ import {
   MenuItem,
   Popover,
   Switch,
+  Tab,
   Typography,
 } from "@mui/material";
 import Iconify from "src/components/iconify";
+import { SegmentedTabs } from "src/components/tabs/tabs";
+import CustomTooltip from "src/components/tooltip/CustomTooltip";
 import { getTypeConfig } from "./spanTypeConfig";
+import { SpanTypes } from "src/utils/constant";
+
+// Shown on a control this release keeps visible but cannot run.
+const NOT_IN_RELEASE = "Not available in this release";
 
 // ---------------------------------------------------------------------------
 // Default config — used for "Reset view"
@@ -40,10 +47,10 @@ export const DEFAULT_VIEW_CONFIG = {
 const SectionHeader = ({ children }) => (
   <Typography
     sx={{
-      fontSize: 11,
+      fontSize: 12,
       fontWeight: 400,
       color: "text.secondary",
-      letterSpacing: "0.04em",
+      letterSpacing: 0,
       px: 0.5,
       pt: 1,
       pb: 0.25,
@@ -57,118 +64,94 @@ const SectionHeader = ({ children }) => (
 
 SectionHeader.propTypes = { children: PropTypes.node };
 
-const MetricToggle = ({ label, checked, onChange }) => (
-  <Box
-    sx={{
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-      px: 0.5,
-      py: 0.25,
-      borderRadius: "4px",
-      "&:hover": { bgcolor: "action.hover" },
-    }}
-  >
-    <Typography
+// With `disabledReason` the switch stays off, takes no input and explains
+// why on hover and on keyboard focus (aria-disabled keeps it focusable).
+const MetricToggle = ({ label, checked, onChange, disabledReason }) => {
+  const row = (
+    <Box
       sx={{
-        fontSize: 14,
-        fontFamily: "'IBM Plex Sans', sans-serif",
-        color: "text.primary",
-        overflow: "hidden",
-        textOverflow: "ellipsis",
-        whiteSpace: "nowrap",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        px: 0.5,
+        py: 0.25,
+        borderRadius: "4px",
+        "&:hover": { bgcolor: "action.hover" },
+        ...(disabledReason && { cursor: "not-allowed" }),
       }}
     >
-      {label}
-    </Typography>
-    <Switch
+      <Typography
+        sx={{
+          fontSize: 12,
+          fontFamily: "'IBM Plex Sans', sans-serif",
+          color: disabledReason ? "text.disabled" : "text.primary",
+          overflow: "hidden",
+          textOverflow: "ellipsis",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {label}
+      </Typography>
+      {disabledReason ? (
+        <Switch
+          size="small"
+          checked={false}
+          color="primary"
+          disableRipple
+          inputProps={{ "aria-disabled": true, "aria-label": label }}
+          sx={{ opacity: 0.5, cursor: "not-allowed" }}
+        />
+      ) : (
+        <Switch
+          size="small"
+          checked={checked}
+          onChange={onChange}
+          color="primary"
+          inputProps={{ "aria-label": label }}
+        />
+      )}
+    </Box>
+  );
+
+  if (!disabledReason) return row;
+  return (
+    <CustomTooltip
+      show
+      describeChild
+      title={disabledReason}
+      placement="left"
+      arrow
       size="small"
-      checked={checked}
-      onChange={onChange}
-      color="primary"
-    />
-  </Box>
-);
+    >
+      {row}
+    </CustomTooltip>
+  );
+};
 
 MetricToggle.propTypes = {
   label: PropTypes.string.isRequired,
   checked: PropTypes.bool,
   onChange: PropTypes.func,
+  disabledReason: PropTypes.string,
 };
 
 // ---------------------------------------------------------------------------
 // View mode tabs — large pills with icon on top + label below
 // ---------------------------------------------------------------------------
 const VIEW_MODES = [
-  { key: "tree", label: "Trace View", icon: "mdi:sitemap-outline" },
+  { key: "tree", label: "Trace View", icon: "solar:graph-linear" },
   {
     key: "timeline",
     label: "Timeline View",
-    icon: "mdi:timeline-clock-outline",
+    icon: "solar:clock-circle-linear",
   },
 ];
-
-const ViewTabButton = ({ icon, label, isActive, onClick }) => (
-  <ButtonBase
-    onClick={onClick}
-    sx={{
-      display: "flex",
-      flexDirection: "column",
-      alignItems: "center",
-      justifyContent: "center",
-      gap: "2px",
-      flex: 1,
-      py: 0.75,
-      px: 1,
-      borderRadius: "4px",
-      bgcolor: isActive ? "background.paper" : "transparent",
-      boxShadow: isActive ? "2px 2px 6px 0px rgba(0,0,0,0.08)" : "none",
-      "&:hover": { bgcolor: isActive ? "background.paper" : "action.hover" },
-    }}
-  >
-    <Iconify
-      icon={icon}
-      width={16}
-      sx={{
-        color: isActive ? "text.primary" : "text.secondary",
-        flexShrink: 0,
-      }}
-    />
-    <Typography
-      sx={{
-        fontSize: 12,
-        fontWeight: 400,
-        color: isActive ? "text.primary" : "text.secondary",
-        whiteSpace: "nowrap",
-        fontFamily: "'IBM Plex Sans', sans-serif",
-        lineHeight: "18px",
-      }}
-    >
-      {label}
-    </Typography>
-  </ButtonBase>
-);
-
-ViewTabButton.propTypes = {
-  icon: PropTypes.string.isRequired,
-  label: PropTypes.string.isRequired,
-  isActive: PropTypes.bool,
-  onClick: PropTypes.func,
-};
 
 // ---------------------------------------------------------------------------
 // Span type options
 // ---------------------------------------------------------------------------
 
-const SPAN_TYPES = [
-  { key: "chain", label: "Chain" },
-  { key: "tool", label: "Tool" },
-  { key: "llm", label: "LLM" },
-  { key: "agent", label: "Agent" },
-  { key: "retriever", label: "Retriever" },
-  { key: "embedding", label: "Embedding" },
-  { key: "generation", label: "Generation" },
-];
+const SPAN_TYPES = SpanTypes.map((s) => ({ key: s.value, label: s.label }));
 
 // ---------------------------------------------------------------------------
 // TraceDisplayPanel
@@ -232,41 +215,34 @@ const TraceDisplayPanel = ({
       slotProps={{
         paper: {
           sx: {
-            width: 335,
+            width: 320,
             maxHeight: 560,
             mt: 0.5,
             p: 1,
-            border: "1px solid",
-            borderColor: "divider",
-            boxShadow: "1px 1px 12px 10px rgba(0,0,0,0.04)",
-            borderRadius: "4px",
+            borderRadius: "8px",
           },
         },
       }}
     >
-      {/* View mode tabs — pill toggle */}
-      <Box
-        sx={{
-          display: "flex",
-          gap: 0,
-          bgcolor: "background.neutral",
-          borderRadius: "4px",
-          p: 0.5,
-        }}
+      {/* View mode tabs */}
+      <SegmentedTabs
+        value={viewMode}
+        onChange={(_, key) => onViewModeChange?.(key)}
+        sx={{ width: "100%", "& .MuiTab-root": { flex: 1 } }}
       >
         {VIEW_MODES.map((mode) => (
-          <ViewTabButton
+          <Tab
             key={mode.key}
-            icon={mode.icon}
+            value={mode.key}
+            icon={<Iconify icon={mode.icon} width={16} />}
+            iconPosition="start"
             label={mode.label}
-            isActive={viewMode === mode.key}
-            onClick={() => onViewModeChange?.(mode.key)}
           />
         ))}
-      </Box>
+      </SegmentedTabs>
 
       {/* TRACE VIEW section */}
-      <SectionHeader>TRACE VIEW</SectionHeader>
+      <SectionHeader>Trace view</SectionHeader>
       <Box
         sx={{
           display: "flex",
@@ -279,7 +255,7 @@ const TraceDisplayPanel = ({
       >
         <Typography
           sx={{
-            fontSize: 14,
+            fontSize: 12,
             fontFamily: "'IBM Plex Sans', sans-serif",
             color: "text.primary",
           }}
@@ -304,7 +280,7 @@ const TraceDisplayPanel = ({
           <Typography
             noWrap
             sx={{
-              fontSize: 13,
+              fontSize: 12,
               fontFamily: "'IBM Plex Sans', sans-serif",
               color: "text.primary",
               flex: 1,
@@ -313,7 +289,11 @@ const TraceDisplayPanel = ({
           >
             {displayLabel}
           </Typography>
-          <Iconify icon="mdi:chevron-down" width={16} color="text.secondary" />
+          <Iconify
+            icon="solar:alt-arrow-down-linear"
+            width={16}
+            color="text.secondary"
+          />
         </ButtonBase>
       </Box>
 
@@ -324,7 +304,7 @@ const TraceDisplayPanel = ({
         onClose={() => setSpanTypeAnchor(null)}
         anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
         transformOrigin={{ vertical: "top", horizontal: "right" }}
-        slotProps={{ paper: { sx: { minWidth: 180, mt: 0.5 } } }}
+        slotProps={{ paper: { sx: { minWidth: 200, mt: 0.5 } } }}
       >
         {SPAN_TYPES.map((st) => {
           const cfg = getTypeConfig(st.key);
@@ -345,7 +325,7 @@ const TraceDisplayPanel = ({
                 width={16}
                 sx={{ color: cfg.color, flexShrink: 0 }}
               />
-              <Typography sx={{ fontSize: 13 }}>{st.label}</Typography>
+              <Typography sx={{ fontSize: 12 }}>{st.label}</Typography>
             </MenuItem>
           );
         })}
@@ -353,8 +333,9 @@ const TraceDisplayPanel = ({
 
       <Divider sx={{ my: 0.75 }} />
 
-      {/* SPAN METRICS section */}
-      <SectionHeader>SPAN METRICS</SectionHeader>
+      {/* SPAN METRICS section — only the metrics the tree and the timeline
+          draw on each span */}
+      <SectionHeader>Span metrics</SectionHeader>
       <MetricToggle
         label="Latency"
         checked={visibleMetrics?.latency ?? true}
@@ -388,15 +369,19 @@ const TraceDisplayPanel = ({
 
       <Divider sx={{ my: 0.75 }} />
 
-      {/* AGENT GRAPH section */}
-      <SectionHeader>AGENT GRAPH</SectionHeader>
-      <MetricToggle
-        label="Show agent graph"
-        checked={showAgentGraph ?? true}
-        onChange={() => onToggleAgentGraph?.()}
-      />
+      {/* AGENT GRAPH section — the timeline layout has no agent graph */}
+      {viewMode !== "timeline" && (
+        <>
+          <SectionHeader>Agent graph</SectionHeader>
+          <MetricToggle
+            label="Show agent graph"
+            checked={showAgentGraph ?? true}
+            onChange={() => onToggleAgentGraph?.()}
+          />
 
-      <Divider sx={{ my: 0.75 }} />
+          <Divider sx={{ my: 0.75 }} />
+        </>
+      )}
 
       {/* SETTINGS section */}
       <SectionHeader>SETTINGS</SectionHeader>
@@ -415,7 +400,7 @@ const TraceDisplayPanel = ({
             onClose();
           }}
           sx={{
-            fontSize: 14,
+            fontSize: 12,
             fontFamily: "'IBM Plex Sans', sans-serif",
             color: "text.primary",
             py: 0.5,
@@ -423,21 +408,48 @@ const TraceDisplayPanel = ({
         >
           Reset
         </ButtonBase>
-        {!hideSetDefault && (
+        {!hideSetDefault && onSetDefaultView && (
           <ButtonBase
             onClick={() => {
-              onSetDefaultView?.();
+              onSetDefaultView();
               onClose();
             }}
             sx={{
-              fontSize: 14,
+              fontSize: 12,
               fontFamily: "'IBM Plex Sans', sans-serif",
-              color: "#573FCC",
+              color: "text.link",
               py: 0.5,
             }}
           >
-            Set default for everyone
+            Share with project
           </ButtonBase>
+        )}
+        {/* No handler (the drawer passes none, so it never shares): kept
+            visible but disabled, with no click path, under the label the
+            Observe views use. */}
+        {!hideSetDefault && !onSetDefaultView && (
+          <CustomTooltip
+            show
+            describeChild
+            title={NOT_IN_RELEASE}
+            placement="top"
+            arrow
+            size="small"
+          >
+            <ButtonBase
+              aria-disabled
+              disableRipple
+              sx={{
+                fontSize: 13,
+                fontFamily: "'IBM Plex Sans', sans-serif",
+                color: "text.disabled",
+                py: 0.5,
+                cursor: "not-allowed",
+              }}
+            >
+              Share with project
+            </ButtonBase>
+          </CustomTooltip>
         )}
       </Box>
       <Box sx={{ pb: 0.5 }} />

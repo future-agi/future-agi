@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "creatomate"
+version: "1.0.0"
+name: "Creatomate"
+description: "Automate dynamic social videos, branded templates, and animated banners via Creatomate."
+vendor:
+  name: "Creatomate"
+  domains:
+    - "creatomate.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "video"
+  - "programmatic-video"
+  - "social-media"
+tags:
+  - "creatomate"
+  - "templates"
+  - "dynamic-video"
+  - "banners"
+docsUrl: "https://creatomate.com/docs/api/introduction"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://creatomate.com/docs/api/introduction"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

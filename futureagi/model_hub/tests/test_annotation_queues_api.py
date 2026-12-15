@@ -12,12 +12,19 @@ Tests cover:
 
 import uuid
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from django.core.management import call_command
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.urls import resolve
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
+from rest_framework.test import APIClient, APIRequestFactory, force_authenticate
 
+from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
@@ -25,9 +32,17 @@ from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
     AnnotationQueueLabel,
+    QueueItem,
 )
-from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
+from model_hub.models.choices import (
+    AnnotationQueueStatusChoices,
+    AnnotatorRole,
+    QueueItemSourceType,
+    QueueItemStatus,
+)
 from model_hub.models.develop_annotations import AnnotationsLabels
+from model_hub.serializers.annotation_queues import AnnotationQueueSerializer
+from model_hub.views.annotation_queues import _related_count_subquery
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
 from tfc.ee_gating import EEResource, FeatureUnavailable
@@ -166,6 +181,60 @@ def create_workspace_member_user(organization, workspace):
     return user
 
 
+def create_workspace_user_without_active_org_membership(
+    organization,
+    workspace,
+    *,
+    org_row,
+    ws_level=Level.WORKSPACE_MEMBER,
+    active_elsewhere=False,
+):
+    """An active workspace row whose org membership is ``inactive``,
+    ``soft_deleted`` (an inactive row that was then soft-deleted) or ``none``
+    (a legacy account: ``user.organization`` set, no org-membership row).
+
+    With ``active_elsewhere`` the user also holds an active membership of a
+    second organization, so only the organization filter refuses them.
+    """
+    legacy = org_row == "none"
+    user = User.objects.create_user(
+        email=f"no-active-org-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="No Active Org Membership",
+        organization=organization if legacy else None,
+        organization_role=OrganizationRoles.MEMBER,
+    )
+    if active_elsewhere:
+        OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=Organization.objects.create(
+                name=f"Second Org {uuid.uuid4().hex[:8]}"
+            ),
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+    if not legacy:
+        org_membership = OrganizationMembership.no_workspace_objects.create(
+            user=user,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        if org_row == "soft_deleted":
+            org_membership.deleted = True
+            org_membership.save(update_fields=["deleted"])
+    WorkspaceMembership.no_workspace_objects.create(
+        user=user,
+        workspace=workspace,
+        role=Level.to_ws_role(ws_level),
+        level=ws_level,
+        is_active=True,
+    )
+    return user
+
+
 # ---------------------------------------------------------------------------
 # 1.1 – List Queues
 # ---------------------------------------------------------------------------
@@ -210,6 +279,160 @@ class TestListQueues:
         assert resp.status_code == status.HTTP_200_OK
         result = resp.data["results"][0]
         assert "label_count" in result
+
+    def test_include_counts_does_not_join_multivalued_relations(
+        self, auth_client, organization, workspace, user
+    ):
+        """TH-7104: the counts must come from subqueries, not joins.
+
+        Counting labels, annotators and items in one GROUP BY joins three
+        multi-valued relations, so the row the aggregate runs over is their
+        cartesian product — a voice queue's item count multiplied by every
+        label and annotator. The COUNT(DISTINCT)s still return the right
+        numbers, which is why correctness alone can't catch a regression
+        here: the cost is the shape. Assert the shape.
+        """
+        create_queue(auth_client, name="Join Guard")
+        queue = AnnotationQueue.objects.get(name="Join Guard")
+        for i in range(3):
+            label = AnnotationsLabels.objects.create(
+                name=f"join-guard-label-{i}",
+                type="categorical",
+                organization=organization,
+                workspace=workspace,
+                settings={
+                    "options": [{"label": "A"}, {"label": "B"}],
+                    "multi_choice": False,
+                    "rule_prompt": "",
+                    "auto_annotate": False,
+                    "strategy": None,
+                },
+            )
+            AnnotationQueueLabel.objects.create(queue=queue, label=label, order=i)
+        for i in range(2):
+            member = User.objects.create_user(
+                email=f"join-guard-{i}@example.com",
+                password="pw",
+                name=f"Join Guard {i}",
+                organization=organization,
+            )
+            AnnotationQueueAnnotator.objects.create(queue=queue, user=member)
+        for i in range(4):
+            QueueItem.objects.create(
+                queue=queue,
+                source_type=QueueItemSourceType.TRACE.value,
+                trace_id=uuid.uuid4(),
+                organization=organization,
+                workspace=workspace,
+                status=(
+                    QueueItemStatus.COMPLETED.value
+                    if i < 2
+                    else QueueItemStatus.PENDING.value
+                ),
+            )
+
+        with CaptureQueriesContext(connection) as ctx:
+            resp = auth_client.get(QUEUE_URL, {"include_counts": "true"})
+
+        assert resp.status_code == status.HTTP_200_OK
+        row = next(r for r in resp.data["results"] if r["name"] == "Join Guard")
+        # creator is auto-added as an annotator alongside the 2 created here
+        assert (row["label_count"], row["item_count"], row["completed_count"]) == (
+            4,
+            4,
+            2,
+        )
+        assert row["annotator_count"] == 3
+
+        listing = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if "label_count" in q["sql"] and "item_count" in q["sql"]
+        ]
+        assert listing, "did not capture the annotated queue-list query"
+        for sql in listing:
+            assert 'JOIN "model_hub_queueitem"' not in sql, (
+                "include_counts joined model_hub_queueitem into the list query — "
+                "that multiplies every queue row by its item count before the "
+                "aggregate runs (TH-7104). Count via a correlated subquery.\n" + sql
+            )
+
+    def test_include_counts_ignores_ambient_workspace_context(
+        self, organization, workspace, user
+    ):
+        """Counts must not shrink to the caller's workspace.
+
+        ``BaseModelManager`` folds the thread-local workspace into every
+        queryset, and ``QueueItem`` has a ``workspace`` FK — so counting
+        through ``QueueItem.objects`` would drop items belonging to another
+        workspace (or to none), which the joined ``Count()`` never did.
+
+        The API test client deliberately leaves that thread-local unset
+        (see conftest.WorkspaceAwareAPIClient), and so does manage.py — which
+        is exactly why this class of bug survives both the suite and manual
+        benchmarking. Set it explicitly here or the test proves nothing.
+        """
+        from tfc.middleware.workspace_context import (
+            clear_workspace_context,
+            set_workspace_context,
+        )
+
+        other_ws = Workspace.objects.create(
+            name="th7104-other-ws",
+            organization=organization,
+            is_default=False,
+            created_by=user,
+        )
+        queue = AnnotationQueue.objects.create(
+            name="th7104-ws-scope",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        # one item per workspace-shape the manager filter discriminates on
+        items = [
+            QueueItem.objects.create(
+                queue=queue,
+                source_type=QueueItemSourceType.TRACE.value,
+                trace_id=uuid.uuid4(),
+                organization=organization,
+                workspace=ws,
+                status=QueueItemStatus.PENDING.value,
+            )
+            for ws in (workspace, other_ws, None)
+        ]
+        # a post_save signal backfills workspace from the ambient context, so the
+        # third item only stays NULL if we blank it with an UPDATE afterwards
+        QueueItem.all_objects.filter(pk=items[-1].pk).update(workspace=None)
+
+        def count_under(ws):
+            # no_workspace_objects on the OUTER query too: all_objects applies the
+            # same ambient filter and would hide the queue itself.
+            if ws is not None:
+                set_workspace_context(workspace=ws, organization=organization)
+            try:
+                return (
+                    AnnotationQueue.no_workspace_objects.filter(pk=queue.pk)
+                    .annotate(
+                        item_count=_related_count_subquery(
+                            QueueItem.no_workspace_objects, "queue"
+                        )
+                    )
+                    .first()
+                    .item_count
+                )
+            finally:
+                clear_workspace_context()
+
+        unscoped = count_under(None)
+        scoped = count_under(other_ws)
+
+        assert unscoped == 3
+        assert scoped == 3, (
+            "item_count changed with the ambient workspace context "
+            f"({scoped} vs {unscoped}). The count subquery is going through a "
+            "workspace-filtering manager; use no_workspace_objects (TH-7104)."
+        )
 
     def test_combined_filters(self, auth_client):
         """TC-5: Combined status + search."""
@@ -386,6 +609,48 @@ class TestCreateQueue:
             workspace=workspace,
         ).exists()
 
+    @pytest.mark.parametrize("active_elsewhere", [False, True])
+    @pytest.mark.parametrize("org_row", ["inactive", "soft_deleted", "none"])
+    def test_create_rejects_annotator_without_active_org_membership(
+        self, auth_client, organization, workspace, org_row, active_elsewhere
+    ):
+        stale = create_workspace_user_without_active_org_membership(
+            organization,
+            workspace,
+            org_row=org_row,
+            active_elsewhere=active_elsewhere,
+        )
+
+        resp = create_queue(
+            auth_client,
+            name="Stale Annotator Queue",
+            annotator_ids=[str(stale.id)],
+        )
+
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert "annotator" in str(resp.data).lower()
+        assert not AnnotationQueue.objects.filter(
+            name="Stale Annotator Queue",
+            workspace=workspace,
+        ).exists()
+        assert not AnnotationQueueAnnotator.objects.filter(user=stale).exists()
+
+    def test_create_accepts_active_member_annotator(
+        self, auth_client, organization, workspace
+    ):
+        member = create_workspace_member_user(organization, workspace)
+
+        resp = create_queue(
+            auth_client,
+            name="Active Annotator Queue",
+            annotator_ids=[str(member.id)],
+        )
+
+        assert resp.status_code == status.HTTP_201_CREATED, resp.data
+        assert AnnotationQueueAnnotator.objects.filter(
+            queue_id=resp.data["id"], user=member, deleted=False
+        ).exists()
+
     def test_create_with_description_instructions(self, auth_client):
         """TC-9: Create with description + instructions."""
         resp = create_queue(
@@ -403,9 +668,7 @@ class TestCreateQueue:
 
     def test_create_queue_without_label_ids_returns_400(self, auth_client):
         """A queue requires >=1 label; omitting label_ids is rejected."""
-        resp = auth_client.post(
-            QUEUE_URL, {"name": "No Label Queue"}, format="json"
-        )
+        resp = auth_client.post(QUEUE_URL, {"name": "No Label Queue"}, format="json")
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert resp.data["type"] == "validation_error"
         assert resp.data["code"] == "invalid"
@@ -818,9 +1081,7 @@ class TestUpdateQueue:
         API/SDK caller that toggles labels off via PATCH-with-empty gets 400.
         """
         label_id = create_label_for_queue(auth_client, name="L1")
-        create_queue(
-            auth_client, name="Empty Update Queue", label_ids=[str(label_id)]
-        )
+        create_queue(auth_client, name="Empty Update Queue", label_ids=[str(label_id)])
         queue_id = get_queue_id(auth_client, "Empty Update Queue")
         resp = auth_client.patch(
             queue_detail_url(queue_id),
@@ -911,6 +1172,53 @@ class TestUpdateQueue:
 
         assert resp.status_code == status.HTTP_200_OK, resp.data
         assert resp.data["name"] == "Workspace Admin Updated Queue"
+
+    @pytest.mark.parametrize("active_elsewhere", [False, True])
+    @pytest.mark.parametrize("org_row", ["inactive", "soft_deleted", "none"])
+    def test_workspace_admin_row_without_active_org_membership_is_not_queue_admin(
+        self, organization, workspace, org_row, active_elsewhere
+    ):
+        from model_hub.models.annotation_queues import (
+            annotation_queue_effective_roles,
+            user_has_annotation_queue_admin_access,
+        )
+
+        stale_admin = create_workspace_user_without_active_org_membership(
+            organization,
+            workspace,
+            org_row=org_row,
+            ws_level=Level.WORKSPACE_ADMIN,
+            active_elsewhere=active_elsewhere,
+        )
+        queue = AnnotationQueue.objects.create(
+            name=f"Stale Admin Queue {org_row} {active_elsewhere}",
+            organization=organization,
+            workspace=workspace,
+            created_by=None,
+        )
+
+        assert user_has_annotation_queue_admin_access(queue, stale_admin) is False
+        assert annotation_queue_effective_roles(queue, stale_admin) == []
+
+    def test_workspace_admin_with_active_org_membership_is_queue_admin(
+        self, organization, workspace
+    ):
+        from model_hub.models.annotation_queues import (
+            annotation_queue_effective_roles,
+            user_has_annotation_queue_admin_access,
+        )
+
+        workspace_admin = create_workspace_admin_user(organization, workspace)
+        queue = AnnotationQueue.objects.create(
+            name="Active Admin Queue",
+            organization=organization,
+            workspace=workspace,
+            created_by=None,
+        )
+
+        roles = set(annotation_queue_effective_roles(queue, workspace_admin))
+        assert user_has_annotation_queue_admin_access(queue, workspace_admin) is True
+        assert roles == FULL_ACCESS_ROLES
 
     def test_org_owner_keeps_manager_access_with_limited_queue_membership(
         self, auth_client, organization, workspace, user
@@ -1135,6 +1443,100 @@ class TestArchiveAndRestoreQueue:
         assert str(archived_queue_id) in ids
         assert all(r["deleted"] is True for r in resp.data["results"])
 
+    def test_archived_filter_returns_no_rows_without_resolvable_organization(
+        self, organization, workspace, user
+    ):
+        other_org = Organization.objects.create(
+            name=f"Other Archived Org {uuid.uuid4().hex[:6]}"
+        )
+        other_ws = Workspace.no_workspace_objects.create(
+            name=f"Other Archived Ws {uuid.uuid4().hex[:6]}",
+            organization=other_org,
+            is_default=True,
+            is_active=True,
+            created_by=user,
+        )
+        own_archived = AnnotationQueue.no_workspace_objects.create(
+            name="Own Archived Queue",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            deleted=True,
+        )
+        AnnotationQueue.no_workspace_objects.create(
+            name="Other Org Archived Queue",
+            organization=other_org,
+            workspace=other_ws,
+            created_by=user,
+            deleted=True,
+        )
+        AnnotationQueue.no_workspace_objects.create(
+            name="Own Active Queue",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+            deleted=False,
+        )
+
+        unset = object()
+
+        def list_archived(actor, *, org=unset, ws=unset):
+            clear_workspace_context()
+            request = APIRequestFactory().get(QUEUE_URL, {"archived": "true"})
+            if org is not unset:
+                request.organization = org
+            if ws is not unset:
+                request.workspace = ws
+            force_authenticate(request, user=actor)
+            match = resolve(request.path)
+            response = match.func(request, **match.kwargs)
+            assert response.status_code == status.HTTP_200_OK, response.data
+            return [str(row["id"]) for row in response.data["results"]]
+
+        # Control: matching org + workspace lists only this org's archived queue.
+        expected_ids = [str(own_archived.pk)]
+        assert list_archived(user, org=organization, ws=workspace) == expected_ids
+
+        # Missing or None request.organization always yields no archived rows,
+        # even when request.workspace is set or the caller is an org owner.
+        assert list_archived(user, org=None, ws=None) == []
+        assert list_archived(user, org=None, ws=workspace) == []
+        assert list_archived(user) == []
+        assert list_archived(user, ws=workspace) == []
+
+        # Mismatched workspace/organization yields no archived rows.
+        assert list_archived(user, org=organization, ws=other_ws) == []
+
+        # Deactivated org membership with legacy User.organization yields no rows.
+        deactivated_owner = User.objects.create_user(
+            email=f"deactivated-owner-{uuid.uuid4().hex[:6]}@example.test",
+            password="testpassword123",
+            name="Deactivated Owner",
+            organization=organization,
+            organization_role=OrganizationRoles.OWNER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=deactivated_owner,
+            organization=organization,
+            role=OrganizationRoles.OWNER,
+            level=Level.OWNER,
+            is_active=False,
+        )
+        assert list_archived(deactivated_owner, org=organization, ws=None) == []
+
+        # Full DRF client dispatch for an authenticated user with no organization.
+        no_org_user = User.objects.create_user(
+            email=f"no-org-{uuid.uuid4().hex[:6]}@example.test",
+            password="testpassword123",
+            name="No Org User",
+        )
+        client = APIClient()
+        client.force_authenticate(user=no_org_user)
+        clear_workspace_context()
+        resp = client.get(QUEUE_URL, {"archived": "true"})
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["results"] == []
+
     def test_restore_archived_queue(self, auth_client):
         """TC-20: Restore archived queue."""
         create_queue(auth_client, name="Restorable")
@@ -1147,6 +1549,43 @@ class TestArchiveAndRestoreQueue:
         """TC-21: Restore non-existent returns 404."""
         resp = auth_client.post(queue_restore_url(uuid.uuid4()))
         assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+    def test_remove_member_from_active_queue(
+        self, auth_client, organization, workspace
+    ):
+        create_queue(auth_client, name="Remove Member Active")
+        queue_id = get_queue_id(auth_client, "Remove Member Active")
+        member = create_workspace_member_user(organization, workspace)
+        membership = AnnotationQueueAnnotator.objects.create(
+            queue_id=queue_id,
+            user=member,
+            role=AnnotatorRole.ANNOTATOR.value,
+            roles=[AnnotatorRole.ANNOTATOR.value],
+        )
+        remove_url = f"{QUEUE_URL}{queue_id}/remove-member/"
+
+        # The membership id is required; a user id is not a membership id.
+        resp = auth_client.post(
+            remove_url, {"member_id": str(member.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_404_NOT_FOUND
+
+        resp = auth_client.post(
+            remove_url, {"member_id": str(membership.id)}, format="json"
+        )
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        assert resp.data["result"]["removed"] is True
+        assert resp.data["result"]["member_id"] == str(membership.id)
+
+        membership = AnnotationQueueAnnotator.all_objects.get(pk=membership.pk)
+        assert membership.deleted is True
+        assert membership.deleted_at is not None
+
+        detail = auth_client.get(queue_detail_url(queue_id))
+        assert detail.status_code == status.HTTP_200_OK
+        assert str(member.id) not in [
+            str(a["user_id"]) for a in detail.data["annotators"]
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -1252,3 +1691,216 @@ class TestStatusTransitions:
         qid = self._create_and_get_id(auth_client, "No Status")
         resp = auth_client.post(queue_status_url(qid), {}, format="json")
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
+
+
+# ---------------------------------------------------------------------------
+# Annotator ids on a request without a workspace
+# ---------------------------------------------------------------------------
+
+
+def _validate_annotators_without_workspace(user, organization, annotator_ids):
+    request = SimpleNamespace(
+        user=user,
+        organization=organization,
+        workspace=None,
+        data={},
+    )
+    serializer = AnnotationQueueSerializer(context={"request": request})
+    return serializer.validate({"annotator_ids": annotator_ids})
+
+
+@pytest.mark.django_db
+class TestAnnotatorIdsWithoutWorkspace:
+    def test_refuses_user_of_another_organization(self, user, organization):
+        """Someone who left this organization for another one. Their
+        ``User.organization`` still points here and their row here is
+        inactive; only an active membership of this organization counts."""
+        other_org = Organization.objects.create(
+            name=f"Other Org {uuid.uuid4().hex[:8]}"
+        )
+        outsider = User.objects.create_user(
+            email=f"other-org-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Other Org User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=outsider,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=outsider,
+            organization=other_org,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [outsider.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_refuses_pending_invite(self, user, organization):
+        """An invited user whose membership is not active yet."""
+        invitee = User.objects.create_user(
+            email=f"invitee-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Invitee",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=invitee,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=False,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [invitee.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_refuses_legacy_user_without_org_membership_row(self, user, organization):
+        legacy = User.objects.create_user(
+            email=f"legacy-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Legacy User",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            _validate_annotators_without_workspace(user, organization, [legacy.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_accepts_active_org_member(self, user, organization):
+        member = User.objects.create_user(
+            email=f"org-member-{uuid.uuid4().hex[:8]}@futureagi.com",
+            password="testpassword123",
+            name="Org Member",
+            organization=organization,
+            organization_role=OrganizationRoles.MEMBER,
+        )
+        OrganizationMembership.no_workspace_objects.create(
+            user=member,
+            organization=organization,
+            role=OrganizationRoles.MEMBER,
+            level=Level.MEMBER,
+            is_active=True,
+        )
+
+        attrs = _validate_annotators_without_workspace(user, organization, [member.id])
+
+        assert attrs["annotator_ids"] == [member.id]
+
+
+def _org_user(organization, level, role):
+    person = User.objects.create_user(
+        email=f"scope-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Scope User",
+        organization=organization,
+        organization_role=role,
+    )
+    OrganizationMembership.no_workspace_objects.create(
+        user=person,
+        organization=organization,
+        role=role,
+        level=level,
+        is_active=True,
+    )
+    return person
+
+
+@pytest.mark.django_db
+class TestAnnotatorIdsGlobalWorkspaceAccess:
+    def _validate(self, user, organization, workspace, annotator_ids):
+        request = SimpleNamespace(
+            user=user,
+            organization=organization,
+            workspace=workspace,
+            data={},
+        )
+        serializer = AnnotationQueueSerializer(context={"request": request})
+        return serializer.validate({"annotator_ids": annotator_ids})
+
+    def test_accepts_org_admin_without_workspace_row(
+        self, user, organization, workspace
+    ):
+        admin = _org_user(organization, Level.ADMIN, OrganizationRoles.ADMIN)
+
+        attrs = self._validate(user, organization, workspace, [admin.id])
+
+        assert attrs["annotator_ids"] == [admin.id]
+
+    def test_refuses_plain_org_member_without_workspace_row(
+        self, user, organization, workspace
+    ):
+        member = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+
+        with pytest.raises(ValidationError) as excinfo:
+            self._validate(user, organization, workspace, [member.id])
+
+        assert "annotator_ids" in excinfo.value.detail
+
+    def test_update_scopes_annotators_by_the_queues_workspace(
+        self, user, organization, workspace
+    ):
+        """On update the queue's workspace decides, not the request's."""
+        other_workspace = Workspace.objects.create(
+            name=f"Other Ws {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            is_active=True,
+            created_by=user,
+        )
+        queue = AnnotationQueue.objects.create(
+            name=f"Scope Queue {uuid.uuid4().hex[:6]}",
+            organization=organization,
+            workspace=workspace,
+            created_by=user,
+        )
+        member = _org_user(organization, Level.MEMBER, OrganizationRoles.MEMBER)
+        org_membership = OrganizationMembership.no_workspace_objects.get(
+            user=member, organization=organization
+        )
+        # A row in the request's workspace only, not in the queue's.
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=other_workspace,
+            user=member,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            organization_membership=org_membership,
+            is_active=True,
+        )
+        request = SimpleNamespace(
+            user=user,
+            organization=organization,
+            workspace=other_workspace,
+            data={},
+        )
+        serializer = AnnotationQueueSerializer(
+            instance=queue, context={"request": request}
+        )
+
+        with pytest.raises(ValidationError) as excinfo:
+            serializer.validate({"annotator_ids": [member.id]})
+
+        assert "annotator_ids" in excinfo.value.detail
+
+        WorkspaceMembership.no_workspace_objects.create(
+            workspace=workspace,
+            user=member,
+            role=OrganizationRoles.WORKSPACE_MEMBER,
+            organization_membership=org_membership,
+            is_active=True,
+        )
+        attrs = serializer.validate({"annotator_ids": [member.id]})
+
+        assert attrs["annotator_ids"] == [member.id]

@@ -34,6 +34,9 @@ const NewVoiceSimulationDrawer = lazy(
 const TestRunHeader = () => {
   const theme = useTheme();
   const { role } = useAuthContext();
+  const canRunTest = Boolean(
+    RolePermission.SIMULATION_AGENT[PERMISSIONS.RUN_SIMULATION_TEST][role],
+  );
   const { search, setSearch } = useTestRunsSearchStore();
   const [scenarioPopoverOpen, setScenarioPopoverOpen] = useState(false);
   const scenarioPopoverRef = useRef(null);
@@ -72,7 +75,7 @@ const TestRunHeader = () => {
       axios.post(
         endpoint,
         isPromptSimulation
-          ? undefined
+          ? {}
           : {
               select_all: false,
               scenario_ids: selectedScenarios,
@@ -95,6 +98,9 @@ const TestRunHeader = () => {
   const hasIncompleteScenario = scenarioDetails.some(
     (s) =>
       selectedScenarioIds.has(s.id) && s.status !== SCENARIO_STATUS.COMPLETED,
+  );
+  const hasEmptyScenario = scenarioDetails.some(
+    (s) => selectedScenarioIds.has(s.id) && (s.dataset_rows || 0) === 0,
   );
   const agentType = isPromptSimulation
     ? AGENT_TYPES.CHAT
@@ -138,7 +144,7 @@ const TestRunHeader = () => {
           endAdornment: search && (
             <InputAdornment position="end">
               <Iconify
-                icon="mingcute:close-line"
+                icon="solar:close-linear"
                 onClick={() => {}}
                 sx={{ color: "text.disabled", cursor: "pointer" }}
               />
@@ -167,10 +173,7 @@ const TestRunHeader = () => {
             ref={scenarioPopoverRef}
             sx={{ whiteSpace: "nowrap", minWidth: "fit-content" }}
             startIcon={
-              <SvgColor
-                src="/assets/icons/navbar/ic_sessions.svg"
-                sx={{ width: "16px", height: "16px" }}
-              />
+              <SvgColor width={16} src="/assets/icons/navbar/ic_sessions.svg" />
             }
           >
             Scenarios ({selectedScenarios.length})
@@ -185,7 +188,7 @@ const TestRunHeader = () => {
               simulationType={agentType}
             />
           </Suspense>
-          <CustomTooltip
+          {/* <CustomTooltip
             show
             title="In beta, send early access request"
             size="small"
@@ -231,19 +234,25 @@ const TestRunHeader = () => {
                 Github Actions
               </Button>
             </Box>
-          </CustomTooltip>
+          </CustomTooltip> */}
           <CustomTooltip
             show={
+              !canRunTest ||
               isAgentDefinitionDeleted ||
               selectedScenarios.length === 0 ||
+              hasEmptyScenario ||
               hasIncompleteScenario
             }
             title={
-              isAgentDefinitionDeleted
-                ? "Agent definition has been deleted. Please select a new agent definition to run simulation."
-                : selectedScenarios.length === 0
-                  ? "Select atleast one scenario to run test"
-                  : "Some selected scenarios are not completed. Wait for them to finish or remove them from the selection."
+              !canRunTest
+                ? "You don't have permission to start runs."
+                : isAgentDefinitionDeleted
+                  ? "Agent definition has been deleted. Please select a new agent definition to run simulation."
+                  : selectedScenarios.length === 0
+                    ? "Select atleast one scenario to run test"
+                    : hasEmptyScenario
+                      ? "Some selected scenarios have no datapoints. Remove them from the selection to run."
+                      : "Some selected scenarios are not completed. Wait for them to finish or remove them from the selection."
             }
             size="small"
             arrow
@@ -272,11 +281,10 @@ const TestRunHeader = () => {
                 }}
                 sx={{ whiteSpace: "nowrap", minWidth: "fit-content" }}
                 disabled={
-                  !RolePermission.SIMULATION_AGENT[
-                    PERMISSIONS.RUN_SIMULATION_TEST
-                  ][role] ||
+                  !canRunTest ||
                   selectedScenarios.length === 0 ||
                   isAgentDefinitionDeleted ||
+                  hasEmptyScenario ||
                   hasIncompleteScenario
                 }
               >

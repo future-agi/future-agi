@@ -22,38 +22,51 @@ from model_hub.models.dataset_optimization_trial_item import (
 )
 from model_hub.models.dataset_optimization_step import DatasetOptimizationStep
 from model_hub.models.optimize_dataset import OptimizeDataset
+from drf_yasg.utils import swagger_auto_schema
+
 from model_hub.serializers.dataset_optimization import (
     DatasetOptimizationCreateSerializer,
+    DatasetOptimizationDetailApiResponseSerializer,
     DatasetOptimizationDetailSerializer,
     DatasetOptimizationListSerializer,
     DatasetOptimizationSerializer,
     DatasetOptimizationTrialSerializer,
 )
+from model_hub.utils.llm_providers import is_model_in_catalog
+from model_hub.utils.not_measured import not_measured_listing
 from model_hub.utils.dataset_optimization import (
     OPTIMIZATION_RUN_TABLE_CONFIG,
     TRIAL_TABLE_BASE_COLUMNS,
-    build_trial_table_data,
     calculate_percentage_point_change,
     create_dataset_optimization_steps,
     get_dataset_optimization_steps,
     get_optimization_graph_data,
 )
-from model_hub.utils.llm_providers import get_provider_logo_url
 from tfc.temporal.dataset_optimization.client import (
     cancel_dataset_optimization,
 )
-from tfc.utils.base_viewset import BaseModelViewSetMixin
+from tfc.utils.base_viewset import BaseModelViewSetMixin, no_workspace_q
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.errors import format_validation_error
 from tfc.utils.general_methods import GeneralMethods
+from tfc.utils.pagination import ExtendedPageNumberPagination
+from tfc.utils.api_contracts import ExplicitQueryAutoSchema, validated_request
+from model_hub.serializers.catalog_queries import OptimizationListQuerySerializer
 
 logger = structlog.get_logger(__name__)
+
+
+class DatasetOptimizationPagination(ExtendedPageNumberPagination):
+    """Caps the `limit` query param; the shared default has no maximum."""
+
+    max_page_size = 100
 
 
 def _request_workspace_filter(request, field_name="column__dataset__workspace"):
     workspace = getattr(request, "workspace", None)
     if workspace is None:
-        return Q()
+        # Every workspace for an organization Admin or Owner, else none.
+        return no_workspace_q(request)
     if getattr(workspace, "is_default", False):
         organization = getattr(workspace, "organization", None)
         query = Q(**{field_name: workspace})
@@ -84,6 +97,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
 
     queryset = OptimizeDataset.objects.all()
     permission_classes = [IsAuthenticated]
+    pagination_class = DatasetOptimizationPagination
     _gm = GeneralMethods()
     serializer_class = DatasetOptimizationSerializer
 
@@ -104,7 +118,11 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         # Note: We don't call super().get_queryset() because BaseModelViewSetMixin
         # adds a deleted=False filter, but OptimizeDataset doesn't have that field
         queryset = (
-            self.queryset.filter(
+            self.queryset.select_related(
+                "column__dataset__organization",
+                "optimizer_model",
+            )
+            .filter(
                 column__dataset__organization=user_organization,
                 column__dataset__deleted=False,
                 column__deleted=False,
@@ -167,6 +185,10 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             return DatasetOptimizationDetailSerializer
         return DatasetOptimizationSerializer
 
+    @validated_request(
+        query_serializer=OptimizationListQuerySerializer,
+        auto_schema=ExplicitQueryAutoSchema,
+    )
     def list(self, request, *args, **kwargs):
         """
         List all dataset optimization runs with table config for dynamic columns.
@@ -196,6 +218,21 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         try:
+            # The API receives the model as top-level `optimizer_model_id`;
+            # fall back to optimizer_config.model_name for direct API callers.
+            model_name = request.data.get("optimizer_model_id") or (
+                request.data.get("optimizer_config") or {}
+            ).get("model_name")
+            org = getattr(request, "organization", None) or request.user.organization
+            org_id = org.id if org else None
+            if model_name and not is_model_in_catalog(
+                model_name, organization_id=org_id
+            ):
+                return self._gm.bad_request(
+                    f"Model '{model_name}' is no longer available. "
+                    "Please select a supported model to run optimization."
+                )
+
             serializer = self.get_serializer(data=request.data)
             if not serializer.is_valid():
                 return self._gm.bad_request(format_validation_error(serializer.errors))
@@ -236,95 +273,15 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             logger.exception(f"Error creating DatasetOptimization: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
 
+    @swagger_auto_schema(
+        responses={200: DatasetOptimizationDetailApiResponseSerializer}
+    )
     def retrieve(self, request, *args, **kwargs):
-        """
-        Get run details with trial comparison table.
-
-        Returns data in the same format as AgentPromptOptimiserRunViewSet.retrieve()
-        to allow reuse of frontend simulation components.
-        """
+        """Get run details; payload matches AgentPromptOptimiserRunViewSet.retrieve()."""
         try:
             instance = self.get_object()
-
-            # Build trial table data
-            table_data, column_config = build_trial_table_data(instance)
-
-            # Get provider logo if optimizer_model is set
-            provider_logo = None
-            model_name = None
-
-            # First try to get model name from optimizer_model FK
-            if instance.optimizer_model:
-                model_name = instance.optimizer_model.user_model_id
-            # Fallback to model_name stored in optimizer_config
-            elif instance.optimizer_config and instance.optimizer_config.get(
-                "model_name"
-            ):
-                model_name = instance.optimizer_config.get("model_name")
-
-            # Get provider logo if we have model name and column
-            if model_name and instance.column:
-                dataset = instance.column.dataset
-                organization_id = dataset.organization.id if dataset else None
-                workspace = dataset.workspace if dataset else None
-                workspace_id = workspace.id if workspace else None
-                provider_logo = get_provider_logo_url(
-                    model_name,
-                    organization_id,
-                    workspace_id,
-                )
-
-            # Build parameters array for frontend display (same format as simulation)
-            parameters = self._build_parameters_array(
-                instance.optimizer_config, instance.optimizer_algorithm
-            )
-
-            # Get user eval templates for rerun
-            user_eval_templates = []
-            for eval_metric in instance.user_eval_template_ids.all():
-                user_eval_templates.append(
-                    {
-                        "id": str(eval_metric.id),
-                        "eval_id": str(eval_metric.id),
-                        "name": (
-                            eval_metric.template.name
-                            if eval_metric.template
-                            else "Eval"
-                        ),
-                        "template_id": (
-                            str(eval_metric.template.id)
-                            if eval_metric.template
-                            else None
-                        ),
-                    }
-                )
-
-            # Return in same format as AgentPromptOptimiserRunViewSet for component reuse
-            return self._gm.success_response(
-                {
-                    # Field names matching simulation for frontend component reuse
-                    "optimiser_name": instance.name,
-                    "optimiser_type": instance.optimizer_algorithm,
-                    "model": model_name,
-                    "provider_logo": provider_logo,
-                    "configuration": instance.optimizer_config,
-                    "status": instance.status,
-                    "error_message": instance.error_message,
-                    "start_time": instance.created_at,
-                    "parameters": parameters,
-                    # Additional dataset-specific fields
-                    "column_id": str(instance.column.id) if instance.column else None,
-                    "column_name": instance.column.name if instance.column else None,
-                    "best_score": instance.best_score,
-                    "baseline_score": instance.baseline_score,
-                    "table": table_data,
-                    "column_config": column_config,
-                    # Fields for rerun functionality
-                    # Note: optimizer_model_id is the model NAME (not UUID) for form pre-population
-                    "optimizer_model_id": model_name,
-                    "user_eval_templates": user_eval_templates,
-                }
-            )
+            serializer = self.get_serializer(instance)
+            return self._gm.success_response(serializer.data)
         except Http404:
             return Response(
                 {"detail": "Not found."},
@@ -333,83 +290,6 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
         except Exception as e:
             logger.exception(f"Error retrieving DatasetOptimization: {str(e)}")
             return self._gm.bad_request(get_error_message("FAILED_TO_FETCH_DATA"))
-
-    def _build_parameters_array(self, optimizer_config, optimizer_algorithm):
-        """Build parameters array for frontend display."""
-        if not optimizer_config:
-            return []
-
-        # Parameter labels and descriptions by optimizer type
-        PARAMETER_LABELS = {
-            "num_variations": {
-                "label": "Number of Variations",
-                "description": "Number of prompt variations to generate",
-            },
-            "max_metric_calls": {
-                "label": "Max Metric Calls",
-                "description": "Maximum number of metric evaluations",
-            },
-            "beam_size": {
-                "label": "Beam Size",
-                "description": "Number of candidates to keep at each step",
-            },
-            "num_gradients": {
-                "label": "Number of Gradients",
-                "description": "Number of gradient samples",
-            },
-            "errors_per_gradient": {
-                "label": "Errors per Gradient",
-                "description": "Number of errors to sample per gradient",
-            },
-            "prompts_per_gradient": {
-                "label": "Prompts per Gradient",
-                "description": "Number of prompts per gradient",
-            },
-            "num_rounds": {
-                "label": "Number of Rounds",
-                "description": "Number of optimization rounds",
-            },
-            "min_examples": {
-                "label": "Min Examples",
-                "description": "Minimum number of examples to use",
-            },
-            "max_examples": {
-                "label": "Max Examples",
-                "description": "Maximum number of examples to use",
-            },
-            "n_trials": {
-                "label": "Number of Trials",
-                "description": "Number of trials to run",
-            },
-            "task_description": {
-                "label": "Task Description",
-                "description": "Description of the task",
-            },
-            "mutate_rounds": {
-                "label": "Mutate Rounds",
-                "description": "Number of mutation rounds",
-            },
-            "refine_iterations": {
-                "label": "Refine Iterations",
-                "description": "Number of refinement iterations",
-            },
-        }
-
-        parameters = []
-        for key, value in optimizer_config.items():
-            if key == "model_name":  # Skip internal config keys
-                continue
-            param_info = PARAMETER_LABELS.get(key, {"label": key, "description": ""})
-            parameters.append(
-                {
-                    "key": key,
-                    "label": param_info["label"],
-                    "description": param_info.get("description", ""),
-                    "value": value,
-                }
-            )
-
-        return parameters
 
     @action(detail=True, methods=["get"])
     def steps(self, request, *args, **kwargs):
@@ -459,7 +339,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             # holding a DB connection and row lock during the external network call.
             with transaction.atomic():
                 instance = self.get_object()
-                instance = OptimizeDataset.objects.select_for_update().get(
+                instance = OptimizeDataset.objects.select_for_update(of=("self",)).get(
                     pk=instance.pk,
                     deleted=False,
                 )
@@ -622,6 +502,7 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
             eval_metrics = {}
             table_data = []
 
+            listed = []
             for item in trial_items:
                 # Parse input_text if it's JSON
                 import json
@@ -652,6 +533,13 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                         else None
                     )
 
+                listed.append(
+                    {
+                        "id": str(item.id),
+                        "row_id": item.row_id,
+                        "metadata": item.metadata,
+                    }
+                )
                 table_data.append(row)
 
             # Fallback to metadata if no trial items exist yet (backwards compatibility)
@@ -695,6 +583,9 @@ class DatasetOptimizationViewSet(BaseModelViewSetMixin, ModelViewSet):
                     "table": table_data,
                     "column_config": column_config,
                     "total_items": len(table_data),
+                    # What was run but not graded: rows with every eval
+                    # refused unsent (not in the table) and refused evals.
+                    "not_measured": not_measured_listing(trial.metadata, listed),
                 }
             )
         except Http404:
