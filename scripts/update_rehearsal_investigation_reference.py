@@ -235,7 +235,8 @@ def payloads(context,start,stop,*,include_0117=False):
         if ordinal%GROUP_SIZE==0:
             label=code(ordinal//GROUP_SIZE)
             counters=recount(when,ordinal//GROUP_SIZE)
-            group_extra=(dict(status_origin='system',status_changed_at=None,status_changed_by_id=None,
+            # Manual: the source's running escalation sweep rewrites open system-owned issues.
+            group_extra=(dict(status_origin='manual',status_changed_at=None,status_changed_by_id=None,
                 status_revision=0,escalation_state={},escalation_next_evaluation_at=None) if include_0117 else {})
             rows['Group'].append(dict(live,id=group,redirect_to_id=None,project_id=project,source='scanner',
                 eval_target_type=None,target_type='error_feed',test_execution_id=None,
