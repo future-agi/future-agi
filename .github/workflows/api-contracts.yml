@@ -291,7 +291,6 @@ jobs:
             'frontend/src/generated/api-contracts/**'
             'frontend/scripts/generate-*.mjs'
             'frontend/scripts/check-*contract*.mjs'
-            '.github/workflows/api-contracts.yml'
           )
           mcp_paths=(
             'futureagi/mcp_server/catalog/**'
