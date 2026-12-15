@@ -4,13 +4,11 @@ import base64
 import copy
 import io
 import json
-from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
 
-import httpx
 import pytest
 from PIL import Image
 
@@ -55,20 +53,17 @@ def media_server(monkeypatch):
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     base_url = f"http://127.0.0.1:{server.server_port}"
-    from agentic_eval.core.utils import functions as eval_functions
 
-    real_fetch = eval_functions._fetch_url_for_sniffing
+    from tfc.utils import ssrf_guard
 
-    @contextmanager
-    def _loopback_fetch(url: str):
-        if url.startswith(f"{base_url}/"):
-            with httpx.stream("GET", url, timeout=30.0) as response:
-                yield response
-        else:
-            with real_fetch(url) as response:
-                yield response
+    orig_reject = ssrf_guard._reject_unsafe_ip
 
-    monkeypatch.setattr(eval_functions, "_fetch_url_for_sniffing", _loopback_fetch)
+    def _allow_test_loopback(ip_str, host, allow_private=False):
+        if ip_str == "127.0.0.1" and host == "127.0.0.1":
+            return
+        return orig_reject(ip_str, host, allow_private)
+
+    monkeypatch.setattr(ssrf_guard, "_reject_unsafe_ip", _allow_test_loopback)
     try:
         yield base_url, requests, png
     finally:

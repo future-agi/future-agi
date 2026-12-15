@@ -284,7 +284,7 @@ describe("Unit: EvalCreatePage custom tags", () => {
 
     // Custom chips are the only ones drawn with the generic tag icon.
     expect(
-      document.querySelectorAll('[data-icon="mdi:tag-outline"]'),
+      document.querySelectorAll('[data-icon="solar:tag-linear"]'),
     ).toHaveLength(0);
   });
 

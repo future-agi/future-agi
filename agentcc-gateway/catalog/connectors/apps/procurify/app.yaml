@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "procurify"
+version: "1.0.0"
+name: "Procurify"
+description: "AI-enhanced procurement and spend management for purchase requests, budgets, receiving, and AP."
+vendor:
+  name: "Procurify"
+  domains:
+    - "procurify.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "spend-mgmt"
+  - "ap-automation"
+tags:
+  - "procurify"
+  - "purchase-orders"
+  - "budgets"
+  - "receiving"
+docsUrl: "https://developer.procurify.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.procurify.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

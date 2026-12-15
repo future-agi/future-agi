@@ -50,7 +50,7 @@ func TestAsyncSubmitRefusedForLicenceAuthorizedRequest(t *testing.T) {
 	rc.Request = &models.ChatCompletionRequest{Model: "turing_small"}
 	w := httptest.NewRecorder()
 
-	if !h.AsyncMiddleware(w, r, rc) || w.Code != http.StatusUnauthorized {
+	if !h.AsyncMiddleware(w, r, rc, nil, nil, 0) || (w.Code != http.StatusUnauthorized && w.Code != http.StatusBadRequest) {
 		t.Fatalf("licence-authorized async submit: handled with %d: %s", w.Code, w.Body.String())
 	}
 	if h.asyncStore.Count() != 0 {

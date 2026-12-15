@@ -21,6 +21,7 @@ import {
   useUiOnlyBuild,
 } from "./formBits";
 import PhoneSteps, { INITIAL_STEPS, stepsComplete } from "./extras/PhoneSteps";
+import { PREFLIGHT_FIELD } from "../../panels/preflightChecks";
 
 /* The number simulated customers answer on when the agent places the call. */
 const TEST_NUMBER = "+1 415 555 0186";
@@ -42,7 +43,6 @@ export default function PhoneForm({ onBusyChange }) {
       number: "",
       agentSpeaksFirst: false,
       instructions: "",
-      repoUrl: "",
       scenarioCount: DEFAULT_SCENARIOS,
     },
     { resetPreflight: () => resetBoth() },
@@ -55,7 +55,6 @@ export default function PhoneForm({ onBusyChange }) {
     number,
     agentSpeaksFirst,
     instructions,
-    repoUrl,
     scenarioCount,
   } = form;
   const outbound = direction === "outbound";
@@ -110,7 +109,6 @@ export default function PhoneForm({ onBusyChange }) {
     scenarioCount: Number(scenarioCount) || undefined,
     agentMode: "prompt",
     prompt: instructions.trim(),
-    ...(repoUrl.trim() ? { repoUrl: repoUrl.trim() } : {}),
     callDirection: "inbound",
     contact: {
       mode: "phone",
@@ -188,7 +186,11 @@ export default function PhoneForm({ onBusyChange }) {
             value={number}
             onChange={(value) => set("number")(toContactDigits(value))}
             placeholder="4155550142"
-            inputProps={{ "aria-label": numberLabel, inputMode: "numeric" }}
+            inputProps={{
+              id: PREFLIGHT_FIELD.phone,
+              "aria-label": numberLabel,
+              inputMode: "numeric",
+            }}
             sx={{ flex: 1 }}
           />
         </Stack>
@@ -265,14 +267,6 @@ export default function PhoneForm({ onBusyChange }) {
           />
         )}
       </Box>
-      <Field
-        label="GitHub repo (optional)"
-        mono
-        value={repoUrl}
-        onChange={set("repoUrl")}
-        placeholder="https://github.com/your-org/your-agent"
-        helper="Lets us read the agent's tools and prompts to seed matching scenarios."
-      />
       <Typography component="div" sx={{ ...T12, color: "text.secondary" }}>
         <HintLine
           text="Test only. Improvements end in a suggested fix."

@@ -1,0 +1,19 @@
+schema: "connector-manifest/v1#app"
+id: workos
+version: 1.0.0
+name: WorkOS
+description: "Manage a WorkOS workspace from an AI agent through WorkOS's hosted MCP server."
+vendor:
+  name: WorkOS
+  domains: [workos.com]
+eeCategory: developer
+group: other
+categories: [developer, identity]
+tags: [authentication, sso]
+docsUrl: https://docs.workos.com/mcp
+defaultProvider: mcp
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://docs.workos.com/mcp
+    fetchedAt: 2026-11-21

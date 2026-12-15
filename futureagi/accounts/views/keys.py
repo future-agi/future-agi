@@ -2,6 +2,7 @@ import traceback
 from math import ceil
 
 import structlog
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from drf_yasg.utils import swagger_auto_schema
 from rest_framework.decorators import action
@@ -14,6 +15,7 @@ from rest_framework.viewsets import ViewSet
 
 from accounts.key_cache import publish_key_revocation as _publish_key_revocation
 from accounts.models import OrgApiKey, User
+from accounts.models.audit_log import AuditAction, AuditScope
 from accounts.permissions import (
     RefusesSupportSession,
     RefusesWorkspaceBoundKey,
@@ -44,6 +46,7 @@ from model_hub.models.api_key import mask_key
 from tfc.constants.roles import RolePermissions
 from tfc.permissions.rbac import IsNotViewer
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.audit import log_audit
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 
@@ -114,6 +117,7 @@ class GetKeysView(APIView):
         CanReadOrganizationKey,
         RefusesWorkspaceBoundKey,
         RefusesSupportSession,
+        RequiresIndependentAuth,
     ]
     viewer_denied_action = "see API keys"
     _gm = GeneralMethods()
@@ -130,15 +134,21 @@ class GetKeysView(APIView):
             track_mixpanel_event(MixpanelEvents.SDK_INIT.value, properties)
 
         try:
-            apiKeys = OrgApiKey.no_workspace_objects.filter(
+            org_api_key = OrgApiKey.no_workspace_objects.filter(
                 organization=user_organization, type="system", enabled=True
-            )
-            if not apiKeys.exists():
-                org_api_key = OrgApiKey.no_workspace_objects.create(
-                    organization=user_organization, type="system"
-                )
-            else:
-                org_api_key = apiKeys.first()
+            ).first()
+            if org_api_key is None:
+                try:
+                    with transaction.atomic():
+                        org_api_key = OrgApiKey.no_workspace_objects.create(
+                            organization=user_organization, type="system"
+                        )
+                except IntegrityError:
+                    org_api_key = OrgApiKey.no_workspace_objects.filter(
+                        organization=user_organization, type="system", enabled=True
+                    ).first()
+                    if org_api_key is None:
+                        raise
 
             serialized_keys = OrgApiKeySerializer(org_api_key)
             return Response({"status": "success", "data": serialized_keys.data})
@@ -308,6 +318,26 @@ class SecretKeyAPIViewSet(ViewSet):
                     )
                 apikey.enabled = True
                 apikey.save(update_fields=["enabled"])
+                log_audit(
+                    organization=apikey.organization,
+                    action=AuditAction.API_KEY_ENABLED,
+                    scope=(
+                        AuditScope.WORKSPACE
+                        if apikey.workspace_id
+                        else AuditScope.ORGANIZATION
+                    ),
+                    target_id=apikey.id,
+                    changes={
+                        "name": apikey.name,
+                        "type": apikey.type,
+                        **(
+                            {"workspace_id": str(apikey.workspace_id)}
+                            if apikey.workspace_id
+                            else {}
+                        ),
+                    },
+                    actor=request.user,
+                )
 
                 return self._gm.success_response(f"{apikey.name} has been enabled")
             except OrgApiKey.DoesNotExist:
@@ -345,6 +375,26 @@ class SecretKeyAPIViewSet(ViewSet):
                 apikey.enabled = False
                 apikey.save(update_fields=["enabled"])
                 _publish_key_revocation(apikey.api_key, apikey.secret_key)
+                log_audit(
+                    organization=apikey.organization,
+                    action=AuditAction.API_KEY_DISABLED,
+                    scope=(
+                        AuditScope.WORKSPACE
+                        if apikey.workspace_id
+                        else AuditScope.ORGANIZATION
+                    ),
+                    target_id=apikey.id,
+                    changes={
+                        "name": apikey.name,
+                        "type": apikey.type,
+                        **(
+                            {"workspace_id": str(apikey.workspace_id)}
+                            if apikey.workspace_id
+                            else {}
+                        ),
+                    },
+                    actor=request.user,
+                )
 
                 return self._gm.success_response(f"{apikey.name} has been disabled")
             except OrgApiKey.DoesNotExist:
@@ -441,6 +491,26 @@ class SecretKeyAPIViewSet(ViewSet):
             if key_type == "user" and workspace is None and caller_key is not None:
                 org_key.disable_auto_workspace_assignment = True
             org_key.save(force_insert=True)
+            log_audit(
+                organization=org_key.organization,
+                action=AuditAction.API_KEY_CREATED,
+                scope=(
+                    AuditScope.WORKSPACE
+                    if org_key.workspace_id
+                    else AuditScope.ORGANIZATION
+                ),
+                target_id=org_key.id,
+                changes={
+                    "name": org_key.name,
+                    "type": org_key.type,
+                    **(
+                        {"workspace_id": str(org_key.workspace_id)}
+                        if org_key.workspace_id
+                        else {}
+                    ),
+                },
+                actor=request.user,
+            )
             try:
                 from tfc.deployment_telemetry.events import record_event
 
@@ -509,6 +579,26 @@ class SecretKeyAPIViewSet(ViewSet):
             org_key.deleted_at = timezone.now()
             org_key.save(update_fields=["deleted", "deleted_at"])
             _publish_key_revocation(org_key.api_key, org_key.secret_key)
+            log_audit(
+                organization=org_key.organization,
+                action=AuditAction.API_KEY_REVOKED,
+                scope=(
+                    AuditScope.WORKSPACE
+                    if org_key.workspace_id
+                    else AuditScope.ORGANIZATION
+                ),
+                target_id=org_key.id,
+                changes={
+                    "name": org_key.name,
+                    "type": org_key.type,
+                    **(
+                        {"workspace_id": str(org_key.workspace_id)}
+                        if org_key.workspace_id
+                        else {}
+                    ),
+                },
+                actor=request.user,
+            )
 
             return self._gm.success_response(f"Successfully deleted {org_key.name}")
         except OrgApiKey.DoesNotExist:

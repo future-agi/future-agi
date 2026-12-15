@@ -7,18 +7,17 @@ import re
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlparse
 
 import filetype
-import requests
+import structlog
 from agentic_eval.core.llm.completion_result import EmptyCompletionError
+from agentic_eval.core_evals.fi_utils.exceptions import MediaNotAccessibleError
 from PIL import Image
 from pydantic import BaseModel
 from tenacity import retry, stop_after_attempt, wait_random_exponential
-
-import structlog
+from tfc.utils.ssrf_guard import SsrfBlocked, safe_fetch
 
 logger = structlog.get_logger(__name__)
 
@@ -55,28 +54,13 @@ model_name = "anthropic"
 _MEDIA_DOWNLOAD_TIMEOUT_SECONDS = 30
 # Leading bytes fetched to sniff a URL's media type in ``detect_input_type``.
 _URL_SNIFF_BYTES = 8192
-
-
-@contextmanager
-def _fetch_url_for_sniffing(url: str):
-    """Stream-fetch a user-supplied URL through an IP-pinned outbound client."""
-    from tfc.utils.ssrf_httpx import check_outbound_url, pinned_client
-
-    check_outbound_url(url, allow_private=False)
-    with pinned_client(
-        allow_private=False,
-        follow_redirects=True,
-        max_redirects=5,
-        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
-    ) as client:
-        with client.stream("GET", url) as response:
-            yield response
+_MAX_MEDIA_DOWNLOAD_BYTES = 50 * 1024 * 1024
 
 
 def _read_sniff_prefix(response, limit: int = _URL_SNIFF_BYTES) -> bytes:
     """Return the first ``limit`` bytes of a streamed response.
 
-    Streaming iterators yield transport chunks of *at most* ``chunk_size``: a
+    ``iter_content`` yields transport chunks of *at most* ``chunk_size``: a
     chunked or content-encoded body can hand back a few bytes at a time, so
     reading a single yield would leave ``filetype`` sniffing a fragmented
     magic header (and silently falling through to ``Content-Type``, which is
@@ -84,13 +68,8 @@ def _read_sniff_prefix(response, limit: int = _URL_SNIFF_BYTES) -> bytes:
     stopping at ``limit`` bytes or EOF — whichever comes first — so this still
     never pulls the whole object.
     """
-    chunk_iter = (
-        response.iter_bytes(chunk_size=limit)
-        if hasattr(response, "iter_bytes")
-        else response.iter_content(chunk_size=limit)
-    )
     buffer = bytearray()
-    for chunk in chunk_iter:
+    for chunk in response.iter_content(chunk_size=limit):
         if not chunk:
             continue
         buffer.extend(chunk)
@@ -490,13 +469,24 @@ def generate_combined_subcriterias(client, criterias, user_defined_metrics):
 
 
 def download_image_to_base64(url):
-    # Download the image
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
+    # SSRF-guarded image download
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        max_bytes=_MAX_MEDIA_DOWNLOAD_BYTES,
+    )
 
     # Check if the request was successful
     if response.status_code == 200:
         # Get the content type from the response header
-        content_type = response.headers.get("Content-Type", "").lower()
+        content_type = (
+            (response.headers.get("Content-Type", "") or "")
+            .split(";")[0]
+            .strip()
+            .lower()
+        )
 
         # Ensure the media type is 'image/jpeg'
         if content_type == "image/jpeg":
@@ -515,7 +505,13 @@ def download_image_to_base64(url):
 
 
 def download_audio_to_base64(url):
-    response = requests.get(url, timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS)
+    response = safe_fetch(
+        url,
+        method="GET",
+        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+        max_bytes=_MAX_MEDIA_DOWNLOAD_BYTES,
+    )
     if response.status_code == 200:
         audio_base64 = base64.b64encode(response.content).decode("utf-8")
         return audio_base64
@@ -581,55 +577,64 @@ def detect_input_type(input_item: Any) -> dict:
             # check for URLs first
             if isinstance(item, str) and (
                 item.startswith(("http://", "https://"))
-                or item.lower().startswith("file:")
                 or (urlparse(item).scheme and urlparse(item).netloc)
             ):
                 logger.info(" ----- HANDLING URL First Condition----- ")
-                # Sniff from the leading bytes only. ``filetype`` needs a few
-                # hundred bytes of header; pulling the whole object here made
-                # every eval entry download its full media just to learn the
-                # type (the actual media fetch happens later, once).
-                from tfc.utils.ssrf_guard import SsrfBlocked
-
+                # Sniff from the leading bytes only via SSRF-guarded safe_fetch.
+                # ``filetype`` needs a few hundred bytes of header; truncating
+                # at _URL_SNIFF_BYTES avoids downloading full media objects and
+                # blocks private/IMDS URLs before any socket opens.
                 try:
-                    with _fetch_url_for_sniffing(item) as response:
-                        if response.status_code == 200:
-                            content = _read_sniff_prefix(response)
-                            kind = filetype.guess(content)
-                            header_type = response.headers.get(
-                                "Content-Type", ""
-                            ).lower()
+                    response = safe_fetch(
+                        item,
+                        method="GET",
+                        timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+                        total_timeout=_MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
+                        max_bytes=_URL_SNIFF_BYTES,
+                        truncate_at_max_bytes=True,
+                    )
+                except SsrfBlocked as exc:
+                    logger.warning("detect_input_type_ssrf_blocked", url=item[:120])
+                    raise MediaNotAccessibleError(
+                        "Media URL is not accessible (blocked by SSRF policy)"
+                    ) from exc
+                if response.status_code in (200, 206):
+                    content = response.content[:_URL_SNIFF_BYTES]
+                    kind = filetype.guess(content)
+                    header_type = (
+                        (response.headers.get("Content-Type", "") or "")
+                        .split(";")[0]
+                        .strip()
+                        .lower()
+                    )
 
-                            if kind is not None:
-                                if kind.mime.startswith("audio/"):
-                                    return "audio"
-                                elif kind.mime.startswith("image/"):
-                                    return "image"
-                                elif kind.mime.startswith("application/pdf"):
-                                    return "pdf"
-                                elif kind.mime.startswith("video/"):
-                                    # Video is not an eval modality; retain the URL as text.
-                                    return "text"
-                                else:
-                                    return "file"
-                            elif header_type:
-                                if header_type.startswith("audio/"):
-                                    return "audio"
-                                elif header_type.startswith("image/"):
-                                    return "image"
-                                elif header_type.startswith("application/pdf"):
-                                    return "pdf"
-                                elif header_type.startswith("video/"):
-                                    return "text"
-                                else:
-                                    return "file"
-                            logger.info(" ----- KIND IS NONE ----- ")
-                            return None
+                    if kind is not None:
+                        if kind.mime.startswith("audio/"):
+                            return "audio"
+                        elif kind.mime.startswith("image/"):
+                            return "image"
+                        elif kind.mime.startswith("application/pdf"):
+                            return "pdf"
+                        elif kind.mime.startswith("video/"):
+                            # Video is not an eval modality; retain the URL as text.
+                            return "text"
                         else:
                             return "file"
-                except SsrfBlocked:
-                    logger.warning("Blocked disallowed URL in detect_input_type")
-                    return "text"
+                    elif header_type:
+                        if header_type.startswith("audio/"):
+                            return "audio"
+                        elif header_type.startswith("image/"):
+                            return "image"
+                        elif header_type.startswith("application/pdf"):
+                            return "pdf"
+                        elif header_type.startswith("video/"):
+                            return "text"
+                        else:
+                            return "file"
+                    logger.info(" ----- KIND IS NONE ----- ")
+                    return None
+                else:
+                    return "file"
                 # Handle string representation of dictionary
 
             if (
@@ -721,7 +726,8 @@ def detect_input_type(input_item: Any) -> dict:
                     logger.info(
                         " ----- HANDLING PLAIN STRINGS AS BASE64 6th Condition ----- "
                     )
-                    # Try to handle as base64 encoded data
+                    # Try to handle as base64 encoded data (HTTP(S) URLs were
+                    # already handled via SSRF-guarded safe_fetch above).
                     candidate_bytes = base64.b64decode(item, validate=True)
                     kind = filetype.guess(candidate_bytes)
                     if kind is not None:
@@ -821,6 +827,8 @@ def detect_input_type(input_item: Any) -> dict:
                         return "image"
                 return "text"
             return "text"
+        except MediaNotAccessibleError:
+            raise
         except Exception as e:
             # If any error occurs during detection, default to text
             logger.error(f"Error detecting input type: {e}\n{traceback.format_exc()}")
@@ -876,5 +884,7 @@ def detect_input_type(input_item: Any) -> dict:
             return {"type": detect_single_item(input_item)}
         else:
             return {"type": detect_single_item(input_item)}
+    except MediaNotAccessibleError:
+        raise
     except Exception as e:
         return {"type": "text", "error": str(e)}

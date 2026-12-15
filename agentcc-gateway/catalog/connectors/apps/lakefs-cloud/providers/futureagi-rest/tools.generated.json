@@ -1,0 +1,720 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.lakefs.io",
+    "sha256": "713dd9c3db5943ff7d9f547a3175816b094690e055922a49b9e7708d8e432f93"
+  },
+  "tools": [
+    {
+      "name": "list_lake_repositories",
+      "title": "List lakeFS lake repositories",
+      "description": "Retrieve a paginated list of lake repositories from lakeFS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lake repositories per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lake_repository",
+      "title": "Get lakeFS lake repository",
+      "description": "Fetch full details for one lakeFS lake repository by lake_repository_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{lake_repository_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lake_repository_id": {
+            "type": "string",
+            "description": "lakeFS lake repository identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "lake_repository_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lake_repository",
+      "title": "Create lakeFS lake repository",
+      "description": "Create a new lake repository record in lakeFS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repositories"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "storage_namespace": {
+            "type": "string",
+            "description": "S3/GCS/ABS bucket URI"
+          },
+          "default_branch": {
+            "type": "string",
+            "description": "Default branch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "name",
+          "storage_namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_lake_repository",
+      "title": "Update lakeFS lake repository",
+      "description": "Update fields on an existing lakeFS lake repository.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/repositories/{lake_repository_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lake_repository_id": {
+            "type": "string",
+            "description": "lakeFS lake repository identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "storage_namespace": {
+            "type": "string",
+            "description": "S3/GCS/ABS bucket URI"
+          },
+          "default_branch": {
+            "type": "string",
+            "description": "Default branch name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "lake_repository_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lake_repository",
+      "title": "Delete lakeFS lake repository",
+      "description": "Permanently delete a lake repository from lakeFS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repositories/{lake_repository_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "lake_repository_id": {
+            "type": "string",
+            "description": "lakeFS lake repository identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "lake_repository_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lake_branches",
+      "title": "List lakeFS lake branches",
+      "description": "Retrieve a paginated list of lake branches from lakeFS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{repository}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lake branches per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lake_branch",
+      "title": "Get lakeFS lake branch",
+      "description": "Fetch full details for one lakeFS lake branch by lake_branch_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{repository}/branches/{lake_branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "lake_branch_id": {
+            "type": "string",
+            "description": "lakeFS lake branch identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "lake_branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lake_branch",
+      "title": "Create lakeFS lake branch",
+      "description": "Create a new lake branch record in lakeFS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repositories/{repository}/branches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "name": {
+            "type": "string",
+            "description": "New branch name"
+          },
+          "source": {
+            "type": "string",
+            "description": "Source ref or commit"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "name",
+          "source"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lake_branch",
+      "title": "Delete lakeFS lake branch",
+      "description": "Permanently delete a lake branch from lakeFS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repositories/{repository}/branches/{lake_branch_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "lake_branch_id": {
+            "type": "string",
+            "description": "lakeFS lake branch identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "lake_branch_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lake_commits",
+      "title": "List lakeFS lake commits",
+      "description": "Retrieve a paginated list of lake commits from lakeFS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{repository}/commits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lake commits per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lake_commit",
+      "title": "Get lakeFS lake commit",
+      "description": "Fetch full details for one lakeFS lake commit by lake_commit_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{repository}/commits/{lake_commit_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "lake_commit_id": {
+            "type": "string",
+            "description": "lakeFS lake commit identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "lake_commit_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lake_commit",
+      "title": "Create lakeFS lake commit",
+      "description": "Create a new lake commit record in lakeFS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repositories/{repository}/commits"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "message": {
+            "type": "string",
+            "description": "Commit message"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Branch name"
+          },
+          "metadata": {
+            "type": "object",
+            "description": "Commit metadata map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "message",
+          "branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_lake_tags",
+      "title": "List lakeFS lake tags",
+      "description": "Retrieve a paginated list of lake tags from lakeFS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{repository}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum lake tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_lake_tag",
+      "title": "Get lakeFS lake tag",
+      "description": "Fetch full details for one lakeFS lake tag by lake_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{repository}/tags/{lake_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "lake_tag_id": {
+            "type": "string",
+            "description": "lakeFS lake tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "lake_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_lake_tag",
+      "title": "Create lakeFS lake tag",
+      "description": "Create a new lake tag record in lakeFS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repositories/{repository}/tags"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "id": {
+            "type": "string",
+            "description": "Tag name"
+          },
+          "ref": {
+            "type": "string",
+            "description": "Target commit SHA"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "id",
+          "ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_lake_tag",
+      "title": "Delete lakeFS lake tag",
+      "description": "Permanently delete a lake tag from lakeFS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repositories/{repository}/tags/{lake_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "lake_tag_id": {
+            "type": "string",
+            "description": "lakeFS lake tag identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "lake_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_lake_branches",
+      "title": "Merge lakeFS branches",
+      "description": "Atomically merge an isolated data branch into main with hooks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repositories/{repository}/refs/{source_ref}/merge/{dest_branch}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "source_ref": {
+            "type": "string",
+            "description": "Source branch or commit"
+          },
+          "dest_branch": {
+            "type": "string",
+            "description": "Destination branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "source_ref",
+          "dest_branch"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "diff_lake_refs",
+      "title": "Diff lakeFS data refs",
+      "description": "List added, changed, and deleted objects between two data commits.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repositories/{repository}/refs/{left_ref}/diff/{right_ref}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "repository": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "left_ref": {
+            "type": "string",
+            "description": "Base ref"
+          },
+          "right_ref": {
+            "type": "string",
+            "description": "Target ref"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.lakefs.cloud",
+        "required": [
+          "repository",
+          "left_ref",
+          "right_ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

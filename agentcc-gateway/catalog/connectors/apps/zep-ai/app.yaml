@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "zep-ai"
+version: "1.0.0"
+name: "Zep"
+description: "Temporal knowledge graph memory layer for stateful enterprise AI agents."
+vendor:
+  name: "Zep AI"
+  domains:
+    - "getzep.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "agent-memory"
+  - "knowledge-graph"
+  - "ai-agents"
+tags:
+  - "zep"
+  - "graphiti"
+  - "memory"
+  - "agents"
+docsUrl: "https://help.getzep.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.getzep.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

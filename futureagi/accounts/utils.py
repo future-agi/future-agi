@@ -13,7 +13,6 @@ import structlog
 from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
-from django.core.validators import validate_email
 from django.db import close_old_connections, transaction
 from django.db.models import Q
 from django.db.models.functions import Lower
@@ -58,6 +57,7 @@ from tfc.constants.roles import OrganizationRoles
 from tfc.ee_loader import is_cloud_env
 from tfc.settings.settings import ssl
 from tfc.utils.email import email_helper
+from tfc.utils.email_fields import InternationalizedEmailValidator
 from tfc.utils.parse_errors import parse_serialized_errors
 from tracer.services.derived_metrics.pg_response_hooks import (
     cooperative_pg_response_writer,
@@ -391,6 +391,12 @@ def first_signup(data, mode=None, telemetry_source="web", *, seed_demo_data=True
         user.organization = organization
         user.organization_role = "Owner"
         user.is_active = True
+        try:
+            from omega_rollout.service import seed_selfhost_defaults
+
+            seed_selfhost_defaults()
+        except Exception:  # noqa: BLE001 - rollout seeding must not block signup
+            logger.warning("omega_rollout_signup_seed_failed", exc_info=True)
         user.save()
 
         # Create OrganizationMembership for RBAC (1-user-1-org invariant)
@@ -478,7 +484,7 @@ def create_owner_account(email, full_name, password, telemetry_source=None):
     AUTH_PASSWORD_VALIDATORS reject, before anything is created."""
     if not email or not full_name or not password:
         raise ValidationError("Email, name, and password are all required.")
-    validate_email(email)
+    InternationalizedEmailValidator()(email)
     # Before the password: ./bin/install counts "already exists" as success.
     if User.objects.filter(email__iexact=email).exists():
         raise ValidationError(f"A user with the email {email} already exists.")
@@ -636,6 +642,31 @@ def refresh_pending_invite_expiration(organization, email, *, actor):
     )
     invite.refresh_expiration()
     return invite
+
+
+def invite_resend_skip_event(user, organization):
+    """Return the log event for an invitation resend that must send nothing to
+    ``user``, or None when the email may go out.
+
+    A fresh invitation link suits only an account still waiting on its invite
+    in ``organization``: never a deactivated account (it comes back only
+    through Reactivate), never an active account, and never one without a
+    pending invitation (the state the accept link needs). The per-member and
+    bulk resend routes ask this before they issue a password or a link, and
+    answer a skipped recipient exactly as they answer one that was sent it.
+    """
+    if user.is_deactivated:
+        return "invite_email_skipped_deactivated_account"
+    if user.is_active:
+        return "invite_email_skipped_active_account"
+    has_pending_invite = OrganizationInvite.objects.filter(
+        organization=organization,
+        target_email__iexact=user.email,
+        status=InviteStatus.PENDING,
+    ).exists()
+    if not has_pending_invite:
+        return "invite_email_skipped_no_pending_invite"
+    return None
 
 
 def build_invite_accept_link(user, *, offer=None, mailbox_only=False):

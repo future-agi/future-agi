@@ -526,6 +526,11 @@ def test_socket_constructs_unassigned_foreground_context(
     )
     assert delivered.auth_scope is None and delivered.background_execution_scope is None
     assert delivered.assigned_trace_id is None
+    # Only the bound organization's id reaches the tools, as a plain value.
+    if saml:
+        assert str(delivered.scoped_organization_id) == str(ctx.organization_id)
+    else:
+        assert delivered.scoped_organization_id is None
 
 
 @pytest.mark.requires_ee

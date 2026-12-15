@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "cloudflare-stream"
+version: "1.0.0"
+name: "Cloudflare Stream"
+description: "Ingest, encode, sign, and globally broadcast VOD and WebRTC live streams on Cloudflare Stream."
+vendor:
+  name: "Cloudflare"
+  domains:
+    - "cloudflare.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "video"
+  - "edge-streaming"
+  - "live"
+tags:
+  - "cloudflare"
+  - "rtmps"
+  - "whip"
+  - "hls"
+docsUrl: "https://developers.cloudflare.com/stream/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.cloudflare.com/stream/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
