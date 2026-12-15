@@ -26,6 +26,7 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     HostedSourceAcquirer,
 )
+from simulate.services.hosted_sandbox import SandboxNotFoundError
 from simulate.services.rl_runs import POLICY_SECRET_ALIAS
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
 
@@ -102,6 +103,8 @@ class _FakeProvider:
         return None
 
     def get(self, sandbox_id: str, request_timeout: int | None = None) -> _Sandbox:
+        if self.deleted:
+            raise SandboxNotFoundError(sandbox_id, status_code=404)
         return self.sandbox
 
     def delete(self, sandbox: Any, **kwargs: Any) -> None:

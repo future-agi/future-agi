@@ -7548,17 +7548,23 @@ class HostedHarnessGateway:
                     )
                     key_handed_off = True
                     return stopped_attempt, True
-                try:
-                    if self.client.delete(sandbox, timeout=120, wait=True):
-                        release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
-                except SandboxNotFoundError:
-                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
-                except Exception:
-                    logger.exception(
-                        "stopped launch cleanup failed job=%s provider_ref=%s",
-                        job.id,
-                        sandbox.id,
+                deleted = self._delete_stopped_sandbox_ref(pending_attempt_id, sandbox)
+                if not deleted:
+                    deleted = self._delete_stopped_sandbox_ref(
+                        pending_attempt_id, sandbox
                     )
+                if deleted:
+                    release_slot_by_provider_ref(str(sandbox.id), reason="canceled")
+                else:
+                    ref = str(sandbox.id)
+                    try:
+                        stop_detached_sandbox(pending_attempt_id, ref)
+                    except Exception:  # noqa: BLE001 - logged with the sandbox to find
+                        logger.exception(
+                            "stopped launch cleanup failed job=%s provider_ref=%s",
+                            job.id,
+                            ref,
+                        )
                 raise
             except NothingToLaunch as settled:
                 try:
@@ -8339,9 +8345,7 @@ class HostedHarnessGateway:
         attempt.job = job
         return proceed
 
-    def _delete_stopped_sandbox(
-        self, attempt: HostedHarnessAttempt, sandbox: Any
-    ) -> bool:
+    def _delete_stopped_sandbox_ref(self, target_id: Any, sandbox: Any) -> bool:
         """Delete ``sandbox`` and confirm it is gone; False when cleanup must retry."""
         ref = str(sandbox.id)
         try:
@@ -8356,10 +8360,15 @@ class HostedHarnessGateway:
             logger.exception(
                 "hosted stopped launch could not delete sandbox "
                 "attempt=%s provider_ref=%s",
-                attempt.id,
+                target_id,
                 ref,
             )
             return False
+
+    def _delete_stopped_sandbox(
+        self, attempt: HostedHarnessAttempt, sandbox: Any
+    ) -> bool:
+        return self._delete_stopped_sandbox_ref(attempt.id, sandbox)
 
     def _end_stopped_launch(
         self,

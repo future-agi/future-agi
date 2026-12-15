@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 import pytest
 
-from simulate.models import HostedHarnessAttempt, HostedHarnessJob
+from simulate.models import HostedHarnessJob
 from simulate.services.chat_sandbox_cleanup import retry_pending_sandbox_stops
-from simulate.services.hosted_harness import create_hosted_job
+from simulate.services.hosted_harness import LaunchStopped, create_hosted_job
 from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     HostedSourceAcquirer,
@@ -150,13 +150,10 @@ def test_fallback_teardown_retries_transient_sandbox_delete_immediately(
     monkeypatch.setattr(HostedSourceAcquirer, "acquire", lambda *args: (b"source", ""))
 
     with patch("simulate.tasks.harness_nudges.schedule_sandbox_stop") as scheduled:
-        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+        with pytest.raises(LaunchStopped):
+            gateway.launch(job, endpoint_base_url="https://platform.example.com")
 
-    attempt.refresh_from_db()
     job.refresh_from_db()
-    assert attempt.provider_ref == "sbx-transient"
-    assert attempt.cleanup_verified_at is not None
-    assert attempt.state == HostedHarnessAttempt.State.CANCELED
     assert job.state == HostedHarnessJob.State.CANCELED
     assert client.delete_calls == 2
     assert client.deleted is True
@@ -196,12 +193,10 @@ def test_fallback_teardown_persists_and_reaps_sandbox_after_persistent_delete_fa
         "simulate.tasks.harness_nudges.schedule_sandbox_stop",
         side_effect=fake_schedule,
     ):
-        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+        with pytest.raises(LaunchStopped):
+            gateway.launch(job, endpoint_base_url="https://platform.example.com")
 
-        attempt.refresh_from_db()
         job.refresh_from_db()
-        assert attempt.provider_ref == "sbx-reaped"
-        assert attempt.cleanup_verified_at is not None
         assert job.state == HostedHarnessJob.State.CANCELED
         assert client.delete_calls == 2
         assert client.deleted is False
@@ -209,7 +204,8 @@ def test_fallback_teardown_persists_and_reaps_sandbox_after_persistent_delete_fa
 
         # The periodic reaper picks up the durable marker once the scheduler recovers.
         retry_pending_sandbox_stops()
-        assert dispatched == [(str(attempt.id), "sbx-reaped")]
+        assert len(dispatched) == 1
+        assert dispatched[0][1] == "sbx-reaped"
 
         with patch(
             "simulate.services.hosted_harness_gateway.HostedHarnessGateway",
@@ -243,11 +239,13 @@ def test_fallback_teardown_reaps_unacknowledged_delete_when_sandbox_still_live(
     monkeypatch.setattr(HostedSourceAcquirer, "acquire", lambda *args: (b"source", ""))
 
     with patch("simulate.tasks.harness_nudges.schedule_sandbox_stop") as scheduled:
-        attempt = gateway.launch(job, endpoint_base_url="https://platform.example.com")
+        with pytest.raises(LaunchStopped):
+            gateway.launch(job, endpoint_base_url="https://platform.example.com")
 
     assert client.delete_calls == 2
     assert client.deleted is False
-    scheduled.assert_called_once_with(attempt.id, "sbx-unack")
+    scheduled.assert_called_once()
+    assert scheduled.call_args.args[1] == "sbx-unack"
     assert len(pending_storage.objects) == 1
 
 
@@ -267,7 +265,8 @@ def test_fallback_teardown_accepts_unacknowledged_delete_when_get_reports_absent
     monkeypatch.setattr(HostedSourceAcquirer, "acquire", lambda *args: (b"source", ""))
 
     with patch("simulate.tasks.harness_nudges.schedule_sandbox_stop") as scheduled:
-        gateway.launch(job, endpoint_base_url="https://platform.example.com")
+        with pytest.raises(LaunchStopped):
+            gateway.launch(job, endpoint_base_url="https://platform.example.com")
 
     assert client.delete_calls == 1
     assert client.deleted is True

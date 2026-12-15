@@ -326,9 +326,10 @@ def test_suite_partly_proved_counts_only_visible_scenarios_for_coding_agent(
 
 
 def test_coder_run_plan_with_alternate_environment_version_omits_hidden_keys(
-    api_client, user, workspace, storage
+    api_client, user, workspace, storage, settings
 ):
     """Picking another environment_version_id without proofs still hides hidden keys."""
+    settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
     env, keys, all_keys, visible, hidden = _build_environment(
         user, workspace, storage, "rw-alt-env-ver"
     )

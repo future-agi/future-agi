@@ -865,11 +865,7 @@ class TestParkedCopy:
         )
         assert resumed.status_code == 202, resumed.content
 
-        settled = complete_customization(
-            parked,
-            None,
-            failure={"code": "design_failed", "message": "failed"},
-        )
+        settled = harness_releases.fail_customization(parked, "design_failed", "failed")
         assert settled.state == HostedHarnessJob.State.FAILED
         assert harness_releases.parked_checkpoint(settled) is None
         assert first_key not in store

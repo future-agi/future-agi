@@ -1007,7 +1007,7 @@ def configured_eval(
         kb_id_uuid = (
             str(eval_config.kb_id_id) if eval_config.kb_id_id is not None else None
         )
-        kb_arg = str(eval_config.kb_id) if eval_config.kb_id_id is not None else None
+        kb_arg = eval_config.resolved_kb_id
         if _resolve_model:
             resolved_workspace = (
                 workspace

@@ -4,8 +4,11 @@ and omit internal server exception text.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
+import re
+import shlex
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,6 +24,7 @@ from simulate.services.hosted_harness_gateway import (
     _ENTRYPOINT_COMMAND_ID_FILE,
     HostedHarnessGateway,
 )
+from simulate.services.hosted_sandbox.guest_files import PROBE_ABSENT
 from simulate.tests.hosted_job_payloads import hosted_job_payload as _payload
 
 _GATEWAY_LOGGER = "simulate.hosted_harness_gateway"
@@ -57,11 +61,26 @@ def _make_mailbox_sandbox(requests: dict[str, dict[str, Any]]):
     def upload(body: bytes, path: str) -> None:
         uploads[path] = body
 
+    def exec_command(command: str = "", *args: Any, **kwargs: Any) -> SimpleNamespace:
+        del args, kwargs
+        match = re.search(r'head -c (\d+) (.+?) >"\$t"', command)
+        if match is not None and "wc -c" in command:
+            limit = int(match.group(1))
+            path = shlex.split(match.group(2))[0]
+            if path in uploads:
+                data = uploads[path]
+            elif path in files:
+                data = files[path]
+            else:
+                return SimpleNamespace(exit_code=1, result=PROBE_ABSENT)
+            cut = data[:limit]
+            encoded = base64.b64encode(cut).decode("ascii")
+            return SimpleNamespace(exit_code=0, result=f"{len(cut)}\n{encoded}\n")
+        return SimpleNamespace(exit_code=0, result=listing_result)
+
     sandbox = SimpleNamespace(
         process=SimpleNamespace(
-            exec=lambda *args, **kwargs: SimpleNamespace(
-                exit_code=0, result=listing_result
-            ),
+            exec=exec_command,
             get_session_command=lambda *args, **kwargs: SimpleNamespace(
                 exit_code=None, status="running"
             ),

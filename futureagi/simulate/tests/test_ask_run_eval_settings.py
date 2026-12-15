@@ -452,9 +452,7 @@ def test_condition1_and_3_carried_settings_match_run_executor_and_never_copy_who
 
     # Direct call-to-call comparison between the run's executor and the ask.
     assert ask_captured["model"] == run_captured["model"] == "gpt-4o"
-    assert (
-        str(ask_captured["kb_id"]) == str(run_captured["kb_id"]) == "Refund Policy KB"
-    )
+    assert str(ask_captured["kb_id"]) == str(run_captured["kb_id"]) == str(kb.id)
     assert (
         ask_captured["config"]["model"]
         == run_captured["config"]["model"]

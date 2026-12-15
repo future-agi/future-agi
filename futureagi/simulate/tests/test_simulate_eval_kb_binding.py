@@ -326,8 +326,10 @@ def test_simulate_eval_binding_passes_kb_uuid_not_name(
     assert grading_runtime[-1]["kb_id"] == str(knowledge_base.id)
 
     call_execution.refresh_from_db()
+    eval_config.refresh_from_db()
     stored = call_execution.eval_outputs[str(eval_config.id)]
-    assert stored["status"] == StatusType.COMPLETED.value
+    assert eval_config.status == StatusType.COMPLETED.value
+    assert stored["output"] == "Passed"
 
 
 @pytest.mark.django_db
@@ -483,6 +485,7 @@ def test_deterministic_simulate_eval_receives_bound_kb_files(
         )
 
     monkeypatch.setattr(DeterministicAgent, "_call_llm", _fake_call_llm)
+    monkeypatch.setattr("agentic_eval.core.llm.llm.LLM._init_client", lambda self: None)
 
     template = EvalTemplate.objects.create(
         name=f"kb-files-deterministic-{runner_name}",
@@ -523,8 +526,9 @@ def test_deterministic_simulate_eval_receives_bound_kb_files(
     ]
 
     call_execution.refresh_from_db()
+    eval_config.refresh_from_db()
     stored = call_execution.eval_outputs[str(eval_config.id)]
-    assert stored["status"] == StatusType.COMPLETED.value
+    assert eval_config.status == StatusType.COMPLETED.value
     assert stored["output"] == "Passed"
 
 
