@@ -151,6 +151,8 @@ function ListBody() {
   else
     content = (
       <>
+        {/* No server answer lists the frameworks this install can deploy yet,
+            so the strip shows no framework tile (OME-1489). */}
         <DeployInstrumentStrip deployments={deployments} />
         <ListToolbar sx={{ pt: 0.5, pb: 1.5, flexWrap: "wrap" }}>
           <FormSearchField

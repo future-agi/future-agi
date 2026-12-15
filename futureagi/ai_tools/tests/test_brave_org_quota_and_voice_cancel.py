@@ -46,8 +46,16 @@ def test_brave_search_enforces_per_org_quota_without_starving_other_orgs(monkeyp
         }
 
     tool = BraveSearchTool()
-    ctx_a = ToolContext(organization_id="org-a", user_id="user-a")
-    ctx_b = ToolContext(organization_id="org-b", user_id="user-b")
+    ctx_a = ToolContext(
+        user=SimpleNamespace(id="user-a"),
+        organization=SimpleNamespace(id="org-a"),
+        workspace=None,
+    )
+    ctx_b = ToolContext(
+        user=SimpleNamespace(id="user-b"),
+        organization=SimpleNamespace(id="org-b"),
+        workspace=None,
+    )
 
     with (
         patch("django.core.cache.cache", _FakeCache()),
@@ -57,10 +65,10 @@ def test_brave_search_enforces_per_org_quota_without_starving_other_orgs(monkeyp
         second_a = tool.execute(BraveSearchInput(query="claim two"), ctx_a)
         first_b = tool.execute(BraveSearchInput(query="org b claim"), ctx_b)
 
-    assert first_a.success is True
-    assert second_a.success is False
+    assert first_a.is_error is False
+    assert second_a.is_error is True
     assert second_a.error_code == "RATE_LIMITED"
-    assert first_b.success is True
+    assert first_b.is_error is False
     assert http_calls == ["claim one", "org b claim"]
 
 
@@ -72,7 +80,11 @@ def test_brave_search_llm_context_rate_limit_does_not_fall_back_to_web_search(
     monkeypatch.setenv("BRAVE_SEARCH_USE_LLM_CONTEXT", "true")
 
     tool = BraveSearchTool()
-    ctx = ToolContext(organization_id="org-limited", user_id="user-1")
+    ctx = ToolContext(
+        user=SimpleNamespace(id="user-1"),
+        organization=SimpleNamespace(id="org-limited"),
+        workspace=None,
+    )
 
     with (
         patch.object(brave_search, "_consume_org_brave_quota", return_value=False),
@@ -80,7 +92,7 @@ def test_brave_search_llm_context_rate_limit_does_not_fall_back_to_web_search(
     ):
         result = tool.execute(BraveSearchInput(query="test query"), ctx)
 
-    assert result.success is False
+    assert result.is_error is True
     assert result.error_code == "RATE_LIMITED"
     mock_req.assert_not_called()
 

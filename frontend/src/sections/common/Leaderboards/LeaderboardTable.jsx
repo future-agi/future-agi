@@ -18,7 +18,6 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
 import { BestMark, NoDataChip, RankBadge, ScoreBar } from "./BoardParts";
 import { columnStats } from "./boardStats";
 import {

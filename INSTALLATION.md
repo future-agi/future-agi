@@ -1254,6 +1254,15 @@ When you upgrade from an earlier release, note these changes:
 - `--from-source` writes `FUTURE_AGI_VERSION=local` (and, for Distributed, the
   other image tags) to `.env` only after the images are built, so a failed or
   interrupted build keeps the tags `.env` had.
+- `code-executor` runs a code eval only when the call carries its bearer
+  token, `CODE_EXECUTOR_API_TOKEN`, which the backend and the workers send.
+  Re-running the installer writes one to `.env`. An install updated another
+  way (`./bin/update`, or a `deploy/setup.sh` production install) has none
+  until you add it: until then every code eval fails with
+  [`Code executor refused the request`](#code-evals-fail-with-code-executor-refused-the-request).
+  Standalone without the `sandbox` profile makes one at every start and needs
+  nothing. Helm generates one in `<release>-secrets`; with
+  `secrets.existingSecret`, add the key to that Secret.
 
 On Helm: `helm upgrade futureagi oci://ghcr.io/future-agi/charts/futureagi --version X.Y.Z --namespace futureagi -f my-values.yaml --timeout 20m`,
 always with your values file (never `--reuse-values` across versions);
@@ -1910,6 +1919,26 @@ The app then sends every code eval to it. See
 Code evals run only on `code-executor`. When the workers cannot reach it (container not running, wrong `CODE_EXECUTOR_URL`, or a worker added in `docker-compose.override.yml` that is not on the `executor` network), each code eval returns this error instead of a score. Start it with `docker compose up -d code-executor` and check `docker compose logs code-executor`.
 
 If your platform cannot run `code-executor` at all, you can set `CODE_EXECUTOR_LOCAL_FALLBACK=true` in `.env` and restart the backend and workers. Code evals then run inside the worker container when `code-executor` cannot be reached. Enable it only on installs where every user who can create or edit code evals is trusted: code evals that fall back run inside the worker, with the worker's access to Temporal and the data stores, and without the `executor` network isolation. The setting is ignored when `CLOUD_DEPLOYMENT` is `US`, `EU` or `DEV`, and an HTTP error, timeout or invalid response from a running `code-executor` is always returned as an eval error.
+
+### Code evals fail with `Code executor refused the request`
+
+`code-executor` runs only calls that carry its bearer token,
+`CODE_EXECUTOR_API_TOKEN`. The message says which side is wrong:
+
+- `CODE_EXECUTOR_API_TOKEN is not set on the code executor`: `code-executor`
+  has no token, so it runs nothing.
+- `CODE_EXECUTOR_API_TOKEN is missing here or differs from the code
+  executor's`: the backend or the worker sent none, or another value.
+
+Give all of them the same value and recreate them. With Docker Compose, run
+`./bin/install` again (it writes one to `.env` when it is empty), or add
+`CODE_EXECUTOR_API_TOKEN=<openssl rand -hex 32>` to `.env`
+(`deploy/.env.production` for a production install) and run
+`docker compose up -d`. The nsjail sandbox (`COMPOSE_PROFILES=sandbox`) reads
+it from `.env` only. On Helm the chart generates it; with
+`secrets.existingSecret`, add the `CODE_EXECUTOR_API_TOKEN` key to that Secret
+and restart the pods. `GET /readyz` on `code-executor` answers 503 while it has
+no token.
 
 ### `temporal-server` keeps restarting
 

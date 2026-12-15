@@ -20,7 +20,7 @@ const SKIP_PREFIXES = ["studio/", "embed/"];
 
 const CLI_WORDS = [
   /\bomega\s+(?:hub|deploy)\b/,
-  /(?<!Docker\s)\bCLI\b/,
+  /\bCLI\b/,
   /\b(?:your|the|a)\s+terminal\b/i,
   // Calls, imports and references: aliases must not make a producer invisible.
   /\bhubCommand\b/,
@@ -93,6 +93,18 @@ const DATA_LABELS = {
   },
 };
 
+// Another product's CLI, not ours: the Docker template's own catalog lines
+// name the Docker CLI it ships. Exact lines only, so any other "CLI" in the
+// same file is still checked.
+const OTHER_CLI = {
+  "sandboxes/api/sandboxesApi.js": [
+    'summary: "Ubuntu 24.04 LTS with bash, curl, build-essential & Docker CLI",',
+    'contents: ["Ubuntu 24.04 LTS base", "Docker CLI & build-essential", "bash, curl, jq & git"],',
+  ],
+};
+const isOtherCli = (hit) =>
+  hit.match === "CLI" && OTHER_CLI[hit.file]?.includes(hit.text);
+
 const files = sources().filter(
   (file) => !SKIP_PREFIXES.some((prefix) => relative(file).startsWith(prefix)),
 );
@@ -117,7 +129,7 @@ describe("No copy names an unreleased Omega CLI", () => {
   it("names the CLI only where the matching readiness gate is read", () => {
     const stray = sweep(files, CLI_WORDS)
       .filter((hit) => {
-        if (CHECKED[hit.file]) return false;
+        if (CHECKED[hit.file] || isOtherCli(hit)) return false;
         const label = DATA_LABELS[hit.file];
         return !(label && hit.text.includes(label.text) && hit.match === "CLI");
       })
@@ -195,6 +207,22 @@ describe("No copy names an unreleased Omega CLI", () => {
     for (const file of [...Object.keys(CHECKED), ...Object.keys(DATA_LABELS)]) {
       expect(naming.has(file), file).toBe(true);
     }
+  });
+
+  it("lets another product's CLI through only on its exact lines", () => {
+    const hits = sweep(files, CLI_WORDS);
+    for (const [file, lines] of Object.entries(OTHER_CLI)) {
+      const mine = hits.filter((hit) => hit.file === file).map((h) => h.text);
+      for (const line of lines) {
+        expect(mine, `${file}: ${line}`).toContain(line);
+      }
+    }
+    const target = "sandboxes/api/sandboxesApi.js";
+    const planted = 'const copy = "Run it from the CLI";';
+    const stray = sweep(files, CLI_WORDS, (source, file) =>
+      relative(file) === target ? `${source}\n${planted}\n` : source,
+    ).filter((hit) => hit.file === target && !isOtherCli(hit));
+    expect(stray).toEqual([expect.objectContaining({ text: planted })]);
   });
 
   it.each([
