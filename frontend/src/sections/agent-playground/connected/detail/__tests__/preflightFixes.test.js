@@ -111,4 +111,18 @@ describe("checkFix", () => {
       action: null,
     });
   });
+
+  it.each([
+    ["passed", FIX.CONFIRM],
+    ["pending", null],
+    ["failed", null],
+    [null, null],
+  ])("for the found check on a version that is %s", (check, action) => {
+    const found = {
+      name: "found_check",
+      status: "pending",
+      message: "check what we found",
+    };
+    expect(checkFix(found, ctx({ check })).action).toBe(action);
+  });
 });
