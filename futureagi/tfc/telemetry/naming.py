@@ -46,6 +46,39 @@ def _recorded_url(request: "HttpRequest", path: str) -> str:
     return redact_token_path(raw_url) if isinstance(raw_url, str) else path
 
 
+def _exported_text(text: str) -> str:
+    """text with a checkout session or share bearer redacted.
+
+    redact_token_path runs again after the share redaction, so a share link
+    keeps its "[token]" placeholder.
+    """
+    # Imported on use: this module loads before Django is set up.
+    from tfc.logging.checkout import scrub_checkout_payload
+    from tfc.logging.share_paths import redact_share_path
+
+    return redact_token_path(scrub_checkout_payload(redact_share_path(text)))
+
+
+_URL_ATTRIBUTES = ("http.url", "url.full", "url.path")
+
+
+def _redact_url_attributes(span: "Span") -> None:
+    """Redact the share bearer in the instrumentor's raw URL attributes.
+
+    A request answered before OTelContextMiddleware (a CORS preflight, the
+    origin check, schema readiness) keeps these as the instrumentor set them.
+    """
+    from tfc.logging.share_paths import redact_share_path
+
+    attributes = getattr(span, "attributes", None) or {}
+    for key in _URL_ATTRIBUTES:
+        value = attributes.get(key)
+        safe = redact_share_path(value)
+        if safe is not value:
+            # A share link keeps redact_token_path's "[token]" placeholder.
+            span.set_attribute(key, redact_token_path(safe))
+
+
 def django_request_hook(span: "Span", request: "HttpRequest") -> None:
     """
     Hook called at the start of each Django request.
@@ -57,16 +90,24 @@ def django_request_hook(span: "Span", request: "HttpRequest") -> None:
         return
 
     try:
+        from .redaction import capture_span_values
+
+        # Keep values until the outer instrumentor ends this span, even after
+        # the logging middleware resets its scope and these URLs are scrubbed.
+        capture_span_values(span, request)
         # Overwrite request path and URL attributes set by OTel's Django
         # middleware before any middleware can answer early (for example CORS
         # preflight or schema-readiness 503). A link token in the path is
         # shown as "[token]".
         path = redact_token_path(recorded_path(request))
+        # A checkout session or share bearer in the path is redacted too.
+        path = _exported_text(path)
         url = _recorded_url(request, path)
         span.set_attribute("http.target", path)
         span.set_attribute("http.url", url)
         span.set_attribute("url.path", path)
         span.set_attribute("url.full", url)
+        _redact_url_attributes(span)
 
         # Add query string if present (masked)
         if request.GET:
@@ -103,6 +144,8 @@ def django_response_hook(
             method = request.method or "HTTP"
             # Before truncating, so no part of a link token is kept.
             path = redact_token_path(recorded_path(request))
+            # Nor of a checkout session or share bearer.
+            path = _exported_text(path)
 
             # Truncate long paths
             if len(path) > 50:
