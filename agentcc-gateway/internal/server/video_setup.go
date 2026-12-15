@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/video"
 	"github.com/futureagi/agentcc-gateway/internal/video/artifacts"
 	"github.com/futureagi/agentcc-gateway/internal/video/lifecycle"
-	"github.com/redis/go-redis/v9"
 )
 
 func (s *Server) configureVideo(client *redisstate.Client) error {
@@ -87,17 +85,6 @@ func (s *Server) configureVideo(client *redisstate.Client) error {
 	if client != nil {
 		if err = svc.InitializeKillSwitch(ctx); err != nil {
 			return err
-		}
-		// CONFIG may be denied by managed Redis. Only a confirmed unsafe policy
-		// warns; startup does not require administrative Redis privileges.
-		var policy map[string]string
-		_ = client.Do(func(c redis.UniversalClient) error {
-			var e error
-			policy, e = c.ConfigGet(ctx, "maxmemory-policy").Result()
-			return e
-		})
-		if p := policy["maxmemory-policy"]; p != "" && p != "noeviction" {
-			slog.Warn("video Redis should use maxmemory-policy noeviction")
 		}
 	} else if cfg.Store != "memory" {
 		return video.ErrStoreUnavailable

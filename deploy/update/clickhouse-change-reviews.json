@@ -808,19 +808,20 @@
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
       "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
-      "after_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
+      "after_sha256": "b6e41e107cf75cf6ee7fef97bdb5b5796accefac3aeb5daced16fcd5286141d7",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
           "clickhouse_change"
         ],
         "tables": [
+          "clickhouse:spans",
           "clickhouse:simulate_call_execution",
           "clickhouse:tracer_eval_logger"
         ],
-        "mitigation": "Declares additive nullable columns surface_measurement_status, next_attempt_at, and upstream_wait in LANDING so PeerDB bootstrap and upgrade schema gates agree with PostgreSQL models and packaged cdc_004/cdc_005 migrations.",
-        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
-        "reviewer": "nik13",
+        "mitigation": "Inspection metadata update only: registers additive LowCardinality(String) columns environment and release (with constant defaults) in _SPAN_COLUMNS to match 028_environment_release.sql and validates source-owned PostgreSQL column type mappings across packaged CDC migrations in _source_definitions. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/9914#discussion_r4905421187",
+        "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
       }
     },

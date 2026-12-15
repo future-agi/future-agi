@@ -3,6 +3,7 @@ package gemini
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -28,6 +29,24 @@ func newStreamState(model string, secrets ...string) *streamState {
 	}
 }
 
+// isStreamErrorEvent reports whether an event's data is an upstream error
+// object sent in place of a chunk. Decoding finds a top-level error field in
+// data joined from several lines or led by whitespace. The prefix check keeps
+// an error payload that is not valid JSON from being skipped as a bad chunk.
+func isStreamErrorEvent(data string) bool {
+	if strings.HasPrefix(strings.TrimSpace(data), `{"error"`) {
+		return true
+	}
+	var resp struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if err := json.Unmarshal([]byte(data), &resp); err != nil {
+		return false
+	}
+	errField := strings.TrimSpace(string(resp.Error))
+	return errField != "" && errField != "null"
+}
+
 // parseStreamData parses a Gemini SSE data payload and returns a StreamChunk.
 func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) {
 	// A failing upstream sends an error object in place of a chunk. Returned
@@ -35,7 +54,6 @@ func (s *streamState) parseStreamData(data string) (*models.StreamChunk, error) 
 	if apiErr := parseStreamError(data, s.secrets...); apiErr != nil {
 		return nil, apiErr
 	}
-
 	var resp geminiResponse
 	if err := json.Unmarshal([]byte(data), &resp); err != nil {
 		return nil, err

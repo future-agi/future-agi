@@ -727,8 +727,68 @@ func markStreamBlocked(rc *models.RequestContext, message string) *models.APIErr
 }
 
 func waitForFirstStreamChunk(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, error) {
-	first, _, err := awaitCanonicalStreamStart(ctx, chunks, errCh)
+	first, remaining, err := waitForFirstStreamChunkWithErrCh(ctx, chunks, errCh)
+	if err == nil {
+		if queued := pendingStreamOutcome(remaining); queued != nil {
+			return nil, queued
+		}
+	}
 	return first, err
+}
+
+func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, <-chan error, error) {
+	isEmptyAck := func(c models.StreamChunk) bool {
+		return c.Acknowledgement && len(c.Choices) == 0 && c.Usage == nil
+	}
+	onError := func(err error) (*models.StreamChunk, <-chan error, error) {
+		for {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					return nil, errCh, err
+				}
+				if isEmptyAck(chunk) {
+					continue
+				}
+				saved := make(chan error, 1)
+				saved <- err
+				close(saved)
+				return &chunk, saved, nil
+			default:
+				return nil, errCh, err
+			}
+		}
+	}
+	if err := pendingStreamOutcome(errCh); err != nil {
+		return onError(err)
+	}
+	for {
+		select {
+		case chunk, ok := <-chunks:
+			if !ok {
+				if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil {
+					return nil, errCh, outcome.err
+				}
+				return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+			}
+			if isEmptyAck(chunk) {
+				if err := pendingStreamOutcome(errCh); err != nil {
+					return onError(err)
+				}
+			}
+			return &chunk, errCh, nil
+		case err, ok := <-errCh:
+			if !ok {
+				errCh = nil
+				continue
+			}
+			if err != nil {
+				return onError(err)
+			}
+		case <-ctx.Done():
+			return nil, errCh, closedStreamOutcome(ctx, errCh).err
+		}
+	}
 }
 
 func cancelAndDrainStream(cancel context.CancelFunc, chunks <-chan models.StreamChunk) {

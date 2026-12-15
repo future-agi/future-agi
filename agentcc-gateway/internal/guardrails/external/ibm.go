@@ -109,10 +109,11 @@ func (a *ibmAdapter) parseResponse(body []byte) *guardrails.CheckResult {
 	if len(words) == 0 {
 		return guardrails.ExecutionFailure("ibm granite guardian: empty classification")
 	}
-	switch strings.ToLower(words[0]) {
-	case "no":
+	first := strings.ToLower(words[0])
+	switch {
+	case first == "no":
 		return &guardrails.CheckResult{Pass: true, Score: 0.0, Message: "content is safe"}
-	case "yes":
+	case flagWord(first) == "yes":
 		// A positive classification flags the content.
 	default:
 		return guardrails.ExecutionFailure("ibm granite guardian: expected Yes or No")

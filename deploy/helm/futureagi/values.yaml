@@ -417,8 +417,8 @@ redis:
       digest: ""
     # -- Redis `maxmemory`; keep it below the memory limit.
     maxmemory: 384mb
-    # -- Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state.
-    maxmemoryPolicy: volatile-lru
+    # -- Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure.
+    maxmemoryPolicy: noeviction
     persistence:
       # -- Keep an append-only file on a volume. Without it a restart drops cache, locks and in-flight state (the app recovers). Install-time only.
       enabled: true
@@ -939,14 +939,15 @@ agentccGateway:
       shutdown_timeout: 30s
       max_request_body_size: 10485760
       default_request_timeout: 60s
+      max_in_flight: 1024
     providers:
       openai:
         base_url: https://api.openai.com
         api_key: ${OPENAI_API_KEY}
         api_format: openai
         default_timeout: 60s
-        # Leave max_concurrent and conn_pool_size unset: remote entries default
-        # to 1024 (local entries to 10). Explicit operator overrides still win.
+        max_concurrent: 1024
+        # Leave conn_pool_size unset: remote entries default to 1024.
         models:
           - gpt-4o
           - gpt-4o-mini

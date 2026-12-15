@@ -648,8 +648,6 @@ def test_a_span_or_trace_update_body_is_not_captured(settings, method, path):
         # A trace action, or a segment no UUID could be, is not a trace id.
         ("PATCH", "/tracer/trace/list_traces/"),
         ("PUT", "/tracer/trace/deadbeef/"),
-        # The tags action routed below a trace's detail route.
-        ("PATCH", f"{TRACE_DETAIL}tags/"),
     ],
 )
 def test_a_detail_read_or_an_action_body_is_still_captured(settings, method, path):
@@ -726,3 +724,26 @@ def test_sentry_keeps_its_marker_for_a_detail_read_or_an_action(method, path):
     request = _sentry_request(method, path)
     assert request["data"] == _REDACTED
     assert request["method"] == method
+
+
+@pytest.mark.parametrize(
+    "method,path",
+    [
+        ("POST", "/tracer/observation-span/update-tags/"),
+        ("POST", "/tracer/observation-span/update-tags"),
+        ("PATCH", f"{TRACE_DETAIL}tags/"),
+        ("PATCH", f"{TRACE_DETAIL}tags"),
+    ],
+)
+def test_trace_and_span_tag_routes_omit_request_and_response_bodies(
+    settings, method, path
+):
+    """Trace and span tag routes omit request/response bodies in OTel and Sentry."""
+    settings.OTEL_CAPTURE_REQUEST_BODY = True
+    settings.OTEL_CAPTURE_RESPONSE_BODY_ON_ERROR = True
+    marker = "SYNTHETIC_TAG_BODY_CONTENT"
+    attributes, _ = _captured_exchange(method, path, marker)
+    assert "http.request.body" not in attributes
+    assert "http.response.body" not in attributes
+    assert marker not in str(attributes)
+    assert "data" not in _sentry_request(method, path)

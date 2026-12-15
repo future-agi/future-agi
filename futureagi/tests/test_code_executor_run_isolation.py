@@ -419,3 +419,31 @@ def test_contained_fallback_enforces_real_rlimit_nproc_cap():
     if out != "SKIP":
         forked = int(out.split("=", 1)[1])
         assert forked < 40, f"RLIMIT_NPROC did not cap forks: {forked}"
+
+
+def test_nsjail_isolates_network_namespace_by_default(monkeypatch):
+    monkeypatch.delenv("CODE_EXECUTOR_ALLOW_NETWORK", raising=False)
+    executor = load_executor()
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1", [], ["python", "/sandbox/eval.py"]
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" not in jail_args
+    assert "--disable_clone_newnet" not in jail_args
+
+
+@pytest.mark.parametrize("flag_value", ["true", "1", "yes"])
+def test_nsjail_allows_network_only_when_explicitly_enabled(
+    executor, monkeypatch, flag_value
+):
+    monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", flag_value)
+    assert executor._allow_network_from_env() is True
+    monkeypatch.setattr(executor, "CODE_EXECUTOR_ALLOW_NETWORK", True)
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1",
+        [],
+        ["python", "/sandbox/eval.py"],
+        netns_path="/var/run/netns/run-1",
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" in jail_args

@@ -2918,6 +2918,10 @@ export interface APIKeyBulkItemApi {
 export interface APIKeyBulkResponseApi {
   status: boolean;
   result: APIKeyBulkItemApi[];
+  /** True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes. */
+  complete?: boolean;
+  /** Primary-key cursor for the next page when limit is provided and more live keys remain. */
+  next_after_id?: string;
 }
 
 export type AgentccErrorResponseApiType =
@@ -3325,6 +3329,108 @@ export interface GatewayHealthErrorResponseApi {
   error?: string;
   attr?: string;
   details?: GatewayHealthErrorResponseApiDetails;
+}
+
+export type GatewayMCPPromptGetRequestApiArguments = { [key: string]: string };
+
+export interface GatewayMCPPromptGetRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 512
+   */
+  name: string;
+  arguments?: GatewayMCPPromptGetRequestApiArguments;
+}
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiSize = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiResource = { [key: string]: unknown };
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiAnnotations = {
+  [key: string]: unknown;
+};
+
+/**
+ * Any valid JSON value.
+ */
+export type GatewayMCPPromptContentPartApiIcons = { [key: string]: unknown };
+
+export interface GatewayMCPPromptContentPartApi {
+  /** @minLength 1 */
+  type: string;
+  text?: string;
+  data?: string;
+  mimeType?: string;
+  uri?: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  /** Any valid JSON value. */
+  size?: GatewayMCPPromptContentPartApiSize;
+  /** Any valid JSON value. */
+  resource?: GatewayMCPPromptContentPartApiResource;
+  /** Any valid JSON value. */
+  annotations?: GatewayMCPPromptContentPartApiAnnotations;
+  /** Any valid JSON value. */
+  icons?: GatewayMCPPromptContentPartApiIcons;
+}
+
+export interface GatewayMCPPromptMessageApi {
+  /** @minLength 1 */
+  role: string;
+  content: GatewayMCPPromptContentPartApi;
+}
+
+export interface GatewayMCPPromptGetResultApi {
+  description?: string;
+  messages?: GatewayMCPPromptMessageApi[];
+  error?: string;
+  server_id?: string;
+  code?: string;
+  duration_ms?: number;
+}
+
+export interface GatewayMCPPromptGetResponseApi {
+  status: boolean;
+  result: GatewayMCPPromptGetResultApi;
+}
+
+export interface GatewayMCPResourceReadRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  uri: string;
+}
+
+export interface GatewayMCPResourceContentApi {
+  /** @minLength 1 */
+  uri: string;
+  mimeType?: string;
+  text?: string;
+  blob?: string;
+}
+
+export interface GatewayMCPResourceReadResultApi {
+  contents?: GatewayMCPResourceContentApi[];
+  error?: string;
+  server_id?: string;
+  code?: string;
+  duration_ms?: number;
+}
+
+export interface GatewayMCPResourceReadResponseApi {
+  status: boolean;
+  result: GatewayMCPResourceReadResultApi;
 }
 
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
@@ -13037,10 +13143,12 @@ export interface EvalFeedbackListItemApi {
   id: string;
   value: string;
   explanation: string;
+  feedback_improvement: string;
   source: string;
   source_id: string;
   action_type: string;
   user_name: string;
+  user_id: string;
   /** @minLength 1 */
   created_at: string;
   user_eval_metric_id: string;
@@ -19907,6 +20015,8 @@ export interface SkillsContextRunSummaryApi {
   candidate: SkillsHubV11SnapshotIdentityApi;
   production: SkillsHubV11SnapshotIdentityApi;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   suite_revision: number | null;
   selected_case_ids: string[];
   full_suite: boolean;
@@ -20264,6 +20374,8 @@ export interface SkillsHubV11ContextTestPreviewApi {
   production_event_id: string | null;
   release_revision: number;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   case_count: number;
   variant_count: number;
   repetitions: number;
@@ -23464,6 +23576,7 @@ export const SkillsHubV11CreateAssistRequestApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11SecretReviewApi {
@@ -23535,6 +23648,7 @@ export const SkillsHubV11AssistAckApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11AssistAckApi {
@@ -23563,6 +23677,7 @@ export const SkillsHubV11AssistInputApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export interface SkillsHubV11AssistInputApi {
@@ -23643,6 +23758,7 @@ export const SkillsHubV11AssistProposalOutApiKind = {
   draft: "draft",
   description: "description",
   summary: "summary",
+  revise: "revise",
 } as const;
 
 export type SkillsHubV11AssistProposedContentApi = {
@@ -23650,11 +23766,102 @@ export type SkillsHubV11AssistProposedContentApi = {
   reason?: string;
   /** @maxItems 20 */
   tradeoffs?: string[];
+  /**
+   * Revision only: paths whose content differs from the base draft.
+   * @maxItems 3
+   */
+  changed_paths?: string[];
   files: SkillsHubFileInputApi[] | null;
   /** @minLength 1 */
   description: string | null;
   /** @minLength 1 */
   summary: string | null;
+} | null;
+
+export type SkillsHubV11CapabilityChangeApiChange =
+  (typeof SkillsHubV11CapabilityChangeApiChange)[keyof typeof SkillsHubV11CapabilityChangeApiChange];
+
+export const SkillsHubV11CapabilityChangeApiChange = {
+  added: "added",
+  removed: "removed",
+  modified: "modified",
+} as const;
+
+export interface SkillsHubV11CapabilityChangeApi {
+  /** @minLength 1 */
+  path: string;
+  /** @minLength 1 */
+  category: string;
+  /** @minLength 1 */
+  name: string | null;
+  change: SkillsHubV11CapabilityChangeApiChange;
+  /** @minLength 1 */
+  before: string | null;
+  /** @minLength 1 */
+  after: string | null;
+}
+
+export interface SkillsHubV11CapabilityChangesApi {
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  before_digest: string;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  after_digest: string;
+  changes: SkillsHubV11CapabilityChangeApi[];
+  /** @minLength 1 */
+  scope: string;
+  /** @minLength 1 */
+  notice: string;
+  /** @minLength 1 */
+  fingerprint: string;
+}
+
+export type SkillsHubV11RevisionComparisonApi = {
+  diff: SkillsHubCompareResultApi | null;
+  capabilities: SkillsHubV11CapabilityChangesApi;
+} | null;
+
+export interface SkillsHubV11RevisionArmCountsApi {
+  planned: number;
+  completed: number;
+  routing_passed: number;
+  routing_graded: number;
+  delivery_passed: number;
+  delivery_graded: number;
+  answer_passed: number;
+  answer_graded: number;
+}
+
+export interface SkillsHubV11RevisionDecisionApi {
+  improved_cases: number;
+  regressed_cases: number;
+  unchanged_cases: number;
+  unmatched_cases: number;
+}
+
+export type SkillsHubV11RevisionVerificationApi = {
+  run_id: string;
+  status:
+    | "cancelled"
+    | "cancelling"
+    | "completed"
+    | "failed"
+    | "interrupted"
+    | "queued"
+    | "running"
+    | "timed_out";
+  validity: "reviewed" | "diagnostic";
+  validity_reasons: string[];
+  proposal: SkillsHubV11RevisionArmCountsApi;
+  base: SkillsHubV11RevisionArmCountsApi;
+  decision: SkillsHubV11RevisionDecisionApi;
+  /** Null for diagnostic or incomplete checks. */
+  delta_percentage_points: number | null;
 } | null;
 
 export interface SkillsHubV11AssistProposalOutApi {
@@ -23679,6 +23886,8 @@ export interface SkillsHubV11AssistProposalOutApi {
   metrics: SkillsHubV11MetricsApi;
   error: SkillsHubV11ErrorOutApi | null;
   payload_expired: boolean;
+  comparison: SkillsHubV11RevisionComparisonApi | null;
+  verification: SkillsHubV11RevisionVerificationApi | null;
 }
 
 export interface SkillsAssistProposalOutResponseApi {
@@ -24122,6 +24331,7 @@ export type SkillsHubV11AnswerComparisonApiBaseline =
 export const SkillsHubV11AnswerComparisonApiBaseline = {
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export interface SkillsHubV11AnswerComparisonApi {
@@ -24158,6 +24368,8 @@ export interface SkillsHubV11RunSummaryApi {
   candidate: SkillsHubV11SnapshotIdentityApi;
   production: SkillsHubV11SnapshotIdentityApi;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   suite_revision: number | null;
   selected_case_ids: string[];
   full_suite: boolean;
@@ -24187,6 +24399,29 @@ export interface SkillsRunSummaryPageResponseApi {
   result: SkillsHubV11RunSummaryPageApi;
 }
 
+export type SkillsHubV11RunCandidateRefApiKind =
+  (typeof SkillsHubV11RunCandidateRefApiKind)[keyof typeof SkillsHubV11RunCandidateRefApiKind];
+
+export const SkillsHubV11RunCandidateRefApiKind = {
+  draft: "draft",
+  version: "version",
+  assist_proposal: "assist_proposal",
+} as const;
+
+export interface SkillsHubV11RunCandidateRefApi {
+  kind: SkillsHubV11RunCandidateRefApiKind;
+  /** @minimum 1 */
+  revision?: number;
+  /** @minimum 1 */
+  version?: number;
+  /**
+   * @minLength 1
+   * @pattern ^sha256:[a-f0-9]{64}$
+   */
+  digest: string;
+  proposal_id?: string;
+}
+
 export type SkillsHubV11CaseSelectionApiKind =
   (typeof SkillsHubV11CaseSelectionApiKind)[keyof typeof SkillsHubV11CaseSelectionApiKind];
 
@@ -24213,6 +24448,7 @@ export type SkillsHubV11RunConfigApiBaselinesItem =
 export const SkillsHubV11RunConfigApiBaselinesItem = {
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11RunConfigApiProfile =
@@ -24240,9 +24476,10 @@ export const SkillsHubV11RunConfigApiPurpose = {
 } as const;
 
 export interface SkillsHubV11RunConfigApi {
-  candidate: SkillsHubV11CandidateRefApi;
+  candidate: SkillsHubV11RunCandidateRefApi;
   cases: SkillsHubV11CaseSelectionApi;
   /**
+   * base is accepted only, and alone, for an assist_proposal.
    * @minItems 1
    * @maxItems 2
    */
@@ -24328,6 +24565,8 @@ export interface SkillsHubV11TestRunPreviewApi {
   production_event_id: string | null;
   release_revision: number;
   competitors: SkillsHubV11SnapshotIdentityApi[];
+  base: SkillsHubV11SnapshotIdentityApi;
+  assist_proposal_id: string | null;
   case_count: number;
   variant_count: number;
   repetitions: number;
@@ -24405,6 +24644,7 @@ export const SkillsHubV11AttemptDetailApiVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11ReceiptApiOutcome =
@@ -24509,6 +24749,7 @@ export const SkillsHubV11VariantResultApiVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type SkillsHubV11AttemptSummaryApiStatus =
@@ -36735,6 +36976,7 @@ export interface SimulateRunV3CallsSummaryApi {
   cost_cents: TotalMetricStatsApi;
   scoring: SimulateRunV3ScoringCountsApi;
   live_web_metrics?: SimulateRunV3LiveWebMetricsApi;
+  has_step_trajectories?: boolean;
 }
 
 /**
@@ -39443,12 +39685,20 @@ export interface FailingCasesResponseApi {
   cases: FailingCaseRowApi[];
 }
 
+/**
+ * Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.
+ */
 export type ImportedSourcesResponseApiStatuses = {
   [key: string]: "added" | "drafted";
 };
 
 export interface ImportedSourcesResponseApi {
+  /** Each Observe source id, or dataset row id, the environment already added or drafted. Ids only. */
   statuses: ImportedSourcesResponseApiStatuses;
+  /** More ids were asked, or more rows are added or drafted, than limit: the rest are left out. */
+  truncated: boolean;
+  /** The most one answer covers: 100 Observe ids asked, or 2000 dataset rows. */
+  limit: number;
 }
 
 export type EvidencePeekApiStartingState =
@@ -48344,6 +48594,22 @@ export const CallExecutionV3DetailResponseApiCsatStatus = {
   skipped: "skipped",
 } as const;
 
+export type CallExecutionV3DetailResponseApiFailureDomain =
+  (typeof CallExecutionV3DetailResponseApiFailureDomain)[keyof typeof CallExecutionV3DetailResponseApiFailureDomain];
+
+export const CallExecutionV3DetailResponseApiFailureDomain = {
+  agent: "agent",
+  simulator: "simulator",
+  environment: "environment",
+  connectivity: "connectivity",
+  infrastructure: "infrastructure",
+  grading: "grading",
+  platform_sync: "platform_sync",
+  artifact: "artifact",
+  policy: "policy",
+  trainer: "trainer",
+} as const;
+
 /**
  * agent_call for the agent's own tool call, world_actor_action for an actor's action in the world.
  */
@@ -49104,6 +49370,8 @@ export interface CallExecutionV3DetailResponseApi {
   outcome: CallExecutionV3DetailResponseApiOutcome;
   /** Names of the required evaluations this call failed; any one fails the call. */
   required_evals_failed: string[];
+  /** @minLength 1 */
+  outcome_reason?: string;
   cost_breakdown_cents: CostBreakdownApi;
   evaluations: SimulateRunV3EvaluationResultApi[];
   function_calls: SimulateRunV3FunctionCallApi[];
@@ -49128,6 +49396,9 @@ export interface CallExecutionV3DetailResponseApi {
   csat_status: CallExecutionV3DetailResponseApiCsatStatus;
   /** @minLength 1 */
   csat_reason: string;
+  failure_domain: CallExecutionV3DetailResponseApiFailureDomain;
+  /** @minLength 1 */
+  failure_code: string;
 }
 
 export type CallWorkersResponseApiCollection =
@@ -51056,6 +51327,15 @@ export interface DeploymentHeartbeatResponseApi {
   status: DeploymentHeartbeatResponseApiStatus;
 }
 
+export type DeploymentRegistrationApiDeploymentType =
+  (typeof DeploymentRegistrationApiDeploymentType)[keyof typeof DeploymentRegistrationApiDeploymentType];
+
+export const DeploymentRegistrationApiDeploymentType = {
+  docker: "docker",
+  kubernetes: "kubernetes",
+  bare_metal: "bare_metal",
+} as const;
+
 export interface TelemetryUserApi {
   /**
    * @minLength 1
@@ -51075,13 +51355,10 @@ export interface DeploymentRegistrationApi {
   /**
    * @minLength 1
    * @maxLength 100
+   * @pattern \Av?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$
    */
   version: string;
-  /**
-   * @minLength 1
-   * @maxLength 50
-   */
-  deployment_type: string;
+  deployment_type: DeploymentRegistrationApiDeploymentType;
   timestamp: string;
   telemetry_disabled: boolean;
   users?: TelemetryUserApi[];
@@ -51097,7 +51374,7 @@ export const DeploymentRegistrationResponseApiStatus = {
 export interface DeploymentRegistrationResponseApi {
   status: DeploymentRegistrationResponseApiStatus;
   /** @minLength 1 */
-  instance_secret: string;
+  instance_secret?: string;
 }
 
 export type AlertItemApiKind =
@@ -66787,108 +67064,6 @@ export interface WorkspaceConfigStateResponseApi {
   document: WorkspaceSettingsDocumentApi;
 }
 
-export interface GatewayMCPResourceReadRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 2048
-   */
-  uri: string;
-}
-
-export interface GatewayMCPResourceContentApi {
-  /** @minLength 1 */
-  uri: string;
-  mimeType?: string;
-  text?: string;
-  blob?: string;
-}
-
-export interface GatewayMCPResourceReadResultApi {
-  contents?: GatewayMCPResourceContentApi[];
-  error?: string;
-  server_id?: string;
-  code?: string;
-  duration_ms?: number;
-}
-
-export interface GatewayMCPResourceReadResponseApi {
-  status: boolean;
-  result: GatewayMCPResourceReadResultApi;
-}
-
-export type GatewayMCPPromptGetRequestApiArguments = { [key: string]: string };
-
-export interface GatewayMCPPromptGetRequestApi {
-  /**
-   * @minLength 1
-   * @maxLength 512
-   */
-  name: string;
-  arguments?: GatewayMCPPromptGetRequestApiArguments;
-}
-
-/**
- * Any valid JSON value.
- */
-export type GatewayMCPPromptContentPartApiSize = { [key: string]: unknown };
-
-/**
- * Any valid JSON value.
- */
-export type GatewayMCPPromptContentPartApiResource = { [key: string]: unknown };
-
-/**
- * Any valid JSON value.
- */
-export type GatewayMCPPromptContentPartApiAnnotations = {
-  [key: string]: unknown;
-};
-
-/**
- * Any valid JSON value.
- */
-export type GatewayMCPPromptContentPartApiIcons = { [key: string]: unknown };
-
-export interface GatewayMCPPromptContentPartApi {
-  /** @minLength 1 */
-  type: string;
-  text?: string;
-  data?: string;
-  mimeType?: string;
-  uri?: string;
-  name?: string;
-  title?: string;
-  description?: string;
-  /** Any valid JSON value. */
-  size?: GatewayMCPPromptContentPartApiSize;
-  /** Any valid JSON value. */
-  resource?: GatewayMCPPromptContentPartApiResource;
-  /** Any valid JSON value. */
-  annotations?: GatewayMCPPromptContentPartApiAnnotations;
-  /** Any valid JSON value. */
-  icons?: GatewayMCPPromptContentPartApiIcons;
-}
-
-export interface GatewayMCPPromptMessageApi {
-  /** @minLength 1 */
-  role: string;
-  content: GatewayMCPPromptContentPartApi;
-}
-
-export interface GatewayMCPPromptGetResultApi {
-  description?: string;
-  messages?: GatewayMCPPromptMessageApi[];
-  error?: string;
-  server_id?: string;
-  code?: string;
-  duration_ms?: number;
-}
-
-export interface GatewayMCPPromptGetResponseApi {
-  status: boolean;
-  result: GatewayMCPPromptGetResultApi;
-}
-
 export type AccountsAwsMarketplaceLaunchSoftwareCreateBody = {
   "x-amzn-marketplace-token": string;
   "x-amzn-marketplace-product-id"?: string;
@@ -67385,6 +67560,17 @@ export type AgentccApiKeysList200 = {
   next?: string;
   previous?: string;
   results: AgentccAPIKeyApi[];
+};
+
+export type AgentccApiKeysBulkListParams = {
+  /**
+   * Optional page size (1 to 5000) for keyset pagination.
+   */
+  limit?: number;
+  /**
+   * Optional UUID cursor returning keys with id strictly greater than after_id.
+   */
+  after_id?: string;
 };
 
 export type AgentccBlocklistsListParams = {
@@ -70260,6 +70446,7 @@ export const ModelHubSkillsTestRunsFilesListVariant = {
   candidate: "candidate",
   production: "production",
   without_target: "without_target",
+  base: "base",
 } as const;
 
 export type ModelHubSkillsTestRunsResultsListParams = {
@@ -70839,6 +71026,7 @@ export type Saml2AuthIdpUploadsUpdateBodyTwo = {
 export type Saml2AuthLoginListParams = {
   provider: Saml2AuthLoginListProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthLoginListProvider =
@@ -70853,6 +71041,7 @@ export const Saml2AuthLoginListProvider = {
 export type Saml2AuthReadParams = {
   provider: Saml2AuthReadProvider;
   onboarding_token?: string;
+  select_account?: boolean;
 };
 
 export type Saml2AuthReadProvider =
@@ -71621,11 +71810,18 @@ export type SimulateApiHarnessEnvironmentsFailingCaseEvidenceSourcesParams = {
 };
 
 export type SimulateApiHarnessEnvironmentsImportedEvidenceSourcesParams = {
-  project_id: string;
   /**
-   * Comma-separated Observe session, call, or trace IDs (max 100).
+   * Observe sources: the project the ids are of. Not with dataset_id.
+   */
+  project_id?: string;
+  /**
+   * Comma-separated Observe session, call, or trace IDs (max 100). Not with dataset_id.
    */
   ids?: string;
+  /**
+   * Lists up to 2000 rows from this dataset already added or drafted in this environment. As in the Observe picker, editing a row's cells leaves its badge in place and you can't select it again. A later import may still accept the edited row as new. Not with project_id or ids.
+   */
+  dataset_id?: string;
 };
 
 export type SimulateApiHarnessEnvironmentsPeekEvidenceSourceParams = {
