@@ -85,13 +85,14 @@ def _fail_work(work, code, *, retryable, now):
             else TraceInvestigationGroupingStatus.PENDING
         )
         # Completed/superseded projections must never be overwritten by cleanup.
-        updated = type(work.report).no_workspace_objects.filter(
+        reports = type(work.report).no_workspace_objects.filter(
             pk=work.report_id,
             grouping_status__in=[
                 TraceInvestigationGroupingStatus.PENDING,
                 TraceInvestigationGroupingStatus.FAILED,
             ],
-        ).update(grouping_status=status, updated_at=now)
+        )
+        updated = reports.update(grouping_status=status, updated_at=now)
         if (
             updated
             and work.report.workload_type

@@ -4,6 +4,11 @@ from django.db import transaction
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
+from model_hub.models.error_localizer_model import (
+    ErrorLocalizerSource,
+    ErrorLocalizerStatus,
+    ErrorLocalizerTask,
+)
 from simulate.models import (
     AgentVersion,
     EvidenceImport,
@@ -19,6 +24,7 @@ from simulate.models import (
 )
 from simulate.utils.websocket_notifications import (
     EnvironmentUpdateResource,
+    schedule_agent_runtime_update,
     schedule_environment_update,
 )
 from tracer.models.trace_investigation import (
@@ -99,9 +105,19 @@ _INVESTIGATION_JOB_NOTIFY_FIELDS = frozenset(
 _INVESTIGATION_REPORT_NOTIFY_FIELDS = frozenset(
     {"grouping_status", "execution_status", "is_current"}
 )
+_ERROR_LOCALIZER_NOTIFY_FIELDS = frozenset({"status"})
+_ERROR_LOCALIZER_TERMINAL_STATUSES = frozenset(
+    {
+        ErrorLocalizerStatus.COMPLETED,
+        ErrorLocalizerStatus.FAILED,
+        ErrorLocalizerStatus.SKIPPED,
+    }
+)
 
 
-def _should_notify(created: bool, update_fields, relevant_fields: frozenset[str]) -> bool:
+def _should_notify(
+    created: bool, update_fields, relevant_fields: frozenset[str]
+) -> bool:
     if created or update_fields is None:
         return True
     return bool(relevant_fields.intersection(update_fields))
@@ -268,14 +284,7 @@ def _harness_agent_runtime_ws_notify(
 ):
     if raw or not _should_notify(created, update_fields, _AGENT_RUNTIME_NOTIFY_FIELDS):
         return
-    schedule_environment_update(
-        organization_id=instance.organization_id,
-        workspace_id=instance.workspace_id,
-        resource=EnvironmentUpdateResource.VERSIONING,
-        agent_definition_id=instance.agent_definition_id,
-        agent_version_id=instance.agent_version_id,
-        state=instance.preflight_status,
-    )
+    schedule_agent_runtime_update(instance)
 
 
 @receiver(post_save, sender=EvidenceImport, dispatch_uid="ws_evidence_import_saved")
@@ -385,4 +394,33 @@ def _simulation_investigation_report_ws_notify(
         resource=EnvironmentUpdateResource.DEBUG_ANALYSIS,
         test_execution_id=instance.test_execution_id,
         state=instance.grouping_status,
+    )
+
+
+@receiver(
+    post_save,
+    sender=ErrorLocalizerTask,
+    dispatch_uid="ws_simulation_error_localizer_saved",
+)
+def _simulation_error_localizer_ws_notify(
+    sender, instance, created, raw=False, update_fields=None, **kwargs
+):
+    if (
+        raw
+        or instance.source != ErrorLocalizerSource.SIMULATE
+        or instance.status not in _ERROR_LOCALIZER_TERMINAL_STATUSES
+    ):
+        return
+    if not _should_notify(created, update_fields, _ERROR_LOCALIZER_NOTIFY_FIELDS):
+        return
+    metadata = instance.metadata if isinstance(instance.metadata, dict) else {}
+    call_execution_id = metadata.get("call_execution_id")
+    if not call_execution_id:
+        return
+    schedule_environment_update(
+        organization_id=instance.organization_id,
+        workspace_id=instance.workspace_id,
+        resource=EnvironmentUpdateResource.SIMULATION_RUN,
+        call_execution_id=call_execution_id,
+        state=instance.status,
     )

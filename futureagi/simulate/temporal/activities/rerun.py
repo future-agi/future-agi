@@ -52,8 +52,15 @@ def _apply_finalize_rerun_updates(
     test_execution_id: Any, updates: dict[str, Any]
 ) -> None:
     from simulate.models.test_execution import TestExecution
+    from simulate.utils.websocket_notifications import schedule_test_execution_update
 
-    TestExecution.objects.filter(id=test_execution_id).update(**updates)
+    updated = TestExecution.objects.filter(id=test_execution_id).update(**updates)
+    if updated and (
+        "status" in updates
+        or "completed_calls" in updates
+        or "failed_calls" in updates
+    ):
+        schedule_test_execution_update(test_execution_id, state=updates.get("status"))
 
 
 @activity.defn(name="finalize_rerun_execution")
@@ -423,6 +430,14 @@ async def cancel_rerun_calls(input: CancelRerunCallsInput) -> None:
                         test_execution_id=input.test_execution_id,
                     )
                 test_execution.save(update_fields=update_fields)
+                from simulate.utils.websocket_notifications import (
+                    schedule_test_execution_update,
+                )
+
+                schedule_test_execution_update(
+                    test_execution.id,
+                    state=test_execution.status,
+                )
                 return cancelled
 
         cancelled_count = await sync_to_async(_cancel_locked)()

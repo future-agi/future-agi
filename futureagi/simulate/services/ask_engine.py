@@ -2021,9 +2021,8 @@ def _logged_call(row_id, organization_id, template_id):
 
 def _finish(ask_id) -> None:
     if not _results().filter(ask_id=ask_id, state=RESULT.PENDING).exists():
-        updated = _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
-            status=SimulateAsk.Status.FINISHED
-        )
+        asks = _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING)
+        updated = asks.update(status=SimulateAsk.Status.FINISHED)
         if updated:
             _notify_ask_status(ask_id, SimulateAsk.Status.FINISHED)
 
@@ -2076,9 +2075,8 @@ def _stop_ask(ask_id, cause: str) -> str:
     """Stop a running ask with ``cause``, and return the cause it now stands on.
     Only a running ask changes: a stopped ask keeps its first cause, and a finished
     ask stays finished."""
-    updated = _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING).update(
-        status=SimulateAsk.Status.STOPPED, stop_cause=cause
-    )
+    asks = _asks().filter(id=ask_id, status=SimulateAsk.Status.RUNNING)
+    updated = asks.update(status=SimulateAsk.Status.STOPPED, stop_cause=cause)
     if updated:
         _notify_ask_status(ask_id, SimulateAsk.Status.STOPPED)
     return _asks().filter(id=ask_id).values_list("stop_cause", flat=True).first() or ""

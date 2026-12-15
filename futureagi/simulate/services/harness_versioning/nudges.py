@@ -443,9 +443,7 @@ def _superseded(
 
 
 def _close(nudges: Any, state: str, *, code: str | None = None) -> list[str]:
-    rows = list(
-        nudges.values_list("id", "organization_id", "workspace_id", "job_id")
-    )
+    rows = list(nudges.values_list("id", "organization_id", "workspace_id", "job_id"))
     ids = [str(row[0]) for row in rows]
     if ids:
         HarnessNudge.no_workspace_objects.filter(id__in=ids).update(

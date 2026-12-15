@@ -4607,25 +4607,29 @@ class TestExecutor:
                                     f"All evaluations completed for call {call_execution_locked.id} "
                                     f"({len(expected_eval_configs)} eval configs)"
                                 )
-                                from simulate.utils.websocket_notifications import (
-                                    EnvironmentUpdateResource,
-                                    schedule_environment_update,
-                                )
-
-                                schedule_environment_update(
-                                    organization_id=run_test.organization_id,
-                                    workspace_id=run_test.workspace_id,
-                                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
-                                    run_test_id=run_test.id,
-                                    test_execution_id=call_execution_locked.test_execution_id,
-                                    call_execution_id=call_execution_locked.id,
-                                    state=str(call_execution_locked.status),
-                                )
-
+                                settled = False
                                 if not skip_status_update:
                                     # Check if all calls in this test_execution have eval_completed = True
-                                    self._check_and_update_test_execution_completion(
+                                    check_completion = (
+                                        self._check_and_update_test_execution_completion
+                                    )
+                                    settled = check_completion(
                                         call_execution_locked.test_execution_id
+                                    )
+                                if not settled:
+                                    from simulate.utils.websocket_notifications import (
+                                        EnvironmentUpdateResource,
+                                        schedule_environment_update,
+                                    )
+
+                                    schedule_environment_update(
+                                        organization_id=run_test.organization_id,
+                                        workspace_id=run_test.workspace_id,
+                                        resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                                        run_test_id=run_test.id,
+                                        test_execution_id=call_execution_locked.test_execution_id,
+                                        call_execution_id=call_execution_locked.id,
+                                        state=str(call_execution_locked.status),
                                     )
                         else:
                             self._mark_summary_out_of_date(
@@ -4685,12 +4689,44 @@ class TestExecutor:
                                 f"All evaluations completed for call {call_execution.id} "
                                 f"({len(expected_eval_configs)} eval configs) - fallback path"
                             )
+                            settled = False
                             if not skip_status_update:
-                                self._check_and_update_test_execution_completion(
-                                    call_execution.test_execution_id
+                                settled = (
+                                    self._check_and_update_test_execution_completion(
+                                        call_execution.test_execution_id
+                                    )
+                                )
+                            if not settled:
+                                from simulate.utils.websocket_notifications import (
+                                    EnvironmentUpdateResource,
+                                    schedule_environment_update,
+                                )
+
+                                schedule_environment_update(
+                                    organization_id=run_test.organization_id,
+                                    workspace_id=run_test.workspace_id,
+                                    resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                                    run_test_id=run_test.id,
+                                    test_execution_id=call_execution.test_execution_id,
+                                    call_execution_id=call_execution.id,
+                                    state=str(call_execution.status),
                                 )
                     else:
                         self._mark_summary_out_of_date(call_execution.test_execution_id)
+                        from simulate.utils.websocket_notifications import (
+                            EnvironmentUpdateResource,
+                            schedule_environment_update,
+                        )
+
+                        schedule_environment_update(
+                            organization_id=run_test.organization_id,
+                            workspace_id=run_test.workspace_id,
+                            resource=EnvironmentUpdateResource.SIMULATION_RUN,
+                            run_test_id=run_test.id,
+                            test_execution_id=call_execution.test_execution_id,
+                            call_execution_id=call_execution.id,
+                            state=str(call_execution.status),
+                        )
             else:
                 logger.debug(
                     f"Not all eval configs completed for call {call_execution.id}. "
@@ -4773,6 +4809,14 @@ class TestExecutor:
                             self._finalize_run_cost_after_commit, test_execution_id
                         ),
                         robust=True,
+                    )
+                    from simulate.utils.websocket_notifications import (
+                        schedule_test_execution_update,
+                    )
+
+                    schedule_test_execution_update(
+                        test_execution_id,
+                        state=TestExecution.ExecutionStatus.CANCELLED,
                     )
                     return True
 

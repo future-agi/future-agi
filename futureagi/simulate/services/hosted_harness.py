@@ -6629,14 +6629,27 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
         # A queryset update bypasses ``auto_now``, so the content timestamp is set
         # explicitly here: scenarios finishing is exactly the kind of progress the
         # environments list means by "last updated".
-        moved_job = HostedHarnessJob.no_workspace_objects.filter(id=locked_job.id).exclude(
+        job_rows = HostedHarnessJob.no_workspace_objects.filter(id=locked_job.id)
+        stale_jobs = job_rows.exclude(
             completed_count=scenario_completed, failed_count=scenario_failed
-        ).update(
+        )
+        moved_job = stale_jobs.update(
             completed_count=scenario_completed,
             failed_count=scenario_failed,
             content_updated_at=timezone.now(),
         )
         if locked_job.fix_run_id is None and locked_job.verify_of_id is None:
+            evaluating = (
+                execution_state is not None
+                and execution_state["status"] in TRANSPORT_RUN_STATUSES
+                and calls_completed > 0
+                and (execution_state["total_calls"] or 0) > 0
+                and terminal_calls >= int(execution_state["total_calls"])
+            )
+            if evaluating:
+                run_state = TestExecution.ExecutionStatus.EVALUATING
+            else:
+                run_state = execution_state["status"] if execution_state else None
             schedule_environment_update(
                 organization_id=locked_job.organization_id,
                 workspace_id=locked_job.workspace_id,
@@ -6644,17 +6657,7 @@ def update_execution_counts(job: HostedHarnessJob) -> None:
                 environment_id=locked_job.environment_id or locked_job.id,
                 run_test_id=locked_job.run_test_id,
                 test_execution_id=locked_job.test_execution_id,
-                state=(
-                    TestExecution.ExecutionStatus.EVALUATING
-                    if (
-                        execution_state is not None
-                        and execution_state["status"] in TRANSPORT_RUN_STATUSES
-                        and calls_completed > 0
-                        and (execution_state["total_calls"] or 0) > 0
-                        and terminal_calls >= int(execution_state["total_calls"])
-                    )
-                    else (execution_state["status"] if execution_state else None)
-                ),
+                state=run_state,
             )
             if moved_job:
                 schedule_environment_update(

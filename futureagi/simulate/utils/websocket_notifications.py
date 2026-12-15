@@ -1,7 +1,7 @@
 import json
 import threading
 from collections.abc import Sequence
-from enum import Enum
+from enum import StrEnum
 from functools import partial
 from typing import Any
 
@@ -35,7 +35,7 @@ def _get_redis():
     return _redis_client
 
 
-class EnvironmentUpdateResource(str, Enum):
+class EnvironmentUpdateResource(StrEnum):
     HARNESS_JOB = "harness_job"
     CONVERSATION = "conversation"
     SIMULATION_RUN = "simulation_run"
@@ -419,3 +419,55 @@ def schedule_environment_update(
         stage=str(stage) if stage is not None else None,
     )
     transaction.on_commit(callback, robust=True)
+
+
+def schedule_test_execution_update(
+    test_execution_id: Any,
+    *,
+    state: Any = None,
+    call_execution_id: Any = None,
+) -> None:
+    """Publish a SIMULATION_RUN update for a TestExecution after commit."""
+    from simulate.models.test_execution import TestExecution
+
+    row = (
+        TestExecution.no_workspace_objects.filter(id=test_execution_id)
+        .values(
+            "run_test_id",
+            "run_test__organization_id",
+            "run_test__workspace_id",
+            "status",
+        )
+        .first()
+    )
+    if row is None:
+        return
+    schedule_environment_update(
+        organization_id=row["run_test__organization_id"],
+        workspace_id=row["run_test__workspace_id"],
+        resource=EnvironmentUpdateResource.SIMULATION_RUN,
+        run_test_id=row["run_test_id"],
+        test_execution_id=test_execution_id,
+        call_execution_id=call_execution_id,
+        state=state if state is not None else row["status"],
+    )
+
+
+def schedule_agent_runtime_update(
+    runtime: Any,
+    *,
+    state: Any = None,
+    stage: Any = None,
+) -> None:
+    """Publish a VERSIONING update for a HarnessAgentVersionRuntime after commit."""
+    if runtime is None:
+        return
+    schedule_environment_update(
+        organization_id=runtime.organization_id,
+        workspace_id=runtime.workspace_id,
+        resource=EnvironmentUpdateResource.VERSIONING,
+        agent_definition_id=runtime.agent_definition_id,
+        agent_version_id=runtime.agent_version_id,
+        state=state if state is not None else runtime.preflight_status,
+        stage=stage,
+    )

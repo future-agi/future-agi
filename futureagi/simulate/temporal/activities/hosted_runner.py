@@ -440,9 +440,15 @@ def _record_status_reason(execution_id: Any, reason: str | None) -> None:
             arg_joiner=" - ",
             output_field=JSONField(),
         )
-    TestExecution.no_workspace_objects.filter(id=execution_id).update(
+    updated = TestExecution.no_workspace_objects.filter(id=execution_id).update(
         execution_metadata=value
     )
+    if updated:
+        from simulate.utils.websocket_notifications import (
+            schedule_test_execution_update,
+        )
+
+        schedule_test_execution_update(execution_id)
 
 
 @activity.defn(name="finalize_hosted_execution")
