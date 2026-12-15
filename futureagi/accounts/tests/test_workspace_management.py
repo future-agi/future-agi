@@ -2698,8 +2698,16 @@ class TestDeleteUserAPIView:
 
         assert_unknown_field(response, "userId")
 
-    def test_delete_user_as_owner(self, auth_client, member_user):
-        """Owner can delete users."""
+    def test_delete_user_as_owner(self, auth_client, member_user, organization):
+        """Owner can remove a member from one workspace when another remains."""
+        from accounts.models.workspace import Workspace, WorkspaceMembership
+
+        second_ws = Workspace.objects.create(
+            name="Backup Workspace", organization=organization
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user, workspace=second_ws, is_active=True
+        )
         response = auth_client.post(
             "/accounts/user/delete/",
             {"user_id": str(member_user.id)},
@@ -3428,14 +3436,24 @@ class TestManageTeamViewDelete:
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_delete_from_specific_workspace(self, auth_client, member_user, workspace):
+    def test_delete_from_specific_workspace(
+        self, auth_client, member_user, workspace, organization
+    ):
         """Can remove member from specific workspace only via query param."""
-        from accounts.models.workspace import WorkspaceMembership
+        from accounts.models.workspace import Workspace, WorkspaceMembership
 
         WorkspaceMembership.no_workspace_objects.get_or_create(
             user=member_user,
             workspace=workspace,
             defaults={"is_active": True},
+        )
+        second_ws = Workspace.objects.create(
+            name="Retained Workspace", organization=organization
+        )
+        WorkspaceMembership.no_workspace_objects.create(
+            user=member_user,
+            workspace=second_ws,
+            is_active=True,
         )
         response = auth_client.delete(
             f"/accounts/team/users/{member_user.id}/?workspace_id={workspace.id}"

@@ -1256,7 +1256,9 @@ class AgentFixRunDetailSerializer(AgentFixRunSerializer):
 class AgentFixListEnvironmentSerializer(serializers.Serializer):
     id = serializers.UUIDField()
     name = serializers.CharField()
-    agent_type = serializers.CharField(help_text="``voice`` or ``chat``.")
+    agent_type = serializers.CharField(
+        allow_null=True, help_text="``voice`` or ``chat``."
+    )
 
 
 class AgentFixRunListSerializer(serializers.Serializer):
