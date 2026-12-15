@@ -34,12 +34,6 @@ from tracer.services.clickhouse.read_budget import (
     is_clickhouse_unknown_identifier,
     is_read_budget_error,
 )
-from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_enabled
-from tracer.services.clickhouse.v2.saved_tags_guard import read_saved_tags_tolerant
-from tracer.services.clickhouse.v2.saved_tags_overlay import (
-    build_saved_tags_query,
-    saved_tags_from_rows,
-)
 from tracer.services.simulation_recordings import (
     recording_resource_marks,
     recording_resource_path_sql,
@@ -844,53 +838,6 @@ def read_trace_detail(
     )
 
 
-def read_saved_tags(
-    *,
-    analytics: _Analytics,
-    project_id: str,
-    entity_type: str,
-    entity_ids: Iterable[str],
-) -> dict[str, list[str | dict[str, str]]]:
-    """``{entity_id: tags}`` saved through Observe for the project's span or
-    trace ids, each tag a name string or a ``{"name", "color"}`` object as
-    stored. An id with no saved row is absent, so the caller keeps its
-    ingested tags. A failed read also returns nothing, like the other optional
-    detail enrichments, and nothing is read while ``FI_SAVED_TAGS_ENABLED`` is
-    off."""
-
-    if not saved_tags_enabled():
-        return {}
-    ids = list(dict.fromkeys(str(value) for value in entity_ids if value))
-    if not ids:
-        return {}
-    query, params = build_saved_tags_query(
-        project_id=project_id, entity_type=entity_type, entity_ids=ids
-    )
-    try:
-        # A missing saved_tags table (UNKNOWN_TABLE) reads as no saved rows.
-        result = read_saved_tags_tolerant(
-            lambda: analytics.execute_ch_query(
-                query,
-                params,
-                timeout_ms=_QUERY_TIMEOUT_MS,
-                settings={**_READ_SETTINGS, "max_result_rows": len(ids) + 1},
-            ),
-            default=None,
-        )
-    except Exception as exc:
-        if is_read_budget_error(exc) or is_clickhouse_query_error(exc):
-            logger.warning(
-                "trace_detail_saved_tags_unavailable", entity_type=entity_type
-            )
-            return {}
-        raise
-    if result is None:
-        return {}
-    return saved_tags_from_rows(
-        (row.get("entity_id"), row.get("latest_tags")) for row in result.data or []
-    )
-
-
 def read_span_detail(
     *,
     analytics: _Analytics,
@@ -976,7 +923,6 @@ __all__ = [
     "TraceDetailRead",
     "TraceDetailReadBuilder",
     "TraceDetailReadUnavailable",
-    "read_saved_tags",
     "read_span_detail",
     "read_trace_detail",
 ]

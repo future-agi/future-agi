@@ -31,9 +31,6 @@ from tracer.services.clickhouse.skill_replay_errors import (
     SKILL_REPLAY_OVERFLOW_MESSAGE,
     SkillReplayBudgetExceeded,
 )
-from tracer.services.clickhouse.v2.saved_tags_flag import (
-    saved_tags_enabled as _saved_tags_enabled,
-)
 from tracer.utils.constants import (
     LIST_OPS,
     NO_VALUE_OPS,
@@ -3212,17 +3209,6 @@ class ClickHouseFilterBuilder:
                 operation="contains",
                 index=0,
             )
-            string_param = "latest_filter_json_0_string"
-            if string_param in values_params and _saved_tags_enabled():
-                # With FI_SAVED_TAGS_ENABLED on, a saved tag is a string or a
-                # ``{"name", "color"}`` object: a string value also matches an
-                # object item by its name, never by its colour.
-                predicate = (
-                    f"({predicate}) OR arrayExists(latest_json_item_0 -> "
-                    "toString(JSONType(latest_json_item_0)) = 'Object' "
-                    "AND JSONExtractString(latest_json_item_0, 'name') "
-                    f"IN %({string_param})s, JSONExtractArrayRaw({tags}))"
-                )
             for name, value in values_params.items():
                 # Share the builder's counter, avoiding collisions with both
                 # other tag leaves and graph structured-attribute parameters.
@@ -3255,25 +3241,17 @@ class ClickHouseFilterBuilder:
             {outer_identity} {membership_op} (
                 SELECT {inner_identity}
                 FROM (
-                    {self._native_trace_tags_latest_sql()}
+                    SELECT project_id, id,
+                        argMax(tuple(tags, {self._TRACE_TAGS_DELETED}),
+                               {self._TRACE_TAGS_VERSION}) AS latest_native_trace_tags
+                    FROM {self._TRACE_TAGS_TABLE}
+                    WHERE {self._project_scope_predicate()}
+                      {self._candidate_trace_filter("id")}
+                    GROUP BY project_id, id
                 )
                 WHERE latest_native_trace_tags.2 = 0 AND ({predicate})
             )
         """
-
-    def _native_trace_tags_latest_sql(
-        self, tags_alias: str = "latest_native_trace_tags"
-    ) -> str:
-        """Rows of ``project_id, id, <tags_alias>`` where the last column is
-        the ``(tags, is_deleted)`` tuple the filter matches on."""
-
-        return f"""SELECT project_id, id,
-                        argMax(tuple(tags, {self._TRACE_TAGS_DELETED}),
-                               {self._TRACE_TAGS_VERSION}) AS {tags_alias}
-                    FROM {self._TRACE_TAGS_TABLE}
-                    WHERE {self._project_scope_predicate()}
-                      {self._candidate_trace_filter("id")}
-                    GROUP BY project_id, id"""
 
     def _enduser_dimension_id_subquery(self, inner: str) -> str:
         """Return physical end-user IDs matching one dimension predicate.

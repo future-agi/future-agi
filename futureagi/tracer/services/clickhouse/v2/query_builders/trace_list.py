@@ -55,9 +55,6 @@ from tracer.services.clickhouse.v2.query_builders._rewrite import V2RewriteMixin
 from tracer.services.clickhouse.v2.query_builders.filters import (
     ClickHouseFilterBuilderV2,
 )
-from tracer.services.clickhouse.v2.saved_tags_flag import saved_tags_joinable
-from tracer.services.clickhouse.v2.saved_tags_overlay import saved_tags_select_sql
-from tracer.services.clickhouse.v2.saved_tags_writer import ENTITY_TRACE
 from tracer.services.simulation_recordings import recording_resource_path_sql
 from tracer.services.simulation_visibility import SIMULATION_FILTER_INCLUDE
 
@@ -2431,31 +2428,11 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         """
         return query, params
 
-    def _saved_trace_tags_joined(self) -> bool:
-        """Whether this builder's trace tags read the saved tags: only with
-        ``FI_SAVED_TAGS_ENABLED`` on and the ``saved_tags`` table present.
-        Decided once per builder, so its select and its join always agree."""
+    @staticmethod
+    def _trace_tags_select_sql() -> str:
+        """Project tags from the bounded latest trace row, without a dictionary."""
 
-        try:
-            return self._saved_trace_tags_join
-        except AttributeError:
-            self._saved_trace_tags_join: bool = saved_tags_joinable()
-            return self._saved_trace_tags_join
-
-    def _trace_tags_select_sql(self) -> str:
-        """Project the bounded latest trace row's tags, without a dictionary.
-
-        When the saved tags are joined (``_saved_trace_tags_joined``), a trace
-        with a saved row shows the saved tags instead (an explicit empty list
-        included)."""
-
-        if not self._saved_trace_tags_joined():
-            return "ifNull(nullIf(latest_trace_tags, ''), '[]') AS trace_tags"
-        return (
-            "if(ifNull(saved_trace_tags_id, '') != '', "
-            "ifNull(saved_trace_tags, '[]'), "
-            "ifNull(nullIf(latest_trace_tags, ''), '[]')) AS trace_tags"
-        )
+        return "ifNull(nullIf(latest_trace_tags, ''), '[]') AS trace_tags"
 
     def _trace_tags_join_sql(self) -> str:
         """Resolve trace tags directly from the CH25 ``traces`` table.
@@ -2465,13 +2442,9 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         discard a latest tombstone, and join on both tenant and trace identity.
         This preserves the dictionary's missing-row ``[]`` contract while
         avoiding a runtime ``dictGet`` privilege dependency.
-
-        When the saved tags are joined (``_saved_trace_tags_joined``), a second
-        bounded join reads the latest live saved tags for the same page ids;
-        the select prefers it over the ingested tags.
         """
 
-        ingested_join = f"""
+        return f"""
         LEFT ANY JOIN (
             SELECT
                 project_id AS trace_tags_project_id,
@@ -2486,24 +2459,6 @@ class _TraceListQueryBuilderV2Core(_TraceRootReplayV2, TraceListQueryBuilder):
         ) AS latest_trace_tags_rows
           ON latest_physical_roots.project_id = trace_tags_project_id
          AND latest_physical_roots.trace_id = trace_tags_trace_id
-        """
-        if not self._saved_trace_tags_joined():
-            return ingested_join
-        saved_sql = saved_tags_select_sql(
-            project_predicate=self.project_filter_sql(),
-            entity_type_sql=f"'{ENTITY_TRACE}'",
-            entity_filter=" AND entity_id IN %(content_trace_ids)s",
-        )
-        return f"""{ingested_join}
-        LEFT ANY JOIN (
-            SELECT
-                project_id AS saved_trace_tags_project_id,
-                entity_id AS saved_trace_tags_id,
-                latest_tags AS saved_trace_tags
-            FROM ({saved_sql})
-        ) AS saved_trace_tags_rows
-          ON latest_physical_roots.project_id = saved_trace_tags_project_id
-         AND latest_physical_roots.trace_id = saved_trace_tags_id
         """
 
     def build_user_id_query(
