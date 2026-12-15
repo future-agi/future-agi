@@ -377,6 +377,14 @@ def _queue_and_start(
     applied: AppliedBuildInputs | None = None
     orphan_key: str | None = None
 
+    from simulate.services.harness_usage import require_harness_authoring
+    from simulate.services.hosted_harness import _refuse_if_saved_telephony_paused
+
+    require_harness_authoring(str(job.organization_id))
+    if job.environment_id is None:
+        # Before any write: a re-queued Vapi or phone build would only fail at launch.
+        _refuse_if_saved_telephony_paused(job.payload or {})
+    fail_stale_reading(job)
     with transaction.atomic():
         locked = (
             HostedHarnessJob.no_workspace_objects.select_for_update(of=("self",))

@@ -209,6 +209,10 @@ export function useRunDetail(
   const execution = query.data?.execution;
   const summary = execution?.summary;
   const liveWebMetrics = query.data?.summary?.live_web_metrics ?? null;
+  // Whether any call recorded step trajectories (the RLDS and SFT exports'
+  // data); null until the server says.
+  const hasStepTrajectories =
+    query.data?.summary?.has_step_trajectories ?? null;
   const { data: kpis } = useKpis(executionId, {
     enabled:
       !!execution &&
@@ -380,7 +384,14 @@ export function useRunDetail(
 
   const isLoading = !!executionId && query.isPending;
 
-  return { identity, stats, liveWebMetrics, isLoading, error: query.error };
+  return {
+    identity,
+    stats,
+    liveWebMetrics,
+    hasStepTrajectories,
+    isLoading,
+    error: query.error,
+  };
 }
 
 /**

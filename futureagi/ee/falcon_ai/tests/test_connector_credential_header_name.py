@@ -193,9 +193,8 @@ def test_a_call_under_such_a_name_carries_no_credential_and_decrypts_none(
     monkeypatch.setattr(mcp_proxy, "decrypt_falcon_token", no_decrypt)
     monkeypatch.setattr(mcp_proxy, "decrypt_token", no_decrypt)
 
-    headers = mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
-
-    assert headers == BASE_HEADERS
+    with pytest.raises(mcp_proxy.AttemptRefused):
+        mcp_proxy.MCPConnectorProxy()._build_headers(row(record))
 
 
 @pytest.mark.parametrize("header_name", CARRIED)

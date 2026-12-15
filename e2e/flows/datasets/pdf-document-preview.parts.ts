@@ -117,34 +117,6 @@ export async function runPdfPreviewFlow(
         await testInfo.attach(`experiment-${name}`, { body: JSON.stringify(experiments), contentType: 'application/json' });
       }
       await page.goto(path, { waitUntil: 'domcontentloaded' });
-      if (entry === 'experiment') {
-        // RunResultsView.jsx pins colId "input" left and opens MediaLightbox from DocChip.
-        const expCell = page.locator('.ag-pinned-left-cols-container .ag-row [col-id="input"]');
-        await expect(expCell).toHaveCount(1, { timeout: UI_READY });
-        const chip = expCell.locator('button[data-doc-chip]');
-        await expect(chip).toBeVisible({ timeout: UI_READY });
-        await chip.click();
-        const lightbox = page.locator('[role="dialog"][data-media-lightbox="document"]');
-        await expect(lightbox).toBeVisible({ timeout: UI_READY });
-        const docObject = lightbox.locator('object[type="application/pdf"]');
-        await expect(docObject).toBeVisible({ timeout: UI_READY });
-        await expect(docObject).toHaveAttribute('data', storedUrl);
-        const openTab = lightbox.getByRole('link', { name: 'Open in new tab', exact: true });
-        await expect(openTab).toHaveAttribute('href', storedUrl);
-        await expect(openTab).toHaveAttribute('target', '_blank');
-        expect(blocked.filter(url => /pdf\.worker|pdfjs-dist|unpkg\.com/.test(url))).toEqual([]);
-        expect(dialogs).toEqual([]);
-        expect(new URL(page.url()).pathname).toBe(path);
-        await testInfo.attach(`preview-${name}`, { body: await page.screenshot(), contentType: 'image/png' });
-        await lightbox.getByRole('button', { name: 'Close', exact: true }).click();
-        await expect(lightbox).toBeHidden({ timeout: UI_READY });
-        // Reopen once to confirm the cell remains interactive after closing.
-        await chip.click();
-        await expect(lightbox).toBeVisible({ timeout: UI_READY });
-        await lightbox.getByRole('button', { name: 'Close', exact: true }).click();
-        await expect(lightbox).toBeHidden({ timeout: UI_READY });
-        continue;
-      }
       await expect(cell).toHaveCount(1, { timeout: UI_READY });
       await cell.hover();
       await cell.locator(PREVIEW_BUTTON).first().click();

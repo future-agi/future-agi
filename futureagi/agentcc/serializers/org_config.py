@@ -5,9 +5,11 @@ from typing import Any, NamedTuple, TypeVar
 from pydantic import TypeAdapter
 from rest_framework import serializers
 
+from agentcc.guardrail_collision_merge import collision_unmerged_fields_for_guardrails
 from agentcc.guardrail_config_validation import (
     BUILTIN_CONFIG_ALIASES,
     BUILTIN_CONFIG_NAMES,
+    canonical_check_name,
     check_collision_error,
     guardrail_check_collisions,
     runtime_check_actions,
@@ -248,6 +250,12 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         data["guardrails"] = normalize_saved_guardrail_settings(
             data.get("guardrails") or {}
         )
+        # Inspect unmasked colliding entries for differing identity/undefined
+        # field names (never returning values) before secret masking replaces
+        # distinct credentials with the same sentinel.
+        unmerged_conflict_fields = collision_unmerged_fields_for_guardrails(
+            data["guardrails"]
+        )
         # The credentials in MCP server URLs and their header values, and those
         # in the A2A, cache, alerting and audit sections, read as the same
         # placeholder, after the normalising above; a save that sends it back
@@ -260,10 +268,16 @@ class AgentccOrgConfigSerializer(serializers.ModelSerializer):
         # config names twice, which a push merges into one entry until one is
         # removed.
         data["guardrail_runtime_actions"] = runtime_check_actions(data["guardrails"])
-        data["guardrail_conflicts"] = [
-            {"section": section, "keys": [first, later]}
-            for section, first, later in guardrail_check_collisions(data["guardrails"])
-        ]
+        conflicts = []
+        for section, first, later in guardrail_check_collisions(data["guardrails"]):
+            item: dict[str, Any] = {"section": section, "keys": [first, later]}
+            fields = unmerged_conflict_fields.get(
+                (section, canonical_check_name(first))
+            )
+            if fields:
+                item["fields"] = fields
+            conflicts.append(item)
+        data["guardrail_conflicts"] = conflicts
         # Mask any guardrail secrets (both nested config.* and one-level-up
         # fields) on all org-config reads and gateway config responses.
         data["guardrails"] = mask_guardrail_secrets(data["guardrails"])

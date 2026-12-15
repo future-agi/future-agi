@@ -41,13 +41,20 @@ def _allow_fix_my_agent_in_simulate_tests(monkeypatch):
     from tfc import ee_gating
 
     real_check = ee_gating.check_ee_feature
+    active = True
 
     def _check(feature, *args, **kwargs):
-        if ee_gating._feature_name(feature) == ee_gating.EEFeature.FIX_MY_AGENT.value:
+        if (
+            active
+            and ee_gating._feature_name(feature)
+            == ee_gating.EEFeature.FIX_MY_AGENT.value
+        ):
             return None
         return real_check(feature, *args, **kwargs)
 
     monkeypatch.setattr(ee_gating, "check_ee_feature", _check)
+    yield
+    active = False
 
 
 @pytest.fixture(autouse=True)

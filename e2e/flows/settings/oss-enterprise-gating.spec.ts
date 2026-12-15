@@ -85,19 +85,45 @@ test('SET-E2E-009: Community OSS gates Enterprise features like Error Feed while
     });
   }
 
-  const routes: Array<[string, string, string]> = [
-    ['/dashboard/error-feed', 'error_feed', 'Upgrade to access Error Feed'],
-    ['/dashboard/falcon-ai', 'falcon_ai', 'Upgrade to use Chat'],
-    ['/dashboard/simulate/improvements', 'fix_my_agent', 'Upgrade to use Epoch'],
+  // Pinned from frontend/src/components/oss-upgrade-gate/{oss-upgrade-gate.jsx,constants.js}
+  // and capability-gate/__tests__/OssEnterpriseGatingParity.test.jsx:
+  // non-guided features (errorFeed, falconAI) render "<name> is not available on this deployment",
+  // while guided features (fixMyAgent) render config.title under LICENSE_MISSING and the same
+  // unavailable heading under EE_CODE_UNAVAILABLE.
+  const routes: Array<[string, string, string, string]> = [
+    [
+      '/dashboard/error-feed',
+      'error_feed',
+      'Error Feed is not available on this deployment',
+      'Error Feed is not available on this deployment',
+    ],
+    [
+      '/dashboard/falcon-ai',
+      'falcon_ai',
+      'Chat is not available on this deployment',
+      'Chat is not available on this deployment',
+    ],
+    [
+      '/dashboard/simulate/improvements',
+      'fix_my_agent',
+      'Upgrade to use Epoch',
+      'Epoch is not available on this deployment',
+    ],
   ];
 
-  for (const [route, featureId, gateHeading] of routes) {
+  for (const [route, featureId, licensedGateHeading, ossImageGateHeading] of routes) {
     await test.step(`UI: ${route} matches /api/capabilities/ (${featureId})`, async () => {
       await page.goto(route, { waitUntil: 'domcontentloaded' });
-      if (caps.features[featureId]?.allowed === false) {
+      const feature = caps.features[featureId];
+      const gateHeading =
+        feature?.reason_code === 'EE_CODE_UNAVAILABLE'
+          ? ossImageGateHeading
+          : licensedGateHeading;
+      if (feature?.allowed === false) {
         await ui(page.getByText(gateHeading)).toBeVisible();
       } else {
-        await expect(page.getByText(gateHeading)).toHaveCount(0);
+        await expect(page.getByText(licensedGateHeading)).toHaveCount(0);
+        await expect(page.getByText(ossImageGateHeading)).toHaveCount(0);
       }
     });
   }

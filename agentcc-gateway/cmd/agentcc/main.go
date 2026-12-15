@@ -92,6 +92,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 func main() {
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
+	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
 	flag.Parse()
 
 	// Also check env var for config path.
@@ -185,6 +186,26 @@ func main() {
 				slog.Warn("redis unavailable at startup; shared stores stay bound to Redis and will fail closed until Redis recovers", "address", cfg.Redis.Address, "prefix", redisPrefix)
 			}
 		}
+	}
+	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore
+	var redisDurability *redisstate.DurabilityReport
+	if !cfg.Redis.Enabled {
+		if requireDurable {
+			slog.Error("durable Redis state store required, but redis.enabled is false", "stores", redisstate.DependentStores(cfg.Video.Enabled))
+			os.Exit(1)
+		}
+	} else if redisClient != nil {
+		report := redisstate.ProbeDurability(context.Background(), redisClient, redisstate.DependentStores(cfg.Video.Enabled))
+		redisstate.LogDurability(report)
+		if err := redisstate.EnforceDurability(report, requireDurable); err != nil {
+			slog.Error("shared redis state durability check failed", "error", err)
+			_ = redisClient.Close()
+			os.Exit(1)
+		}
+		redisDurability = &report
+	} else if requireDurable {
+		slog.Error("durable Redis state store required, but Redis connection failed", "stores", redisstate.DependentStores(cfg.Video.Enabled))
+		os.Exit(1)
 	}
 	// The request-log spool keeps the batches the control plane could not take
 	// (logspool): in the gateway's Redis, sealed with the spool key.
@@ -475,6 +496,9 @@ func main() {
 			}
 		}
 		slog.Info("prometheus metrics enabled")
+		if redisDurability != nil {
+			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
+		}
 	}
 
 	// Create OTel plugin.
@@ -500,6 +524,9 @@ func main() {
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetEarlyHTTPListener(earlyHTTP)
+	if redisDurability != nil {
+		srv.SetStateStoreDurability(redisDurability)
+	}
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
 		// /-/health and the metrics, and the operator's re-seed (OME-1159).
