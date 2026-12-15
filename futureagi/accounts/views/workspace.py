@@ -240,7 +240,9 @@ class WorkspaceManagementView(APIView):
                     "allow_production_scenarios": workspace.allow_production_scenarios,
                     "member_count": member_count,
                     "created_at": workspace.created_at.strftime("%Y-%m-%d"),
-                    "created_by": workspace.created_by.name,
+                    "created_by": (
+                        workspace.created_by.name if workspace.created_by else None
+                    ),
                 }
             )
 
@@ -998,6 +1000,14 @@ class WorkspaceMembershipView(APIView):
             refusal = self._sub_admin_grant_refusal(organization, workspace, users_data)
             if refusal is not None:
                 return refusal
+
+        emails = [
+            email
+            for user_data in users_data
+            if (email := (user_data.get("email") or "").strip().lower())
+        ]
+        if workspace_invite_has_deactivated_account(emails):
+            return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
         # Define organization-level and workspace-level roles
         organization_level_roles = [

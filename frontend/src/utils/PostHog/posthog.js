@@ -16,6 +16,7 @@ import {
   hasVisitedTokenReplayPath,
   noteSentryReplayPath,
 } from "src/utils/saml-telemetry-urls";
+import { withoutDocumentAddresses } from "src/utils/replay-link-events";
 import {
   analyticsUrl,
   MAX_DEPTH,
@@ -440,7 +441,7 @@ export const keepSharedTokensOutOfStoredValues = () => {
 // The before_send hook: stored values first, then the event itself.
 const beforeSend = (event) => {
   keepSharedTokensOutOfStoredValues();
-  return withoutSharedTokens(event);
+  return withoutDocumentAddresses(withoutSharedTokens(event));
 };
 
 const isReplayBlockedLocation = (href, pathname) => {

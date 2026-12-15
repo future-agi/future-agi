@@ -1,6 +1,10 @@
 """Settings installed only into the E2E backend image."""
 
+import importlib.machinery
+import importlib.util
 import os
+import sys
+import types
 
 from tfc.settings import settings as production_settings
 from tfc.settings.settings import *  # noqa: F403
@@ -26,6 +30,9 @@ if os.environ.get("E2E_SKILLS_FIXTURES") == "1":
     SKILLS_TESTING_ENABLED = True
     SKILLS_GITHUB_ENABLED = True
     SKILLS_VERIFIED_MODELS = ["gpt-4o-mini"]
+    # Paid assistance (revise from failures, SKILLS-E2E-155) against the same fake;
+    # production keeps SKILLS_ASSIST_ENABLED off until its own qualification.
+    SKILLS_ASSIST_ENABLED = True
 
     # J6: exercise purpose-bound reporting on the isolated managed stack.
     # This is not qualification of a production SDK, runtime or application.
@@ -94,6 +101,21 @@ GOOGLE_OAUTH_JWKS_URL = "https://mock-google:28443/certs"
 # 404 to every route it does not serve, as Vapi does for an unknown assistant,
 # so AGENT-E2E-007 sees the refusal without a real Vapi account.
 VAPI_API_BASE_URL = "http://mock-llm:8080/vapi"
+
+# Standalone E2E runs the slim backend image (no optional `sandbox` extra and no
+# mock-daytona container). Satisfy hosted-runner preflight settings and SDK
+# discovery ONLY when E2E_SIMULATE_MOCK_SANDBOX=1 is set in the standalone E2E
+# overlay, so Run Plan flows that enqueue jobs in Postgres (SIM-E2E-045,
+# SIM-E2E-070, SIM-E2E-090) stay unblocked without weakening production
+# preflight or placing DAYTONA_API_KEY in the container environment.
+if os.environ.get("E2E_SIMULATE_MOCK_SANDBOX") == "1":
+    HOSTED_SANDBOX_PROVIDER = "daytona"
+    DAYTONA_API_KEY = "e2e-mock"
+    ALK_DAYTONA_SNAPSHOT = "e2e-mock"
+    if importlib.util.find_spec("daytona") is None:
+        _daytona_stub = types.ModuleType("daytona")
+        _daytona_stub.__spec__ = importlib.machinery.ModuleSpec("daytona", None)
+        sys.modules["daytona"] = _daytona_stub
 
 # Request-scoped Cloud billing fixture (e2e/lib/cloud-billing-customer.ts):
 # enables real per-run credit limits, estimates, run cost breakdowns and

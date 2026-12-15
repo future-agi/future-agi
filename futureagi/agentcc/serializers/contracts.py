@@ -678,6 +678,17 @@ class APIKeyBulkItemSerializer(serializers.Serializer):
 class APIKeyBulkResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = APIKeyBulkItemSerializer(many=True)
+    complete = serializers.BooleanField(
+        required=False,
+        help_text="True after a successful full export with no live hashless keys. "
+        "An explicit empty result then represents an empty control-plane key set. "
+        "Omitted while live hashless keys exist or by older control planes.",
+    )
+    next_after_id = serializers.UUIDField(
+        required=False,
+        allow_null=True,
+        help_text="Primary-key cursor for the next page when limit is provided and more live keys remain.",
+    )
 
 
 class OrgConfigBulkItemSerializer(serializers.Serializer):

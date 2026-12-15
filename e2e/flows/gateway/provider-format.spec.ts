@@ -21,10 +21,14 @@ async function pick(
   option: string,
 ): Promise<void> {
   const listbox = page.getByRole("listbox");
+  // Connected presets append "Already connected" inside their MenuItem.
+  const optionPattern = new RegExp(
+    `^${option.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:\\s*Already connected)?$`,
+  );
   await expect(async () => {
     if (!(await listbox.isVisible())) await opener.click({ timeout: 5_000 });
     await page
-      .getByRole("option", { name: option, exact: true })
+      .getByRole("option", { name: optionPattern })
       .click({ timeout: 2_000 });
     await expect(listbox).toBeHidden({ timeout: 2_000 });
   }).toPass({ timeout: UI_READY });
@@ -108,10 +112,8 @@ test(
           await dialog
             .getByLabel(/^API key/)
             .fill(`synthetic-format-${suffix}`);
-          // Free-solo model input is also available after a failed native listing.
-          const models = dialog.getByPlaceholder(
-            /Fetching models|Select models|type manually|Azure deployment names/,
-          );
+          // Free-solo model input (AddProviderDialog.jsx label="Model ID").
+          const models = dialog.getByLabel("Model ID");
           await models.fill(model);
           await models.press("Enter");
           const save = dialog.getByRole("button", {
@@ -149,6 +151,7 @@ test(
           await dialog
             .getByRole("button", { name: "Cancel", exact: true })
             .click();
+          await expect(dialog).toBeHidden({ timeout: UI_READY });
         },
         { timeout: 300_000 },
       );
@@ -158,7 +161,6 @@ test(
       .getByRole("button", { name: "Add provider key", exact: true })
       .first()
       .click();
-    await openAdvanced();
     for (const [label, expected] of [
       ["Anthropic", "Anthropic"],
       ["OpenAI", "OpenAI"],
@@ -169,6 +171,8 @@ test(
         dialog.getByRole("combobox", { name: /^Provider/ }),
         label,
       );
+      // Switching presets resets Advanced connection settings to collapsed.
+      await openAdvanced();
       await expect(format).toHaveText(expected, { timeout: UI_READY });
     }
     await format.click();

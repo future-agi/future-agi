@@ -63,7 +63,7 @@ x-backend-env: &backend-env
   # persistence across restarts (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
   INTEGRATION_ENCRYPTION_KEY: ${INTEGRATION_ENCRYPTION_KEY:-}
   # x-release-please-start-version
-  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.65.0}
+  FUTURE_AGI_VERSION: ${FUTURE_AGI_VERSION:-v1.66.0}
   # x-release-please-end
   FUTURE_AGI_DEPLOYMENT_TYPE: ${FUTURE_AGI_DEPLOYMENT_TYPE:-docker}
   FUTURE_AGI_TELEMETRY_DISABLED: ${FUTURE_AGI_TELEMETRY_DISABLED:-true}
@@ -816,7 +816,7 @@ services:
         condition: service_healthy
 
   property-catalog-kafka-volume-init:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     user: "0:0"
     restart: "no"
     entrypoint: ["/bin/sh", "-ec"]
@@ -839,7 +839,7 @@ services:
       - fi-collector-data:/runtime
 
   property-catalog-kafka:
-    image: apache/kafka-native:4.1.0
+    image: apache/kafka:4.1.0
     hostname: property-catalog-kafka
     restart: unless-stopped
     cpus: "${PROPERTY_CATALOG_KAFKA_CPUS:-1.0}"
@@ -874,11 +874,11 @@ services:
     volumes:
       - property-catalog-kafka-data:/var/lib/kafka/data
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 9092"]
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS='-Xms32m -Xmx96m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server 127.0.0.1:9092 --list >/dev/null"]
       interval: 5s
-      timeout: 5s
+      timeout: 15s
       retries: 30
-      start_period: 10s
+      start_period: 30s
     deploy:
       resources:
         limits:

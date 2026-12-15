@@ -10141,8 +10141,24 @@
         "/agentcc/api-keys/bulk/": {
             "get": {
                 "operationId": "agentcc_api-keys_bulk_list",
-                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nAuthenticated by admin token (not user JWT).",
-                "parameters": [],
+                "description": "Bulk endpoint for gateway startup key sync.\nReturns all active keys with their hashes so the gateway can restore\nits in-memory KeyStore on restart.\n\nA successful response carries ``complete: true`` when ``result`` is every\nkey the control plane holds, so an empty list means it holds none. While a\nlive key has no stored hash (the gateway cannot load it, so it is not in\n``result``) the marker is left out; an error response never carries it.\nThe payload and completeness marker use the same primary-database rows.\n\nAuthenticated by admin token (not user JWT).",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Optional page size (1 to 5000) for keyset pagination.",
+                        "required": false,
+                        "type": "integer"
+                    },
+                    {
+                        "name": "after_id",
+                        "in": "query",
+                        "description": "Optional UUID cursor returning keys with id strictly greater than after_id.",
+                        "required": false,
+                        "type": "string",
+                        "format": "uuid"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "",
@@ -68220,7 +68236,8 @@
                         "enum": [
                             "candidate",
                             "production",
-                            "without_target"
+                            "without_target",
+                            "base"
                         ]
                     },
                     {
@@ -73857,6 +73874,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -73908,6 +73932,13 @@
                         "in": "query",
                         "required": false,
                         "type": "string"
+                    },
+                    {
+                        "name": "select_account",
+                        "in": "query",
+                        "required": false,
+                        "type": "boolean",
+                        "default": false
                     }
                 ],
                 "responses": {
@@ -84393,22 +84424,30 @@
         "/simulate/api/harness-environments/{id}/evidence-sources/imported/": {
             "get": {
                 "operationId": "simulate_api_harness-environments_imported_evidence_sources",
-                "description": "Which Observe source IDs are already added or drafted in this environment.",
+                "description": "Which Observe source IDs, or rows of a dataset, are already added or\ndrafted in this environment.",
                 "parameters": [
                     {
                         "name": "project_id",
                         "in": "query",
-                        "required": true,
+                        "description": "Observe sources: the project the ids are of. Not with dataset_id.",
+                        "required": false,
                         "type": "string",
                         "format": "uuid"
                     },
                     {
                         "name": "ids",
                         "in": "query",
-                        "description": "Comma-separated Observe session, call, or trace IDs (max 100).",
+                        "description": "Comma-separated Observe session, call, or trace IDs (max 100). Not with dataset_id.",
+                        "required": false,
+                        "type": "string"
+                    },
+                    {
+                        "name": "dataset_id",
+                        "in": "query",
+                        "description": "Lists up to 2000 rows from this dataset already added or drafted in this environment. As in the Observe picker, editing a row's cells leaves its badge in place and you can't select it again. A later import may still accept the edited row as new. Not with project_id or ids.",
                         "required": false,
                         "type": "string",
-                        "default": ""
+                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -117830,6 +117869,12 @@
                             "$ref": "#/definitions/ApiErrorResponse"
                         }
                     },
+                    "404": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ApiErrorResponse"
+                        }
+                    },
                     "503": {
                         "description": "",
                         "schema": {
@@ -138990,6 +139035,18 @@
                     "items": {
                         "$ref": "#/definitions/APIKeyBulkItem"
                     }
+                },
+                "complete": {
+                    "title": "Complete",
+                    "description": "True after a successful full export with no live hashless keys. An explicit empty result then represents an empty control-plane key set. Omitted while live hashless keys exist or by older control planes.",
+                    "type": "boolean"
+                },
+                "next_after_id": {
+                    "title": "Next after id",
+                    "description": "Primary-key cursor for the next page when limit is provided and more live keys remain.",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 }
             }
         },
@@ -171249,10 +171306,12 @@
                 "id",
                 "value",
                 "explanation",
+                "feedback_improvement",
                 "source",
                 "source_id",
                 "action_type",
                 "user_name",
+                "user_id",
                 "created_at",
                 "user_eval_metric_id",
                 "custom_eval_config_id",
@@ -171273,6 +171332,10 @@
                     "title": "Explanation",
                     "type": "string"
                 },
+                "feedback_improvement": {
+                    "title": "Feedback improvement",
+                    "type": "string"
+                },
                 "source": {
                     "title": "Source",
                     "type": "string"
@@ -171287,6 +171350,10 @@
                 },
                 "user_name": {
                     "title": "User name",
+                    "type": "string"
+                },
+                "user_id": {
+                    "title": "User id",
                     "type": "string"
                 },
                 "created_at": {
@@ -189152,6 +189219,8 @@
                 "candidate",
                 "production",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "suite_revision",
                 "selected_case_ids",
                 "full_suite",
@@ -189254,6 +189323,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "suite_revision": {
                     "title": "Suite revision",
@@ -190070,6 +190148,8 @@
                 "production_event_id",
                 "release_revision",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "case_count",
                 "variant_count",
                 "repetitions",
@@ -190114,6 +190194,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "case_count": {
                     "title": "Case count",
@@ -198588,7 +198677,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "revision": {
@@ -198706,7 +198796,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "base_revision": {
@@ -198752,7 +198843,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "revision": {
@@ -198934,6 +199026,15 @@
                     },
                     "maxItems": 20
                 },
+                "changed_paths": {
+                    "description": "Revision only: paths whose content differs from the base draft.",
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "maxItems": 3
+                },
                 "files": {
                     "type": "array",
                     "items": {
@@ -198956,6 +199057,257 @@
             },
             "x-nullable": true
         },
+        "SkillsHubV11CapabilityChange": {
+            "required": [
+                "path",
+                "category",
+                "name",
+                "change",
+                "before",
+                "after"
+            ],
+            "type": "object",
+            "properties": {
+                "path": {
+                    "title": "Path",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "category": {
+                    "title": "Category",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "name": {
+                    "title": "Name",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "change": {
+                    "title": "Change",
+                    "type": "string",
+                    "enum": [
+                        "added",
+                        "removed",
+                        "modified"
+                    ]
+                },
+                "before": {
+                    "title": "Before",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "after": {
+                    "title": "After",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                }
+            }
+        },
+        "SkillsHubV11CapabilityChanges": {
+            "required": [
+                "before_digest",
+                "after_digest",
+                "changes",
+                "scope",
+                "notice",
+                "fingerprint"
+            ],
+            "type": "object",
+            "properties": {
+                "before_digest": {
+                    "title": "Before digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "after_digest": {
+                    "title": "After digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "changes": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/SkillsHubV11CapabilityChange"
+                    }
+                },
+                "scope": {
+                    "title": "Scope",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "notice": {
+                    "title": "Notice",
+                    "type": "string",
+                    "minLength": 1
+                },
+                "fingerprint": {
+                    "title": "Fingerprint",
+                    "type": "string",
+                    "minLength": 1
+                }
+            }
+        },
+        "SkillsHubV11RevisionComparison": {
+            "required": [
+                "diff",
+                "capabilities"
+            ],
+            "type": "object",
+            "properties": {
+                "diff": {
+                    "$ref": "#/definitions/SkillsHubCompareResult"
+                },
+                "capabilities": {
+                    "$ref": "#/definitions/SkillsHubV11CapabilityChanges"
+                }
+            },
+            "x-nullable": true
+        },
+        "SkillsHubV11RevisionArmCounts": {
+            "required": [
+                "planned",
+                "completed",
+                "routing_passed",
+                "routing_graded",
+                "delivery_passed",
+                "delivery_graded",
+                "answer_passed",
+                "answer_graded"
+            ],
+            "type": "object",
+            "properties": {
+                "planned": {
+                    "title": "Planned",
+                    "type": "integer"
+                },
+                "completed": {
+                    "title": "Completed",
+                    "type": "integer"
+                },
+                "routing_passed": {
+                    "title": "Routing passed",
+                    "type": "integer"
+                },
+                "routing_graded": {
+                    "title": "Routing graded",
+                    "type": "integer"
+                },
+                "delivery_passed": {
+                    "title": "Delivery passed",
+                    "type": "integer"
+                },
+                "delivery_graded": {
+                    "title": "Delivery graded",
+                    "type": "integer"
+                },
+                "answer_passed": {
+                    "title": "Answer passed",
+                    "type": "integer"
+                },
+                "answer_graded": {
+                    "title": "Answer graded",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsHubV11RevisionDecision": {
+            "required": [
+                "improved_cases",
+                "regressed_cases",
+                "unchanged_cases",
+                "unmatched_cases"
+            ],
+            "type": "object",
+            "properties": {
+                "improved_cases": {
+                    "title": "Improved cases",
+                    "type": "integer"
+                },
+                "regressed_cases": {
+                    "title": "Regressed cases",
+                    "type": "integer"
+                },
+                "unchanged_cases": {
+                    "title": "Unchanged cases",
+                    "type": "integer"
+                },
+                "unmatched_cases": {
+                    "title": "Unmatched cases",
+                    "type": "integer"
+                }
+            }
+        },
+        "SkillsHubV11RevisionVerification": {
+            "required": [
+                "run_id",
+                "status",
+                "validity",
+                "validity_reasons",
+                "proposal",
+                "base",
+                "decision",
+                "delta_percentage_points"
+            ],
+            "type": "object",
+            "properties": {
+                "run_id": {
+                    "title": "Run id",
+                    "type": "string",
+                    "format": "uuid"
+                },
+                "status": {
+                    "title": "Status",
+                    "type": "string",
+                    "enum": [
+                        "cancelled",
+                        "cancelling",
+                        "completed",
+                        "failed",
+                        "interrupted",
+                        "queued",
+                        "running",
+                        "timed_out"
+                    ]
+                },
+                "validity": {
+                    "title": "Validity",
+                    "type": "string",
+                    "enum": [
+                        "reviewed",
+                        "diagnostic"
+                    ]
+                },
+                "validity_reasons": {
+                    "type": "array",
+                    "items": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                },
+                "proposal": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionArmCounts"
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionArmCounts"
+                },
+                "decision": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionDecision"
+                },
+                "delta_percentage_points": {
+                    "title": "Delta percentage points",
+                    "description": "Null for diagnostic or incomplete checks.",
+                    "type": "number",
+                    "x-nullable": true
+                }
+            },
+            "x-nullable": true
+        },
         "SkillsHubV11AssistProposalOut": {
             "required": [
                 "id",
@@ -198970,7 +199322,9 @@
                 "exposed_case_ids",
                 "metrics",
                 "error",
-                "payload_expired"
+                "payload_expired",
+                "comparison",
+                "verification"
             ],
             "type": "object",
             "properties": {
@@ -198999,7 +199353,8 @@
                     "enum": [
                         "draft",
                         "description",
-                        "summary"
+                        "summary",
+                        "revise"
                     ]
                 },
                 "base_revision": {
@@ -199048,6 +199403,12 @@
                 "payload_expired": {
                     "title": "Payload expired",
                     "type": "boolean"
+                },
+                "comparison": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionComparison"
+                },
+                "verification": {
+                    "$ref": "#/definitions/SkillsHubV11RevisionVerification"
                 }
             }
         },
@@ -200206,7 +200567,8 @@
                     "type": "string",
                     "enum": [
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "matched_cases": {
@@ -200240,6 +200602,8 @@
                 "candidate",
                 "production",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "suite_revision",
                 "selected_case_ids",
                 "full_suite",
@@ -200340,6 +200704,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "suite_revision": {
                     "title": "Suite revision",
@@ -200459,6 +200832,45 @@
                 }
             }
         },
+        "SkillsHubV11RunCandidateRef": {
+            "required": [
+                "kind",
+                "digest"
+            ],
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "title": "Kind",
+                    "type": "string",
+                    "enum": [
+                        "draft",
+                        "version",
+                        "assist_proposal"
+                    ]
+                },
+                "revision": {
+                    "title": "Revision",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "version": {
+                    "title": "Version",
+                    "type": "integer",
+                    "minimum": 1
+                },
+                "digest": {
+                    "title": "Digest",
+                    "type": "string",
+                    "pattern": "^sha256:[a-f0-9]{64}$",
+                    "minLength": 1
+                },
+                "proposal_id": {
+                    "title": "Proposal id",
+                    "type": "string",
+                    "format": "uuid"
+                }
+            }
+        },
         "SkillsHubV11CaseSelection": {
             "required": [
                 "kind"
@@ -200512,18 +200924,20 @@
             "type": "object",
             "properties": {
                 "candidate": {
-                    "$ref": "#/definitions/SkillsHubV11CandidateRef"
+                    "$ref": "#/definitions/SkillsHubV11RunCandidateRef"
                 },
                 "cases": {
                     "$ref": "#/definitions/SkillsHubV11CaseSelection"
                 },
                 "baselines": {
+                    "description": "base is accepted only, and alone, for an assist_proposal.",
                     "type": "array",
                     "items": {
                         "type": "string",
                         "enum": [
                             "production",
-                            "without_target"
+                            "without_target",
+                            "base"
                         ]
                     },
                     "maxItems": 2,
@@ -200690,6 +201104,8 @@
                 "production_event_id",
                 "release_revision",
                 "competitors",
+                "base",
+                "assist_proposal_id",
                 "case_count",
                 "variant_count",
                 "repetitions",
@@ -200733,6 +201149,15 @@
                     "items": {
                         "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
                     }
+                },
+                "base": {
+                    "$ref": "#/definitions/SkillsHubV11SnapshotIdentity"
+                },
+                "assist_proposal_id": {
+                    "title": "Assist proposal id",
+                    "type": "string",
+                    "format": "uuid",
+                    "x-nullable": true
                 },
                 "case_count": {
                     "title": "Case count",
@@ -201001,7 +201426,8 @@
                     "enum": [
                         "candidate",
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "answer": {
@@ -201239,7 +201665,8 @@
                     "enum": [
                         "candidate",
                         "production",
-                        "without_target"
+                        "without_target",
+                        "base"
                     ]
                 },
                 "planned": {
@@ -231348,6 +231775,10 @@
                 },
                 "live_web_metrics": {
                     "$ref": "#/definitions/SimulateRunV3LiveWebMetrics"
+                },
+                "has_step_trajectories": {
+                    "title": "Has step trajectories",
+                    "type": "boolean"
                 }
             }
         },
@@ -237608,12 +238039,15 @@
         },
         "ImportedSourcesResponse": {
             "required": [
-                "statuses"
+                "statuses",
+                "truncated",
+                "limit"
             ],
             "type": "object",
             "properties": {
                 "statuses": {
                     "title": "Statuses",
+                    "description": "Each Observe source id, or dataset row id, the environment already added or drafted. Ids only.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string",
@@ -237622,6 +238056,16 @@
                             "drafted"
                         ]
                     }
+                },
+                "truncated": {
+                    "title": "Truncated",
+                    "description": "More ids were asked, or more rows are added or drafted, than limit: the rest are left out.",
+                    "type": "boolean"
+                },
+                "limit": {
+                    "title": "Limit",
+                    "description": "The most one answer covers: 100 Observe ids asked, or 2000 dataset rows.",
+                    "type": "integer"
                 }
             }
         },
@@ -259997,7 +260441,9 @@
                 "not_comparable_reason",
                 "scoring_status",
                 "csat_status",
-                "csat_reason"
+                "csat_reason",
+                "failure_domain",
+                "failure_code"
             ],
             "type": "object",
             "properties": {
@@ -260487,6 +260933,12 @@
                         "minLength": 1
                     }
                 },
+                "outcome_reason": {
+                    "title": "Outcome reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
                 "cost_breakdown_cents": {
                     "$ref": "#/definitions/CostBreakdown"
                 },
@@ -260580,6 +261032,29 @@
                 },
                 "csat_reason": {
                     "title": "Csat reason",
+                    "type": "string",
+                    "minLength": 1,
+                    "x-nullable": true
+                },
+                "failure_domain": {
+                    "title": "Failure domain",
+                    "type": "string",
+                    "enum": [
+                        "agent",
+                        "simulator",
+                        "environment",
+                        "connectivity",
+                        "infrastructure",
+                        "grading",
+                        "platform_sync",
+                        "artifact",
+                        "policy",
+                        "trainer"
+                    ],
+                    "x-nullable": true
+                },
+                "failure_code": {
+                    "title": "Failure code",
                     "type": "string",
                     "minLength": 1,
                     "x-nullable": true
@@ -265720,14 +266195,18 @@
                 "version": {
                     "title": "Version",
                     "type": "string",
+                    "pattern": "\\Av?[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
                     "maxLength": 100,
                     "minLength": 1
                 },
                 "deployment_type": {
                     "title": "Deployment type",
                     "type": "string",
-                    "maxLength": 50,
-                    "minLength": 1
+                    "enum": [
+                        "docker",
+                        "kubernetes",
+                        "bare_metal"
+                    ]
                 },
                 "timestamp": {
                     "title": "Timestamp",
@@ -265749,8 +266228,7 @@
         },
         "DeploymentRegistrationResponse": {
             "required": [
-                "status",
-                "instance_secret"
+                "status"
             ],
             "type": "object",
             "properties": {
