@@ -1373,8 +1373,12 @@ class AgentLoop:
                             False,
                             getattr(committed, "one_time_display", None),
                         )
-                except Exception:  # noqa: BLE001 - fall through to idempotent retry
-                    pass
+                except Exception as exc:  # noqa: BLE001 - fall through to idempotent retry
+                    logger.warning(
+                        "dataset_append_reconcile_fallback",
+                        operation_id=op_id,
+                        error=str(exc),
+                    )
 
             task = asyncio.create_task(self._execute_tool(tool, prepared_args))
             done, _ = await asyncio.wait({task}, timeout=timeout)

@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
+from pydantic import ValidationError
 
 from ai_tools.base import ToolContext
 from ai_tools.generated import render_result
@@ -232,7 +233,7 @@ def test_memory_value_limit_enforced_in_serializer_and_tool():
     assert "value" in serializer.errors
 
     tool = SaveMemoryTool()
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError):
         SaveMemoryInput(key="runbook", value=oversized)
 
     bypass_params = SimpleNamespace(key="runbook", value=oversized)

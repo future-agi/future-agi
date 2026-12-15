@@ -424,7 +424,7 @@ class DirectEvaluator:
 
         return result
 
-    def _build_execution_call_kwargs(self) -> Dict[str, Any]:
+    def _build_execution_call_kwargs(self) -> dict[str, Any]:
         """Build model and workspace credential kwargs for execution calls."""
         api_key = self.api_key
         provider = self.api_key_provider

@@ -154524,6 +154524,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "source": {
@@ -154578,6 +154579,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 }
             }
@@ -161917,6 +161919,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 }
             }
@@ -162820,6 +162823,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 }
             }
@@ -169490,6 +169494,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "explanation": {
@@ -174365,6 +174370,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "explanation": {
@@ -176793,6 +176799,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "label": {
@@ -212153,6 +212160,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "replacement": {
@@ -217931,6 +217939,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "description": {
@@ -222943,6 +222952,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "label": {
@@ -226288,6 +226298,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "label": {
@@ -226705,6 +226716,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "label": {
@@ -231880,6 +231892,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "count": {
@@ -231903,6 +231916,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "count": {
@@ -244954,6 +244968,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "type": {
@@ -246051,6 +246066,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "label": {
@@ -260401,6 +260417,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "actions": {
@@ -266955,6 +266972,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "label": {
@@ -278722,6 +278740,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "caption": {
@@ -279536,6 +279555,7 @@
                 "value": {
                     "title": "Value",
                     "type": "string",
+                    "maxLength": 4000,
                     "minLength": 1
                 },
                 "delta": {
