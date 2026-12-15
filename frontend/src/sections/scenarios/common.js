@@ -76,7 +76,7 @@ const CreateScenarioDefaultSchema = {
   customInstructionDisabled: z.boolean().default(false),
   customInstruction: z.string().optional(),
   noOfRows: z
-    .number({ invalid_type_error: "Number of scenarios is required" })
+    .number({ error: "Number of scenarios is required" })
     .int("Number of scenarios must be a whole number")
     .min(10, "Enter at least 10 scenarios")
     .max(20000, "Enter 20,000 scenarios or fewer"),
@@ -124,8 +124,7 @@ export const CreateScenarioValidationSchema = z
             size: z.number(),
           },
           {
-            required_error: "Upload a script file",
-            invalid_type_error: "Upload a script file",
+            error: "Upload a script file",
           },
         ),
       }),
@@ -141,8 +140,7 @@ export const CreateScenarioValidationSchema = z
             size: z.number(),
           },
           {
-            required_error: "Upload an SOP file",
-            invalid_type_error: "Upload an SOP file",
+            error: "Upload an SOP file",
           },
         ),
       }),
