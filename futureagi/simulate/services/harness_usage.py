@@ -856,8 +856,8 @@ def _per_call_amount(action: str) -> float:
         cfg = BillingConfig.get().get_call_type(action)
         if cfg.per_call is not None and float(cfg.per_call) > 0:
             return float(cfg.per_call)
-    except Exception:
-        pass
+    except (ImportError, KeyError, TypeError, ValueError):
+        return 1.0
     return 1.0
 
 
