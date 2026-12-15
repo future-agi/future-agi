@@ -1,0 +1,664 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://porkbun.com/api/json/v3/documentation",
+    "sha256": "0caf7b72283f82b83ae791df798e16c45c1a5ea30078fa95294dc07bda5a843f"
+  },
+  "tools": [
+    {
+      "name": "list_porkbun_domains",
+      "title": "List Porkbun porkbun domains",
+      "description": "Retrieve a paginated list of porkbun domains from Porkbun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/v3/domain/listAll"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porkbun domains per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_porkbun_domain",
+      "title": "Get Porkbun porkbun domain",
+      "description": "Fetch full details for one Porkbun porkbun domain by domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/v3/domain/listAll/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Porkbun porkbun domain identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_porkbun_dns_records",
+      "title": "List Porkbun porkbun dns records",
+      "description": "Retrieve a paginated list of porkbun dns records from Porkbun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/v3/dns/retrieve/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porkbun dns records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_porkbun_dns_record",
+      "title": "Get Porkbun porkbun dns record",
+      "description": "Fetch full details for one Porkbun porkbun dns record by record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/v3/dns/retrieve/{domain}/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Porkbun porkbun dns record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_porkbun_dns_record",
+      "title": "Create Porkbun porkbun dns record",
+      "description": "Create a new porkbun dns record record in Porkbun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/json/v3/dns/retrieve/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subdomain name"
+          },
+          "type": {
+            "type": "string",
+            "description": "DNS type (A/CNAME/TXT)"
+          },
+          "content": {
+            "type": "string",
+            "description": "Record answer"
+          },
+          "ttl": {
+            "type": "string",
+            "description": "TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "type",
+          "content"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_porkbun_dns_record",
+      "title": "Update Porkbun porkbun dns record",
+      "description": "Update fields on an existing Porkbun porkbun dns record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/json/v3/dns/retrieve/{domain}/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Porkbun porkbun dns record identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subdomain name"
+          },
+          "type": {
+            "type": "string",
+            "description": "DNS type (A/CNAME/TXT)"
+          },
+          "content": {
+            "type": "string",
+            "description": "Record answer"
+          },
+          "ttl": {
+            "type": "string",
+            "description": "TTL seconds"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_porkbun_dns_record",
+      "title": "Delete Porkbun porkbun dns record",
+      "description": "Permanently delete a porkbun dns record from Porkbun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/json/v3/dns/retrieve/{domain}/{record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "record_id": {
+            "type": "string",
+            "description": "Porkbun porkbun dns record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_porkbun_forwards",
+      "title": "List Porkbun porkbun forwards",
+      "description": "Retrieve a paginated list of porkbun forwards from Porkbun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/v3/domain/getUrlForwarding/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porkbun forwards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_porkbun_forward",
+      "title": "Create Porkbun porkbun forward",
+      "description": "Create a new porkbun forward record in Porkbun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/json/v3/domain/getUrlForwarding/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Subdomain prefix"
+          },
+          "location": {
+            "type": "string",
+            "description": "Redirect target URL"
+          },
+          "type": {
+            "type": "string",
+            "description": "permanent or temporary"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "location",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_porkbun_forward",
+      "title": "Delete Porkbun porkbun forward",
+      "description": "Permanently delete a porkbun forward from Porkbun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/json/v3/domain/getUrlForwarding/{domain}/{forward_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "forward_id": {
+            "type": "string",
+            "description": "Porkbun porkbun forward identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "forward_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_porkbun_glue_recs",
+      "title": "List Porkbun porkbun glue recs",
+      "description": "Retrieve a paginated list of porkbun glue recs from Porkbun.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/json/v3/domain/getGlue/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum porkbun glue recs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_porkbun_glue_rec",
+      "title": "Create Porkbun porkbun glue rec",
+      "description": "Create a new porkbun glue rec record in Porkbun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/json/v3/domain/getGlue/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Glue host label"
+          },
+          "ips": {
+            "type": "array",
+            "description": "Glue IP addresses",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "subdomain",
+          "ips"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_porkbun_glue_rec",
+      "title": "Update Porkbun porkbun glue rec",
+      "description": "Update fields on an existing Porkbun porkbun glue rec.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/json/v3/domain/getGlue/{domain}/{glue_host}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "glue_host": {
+            "type": "string",
+            "description": "Porkbun porkbun glue rec identifier"
+          },
+          "subdomain": {
+            "type": "string",
+            "description": "Glue host label"
+          },
+          "ips": {
+            "type": "array",
+            "description": "Glue IP addresses",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "glue_host"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_porkbun_glue_rec",
+      "title": "Delete Porkbun porkbun glue rec",
+      "description": "Permanently delete a porkbun glue rec from Porkbun.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/json/v3/domain/getGlue/{domain}/{glue_host}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Root domain name"
+          },
+          "glue_host": {
+            "type": "string",
+            "description": "Porkbun porkbun glue rec identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "glue_host"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_porkbun_ssl_bundle",
+      "title": "Retrieve Porkbun SSL bundle",
+      "description": "Download the active SSL certificate chain and private key for a domain.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/json/v3/ssl/retrieve/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Domain name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_porkbun_nameservers",
+      "title": "Update Porkbun nameservers",
+      "description": "Assign custom authoritative nameservers for a Porkbun domain.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/json/v3/domain/updateNs/{domain}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string",
+            "description": "Domain name"
+          },
+          "ns": {
+            "type": "array",
+            "description": "List of nameserver hostnames",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.porkbun.com",
+        "required": [
+          "domain",
+          "ns"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

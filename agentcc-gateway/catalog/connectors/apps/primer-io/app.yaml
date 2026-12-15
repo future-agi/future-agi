@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "primer-io"
+version: "1.0.0"
+name: "Primer"
+description: "Unified payment orchestration platform connecting PSPs, APMs, fraud engines, and retry workflows."
+vendor:
+  name: "Primer"
+  domains:
+    - "primer.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "orchestration"
+  - "fintech"
+tags:
+  - "primer"
+  - "universal-checkout"
+  - "routing"
+  - "workflows"
+docsUrl: "https://primer.io/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://primer.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

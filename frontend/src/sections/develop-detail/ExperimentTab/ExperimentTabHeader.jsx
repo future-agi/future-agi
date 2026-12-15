@@ -5,6 +5,7 @@ import PropTypes from "prop-types";
 import { useMemo, useRef, useState } from "react";
 import { useAuthContext } from "src/auth/hooks";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
+import ListToolbar from "src/components/list-toolbar";
 import Iconify from "src/components/iconify";
 import { ShowComponent } from "src/components/show";
 import SvgColor from "src/components/svg-color";
@@ -126,16 +127,7 @@ const ExperimentTabHeader = ({
   }, [role]);
 
   return (
-    <Box
-      sx={{
-        display: "flex",
-        flexDirection: "row",
-        justifyContent: "space-between",
-        paddingY: 1,
-        paddingX: 1,
-        paddingBottom: -1,
-      }}
-    >
+    <ListToolbar flexWrap="wrap" rowGap={1} sx={{ py: 1, px: 1 }}>
       <FormSearchField
         size="small"
         placeholder="Search"
@@ -143,6 +135,7 @@ const ExperimentTabHeader = ({
         onChange={(e) => setExperimentSearch(e.target.value)}
         sx={{ minWidth: "360px" }}
       />
+      <Box sx={{ flex: 1 }} />
       <ShowComponent condition={rowSelected?.length === 0}>
         <Box
           sx={{
@@ -278,7 +271,7 @@ const ExperimentTabHeader = ({
           {`Are you sure you want to re-run the selected ${rowSelected?.length} experiment${rowSelected?.length > 1 ? "s" : ""}? Existing run data will be overwritten`}
         </Typography>
       </CustomDialog>
-    </Box>
+    </ListToolbar>
   );
 };
 

@@ -426,6 +426,11 @@ describe("PDF preview rendering", () => {
       preview.type = "docx";
       preview.isPublic = true;
       render(<PdfPreviewDrawer />);
+      // External content stays gated behind explicit user consent before mounting.
+      expect(document.querySelector("iframe")).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Load external content" }),
+      );
       // The drawer renders in a portal, outside the render container.
       const frame = document.querySelector("iframe");
       expect(frame).not.toBeNull();
@@ -444,6 +449,9 @@ describe("PDF preview rendering", () => {
       preview.type = "docx";
       preview.isPublic = true;
       render(<PdfPreviewDrawer />);
+      fireEvent.click(
+        screen.getByRole("button", { name: "Load external content" }),
+      );
       const src = document.querySelector("iframe").getAttribute("src");
 
       createSentryReplay();

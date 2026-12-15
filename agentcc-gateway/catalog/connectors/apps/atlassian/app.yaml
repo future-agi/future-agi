@@ -1,0 +1,31 @@
+# Jira and Confluence are one record, as in EE (its id atlassian): both are
+# reached through the Atlassian Rovo MCP Server.
+schema: "connector-manifest/v1#app"
+id: atlassian
+version: 1.0.1
+name: Jira and Confluence
+description: "Jira issues and Confluence pages."
+vendor:
+  name: Atlassian
+  domains: [atlassian.com]
+eeCategory: developer
+group: other
+categories: [developer, issue-tracking, knowledge-base]
+tags: [jira, confluence]
+docsUrl: https://developer.atlassian.com/cloud/rovo-mcp/
+archetype: issue-tracker
+icon:
+  light: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#0052CC" d="M7.12 11.084a.683.683 0 00-1.16.126L.075 22.974a.703.703 0 00.63 1.018h8.19a.678.678 0 00.63-.39c1.767-3.65.696-9.203-2.406-12.52zM11.434.386a15.515 15.515 0 00-.906 15.317l3.95 7.9a.703.703 0 00.628.388h8.19a.703.703 0 00.63-1.017L12.63.38a.664.664 0 00-1.196.006z"/></svg>'
+  dark: '<svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path fill="#FFFFFF" d="M7.12 11.084a.683.683 0 00-1.16.126L.075 22.974a.703.703 0 00.63 1.018h8.19a.678.678 0 00.63-.39c1.767-3.65.696-9.203-2.406-12.52zM11.434.386a15.515 15.515 0 00-.906 15.317l3.95 7.9a.703.703 0 00.628.388h8.19a.703.703 0 00.63-1.017L12.63.38a.664.664 0 00-1.196.006z"/></svg>'
+  color: '#0052CC'
+  source:
+    url: https://github.com/simple-icons/simple-icons/blob/16.38.1/icons/atlassian.svg
+    license: CC0-1.0
+    version: 16.38.1
+    fetchedAt: 2026-11-22
+defaultProvider: service-account-key
+lifecycle: { status: active }
+sources:
+  - fact: vendor.domains
+    url: https://developer.atlassian.com/cloud/rovo-mcp/
+    fetchedAt: 2026-10-20
