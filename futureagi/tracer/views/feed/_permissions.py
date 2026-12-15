@@ -33,7 +33,7 @@ def get_accessible_project_ids(request) -> list[str]:
     Returns empty list if the request cannot read projects in that organization.
     """
     org = getattr(request, "organization", None)
-    if not workspace_read_allowed(request, org):
+    if org is None or not workspace_read_allowed(request, org):
         return []
 
     qs = Project.objects.filter(organization_id=org.id)

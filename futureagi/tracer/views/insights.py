@@ -1813,7 +1813,7 @@ class InsightRunAskView(InsightsLicenseRequired, APIView):
 
         org = getattr(request, "organization", None)
         run = _runs(request).filter(id=run_id).first()
-        if run is None:
+        if org is None or run is None:
             return self._gm.not_found("Report run not found")
         if run.status != "completed" or not (run.result or {}).get("categories"):
             return self._gm.bad_request("The report is not ready yet.")

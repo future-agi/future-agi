@@ -1739,7 +1739,7 @@ class EvalTaskView(SamplingPreviewMixin, BaseModelViewSetMixin, ModelViewSet):
         cache_key = (id(self.request), getattr(organization, "pk", None))
         cached = getattr(self, "_cached_reads_every_workspace", None)
         if cached is not None and cached[0] == cache_key:
-            return cached[1]
+            return bool(cached[1])
         allowed = reads_every_workspace_of(self.request, organization)
         self._cached_reads_every_workspace = (cache_key, allowed)
         return allowed
