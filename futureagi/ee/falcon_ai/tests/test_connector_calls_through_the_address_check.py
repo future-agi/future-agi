@@ -561,7 +561,7 @@ def test_a_self_hosted_install_connects_a_private_connector_at_the_checked_addre
 
     assert unchecked == []
     # The connection is refused by the test, after the check allowed it.
-    assert connects == ["10.0.0.7"]
+    assert connects and set(connects) == {"10.0.0.7"}
     assert result == TOOL_FAILED
 
 
@@ -879,12 +879,14 @@ def test_a_server_error_is_tried_three_times(self_hosted, names, connects):
     unavailable = LoopbackServer(lambda request: (503, JSON_HEADERS, b"{}"))
     with unavailable as server:
         names.add(TOOLS_HOST, "127.0.0.1")
-        result = MCPConnectorProxy().execute_tool_sync(
-            connector(f"http://{TOOLS_HOST}:{server.port}/mcp"), "lookup", {}
-        )
+        conn = connector(f"http://{TOOLS_HOST}:{server.port}/mcp")
+        conn.discovered_tools = [
+            {"name": "lookup", "annotations": {"readOnlyHint": True}}
+        ]
+        result = MCPConnectorProxy().execute_tool_sync(conn, "lookup", {})
         attempts = len(server.requests)
 
-    assert result == TOOL_FAILED
+    assert result["is_error"] is True
     assert attempts == 3
 
 

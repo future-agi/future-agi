@@ -74769,6 +74769,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        created_gateway_keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CreatedGatewayKeyRef",
+          },
+        },
       },
     },
     AccountsDirectMessageResponse: {
@@ -80232,6 +80238,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -80386,6 +80398,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
@@ -139312,6 +139330,22 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    CreatedGatewayKeyRef: {
+      required: ["id", "name"],
+      type: "object",
+      properties: {
+        id: {
+          title: "Id",
+          type: "string",
+          format: "uuid",
+        },
+        name: {
+          title: "Name",
+          type: "string",
+          minLength: 1,
+        },
+      },
+    },
     AccountsMessageResult: {
       required: ["message"],
       type: "object",
@@ -143627,6 +143661,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -143740,6 +143780,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         limit: {
           title: "Limit",
           type: "integer",
+        },
+        provider_failure: {
+          title: "Provider failure",
+          type: "string",
+          enum: ["provider_busy", "provider_refused"],
         },
       },
       "x-nullable": true,
@@ -169689,6 +169734,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "User id",
           type: "string",
           format: "uuid",
+        },
+        created_gateway_keys: {
+          type: "array",
+          items: {
+            $ref: "#/definitions/CreatedGatewayKeyRef",
+          },
         },
       },
     },

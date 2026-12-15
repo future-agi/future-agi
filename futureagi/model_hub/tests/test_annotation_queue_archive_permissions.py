@@ -5,21 +5,23 @@ import uuid
 import pytest
 from rest_framework import status
 from rest_framework.test import APIRequestFactory, force_authenticate
-from tfc.utils.workspace_context import clear_workspace_context, set_workspace_context
 
 from accounts.models.organization import Organization
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
-from model_hub.models.annotation_queue import (
+from model_hub.models.annotation_queues import (
     AnnotationQueue,
     AnnotationQueueAnnotator,
-    AnnotatorRole,
-    QueueStatus,
 )
+from model_hub.models.choices import AnnotationQueueStatusChoices, AnnotatorRole
 from model_hub.views.annotation_queues import AnnotationQueueViewSet
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
+from tfc.middleware.workspace_context import (
+    clear_workspace_context,
+    set_workspace_context,
+)
 
 
 def _setup_queue_and_users():
@@ -35,8 +37,7 @@ def _setup_queue_and_users():
     def make_user(prefix, org_level, org_role, ws_level, ws_role):
         u = User.objects.create(
             email=f"{prefix}-{suffix}@example.com",
-            first_name=prefix,
-            last_name="User",
+            name=f"{prefix} User",
             organization=org,
             is_active=True,
         )
@@ -83,13 +84,13 @@ def _setup_queue_and_users():
         name=f"Queue {suffix}",
         organization=org,
         workspace=ws,
-        status=QueueStatus.ACTIVE,
+        status=AnnotationQueueStatusChoices.ACTIVE.value,
         created_by=manager,
     )
-    AnnotationQueueAnnotator.objects.create(
+    AnnotationQueueAnnotator.objects.update_or_create(
         queue=queue,
         user=manager,
-        role=AnnotatorRole.MANAGER.value,
+        defaults={"role": AnnotatorRole.MANAGER.value},
     )
     AnnotationQueueAnnotator.objects.create(
         queue=queue,
@@ -114,7 +115,7 @@ def _call_view(action_map, method, path, user, org, ws, *, data=None, pk=None):
     request.organization = org
     request.workspace = ws
     view = AnnotationQueueViewSet.as_view(action_map)
-    set_workspace_context(ws.id)
+    set_workspace_context(workspace=ws, organization=org, user=user)
     try:
         return view(request, pk=str(pk))
     finally:
@@ -143,7 +144,7 @@ def test_non_manager_writer_gets_403_on_archive_restore_hard_delete_and_status()
         writer,
         org,
         ws,
-        data={"status": QueueStatus.PAUSED},
+        data={"status": AnnotationQueueStatusChoices.PAUSED.value},
         pk=queue.pk,
     )
     assert resp_status.status_code == status.HTTP_403_FORBIDDEN
@@ -195,7 +196,7 @@ def test_viewer_direct_view_call_gets_403_on_archive_restore_hard_delete_and_sta
         viewer,
         org,
         ws,
-        data={"status": QueueStatus.PAUSED},
+        data={"status": AnnotationQueueStatusChoices.PAUSED.value},
         pk=queue.pk,
     )
     assert resp_status.status_code == status.HTTP_403_FORBIDDEN
@@ -236,7 +237,7 @@ def test_queue_manager_with_workspace_write_can_configure_archive_restore_and_ha
         manager,
         org,
         ws,
-        data={"status": QueueStatus.PAUSED},
+        data={"status": AnnotationQueueStatusChoices.PAUSED.value},
         pk=queue.pk,
     )
     assert resp_status.status_code == status.HTTP_200_OK

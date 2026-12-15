@@ -196,12 +196,14 @@ def bounded_prompt_metrics_read(deadline):
             yield
 
 
-def _get_prompt_template_for_metrics(prompt_template_id, organization_id):
+def _get_prompt_template_for_metrics(
+    prompt_template_id, organization_id, *, http_request=None
+):
     from django.http import Http404
 
     from model_hub.utils.workspace_scope import _resolve_scope, workspace_filter
 
-    _caller, ctx_org, ctx_workspace, allowed = _resolve_scope()
+    _caller, ctx_org, ctx_workspace, allowed = _resolve_scope(http_request)
     if not allowed or ctx_org is None or str(ctx_org.id) != str(organization_id):
         raise Http404("Prompt template not found")
     queryset = PromptTemplate.no_workspace_objects.filter(
@@ -247,7 +249,10 @@ def _get_eval_configs_for_prompt(prompt_template):
 
 
 def fetch_prompt_metrics(
-    request: FetchPromptMetricsRequest, *, deadline: ReadDeadline | None = None
+    request: FetchPromptMetricsRequest,
+    *,
+    deadline: ReadDeadline | None = None,
+    http_request=None,
 ):
     """
     Fetch prompt metrics using validated Pydantic request model.
@@ -273,6 +278,7 @@ def fetch_prompt_metrics(
         prompt_template = _get_prompt_template_for_metrics(
             prompt_template_id,
             organization_id,
+            http_request=http_request,
         )
 
         eval_configs = _get_eval_configs_for_prompt(prompt_template)
@@ -384,7 +390,10 @@ def _format_prompt_span_row(result, eval_configs):
 
 
 def fetch_prompt_metrics_span_view(
-    request: FetchPromptSpanMetricsRequest, *, deadline: ReadDeadline | None = None
+    request: FetchPromptSpanMetricsRequest,
+    *,
+    deadline: ReadDeadline | None = None,
+    http_request=None,
 ):
     """
     Fetch prompt metrics using validated Pydantic request model.
@@ -409,6 +418,7 @@ def fetch_prompt_metrics_span_view(
     prompt_template = _get_prompt_template_for_metrics(
         prompt_template_id,
         organization_id,
+        http_request=http_request,
     )
 
     eval_configs = _get_eval_configs_for_prompt(prompt_template)

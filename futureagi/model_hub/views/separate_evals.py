@@ -3095,6 +3095,7 @@ class EvalTemplateListView(APIView):
                     EvalListItem(
                         id=tid,
                         name=template.name,
+                        display_name=(template.config or {}).get("display_name"),
                         model=template.model,
                         jev_mapping=(template.config or {}).get("jev_mapping"),
                         template_type=template.template_type or "single",

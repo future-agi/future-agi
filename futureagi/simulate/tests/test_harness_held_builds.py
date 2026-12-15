@@ -389,6 +389,34 @@ def test_a_held_reviewed_build_opens_its_design_review_when_its_check_passes(
     gates.start.assert_not_called()
 
 
+@pytest.mark.parametrize("stored_contract", [None, CONTRACT], ids=["none", "stored"])
+def test_a_held_clone_of_a_connected_agent_is_queued_not_reviewed_when_released(
+    client,  # noqa: F811
+    workspace,
+    gates,  # noqa: F811
+    agent,  # noqa: F811
+    pending,
+    review_on,
+    stored_contract,
+    django_capture_on_commit_callbacks,
+):
+    job = _held_build(client, workspace, agent, pending)
+    job.payload["agent"]["mode"] = "provider_import"
+    job.save(update_fields=["payload"])
+    review_on.return_value = stored_contract
+
+    with django_capture_on_commit_callbacks(execute=True), patch(NUDGE):
+        _preflight(pending)
+
+    job.refresh_from_db()
+    assert job.state == HostedHarnessJob.State.QUEUED
+    assert job.current_stage == "queued"
+    assert HOLD_KEY not in job.payload["metadata"]
+    assert REVIEW_KEY not in job.payload["metadata"]
+    assert gates.start.call_count == 1
+    assert gates.start.call_args.args[0] == str(job.id)
+
+
 def test_a_held_reviewed_build_reads_its_design_once_when_none_is_stored(
     client,  # noqa: F811
     workspace,
