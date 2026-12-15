@@ -1176,7 +1176,6 @@ class CallExecutionWorkflow:
         self._system_phone_number_id = phone_data.phone_number_id
         self._phone_granted = True
 
-    @workflow.signal
     def _prepare_livekit_monitoring(self, room_sid: str) -> None:
         """Bind monitoring to the active room and clear any stale pre-monitoring signal."""
         self._active_room_sid = room_sid
@@ -1190,6 +1189,7 @@ class CallExecutionWorkflow:
             self._call_ended_reason = ""
             self._call_ended_room_sid = ""
 
+    @workflow.signal
     async def call_ended(
         self,
         status: str,
