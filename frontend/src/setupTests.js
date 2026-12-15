@@ -1,5 +1,9 @@
 import "@testing-library/jest-dom";
-import { vi } from "vitest";
+import { cleanup } from "@testing-library/react";
+import { afterEach, vi } from "vitest";
+
+// Register for every spec, including single-fork batches.
+afterEach(cleanup);
 
 // ApexCharts measures real DOM layout jsdom does not provide, so it throws on
 // render. Stub react-apexcharts globally — chart tests assert the data/props
@@ -28,6 +32,15 @@ globalThis.IntersectionObserver = class IntersectionObserver {
 
   unobserve() {}
 };
+
+if (typeof globalThis.IntersectionObserverEntry === "undefined") {
+  globalThis.IntersectionObserverEntry = class IntersectionObserverEntry {};
+  Object.defineProperty(
+    globalThis.IntersectionObserverEntry.prototype,
+    "isIntersecting",
+    { get: () => false, configurable: true },
+  );
+}
 
 /**
  * Mock ResizeObserver for components that use it

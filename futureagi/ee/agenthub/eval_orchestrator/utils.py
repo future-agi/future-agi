@@ -664,10 +664,20 @@ def gather_available_resources(
 
     # MCP tools — fetch from Falcon AI connectors the caller can use
     try:
+        from tfc.middleware.workspace_context import (
+            get_current_user,
+            get_current_workspace,
+            no_workspace_access_bound,
+        )
+
+        if user is None and no_workspace_access_bound():
+            user = get_current_user()
+            if workspace is None:
+                workspace = get_current_workspace()
+
         if organization_id and getattr(user, "pk", None) is not None:
             from ee.falcon_ai.mcp_tools import _enabled_tool_schemas
             from ee.falcon_ai.models import MCPConnector
-            from tfc.middleware.workspace_context import no_workspace_access_bound
 
             if workspace is not None or not no_workspace_access_bound():
                 connectors = MCPConnector.no_workspace_objects.filter(

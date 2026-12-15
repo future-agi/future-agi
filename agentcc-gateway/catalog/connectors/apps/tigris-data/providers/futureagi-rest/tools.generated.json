@@ -1,0 +1,679 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.tigrisdata.com/docs/api/",
+    "sha256": "312026b2b863efccf369b06b8e611d9f7ebabe24e2047019fa61fe5874336b56"
+  },
+  "tools": [
+    {
+      "name": "list_tigris_buckets",
+      "title": "List Tigris Object Storage tigris buckets",
+      "description": "Retrieve a paginated list of tigris buckets from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tigris buckets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tigris_bucket",
+      "title": "Get Tigris Object Storage tigris bucket",
+      "description": "Fetch full details for one Tigris Object Storage tigris bucket by bucket_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris bucket identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tigris_bucket",
+      "title": "Create Tigris Object Storage tigris bucket",
+      "description": "Create a new tigris bucket record in Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/buckets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "access": {
+            "type": "string",
+            "description": "private or public"
+          },
+          "consistency": {
+            "type": "string",
+            "description": "strong or eventual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tigris_bucket",
+      "title": "Update Tigris Object Storage tigris bucket",
+      "description": "Update fields on an existing Tigris Object Storage tigris bucket.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris bucket identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "access": {
+            "type": "string",
+            "description": "private or public"
+          },
+          "consistency": {
+            "type": "string",
+            "description": "strong or eventual"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tigris_bucket",
+      "title": "Delete Tigris Object Storage tigris bucket",
+      "description": "Permanently delete a tigris bucket from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris bucket identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tigris_access_keys",
+      "title": "List Tigris Object Storage tigris access keys",
+      "description": "Retrieve a paginated list of tigris access keys from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tigris access keys per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tigris_access_key",
+      "title": "Get Tigris Object Storage tigris access key",
+      "description": "Fetch full details for one Tigris Object Storage tigris access key by access_key_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/access-keys/{access_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_key_id": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris access key identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "access_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tigris_access_key",
+      "title": "Create Tigris Object Storage tigris access key",
+      "description": "Create a new tigris access key record in Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/access-keys"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Access key label"
+          },
+          "bucket_roles": {
+            "type": "array",
+            "description": "Per-bucket Editor/ReadOnly grants",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tigris_access_key",
+      "title": "Delete Tigris Object Storage tigris access key",
+      "description": "Permanently delete a tigris access key from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/access-keys/{access_key_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "access_key_id": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris access key identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "access_key_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tigris_snapshots",
+      "title": "List Tigris Object Storage tigris snapshots",
+      "description": "Retrieve a paginated list of tigris snapshots from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tigris snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tigris_snapshot",
+      "title": "Get Tigris Object Storage tigris snapshot",
+      "description": "Fetch full details for one Tigris Object Storage tigris snapshot by snapshot_version.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/snapshots/{snapshot_version}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "snapshot_version": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name",
+          "snapshot_version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tigris_snapshot",
+      "title": "Create Tigris Object Storage tigris snapshot",
+      "description": "Create a new tigris snapshot record in Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/buckets/{bucket_name}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Bucket snapshot name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tigris_snapshot",
+      "title": "Delete Tigris Object Storage tigris snapshot",
+      "description": "Permanently delete a tigris snapshot from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}/snapshots/{snapshot_version}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          },
+          "snapshot_version": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name",
+          "snapshot_version"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tigris_forks",
+      "title": "List Tigris Object Storage tigris forks",
+      "description": "Retrieve a paginated list of tigris forks from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/forks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Source bucket name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tigris forks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tigris_fork",
+      "title": "Create Tigris Object Storage tigris fork",
+      "description": "Create a new tigris fork record in Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/buckets/{bucket_name}/forks"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Source bucket name"
+          },
+          "fork_name": {
+            "type": "string",
+            "description": "Forked bucket name"
+          },
+          "snapshot_version": {
+            "type": "string",
+            "description": "Optional base snapshot"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name",
+          "fork_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tigris_fork",
+      "title": "Delete Tigris Object Storage tigris fork",
+      "description": "Permanently delete a tigris fork from Tigris Object Storage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/buckets/{bucket_name}/forks/{fork_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Source bucket name"
+          },
+          "fork_name": {
+            "type": "string",
+            "description": "Tigris Object Storage tigris fork identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name",
+          "fork_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "configure_tigris_shadow",
+      "title": "Configure Tigris shadow bucket",
+      "description": "Attach an upstream S3 bucket for transparent zero-downtime migration.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PUT",
+        "path": "/v1/buckets/{bucket_name}/shadow"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Tigris bucket name"
+          },
+          "upstream_bucket": {
+            "type": "string",
+            "description": "Origin S3 bucket name"
+          },
+          "upstream_region": {
+            "type": "string",
+            "description": "Origin AWS region"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name",
+          "upstream_bucket",
+          "upstream_region"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tigris_bucket_info",
+      "title": "Inspect Tigris bucket distribution",
+      "description": "Retrieve per-region object placement and cache hit stats for a bucket.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/buckets/{bucket_name}/info"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bucket_name": {
+            "type": "string",
+            "description": "Bucket name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tigrisdata.cloud",
+        "required": [
+          "bucket_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "pinterest"
+version: "1.0.0"
+name: "Pinterest"
+description: "Pinterest organic API for creating Pins, organizing Boards, sections, and creator analytics."
+vendor:
+  name: "Pinterest"
+  domains:
+    - "pinterest.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "visual-discovery"
+  - "social-network"
+  - "publishing"
+tags:
+  - "pins"
+  - "boards"
+  - "visual-content"
+  - "creator"
+docsUrl: "https://developers.pinterest.com/docs/api/v5/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.pinterest.com/docs/api/v5/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

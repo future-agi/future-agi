@@ -14,8 +14,8 @@ export const CreateUserFormValidation = z.object({
   organization_role: z.string({
     error: (iss) =>
       iss.input === undefined
-        ? "Organization Role is required"
-        : "Organization Role is required.",
+        ? "Organization role is required"
+        : "Organization role is required.",
   }),
 });
 
@@ -89,8 +89,8 @@ export const FullNameFormValidation = z.object({
 
 const customConfigurationValidation = z.array(
   z.object({
-    key: z.string().min(1, "Key is required"),
-    value: z.string().min(1, "Value is required"),
+    key: z.string().optional().default(""),
+    value: z.string().optional().default(""),
   }),
 );
 
@@ -128,6 +128,7 @@ const tokenCostValidation = (label) =>
     .number({
       error: `${label} is required`,
     })
+    .finite(`${label} must be finite`)
     .min(0, `${label} cannot be negative`);
 
 export const customModelValidation = (currentTab) =>
@@ -137,6 +138,17 @@ export const customModelValidation = (currentTab) =>
       modelName: z.string().min(1, "Model name is required"),
       inputTokenCost: tokenCostValidation("Input token cost"),
       outputTokenCost: tokenCostValidation("Output token cost"),
+      matchPattern: z
+        .string()
+        .max(200)
+        .refine((value) => !/[\s?[\]]/.test(value))
+        .optional(),
+      matchPriority: z.coerce
+        .number()
+        .int()
+        .min(-2147483648)
+        .max(2147483647)
+        .optional(),
       key: z.string().optional(),
       apiBaseUrl: z.string().optional(),
       awsAccessKeyId: z.string().optional(),
@@ -274,13 +286,13 @@ export const customModelValidation = (currentTab) =>
       }
 
       if (data.modelProvider === "custom") {
-        if (
-          !data.customConfiguration ||
-          data.customConfiguration.length === 0
-        ) {
+        const filled = (data.customConfiguration || []).filter(
+          (item) => item?.key?.trim() && item?.value?.trim(),
+        );
+        if (!data.apiBase?.trim() && filled.length === 0) {
           ctx.addIssue({
             path: ["customConfiguration"],
-            message: "At least one custom configuration is required",
+            message: "At least one custom configuration (e.g. api_base) is required",
             code: "custom",
           });
         }

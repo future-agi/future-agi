@@ -1,0 +1,73 @@
+schema: "connector-manifest/v1#provider"
+app: "okta"
+id: "futureagi-rest"
+version: "2.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/okta/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      secret: true
+      prefix: "SSWS "
+      label: "Okta API credential"
+      help: "Credential from your Okta developer dashboard."
+      helpUrl: "https://developer.okta.com/docs/api/"
+    - in: "header"
+      name: "X-Okta-Domain-URL"
+      secret: false
+      source: "customer"
+      kind: "host_selector"
+      hosts:
+        - "okta.com"
+        - "oktapreview.com"
+      hostMatch: "subdomain"
+      placeholder: "https://your-org.okta.com"
+      label: "Okta domain URL"
+      help: "Your Okta organization domain, e.g. https://your-org.okta.com or https://your-org.oktapreview.com."
+      helpUrl: "https://developer.okta.com/docs/api/"
+  verify:
+    tool: "list_users"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.okta.com/docs/api/"
+    format: "openapi-3"
+    sha256: "d1163256075b2b967208698f716c34c806bcbda49fef931449f99bd4fd55a923"
+    licence: "Vendor API specification at okta.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.okta.com/docs/api/"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.immuta.com",
+    "sha256": "7cf162f937b7f2100dd453d803fc5c7efafeb5f6e7a066ca3229627cf11aad05"
+  },
+  "tools": [
+    {
+      "name": "list_global_data_policies",
+      "title": "List Immuta global data policies",
+      "description": "Retrieve a paginated list of global data policies from Immuta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/policy/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum global data policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_global_data_policy",
+      "title": "Get Immuta global data policy",
+      "description": "Fetch full details for one Immuta global data policy by global_data_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/policy/data/{global_data_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "global_data_policy_id": {
+            "type": "string",
+            "description": "Immuta global data policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "global_data_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_global_data_policy",
+      "title": "Create Immuta global data policy",
+      "description": "Create a new global data policy record in Immuta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/policy/data"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Data policy name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Masking and row-filter rules",
+            "items": {
+              "type": "string"
+            }
+          },
+          "staged": {
+            "type": "boolean",
+            "description": "Stage before enforcement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "name",
+          "rules"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_global_data_policy",
+      "title": "Update Immuta global data policy",
+      "description": "Update fields on an existing Immuta global data policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/policy/data/{global_data_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "global_data_policy_id": {
+            "type": "string",
+            "description": "Immuta global data policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Data policy name"
+          },
+          "rules": {
+            "type": "array",
+            "description": "Masking and row-filter rules",
+            "items": {
+              "type": "string"
+            }
+          },
+          "staged": {
+            "type": "boolean",
+            "description": "Stage before enforcement"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "global_data_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_global_data_policy",
+      "title": "Delete Immuta global data policy",
+      "description": "Permanently delete a global data policy from Immuta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/policy/data/{global_data_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "global_data_policy_id": {
+            "type": "string",
+            "description": "Immuta global data policy identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "global_data_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_subscription_policies",
+      "title": "List Immuta subscription policies",
+      "description": "Retrieve a paginated list of subscription policies from Immuta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/policy/subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum subscription policies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_subscription_policy",
+      "title": "Get Immuta subscription policy",
+      "description": "Fetch full details for one Immuta subscription policy by subscription_policy_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/policy/subscription/{subscription_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_policy_id": {
+            "type": "string",
+            "description": "Immuta subscription policy identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "subscription_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_subscription_policy",
+      "title": "Create Immuta subscription policy",
+      "description": "Create a new subscription policy record in Immuta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/policy/subscription"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Subscription policy name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Grant or approval actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "name",
+          "actions"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_subscription_policy",
+      "title": "Update Immuta subscription policy",
+      "description": "Update fields on an existing Immuta subscription policy.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/policy/subscription/{subscription_policy_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_policy_id": {
+            "type": "string",
+            "description": "Immuta subscription policy identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Subscription policy name"
+          },
+          "actions": {
+            "type": "array",
+            "description": "Grant or approval actions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "subscription_policy_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_immuta_datasources",
+      "title": "List Immuta immuta datasources",
+      "description": "Retrieve a paginated list of immuta datasources from Immuta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/dataSource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum immuta datasources per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_immuta_datasource",
+      "title": "Get Immuta immuta datasource",
+      "description": "Fetch full details for one Immuta immuta datasource by immuta_datasource_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/dataSource/{immuta_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "immuta_datasource_id": {
+            "type": "string",
+            "description": "Immuta immuta datasource identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "immuta_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_immuta_datasource",
+      "title": "Create Immuta immuta datasource",
+      "description": "Create a new immuta datasource record in Immuta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/dataSource"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Registered table name"
+          },
+          "connection_key": {
+            "type": "string",
+            "description": "Warehouse handler key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "name",
+          "connection_key"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_immuta_datasource",
+      "title": "Update Immuta immuta datasource",
+      "description": "Update fields on an existing Immuta immuta datasource.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/dataSource/{immuta_datasource_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "immuta_datasource_id": {
+            "type": "string",
+            "description": "Immuta immuta datasource identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Registered table name"
+          },
+          "connection_key": {
+            "type": "string",
+            "description": "Warehouse handler key"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "immuta_datasource_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_discovered_tags",
+      "title": "List Immuta discovered tags",
+      "description": "Retrieve a paginated list of discovered tags from Immuta.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum discovered tags per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_discovered_tag",
+      "title": "Get Immuta discovered tag",
+      "description": "Fetch full details for one Immuta discovered tag by discovered_tag_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/tag/{discovered_tag_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "discovered_tag_id": {
+            "type": "string",
+            "description": "Immuta discovered tag identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "discovered_tag_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_discovered_tag",
+      "title": "Create Immuta discovered tag",
+      "description": "Create a new discovered tag record in Immuta.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/tag"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Sensitive data classification tag"
+          },
+          "root_tag": {
+            "type": "string",
+            "description": "Parent taxonomy"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "run_sensitive_data_scan",
+      "title": "Run Immuta SDD scan",
+      "description": "Scan registered cloud tables to auto-tag PII and sensitive columns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/sdd/scan"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "datasource_ids": {
+            "type": "array",
+            "description": "Target datasource IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "datasource_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "audit_policy_access",
+      "title": "Audit Immuta policy access",
+      "description": "Retrieve query audit logs showing masked columns and user grants.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/audit/queries"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "start_date": {
+            "type": "string",
+            "description": "ISO-8601 start date"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.immuta.com",
+        "required": [
+          "start_date"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

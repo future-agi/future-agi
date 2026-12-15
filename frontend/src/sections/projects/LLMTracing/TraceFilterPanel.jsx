@@ -5,6 +5,7 @@
  *   - Basic tab: dashboard-style property picker + checkbox value picker
  *   - Query tab: inline token builder (shared FilterPanel's QueryInput)
  */
+import { replayBlockProps } from "src/utils/replay-block";
 import {
   Checkbox,
   Radio,
@@ -3667,6 +3668,36 @@ function ValuePicker({
       !searchMatchesExistingOption,
   );
 
+  const closePicker = useCallback(
+    ({ restoreFocus = false } = {}) => {
+      const triggerEl = anchorEl;
+      setAnchorEl(null);
+      setSearch("");
+      if (restoreFocus) {
+        triggerEl?.focus?.();
+      }
+    },
+    [anchorEl],
+  );
+
+  // ValuePicker renders in a Popper portal instead of a nested Modal/Popover.
+  // Capture Escape at the document level while open so Escape always closes
+  // only the value picker (and restores focus inside the filter panel) even if
+  // focus moved outside the Popper paper, rather than dismissing the outer
+  // TraceFilterPanel Popover.
+  useEffect(() => {
+    if (!anchorEl) return undefined;
+    const doc = anchorEl.ownerDocument || document;
+    const handleEscape = (event) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePicker({ restoreFocus: true });
+    };
+    doc.addEventListener("keydown", handleEscape, true);
+    return () => doc.removeEventListener("keydown", handleEscape, true);
+  }, [anchorEl, closePicker]);
+
   return (
     <>
       {runtimeValuesField && anchorEl && (
@@ -3682,7 +3713,9 @@ function ValuePicker({
         role="button"
         tabIndex={0}
         aria-expanded={Boolean(anchorEl)}
-        onClick={(e) => setAnchorEl(e.currentTarget)}
+        onClick={(e) =>
+          anchorEl ? closePicker() : setAnchorEl(e.currentTarget)
+        }
         onKeyDown={clickOnActivationKey}
         sx={{
           display: "flex",
@@ -3813,21 +3846,34 @@ function ValuePicker({
         />
       </Box>
 
-      <Popover
+      <Popper
         open={Boolean(anchorEl)}
         anchorEl={anchorEl}
-        onClose={() => {
-          setAnchorEl(null);
-          setSearch("");
-        }}
-        anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
-        transformOrigin={{ vertical: "top", horizontal: "left" }}
-        slotProps={{
-          paper: {
-            sx: { width: { xs: 280, sm: 320 }, borderRadius: "8px", mt: 0.5 },
-          },
-        }}
+        placement="bottom-start"
+        sx={{ zIndex: 1400 }}
       >
+        <ClickAwayListener
+          onClickAway={(event) => {
+            if (anchorEl && anchorEl.contains(event.target)) return;
+            closePicker();
+          }}
+        >
+          <Paper
+            elevation={8}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                closePicker({ restoreFocus: true });
+              }
+            }}
+            sx={{
+              width: { xs: 280, sm: 320 },
+              borderRadius: "8px",
+              mt: 0.5,
+              overflow: "hidden",
+            }}
+          >
         <Box sx={{ p: 1 }}>
           <TextField
             size="small"
@@ -3968,6 +4014,7 @@ function ValuePicker({
             return (
               <Box
                 key={pickerValueKey(optionValue, optionType)}
+                {...replayBlockProps()}
                 data-filter-value-option={String(optionValue)}
                 role={singleSelect ? "radio" : "checkbox"}
                 aria-checked={isSelected}
@@ -4031,7 +4078,12 @@ function ValuePicker({
             <>
               {filtered.length > 0 && <Divider />}
               <Box
+                {...replayBlockProps()}
                 data-filter-value-option={customSearchValue}
+                // Match regular options: keep focus in the search input on
+                // pointer press so picking a custom value does not drop focus
+                // out of the picker before Escape is pressed.
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
                   // singleSelect: replace the selection. Otherwise: append
                   // (but skip if the value is already selected).
@@ -4138,7 +4190,9 @@ function ValuePicker({
             </Box>
           </>
         )}
-      </Popover>
+          </Paper>
+        </ClickAwayListener>
+      </Popper>
     </>
   );
 }

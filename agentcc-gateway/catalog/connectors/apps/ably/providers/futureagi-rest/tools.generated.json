@@ -1,0 +1,700 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ably.com/docs/api/rest-api",
+    "sha256": "d128837c91a97bd94acb0ae93c53f1f643bbe1495a588478408d897b342453cf"
+  },
+  "tools": [
+    {
+      "name": "list_ably_channels",
+      "title": "List Ably ably channels",
+      "description": "Retrieve a paginated list of ably channels from Ably.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ably channels per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ably_channel",
+      "title": "Get Ably ably channel",
+      "description": "Fetch full details for one Ably ably channel by channel_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels/{channel_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Ably ably channel identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ably_channels",
+      "title": "Search Ably ably channels",
+      "description": "Search and filter Ably ably channels by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ably channels"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ably_channel",
+      "title": "Update Ably ably channel",
+      "description": "Update fields on an existing Ably ably channel.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/channels/{channel_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Ably ably channel identifier"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "Channel namespace prefix"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ably_messages",
+      "title": "List Ably ably messages",
+      "description": "Retrieve a paginated list of ably messages from Ably.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels/{channel_name}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Ably channel name parameter"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ably messages per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ably_message",
+      "title": "Get Ably ably message",
+      "description": "Fetch full details for one Ably ably message by message_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels/{channel_name}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Ably channel name parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Ably ably message identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel_name",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ably_message",
+      "title": "Create Ably ably message",
+      "description": "Create a new ably message record in Ably.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/channels/{channel_name}/messages"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Ably channel name parameter"
+          },
+          "name": {
+            "type": "string",
+            "description": "Event name"
+          },
+          "data": {
+            "type": "string",
+            "description": "Message payload"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel_name",
+          "name",
+          "data"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ably_message",
+      "title": "Delete Ably ably message",
+      "description": "Permanently delete a ably message from Ably.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/channels/{channel_name}/messages/{message_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Ably channel name parameter"
+          },
+          "message_id": {
+            "type": "string",
+            "description": "Ably ably message identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel_name",
+          "message_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_push_devices",
+      "title": "List Ably push devices",
+      "description": "Retrieve a paginated list of push devices from Ably.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/push/deviceRegistrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum push devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_push_device",
+      "title": "Get Ably push device",
+      "description": "Fetch full details for one Ably push device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/push/deviceRegistrations/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ably push device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_push_device",
+      "title": "Create Ably push device",
+      "description": "Create a new push device record in Ably.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/push/deviceRegistrations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Device registration ID"
+          },
+          "platform": {
+            "type": "string",
+            "description": "ios, android, or browser"
+          },
+          "push": {
+            "type": "object",
+            "description": "APNs/FCM recipient token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "id",
+          "platform",
+          "push"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_push_device",
+      "title": "Update Ably push device",
+      "description": "Update fields on an existing Ably push device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/push/deviceRegistrations/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ably push device identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Device registration ID"
+          },
+          "platform": {
+            "type": "string",
+            "description": "ios, android, or browser"
+          },
+          "push": {
+            "type": "object",
+            "description": "APNs/FCM recipient token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_push_device",
+      "title": "Delete Ably push device",
+      "description": "Permanently delete a push device from Ably.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/push/deviceRegistrations/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ably push device identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_push_subs",
+      "title": "List Ably push subs",
+      "description": "Retrieve a paginated list of push subs from Ably.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/push/channelSubscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum push subs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_push_sub",
+      "title": "Get Ably push sub",
+      "description": "Fetch full details for one Ably push sub by sub_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/push/channelSubscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Ably push sub identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_push_sub",
+      "title": "Create Ably push sub",
+      "description": "Create a new push sub record in Ably.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/push/channelSubscriptions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string",
+            "description": "Channel name"
+          },
+          "device_id": {
+            "type": "string",
+            "description": "Registered device ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel",
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_push_sub",
+      "title": "Delete Ably push sub",
+      "description": "Permanently delete a push sub from Ably.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/push/channelSubscriptions/{sub_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sub_id": {
+            "type": "string",
+            "description": "Ably push sub identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "sub_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ably_channel_presence",
+      "title": "Get Ably realtime channel presence",
+      "description": "Retrieve currently connected clients and presence state on an Ably channel.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/channels/{channel_name}/presence"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "channel_name": {
+            "type": "string",
+            "description": "Channel name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "channel_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mint_ably_token_request",
+      "title": "Request scoped Ably client token",
+      "description": "Issue a short-lived capability-restricted Ably token for browser or mobile clients.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/keys/{key_name}/requestToken"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "key_name": {
+            "type": "string",
+            "description": "API key name"
+          },
+          "client_id": {
+            "type": "string",
+            "description": "Client identifier"
+          },
+          "capability": {
+            "type": "string",
+            "description": "JSON channel capability map"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://rest.ably.io",
+        "required": [
+          "key_name",
+          "client_id",
+          "capability"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

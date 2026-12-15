@@ -427,7 +427,7 @@ AddSDKModal.propTypes = {
   onClose: PropTypes.func,
   refreshGrid: PropTypes.func,
   datasetId: PropTypes.string,
-  closeDrawer: PropTypes.string,
+  closeDrawer: PropTypes.func,
 };
 
 export default AddSDKModal;

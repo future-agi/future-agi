@@ -57,7 +57,11 @@ test('OBS-E2E-024: tagging a project persists the tag and makes it filterable', 
   const openTagEditor = async () => {
     await page.getByPlaceholder('Search').fill(project);
     await expect(page.getByText(project)).toBeVisible({ timeout: UI_READY });
-    await page.getByRole('row').filter({ hasText: project }).locator('[data-field="tags"]').click();
+    await page
+      .getByRole('row')
+      .filter({ hasText: project })
+      .locator('[role="button"][aria-haspopup="dialog"]')
+      .click();
     await expect(page.getByPlaceholder(NEW_TAG_PLACEHOLDER)).toBeVisible({ timeout: UI_READY });
   };
 
