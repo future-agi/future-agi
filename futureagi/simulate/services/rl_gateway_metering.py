@@ -25,6 +25,7 @@ from urllib.parse import urlsplit
 
 import structlog
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import F, Sum
 from django.db.models.functions import Greatest
@@ -61,7 +62,7 @@ def platform_org():
     if configured:
         try:
             return Organization.objects.filter(id=configured).first()
-        except Exception:  # not a UUID
+        except (ValidationError, ValueError):  # not a UUID
             return None
     harness_key = str(os.environ.get("AGENTCC_HARNESS_API_KEY") or "").strip()
     if not harness_key:
@@ -152,7 +153,7 @@ def bind_session_key(
             metadata={"purpose": METERING_PURPOSE, "rl_session_id": str(session.id)},
             organization=org,
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - gateway call: logged, the boot falls back
         return fallback("mint_failed", error_class=type(exc).__name__)
     if not raw_key:
         _revoke(api_key)
@@ -203,7 +204,7 @@ def _revoke(api_key) -> bool:
                 error_class=type(exc).__name__,
             )
             return False
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - a gateway call: logged, the sweep retries
         logger.warning(
             "rl_metering_key_revoke_failed",
             metering_key_id=api_key.gateway_key_id,
@@ -332,7 +333,7 @@ def schedule_or_charge_now(
             session_id, hint, billable=billable, server_move_count=server_move_count
         )
         return
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - a workflow start: logged, charged now instead
         logger.warning(
             "rl_metering_settle_not_scheduled",
             session_id=str(session_id),
