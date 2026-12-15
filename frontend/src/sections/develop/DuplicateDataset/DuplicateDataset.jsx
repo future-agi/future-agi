@@ -2,20 +2,18 @@ import { LoadingButton } from "@mui/lab";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { useMutation } from "@tanstack/react-query";
 import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import axios, { endpoints } from "src/utils/axios";
 import { trackEvent, Events, PropertyName } from "src/utils/Mixpanel";
@@ -72,7 +70,7 @@ const DuplicateDataset = ({ open, onClose, refreshGrid, selected }) => {
     onClose();
   };
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={handleClose}
       maxWidth={false}
@@ -95,9 +93,6 @@ const DuplicateDataset = ({ open, onClose, refreshGrid, selected }) => {
             >
               Duplicate Dataset
             </Typography>
-            <IconButton onClick={handleClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText text="Create a new name for the dataset that you want to duplicate" />
         </DialogTitle>
@@ -144,7 +139,7 @@ const DuplicateDataset = ({ open, onClose, refreshGrid, selected }) => {
           </DialogActions>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -3,7 +3,6 @@ import {
   Button,
   ClickAwayListener,
   Collapse,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -34,7 +33,7 @@ import { enqueueSnackbar } from "notistack";
 import RadioField from "src/components/RadioField/RadioField";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { FormSearchSelectFieldControl } from "src/components/FromSearchSelectField";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
@@ -768,7 +767,7 @@ const ExistingDatasetModal = ({
               </Box>
             </Box>
 
-            <Dialog
+            <ClosableDialog
               open={Boolean(openCreateColumn)}
               onClose={() => setOpenCreateColumn("")}
               maxWidth={false}
@@ -785,9 +784,6 @@ const ExistingDatasetModal = ({
                 <Typography fontWeight="fontWeightBold" variant="m2">
                   Create New Column
                 </Typography>
-                <IconButton onClick={() => setOpenCreateColumn("")}>
-                  <Iconify icon="solar:close-linear" />
-                </IconButton>
               </DialogTitle>
               <form onSubmit={handleFormSubmit(onSubmitCreateColumn)}>
                 <DialogContent
@@ -823,7 +819,7 @@ const ExistingDatasetModal = ({
                   </LoadingButton>
                 </DialogActions>
               </form>
-            </Dialog>
+            </ClosableDialog>
 
             <ConfirmDialog
               open={isDialogOpen}

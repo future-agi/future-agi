@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import Iconify from "src/components/iconify";
@@ -30,8 +31,6 @@ import { transformDynamicColumnConfig } from "../common";
 import DynamicColumnSkeleton from "../DynamicColumnSkeleton";
 import { ShowComponent } from "../../../../components/show";
 import { rerunResultToast } from "../rerunResult";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const getDefaultValue = () => {
   return {
     column_id: "",
@@ -324,24 +323,18 @@ const Classification = ({ initialData, onFormSubmit }) => {
     select: (data) => data?.data?.result?.metadata,
   });
 
-  const covered = useDrawerCovered(openClassification);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openClassification}
-      sx={coveredDrawerSx(covered)}
       onClose={onClose}
       variant="temporary"
       PaperProps={{
-        role: "dialog",
-        "aria-modal": true,
         "aria-label": "Classification",
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -367,7 +360,7 @@ const Classification = ({ initialData, onFormSubmit }) => {
           editId={editId}
         />
       </ShowComponent>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

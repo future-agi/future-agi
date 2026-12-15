@@ -1,7 +1,6 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
@@ -10,6 +9,7 @@ import {
   Typography,
   Tab,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
@@ -142,7 +142,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
 
   return (
     <>
-      <Dialog
+      <ClosableDialog
         open={open}
         onClose={onCloseClick}
         maxWidth={false}
@@ -165,9 +165,6 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
               >
                 Create Dataset
               </Typography>
-              <IconButton onClick={onCloseClick}>
-                <Iconify icon="solar:close-linear" color="text.primary" />
-              </IconButton>
             </Box>
             <HelperText text="Datasets can be used for evals, prompt experimentation, or fine-tuning." />
           </DialogTitle>
@@ -210,7 +207,7 @@ const AddSDKModal = ({ open, onClose, refreshGrid }) => {
             </Box>
           </DialogActions>
         </Box>
-      </Dialog>
+      </ClosableDialog>
 
       <Modal
         open={isNext}

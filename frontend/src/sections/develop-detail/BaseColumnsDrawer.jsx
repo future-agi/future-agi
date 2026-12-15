@@ -1,13 +1,6 @@
 import React, { useEffect, useState } from "react";
-import {
-  Box,
-  Button,
-  Drawer,
-  IconButton,
-  Radio,
-  RadioGroup,
-  Typography,
-} from "@mui/material";
+import { Box, Button, IconButton, Radio, RadioGroup, Typography } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { useMutation } from "@tanstack/react-query";
@@ -16,8 +9,6 @@ import CompareDrawerSkeleton from "./Common/CompareDrawerSkeleton";
 import { useNavigate } from "react-router";
 import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import CompareDatasetSummaryIcon from "./DatasetSummaryTab/CompareDatasetSummaryIcon";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const BaseColumnDrawer = ({
   baseColumnDrawerVisible,
   selectedDatasets,
@@ -83,12 +74,10 @@ const BaseColumnDrawer = ({
     column.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
-  const covered = useDrawerCovered(baseColumnDrawerVisible);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={baseColumnDrawerVisible}
-      sx={coveredDrawerSx(covered)}
       onClose={onBaseColumnDrawerClose}
       variant="persistent"
       PaperProps={{
@@ -97,8 +86,6 @@ const BaseColumnDrawer = ({
           height: "100vh",
           position: "fixed",
           zIndex: 20,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
           overflow: "hidden",
           display: "flex",
           flexDirection: "column",
@@ -370,7 +357,7 @@ const BaseColumnDrawer = ({
           </Box>
         </>
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

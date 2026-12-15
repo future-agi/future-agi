@@ -1,17 +1,15 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useController, useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import UploadedFileIllustration from "./UploadFileIllustration";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -101,7 +99,7 @@ const UploadFileModal = ({
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth={false}
@@ -124,9 +122,6 @@ const UploadFileModal = ({
               >
                 Upload a File
               </Typography>
-              <IconButton onClick={onCloseClick}>
-                <Iconify icon="solar:close-linear" color="text.primary" />
-              </IconButton>
             </Box>
             <HelperText
               text="Uploading a JSONL/JSON/CSV file to add datapoints to your dataset. For
@@ -193,7 +188,7 @@ const UploadFileModal = ({
           </LoadingButton>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

@@ -1,17 +1,14 @@
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import { useController, useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import UploadedFileIllustration from "./UploadedFileIllustration";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -23,7 +20,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { LoadingButton } from "@mui/lab";
 import { useNavigate } from "react-router";
 import UploadCard from "./UploadCard";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
@@ -173,7 +170,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={() => onCloseClick()}
       maxWidth={false}
@@ -208,9 +205,6 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
             >
               Upload a File
             </Typography>
-            <IconButton onClick={() => onCloseClick()}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText
             id="upload-file-dialog-description"
@@ -317,7 +311,7 @@ const UploadFileModal = ({ open, onClose, refreshGrid }) => {
           </Button>
         }
       />
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

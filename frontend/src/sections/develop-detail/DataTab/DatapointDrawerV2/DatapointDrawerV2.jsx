@@ -1,18 +1,5 @@
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  CircularProgress,
-  Collapse,
-  Drawer,
-  IconButton,
-  Skeleton,
-  Tooltip,
-  Typography,
-  useTheme,
-  Fade,
-} from "@mui/material";
+import { Alert, Box, Button, Chip, CircularProgress, Collapse, IconButton, Skeleton, Tooltip, Typography, useTheme, Fade } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   useAddEvaluationFeebackStore,
@@ -59,8 +46,6 @@ import {
   runDatasetPointReadAction,
 } from "../dataset_point_read";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const SkeletonLoader = () => (
   <Box
     sx={{
@@ -799,7 +784,7 @@ const DatapointDrawerChild = () => {
                     {evalOpen?.status === "error" ? (
                       <Box
                         sx={{
-                          color: theme.palette.error.main,
+                          color: theme.palette.status?.danger?.fg ?? theme.palette.error.light,
                           fontSize: "12px",
                         }}
                       >
@@ -1561,7 +1546,7 @@ const ErrorLocalizationCellSection = ({ evalOpen, onAnalysisLoaded }) => {
             backgroundColor: "status.danger.bg",
           }}
         >
-          <Typography variant="caption" fontWeight={600} color="error.main">
+          <Typography variant="caption" fontWeight={600} color="status.danger.fg">
             Error localization failed
           </Typography>
           {pollData?.error_message && (
@@ -1646,7 +1631,7 @@ const ErrorLocalizationCellSection = ({ evalOpen, onAnalysisLoaded }) => {
       {triggerMutation.isError && (
         <Typography
           variant="caption"
-          color="error.main"
+          color="status.danger.fg"
           sx={{ fontSize: "12px" }}
         >
           {triggerMutation.error?.response?.data?.result ||
@@ -1672,21 +1657,19 @@ const DatapointDrawerV2 = () => {
     setDrawerColumn(null);
   };
 
-  const covered = useDrawerCovered(Boolean(datapoint));
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={Boolean(datapoint)}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 10,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -1696,7 +1679,7 @@ const DatapointDrawerV2 = () => {
       }}
     >
       <DatapointDrawerChild />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

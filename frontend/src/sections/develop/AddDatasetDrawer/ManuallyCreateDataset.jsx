@@ -2,17 +2,15 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   Box,
   Button,
-  Dialog,
   DialogActions,
   DialogContent,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React from "react";
 import { useForm } from "react-hook-form";
-import Iconify from "src/components/iconify";
 import HelperText from "src/sections/develop-detail/Common/HelperText";
 import { ManuallyCreateDatasetValidationSchema } from "./validation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -102,7 +100,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onCloseClick}
       maxWidth={false}
@@ -132,9 +130,6 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid }) => {
             >
               Add Dataset Manually
             </Typography>
-            <IconButton onClick={onCloseClick}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
           <HelperText text="Add multiple empty rows and columns to your dataset" />
         </DialogTitle>
@@ -236,7 +231,7 @@ const ManuallyCreateDataset = ({ open, onClose, refreshGrid }) => {
           </LoadingButton>
         </DialogActions>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

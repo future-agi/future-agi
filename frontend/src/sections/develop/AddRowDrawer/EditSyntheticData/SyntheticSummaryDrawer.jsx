@@ -1,16 +1,6 @@
 import React, { useCallback, useMemo } from "react";
-import {
-  Box,
-  Button,
-  DialogContent,
-  Divider,
-  Drawer,
-  IconButton,
-  Skeleton,
-  Stack,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Box, Button, DialogContent, Divider, IconButton, Skeleton, Stack, Typography, useTheme } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import { useEditSyntheticDataStore } from "./state";
 import SvgColor from "../../../../components/svg-color";
 import PropTypes from "prop-types";
@@ -26,8 +16,6 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { useDatasetOriginStore } from "../../../develop-detail/states";
 import CustomDialog from "../../../develop-detail/Common/CustomDialog/CustomDialog";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const titleProps = {
   variant: "s1",
   fontWeight: "fontWeightMedium",
@@ -318,23 +306,17 @@ export default function SyntheticSummaryDrawer() {
     });
   }, [setOpenConfirmEdit, setOpenEditDrawer, setOpenSummaryDrawer]);
 
-  const covered = useDrawerCovered(openSummaryDrawer);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
         open={openSummaryDrawer}
-        sx={coveredDrawerSx(covered)}
         onClose={() => setOpenSummaryDrawer(false)}
         PaperProps={{
           sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            borderRadius: "0px !important",
-            backgroundColor: "background.paper",
-            minWidth: "480px",
-            maxWidth: "480px",
           },
         }}
         ModalProps={{
@@ -414,7 +396,7 @@ export default function SyntheticSummaryDrawer() {
             </Button>
           </Stack>
         </Box>
-      </Drawer>
+      </SideDrawer>
       {/* <EditSyntheticDataDrawer
         open={openEditDrawer}
         onClose={() => setOpenEditDrawer(false)}

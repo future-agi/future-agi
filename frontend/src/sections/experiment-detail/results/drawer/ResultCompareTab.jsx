@@ -584,7 +584,7 @@ const ResultCompareTab = ({
               sx={{
                 typography: "s3",
                 bgcolor: (t) => `${t.palette.warning.main}1F`,
-                color: "warning.dark",
+                color: "status.warning.fg",
               }}
             />
             <Button

@@ -1,17 +1,5 @@
-import {
-  Box,
-  Drawer,
-  IconButton,
-  Typography,
-  Button,
-  Collapse,
-  Modal,
-  FormControlLabel,
-  Radio,
-  TextField,
-  Popover,
-  Stack,
-} from "@mui/material";
+import { Box, IconButton, Typography, Button, Collapse, Modal, FormControlLabel, Radio, TextField, Popover, Stack } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import CustomTooltip from "src/components/tooltip";
 import { extractJinjaVariables } from "src/utils/jinjaVariables";
 import PropTypes from "prop-types";
@@ -96,7 +84,6 @@ import PromptImageInput from "./Components/PromptImageInput";
 import ChooseModelType from "./Components/ChooseModelType";
 import ModelOptionsState from "../Common/ModelOptionsState";
 import CustomAudioDialog from "../CustomAudioDialog";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 import { runPromptEventFields } from "./runPromptEventFields";
 
 const DEFAULT_CONFIG_KEYS = [
@@ -2332,20 +2319,19 @@ const RunPrompt = () => {
     }
   };
 
-  const covered = useDrawerCovered(Boolean(openRunPrompt));
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={Boolean(openRunPrompt)}
       onClose={handleClose}
       PaperProps={{
         sx: {
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 2,
-          borderRadius: "8px",
           overflow: "visible",
-          // width: "640px",
         },
       }}
       ModalProps={{
@@ -2355,7 +2341,6 @@ const RunPrompt = () => {
       }}
       sx={{
         zIndex: 1099,
-        ...coveredDrawerSx(covered),
       }}
     >
       {showPromptForm && (
@@ -2377,7 +2362,7 @@ const RunPrompt = () => {
           setConfirmationModalOpen={setConfirmationModalOpen}
         />
       )}
-    </Drawer>
+    </SideDrawer>
   );
 };
 

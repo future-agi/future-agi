@@ -4,11 +4,10 @@ import {
   AccordionSummary,
   Box,
   Button,
-  Dialog,
   DialogTitle,
-  IconButton,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
@@ -25,7 +24,7 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={open}
       onClose={onClose}
       maxWidth={false}
@@ -56,9 +55,6 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
             >
               Steps to create Synthetic Data
             </Typography>
-            <IconButton onClick={onClose}>
-              <Iconify icon="solar:close-linear" color="text.primary" />
-            </IconButton>
           </Box>
         </DialogTitle>
         <Box
@@ -183,7 +179,7 @@ const HelpCreateSyntheticData = ({ open, onClose }) => {
           </Box>
         </Box>
       </Box>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

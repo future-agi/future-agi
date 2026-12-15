@@ -191,11 +191,12 @@ const FilterItems = forwardRef(
           <Box display={"flex"} gap={1}>
             <Button
               size="small"
-              variant={allSelected ? "contained" : "outlined"}
-              {...(allSelected ? { color: "primary" } : {})}
+              variant="outlined"
+              aria-pressed={allSelected}
               sx={{
-                borderColor: "divider",
-                color: allSelected ? "background.paper" : "text.secondary",
+                borderColor: allSelected ? "text.primary" : "divider",
+                bgcolor: allSelected ? "action.selected" : "transparent",
+                color: allSelected ? "text.primary" : "text.secondary",
               }}
               onClick={() =>
                 setFilterItem((pre) =>
@@ -213,12 +214,12 @@ const FilterItems = forwardRef(
                 <Button
                   key={item.value}
                   size="small"
-                  variant={active ? "contained" : "outlined"}
-                  {...(active ? { color: "primary" } : {})}
+                  variant="outlined"
+                  aria-pressed={active}
                   sx={{
-                    // backgroundColor: active ? "primary.main" : "transparent",
-                    color: active ? "background.paper" : "text.secondary",
-                    borderColor: "divider",
+                    borderColor: active ? "text.primary" : "divider",
+                    bgcolor: active ? "action.selected" : "transparent",
+                    color: active ? "text.primary" : "text.secondary",
                   }}
                   onClick={() =>
                     setFilterItem((pre) =>

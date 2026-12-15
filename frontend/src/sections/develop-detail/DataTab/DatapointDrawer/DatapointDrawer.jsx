@@ -1,15 +1,5 @@
-import {
-  Alert,
-  Box,
-  Button,
-  Chip,
-  Collapse,
-  Drawer,
-  IconButton,
-  Skeleton,
-  Typography,
-  useTheme,
-} from "@mui/material";
+import { Alert, Box, Button, Chip, Collapse, IconButton, Skeleton, Typography, useTheme } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
 import PropTypes from "prop-types";
 import React, { useEffect, useMemo, useState } from "react";
 import Iconify from "src/components/iconify";
@@ -39,8 +29,6 @@ import {
   runDatasetPointReadAction,
 } from "../dataset_point_read";
 import { getSafeActionErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
-
 const SkeletonLoader = () => (
   <Box
     sx={{
@@ -1128,21 +1116,19 @@ const DatapointDrawer = ({
     }
   }, [datapoint, datapoint?.rowData, currentColumn]);
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       variant="temporary"
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "auto",
+          maxWidth: "100vw",
           height: "100vh",
           position: "fixed",
           zIndex: 10,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -1170,7 +1156,7 @@ const DatapointDrawer = ({
         allRows={allRows}
         setAllRows={setAllRows}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
