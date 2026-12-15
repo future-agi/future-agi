@@ -54,7 +54,7 @@ func TestGenAINativeEnforcesAccessGroups(t *testing.T) {
 	}}
 	cfg.Routing.AccessGroups = config.AccessGroupsConfig{
 		"g1": {
-			Models:  []string{allowed},
+			Models: []string{allowed},
 			Aliases: map[string]string{
 				"inside-alias":  allowed,
 				"outside-alias": outside,

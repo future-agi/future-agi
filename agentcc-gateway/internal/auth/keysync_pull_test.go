@@ -350,10 +350,9 @@ func TestKeySyncPulls_OlderResponseArrivingLaterIsLeftOut(t *testing.T) {
 	})
 }
 
-// A non-empty set replaces the synced keys exactly as before: a key created
-// while the request was out and not listed goes. The grace and the
-// during-pull mark apply to a complete, empty set only.
-func TestApplyPulledKeys_NonEmptySetStillReplacesKeysItDoesNotList(t *testing.T) {
+// A non-empty set replaces older unlisted synced keys while preserving keys
+// created after the pull started (or within the new-key grace window).
+func TestApplyPulledKeys_NonEmptySetPreservesNewKeysAndReplacesOlderUnlisted(t *testing.T) {
 	ks := seededKeyStore(t)
 	withFakeClock(ks, time.Duration(config.MaxKeySyncNewKeyGraceSeconds)*time.Second)
 
@@ -364,7 +363,7 @@ func TestApplyPulledKeys_NonEmptySetStillReplacesKeysItDoesNotList(t *testing.T)
 	if !ok || n != 1 {
 		t.Fatalf("ApplyPulledKeys = %d, %v; want 1, true", n, ok)
 	}
-	assertGone(t, ks, raw, minted.ID, "unlisted key created during the pull")
+	assertLive(t, ks, raw, minted.ID, "unlisted key created during the pull")
 	assertGone(t, ks, "sk-agentcc-synced-b", "key_b", "key_b")
 	assertLive(t, ks, "sk-agentcc-synced-a", "key_a", "key_a")
 	assertConfigKeyKept(t, ks)

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "spacelift-mcp"
+version: "1.0.0"
+name: "Spacelift IaC MCP"
+description: "Remote MCP server for Spacelift Terraform/OpenTofu stacks, plan runs, and OPA policy checks."
+vendor:
+  name: "Spacelift"
+  domains:
+    - "spacelift.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "iac"
+  - "terraform"
+  - "mcp"
+tags:
+  - "spacelift"
+  - "opentofu"
+  - "stacks"
+  - "mcp"
+docsUrl: "https://docs.spacelift.io/integrations/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.spacelift.io/integrations/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

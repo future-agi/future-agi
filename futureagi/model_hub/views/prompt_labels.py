@@ -6,7 +6,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from drf_yasg.utils import swagger_auto_schema
-from rest_framework import viewsets
+from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import (
     NotAuthenticated,
@@ -31,6 +31,7 @@ from model_hub.services.prompt_label import (
     label_event_actor_kind,
     record_label_changes,
 )
+from tfc.utils.api_errors import ApiErrorCode
 from tfc.utils.base_viewset import BaseModelViewSetMixin
 from tfc.utils.general_methods import GeneralMethods
 
@@ -103,6 +104,13 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if isinstance(exc, Http404):
             return self.gm.not_found("Prompt label resource not found")
         return super().handle_exception(exc)
+
+    def _duplicate_template_name_response(self):
+        return self.gm.custom_error_response(
+            status.HTTP_400_BAD_REQUEST,
+            "Multiple prompt templates match this name.",
+            code=ApiErrorCode.AMBIGUOUS_NAME.value,
+        )
 
     def perform_create(self, serializer):
         # Create custom label in caller's org
@@ -223,14 +231,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if not name:
             return self.gm.bad_request("'name' is required")
 
-        template = get_object_or_404(
-            PromptTemplate.objects.filter(
-                name__exact=name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
+        try:
+            template = get_object_or_404(
+                PromptTemplate.objects.filter(
+                    name__exact=name,
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    deleted=False,
+                )
             )
-        )
+        except PromptTemplate.MultipleObjectsReturned:
+            return self._duplicate_template_name_response()
 
         base_qs = PromptVersion.objects.filter(
             original_template=template,
@@ -393,14 +404,17 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         # Lock the parent template row so two set-default calls on one template
         # cannot each clear the other's default and leave two defaults.
-        template = get_object_or_404(
-            PromptTemplate.objects.filter(
-                name__exact=template_name,
-                organization=getattr(request, "organization", None)
-                or request.user.organization,
-                deleted=False,
-            ).select_for_update(of=("self",))
-        )
+        try:
+            template = get_object_or_404(
+                PromptTemplate.objects.filter(
+                    name__exact=template_name,
+                    organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                    deleted=False,
+                ).select_for_update(of=("self",))
+            )
+        except PromptTemplate.MultipleObjectsReturned:
+            return self._duplicate_template_name_response()
 
         try:
             version_obj = PromptVersion.objects.get(
@@ -446,7 +460,10 @@ class PromptLabelViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         if template_id:
             template = get_object_or_404(tpl_qs, id=template_id)
         else:
-            template = get_object_or_404(tpl_qs, name__exact=template_name)
+            try:
+                template = get_object_or_404(tpl_qs, name__exact=template_name)
+            except PromptTemplate.MultipleObjectsReturned:
+                return self._duplicate_template_name_response()
 
         versions = PromptVersion.objects.filter(
             original_template=template,

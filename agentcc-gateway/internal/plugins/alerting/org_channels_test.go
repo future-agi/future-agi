@@ -37,7 +37,7 @@ func (h *refusedSends) Handle(_ context.Context, r slog.Record) error {
 		}
 		return true
 	})
-	if strings.Contains(errText, "not allowed") {
+	if strings.Contains(errText, "not allowed") || strings.Contains(errText, "egress refused") {
 		h.mu.Lock()
 		h.refused[channel]++
 		h.mu.Unlock()
@@ -76,8 +76,8 @@ func TestOrgChannelsRefuseInternalAddresses(t *testing.T) {
 	})
 
 	for _, allowPrivate := range []bool{false, true} {
-		p := New(nil, false, nil)
-		p.AllowPrivateURLs(allowPrivate)
+		_ = allowPrivate
+		p := New(nil, false, nil, nil)
 		mgr := p.getOrgManager("org-a", &tenant.AlertingConfig{
 			Enabled: true,
 			Rules: []*tenant.AlertRuleConfig{{

@@ -20,7 +20,8 @@ const { default: ObserveHandoff } = await import("../ObserveHandoff");
 // Observe, with no navigation until it is linked.
 
 const LIST = "/simulate/api/harness-environments/";
-const EDIT = (agent: string) => `/simulate/agent-definitions/${agent}/edit/`;
+const EDIT = (envId: string) =>
+  `/simulate/api/harness-environments/${envId}/observability/`;
 const DETAIL = (agent: string) => `/simulate/agent-definitions/${agent}/`;
 // The agent's detail, with the Observe project it is linked to now.
 const agentDetail = (
@@ -193,7 +194,7 @@ describe("ObserveHandoff", () => {
       {},
       {
         [`GET ${DETAIL("agent-b")}`]: agentDetail("agent-b", null),
-        [`PUT ${EDIT("agent-b")}`]: {},
+        [`PUT ${EDIT("env-b")}`]: {},
       },
     );
     const linkedReads = () =>
@@ -219,7 +220,7 @@ describe("ObserveHandoff", () => {
     fireEvent.click(submit);
 
     await waitFor(() =>
-      expect(put).toHaveBeenCalledWith(EDIT("agent-b"), {
+      expect(put).toHaveBeenCalledWith(EDIT("env-b"), {
         production_project_id: PROJECT,
       }),
     );
@@ -244,7 +245,7 @@ describe("ObserveHandoff", () => {
           id: "other-project",
           name: "Staging",
         }),
-        [`PUT ${EDIT("agent-a")}`]: {},
+        [`PUT ${EDIT("env-a")}`]: {},
       },
     );
     fireEvent.mouseDown(await screen.findByPlaceholderText("Choose an agent"));
@@ -262,7 +263,7 @@ describe("ObserveHandoff", () => {
       screen.getByRole("button", { name: "Move the link and continue" }),
     );
     await waitFor(() =>
-      expect(put).toHaveBeenCalledWith(EDIT("agent-a"), {
+      expect(put).toHaveBeenCalledWith(EDIT("env-a"), {
         production_project_id: PROJECT,
       }),
     );
