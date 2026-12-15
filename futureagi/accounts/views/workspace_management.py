@@ -6,7 +6,6 @@ from datetime import datetime
 import structlog
 from django.core.cache import cache
 from django.db import IntegrityError, OperationalError, transaction
-from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db.models import (
     Case,
     CharField,
@@ -20,6 +19,7 @@ from django.db.models import (
     Value,
     When,
 )
+from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db.models.functions import Coalesce, Greatest
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
