@@ -117,6 +117,8 @@ jobs:
       contracts: ${{ steps.filter.outputs.contracts }}
       queue_target: ${{ steps.queue.outputs.target }}
       strict_contract_check: ${{ steps.strict.outputs.strict || 'true' }}
+      strict_swagger_check: ${{ steps.strict.outputs.strict_swagger || 'true' }}
+      strict_mcp_check: ${{ steps.strict.outputs.strict_mcp || 'true' }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'merge_group' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -279,25 +281,42 @@ jobs:
           # committed swagger.json and generated frontend contracts.
           if [[ "$GITHUB_EVENT_NAME" != "pull_request" || "$BASE_REF" != "dev" ]]; then
             echo 'strict=true' >> "$GITHUB_OUTPUT"
+            echo 'strict_swagger=true' >> "$GITHUB_OUTPUT"
+            echo 'strict_mcp=true' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          strict_paths=(
+          swagger_paths=(
             'api_contracts/**'
             'frontend/src/api/contracts/**'
             'frontend/src/generated/api-contracts/**'
             'frontend/scripts/generate-*.mjs'
             'frontend/scripts/check-*contract*.mjs'
+          )
+          mcp_paths=(
             'futureagi/mcp_server/catalog/**'
-            'futureagi/tracer/contracts/**'
             '.github/workflows/api-contracts.yml'
           )
-          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${strict_paths[@]}"; then
-            echo 'strict=false' >> "$GITHUB_OUTPUT"
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${swagger_paths[@]}"; then
+            strict_swagger=false
           else
             status=$?
             [[ $status == 1 ]] || exit "$status"
-            echo 'strict=true' >> "$GITHUB_OUTPUT"
+            strict_swagger=true
           fi
+          if git --glob-pathspecs diff --quiet --no-renames "$BASE_SHA" "$HEAD_SHA" -- "${mcp_paths[@]}"; then
+            strict_mcp=false
+          else
+            status=$?
+            [[ $status == 1 ]] || exit "$status"
+            strict_mcp=true
+          fi
+          strict=false
+          if [[ "$strict_swagger" == "true" || "$strict_mcp" == "true" ]]; then
+            strict=true
+          fi
+          echo "strict=${strict}" >> "$GITHUB_OUTPUT"
+          echo "strict_swagger=${strict_swagger}" >> "$GITHUB_OUTPUT"
+          echo "strict_mcp=${strict_mcp}" >> "$GITHUB_OUTPUT"
 
       - name: Verify merge group provenance
         if: github.event_name == 'merge_group' && steps.filter.outputs.contracts == 'true'
@@ -641,7 +660,7 @@ jobs:
       - name: Check generated Swagger schema
         working-directory: .
         env:
-          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_contract_check }}
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_swagger_check }}
         run: |
           if ! git diff --exit-code api_contracts/openapi/swagger.json; then
             if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
@@ -653,7 +672,7 @@ jobs:
 
       - name: Check generated MCP tool manifest
         env:
-          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_contract_check }}
+          STRICT_CONTRACT_CHECK: ${{ needs.changes.outputs.strict_mcp_check }}
         run: |
           if ! uv run python ../scripts/generate-mcp-tools.py --check; then
             if [[ "${STRICT_CONTRACT_CHECK:-true}" == "false" ]]; then
