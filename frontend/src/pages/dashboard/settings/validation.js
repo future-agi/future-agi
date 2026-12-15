@@ -126,9 +126,13 @@ const vertexJSONValidation = z
 const tokenCostValidation = (label) =>
   z
     .number({
-      error: `${label} is required`,
+      // Zod 4 rejects +/-Infinity as an invalid type, so the finite message
+      // comes from the same error function as the required one.
+      error: (iss) =>
+        iss.input === Infinity || iss.input === -Infinity
+          ? `${label} must be finite`
+          : `${label} is required`,
     })
-    .finite(`${label} must be finite`)
     .min(0, `${label} cannot be negative`);
 
 export const customModelValidation = (currentTab) =>
