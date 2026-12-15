@@ -3,6 +3,7 @@ import { Box, Typography, useTheme } from "@mui/material";
 import React from "react";
 import PropTypes from "prop-types";
 import { format } from "date-fns";
+import { escapeHtml } from "src/sections/dashboards/widgetUtils";
 import { palette } from "src/theme/palette";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
 import { throttle } from "src/utils/utils";
@@ -164,7 +165,7 @@ const ChartsGenerator = ({
                       : `${yValue} ${unit}`;
 
             tooltipContent += `
-          <div style="font-weight: normal; color: var(--text-secondary); font-size: 11px;">${label}: ${formattedYValue}</div>`;
+          <div style="font-weight: normal; color: var(--text-secondary); font-size: 11px;">${escapeHtml(label)}: ${escapeHtml(formattedYValue)}</div>`;
           }
         });
 

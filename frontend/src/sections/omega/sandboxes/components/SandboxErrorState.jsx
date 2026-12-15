@@ -86,6 +86,23 @@ function offReason(message) {
 }
 
 /**
+ * The cause EE gave for an off answer: the family the adapter classified from
+ * the response's `cause` or `reason` (`sandboxesFacts.reasonFamily`, such as
+ * product_withheld or remote_only), else a structured reason the error itself
+ * carries. Never the error's prose.
+ */
+export function offCause(error) {
+  return (
+    [
+      error?.sandboxesFacts?.reasonFamily,
+      error?.facts?.reasonFamily,
+      error?.reason,
+      error?.cause,
+    ].find((value) => typeof value === "string" && value.trim()) ?? null
+  );
+}
+
+/**
  * Sandboxes are not set up on this deployment, in the same words wherever it
  * shows: the list, Settings, a sandbox's page or its Files tab. `message` is
  * the deployment's reason, kept only when a customer may read it.
@@ -233,7 +250,7 @@ export function errorCopy(
     return unavailableCopy(message, {
       canEdit,
       fromError: error.status === 503,
-      cause: error?.facts?.reasonFamily || error?.reason || error?.cause || null,
+      cause: offCause(error),
     });
   // The sandbox machine's own words here are for whoever runs the deployment.
   if (isSandboxMachineRefused(error)) {

@@ -22,6 +22,9 @@ export const sharingPolicyKey = (workspaceId) => [
 ];
 export const auditKey = (params) => ["audit", params];
 
+/** Whether this build has the audit log route; without it nothing is read. */
+export const isAuditLogConfigured = () => Boolean(endpoints.develop?.auditLog);
+
 /**
  * GET /model-hub/datasets/{id}/access/
  */

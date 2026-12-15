@@ -250,6 +250,7 @@ def annotate_for_list(
                 queryset=HostedHarnessStageOutput.no_workspace_objects.filter(
                     kind__in=_ROW_STAGE_KINDS, deleted=False
                 )
+                .order_by("-created_at", "-id")
                 .annotate(
                     listed_contract=_contract_facts(F("data")),
                     listed_sub_goal_names=_sub_goal_names(F("data")),
@@ -346,29 +347,56 @@ def filter_for_list(
     return queryset
 
 
+def _strip_lower(expression: Any) -> Lower:
+    return Lower(
+        Func(
+            expression,
+            Value(r"^\s+|\s+$"),
+            Value(""),
+            Value("g"),
+            function="REGEXP_REPLACE",
+            output_field=TextField(),
+        )
+    )
+
+
+def _has_version_contract_q() -> Q:
+    """Whether ``version_contract`` is a non-empty JSON object."""
+    return (
+        Q(version_contract__isnull=False)
+        & Q(version_contract__contains={})
+        & ~Q(version_contract={})
+    )
+
+
 def _with_agent_type(
     queryset: QuerySet[HostedHarnessJob],
 ) -> QuerySet[HostedHarnessJob]:
     """Project the same nullable type as ``agent_type`` without fetching documents."""
     if "version_contract" not in queryset.query.annotations:
         queryset = with_version_contract(queryset)
+    latest_contract = HostedHarnessStageOutput.no_workspace_objects.filter(
+        job=OuterRef("pk"), kind="contract", deleted=False
+    ).order_by("-created_at", "-id")
     return queryset.alias(
         list_design_modality=KT("payload__metadata__design__modality"),
         list_connector=Coalesce(
-            Lower(Trim(KT("payload__agent__connector"))),
+            _strip_lower(KT("payload__agent__connector")),
             Value(""),
             output_field=TextField(),
         ),
-        list_version_modality=Lower(Trim(KT("version_contract__modality"))),
-        list_legacy_modality=Lower(
-            Func(
-                KeyTextTransform("modality", _live_output("contract")),
-                Value(r"^\s+|\s+$"),
-                Value(""),
-                Value("g"),
-                function="REGEXP_REPLACE",
-                output_field=TextField(),
-            )
+        list_version_modality=_strip_lower(KT("version_contract__modality")),
+        list_snapshot_contract=Subquery(
+            latest_contract.values("data")[:1], output_field=JSONField()
+        ),
+        list_snapshot_modality=Subquery(
+            latest_contract.annotate(
+                modality=_strip_lower(KT("data__modality"))
+            ).values("modality")[:1],
+            output_field=TextField(),
+        ),
+        list_legacy_modality=_strip_lower(
+            KeyTextTransform("modality", _live_output("contract"))
         ),
     ).annotate(
         list_agent_type=Case(
@@ -952,16 +980,14 @@ def _normal_status_q(status: str) -> Q:
 
 
 def _voice_q() -> Q:
-    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
-        job=OuterRef("pk"), kind="contract", deleted=False
+    snapshot_says_voice = (
+        Q(list_snapshot_contract__isnull=False)
+        & Q(list_snapshot_modality=AGENT_TYPE_VOICE)
+    ) | (
+        Q(list_snapshot_contract__isnull=True)
+        & Q(list_legacy_modality=AGENT_TYPE_VOICE)
     )
-    voice_contract = contracts.annotate(
-        modality=Lower(Trim(KT("data__modality")))
-    ).filter(modality=AGENT_TYPE_VOICE)
-    snapshot_says_voice = Exists(voice_contract) | (
-        ~Exists(contracts) & Q(list_legacy_modality=AGENT_TYPE_VOICE)
-    )
-    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    has_version_contract = _has_version_contract_q()
     contract_says_voice = (
         has_version_contract & Q(list_version_modality=AGENT_TYPE_VOICE)
     ) | (~has_version_contract & snapshot_says_voice)
@@ -978,14 +1004,14 @@ _NEEDS_COMPUTER = {"environment_needs": ["computer"]}
 
 def _contract_contains_q(need: dict[str, Any]) -> Q:
     """Whether the contract a row reports contains ``need``, read from the same contract ``_voice_q`` reads."""
-    contracts = HostedHarnessStageOutput.no_workspace_objects.filter(
-        job=OuterRef("pk"), kind="contract", deleted=False
-    )
-    snapshot_matches = Exists(contracts.filter(data__contains=need)) | (
-        ~Exists(contracts)
+    snapshot_matches = (
+        Q(list_snapshot_contract__isnull=False)
+        & Q(list_snapshot_contract__contains=need)
+    ) | (
+        Q(list_snapshot_contract__isnull=True)
         & Q(stage_outputs__contains=[{"kind": "contract", "data": need}])
     )
-    has_version_contract = Q(version_contract__isnull=False) & ~Q(version_contract={})
+    has_version_contract = _has_version_contract_q()
     return (has_version_contract & Q(version_contract__contains=need)) | (
         ~has_version_contract & snapshot_matches
     )
@@ -1066,7 +1092,7 @@ def with_version_contract(
         qs = qs.annotate(
             listed_live_contract=Case(
                 When(
-                    Q(version_contract__isnull=False) & ~Q(version_contract={}),
+                    _has_version_contract_q(),
                     then=Value(None, output_field=JSONField()),
                 ),
                 default=_contract_facts(_live_output("contract")),
