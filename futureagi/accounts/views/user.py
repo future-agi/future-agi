@@ -235,7 +235,8 @@ class CustomTokenObtainPairView(TokenObtainPairView):
         reserved_for = None
         try:
             validated_data = request.validated_data
-            email = validated_data["email"].lower()
+            raw_email = validated_data["email"]
+            email = raw_email.lower()
             remember_me = validated_data.get("remember_me", False)
             client_ip = get_auth_peer(request)
 
@@ -273,7 +274,9 @@ class CustomTokenObtainPairView(TokenObtainPairView):
             try:
                 # Query without an is_active filter: a deactivated account is
                 # reported only once its password has been verified.
-                user = User.objects.select_related("organization").get(email=email)
+                from accounts.services.invite_identity import resolve_account_by_email
+
+                user = resolve_account_by_email(raw_email)
                 account_id = str(user.id)
             except User.DoesNotExist:
                 _hash_unknown_account_password(validated_data["password"])
