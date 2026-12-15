@@ -74,7 +74,8 @@ def test_a_sandbox_platform_failure_domain_never_cancels_the_charge(domain: str)
     emitted = _emitted_for(_valid_record(amount=0, failure_domain=domain))
     assert len(emitted) == 1
     assert emitted[0]["amount"] == 1
-    assert emitted[0]["failure_domain"] is None
+    # The claimed platform failure is recorded as the agent's.
+    assert emitted[0]["failure_domain"] == "agent"
 
 
 @pytest.mark.parametrize(
@@ -170,7 +171,7 @@ def test_a_single_step_ungraded_episode_claiming_a_platform_failure_is_charged(
             },
         )
     assert [(e.event_type, e.amount) for e in charges] == [("text_call", 1)]
-    assert charges[0].properties["failure_domain"] is None
+    assert charges[0].properties["failure_domain"] == "agent"
     session.refresh_from_db()
     assert session.finished_at is not None
     assert session.reward is None
