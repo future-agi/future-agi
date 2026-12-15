@@ -54,3 +54,39 @@ def test_no_organization_path_clears_cached_legacy_role():
         auth._set_workspace_context(request, user)
 
     assert user.role is None
+
+
+def test_org_pre_delete_signal_evicts_cached_access_tokens_on_commit():
+    from accounts.models.auth_token import AuthToken
+    from accounts.models.user import User
+    from accounts.signals.user_signals import invalidate_org_cached_tokens
+
+    org = SimpleNamespace(pk="org-del-1")
+    user_qs = SimpleNamespace(
+        filter=lambda **kw: SimpleNamespace(values_list=lambda *a, **k: ["u-1", "u-2"])
+    )
+    token_qs = SimpleNamespace(
+        filter=lambda **kw: SimpleNamespace(values_list=lambda *a, **k: ["t-1", "t-2"])
+    )
+
+    on_commit_callbacks = []
+
+    def fake_on_commit(fn, using=None):
+        on_commit_callbacks.append(fn)
+
+    with (
+        patch.object(User._base_manager, "using", return_value=user_qs),
+        patch.object(AuthToken._base_manager, "using", return_value=token_qs),
+        patch(
+            "accounts.signals.user_signals.transaction.on_commit",
+            side_effect=fake_on_commit,
+        ),
+        patch("accounts.signals.user_signals.cache.delete_many") as mock_delete_many,
+    ):
+        invalidate_org_cached_tokens(None, org, using="default")
+        assert len(on_commit_callbacks) == 1
+        mock_delete_many.assert_not_called()
+        on_commit_callbacks[0]()
+        mock_delete_many.assert_called_once_with(
+            ["access_token_t-1", "access_token_t-2"]
+        )

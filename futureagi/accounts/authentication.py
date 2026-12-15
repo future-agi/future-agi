@@ -1637,15 +1637,8 @@ def decode_token(token: str, *, transport: str = "http", touch: bool = True):
                 and cache_data.get("token") == token
                 and _touch_non_saml_access_token(token_id, user_id, now)
             ):
-                if "organization" not in user._state.fields_cache or (
-                    user.organization_id is not None
-                    and not Organization.objects.filter(
-                        pk=user.organization_id
-                    ).exists()
-                ):
+                if "organization" not in user._state.fields_cache:
                     user = User.objects.select_related("organization").get(pk=user.pk)
-                    if user.organization_id is None and hasattr(user, "role"):
-                        user.role = None
                 token_cache.call(
                     "set",
                     cache_key,
