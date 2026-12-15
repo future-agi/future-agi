@@ -293,17 +293,57 @@ class TestListApiKeysTool:
         assert by_type.data["api_keys"] == []
         assert by_type.data["total"] == 0
 
-    @pytest.mark.parametrize("role_name", ["MEMBER", "VIEWER"])
+    def test_list_api_keys_never_shows_a_full_key_or_secret(self, tool_context):
+        import json
+
+        from accounts.models.user import OrgApiKey
+
+        key = OrgApiKey.no_workspace_objects.create(
+            name=f"masked-{uuid.uuid4().hex[:6]}",
+            organization=tool_context.organization,
+            workspace=tool_context.workspace,
+            type="user",
+            user=tool_context.user,
+        )
+
+        result = run_tool("list_api_keys", {}, tool_context)
+
+        assert not result.is_error, result.content
+        assert str(key.id) in result.content
+        shown = result.content + json.dumps(result.data, default=str)
+        assert key.api_key not in shown
+        assert key.secret_key not in shown
+
+    @pytest.mark.parametrize("role_name", ["VIEWER", "SEATLESS_MEMBER"])
     def test_non_admin_roles_cannot_list_api_keys(self, tool_context, role_name):
+        from accounts.tests.test_rbac_regressions import _make_workspace_user
+        from ai_tools.base import ToolContext
         from tfc.constants.levels import Level
         from tfc.constants.roles import OrganizationRoles
 
-        role_map = {
-            "MEMBER": (OrganizationRoles.MEMBER, Level.MEMBER),
-            "VIEWER": (OrganizationRoles.OWNER, Level.VIEWER),
-        }
-        org_role, org_level = role_map[role_name]
-        ctx = _acting_context(tool_context, legacy_role=org_role, level=org_level)
+        is_seatless = role_name == "SEATLESS_MEMBER"
+        level = Level.MEMBER if is_seatless else Level.VIEWER
+        ws_role = (
+            OrganizationRoles.WORKSPACE_MEMBER
+            if is_seatless
+            else OrganizationRoles.WORKSPACE_VIEWER
+        )
+        ws_level = Level.WORKSPACE_MEMBER if is_seatless else Level.WORKSPACE_VIEWER
+        actor = _make_workspace_user(
+            tool_context.organization,
+            tool_context.workspace,
+            org_role=OrganizationRoles.MEMBER,
+            org_level=level,
+            ws_role=ws_role,
+            ws_level=ws_level,
+            prefix=f"tool-{role_name.lower()}",
+        )
+        ctx = ToolContext(
+            user=actor,
+            organization=tool_context.organization,
+            workspace=None if is_seatless else tool_context.workspace,
+            support_session=False,
+        )
 
         result = run_tool("list_api_keys", {}, ctx)
 
@@ -373,7 +413,6 @@ def _someone_elses_key(tool_context):
 
 
 USER_WRITE_TOOLS = [
-    ("create_api_key", lambda owner, target: {"name": f"k-{uuid.uuid4().hex[:6]}"}),
     (
         "revoke_api_key",
         lambda owner, target: {"key_id": str(_someone_elses_key(owner).id)},
@@ -448,32 +487,9 @@ def test_an_admin_of_the_organization_runs_user_write_tools(
     assert not result.is_error, result.content
 
 
-def test_a_support_session_cannot_create_an_api_key_through_the_assistant(
-    tool_context,
-):
-    import dataclasses
-
-    from accounts.models.user import OrgApiKey
-
-    support = dataclasses.replace(tool_context, support_session=True)
-    name = f"support-{uuid.uuid4().hex[:6]}"
-
-    refused = run_tool("create_api_key", {"name": name}, support)
-
-    assert refused.is_error, refused.content
-    assert refused.error_code == "PERMISSION_DENIED", refused.content
-    assert not OrgApiKey.no_workspace_objects.filter(name=name).exists()
-
-    own = run_tool("create_api_key", {"name": name}, tool_context)
-
-    assert not own.is_error, own.content
-    assert OrgApiKey.no_workspace_objects.filter(name=name).exists()
-
-
 @pytest.mark.parametrize(
     "tool_name",
     [
-        "create_api_key",
         "revoke_api_key",
         "update_user_role",
         "remove_user",
@@ -537,7 +553,6 @@ def _members_and_keys(organization):
 @pytest.mark.parametrize(
     "tool_name",
     [
-        "create_api_key",
         "revoke_api_key",
         "update_user_role",
         "remove_user",
@@ -568,7 +583,6 @@ def test_a_support_session_cannot_change_members_roles_or_keys_through_the_assis
 @pytest.mark.parametrize(
     "tool_name",
     [
-        "create_api_key",
         "revoke_api_key",
         "update_user_role",
         "remove_user",
@@ -3463,7 +3477,7 @@ def test_a_demotion_through_the_assistant_takes_away_admin_access(tool_context):
         workspace=tool_context.workspace,
         support_session=False,
     )
-    refused = run_tool("create_api_key", {"name": "after demotion"}, as_target)
+    refused = run_tool("create_workspace", {"name": "Blocked Workspace"}, as_target)
     assert refused.error_code == "PERMISSION_DENIED", refused.content
 
 

@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "delighted"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/delighted/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Delighted API key"
+      help: "API credential from your Delighted developer settings."
+      helpUrl: "https://app.delighted.com/docs/api"
+  verify:
+    tool: "list_survey_people"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://app.delighted.com/docs/api"
+    format: "openapi-3"
+    sha256: "7fd3ea67e657dab843c4dee08f8dce45f45eb7d3549ee3e6d95ebe0de9a24edb"
+    licence: "Vendor API specification at delighted.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://app.delighted.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

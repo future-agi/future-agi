@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "stream-chat"
+version: "1.0.0"
+name: "Stream"
+description: "Scalable in-app chat, video calling, and activity feed infrastructure for modern applications."
+vendor:
+  name: "Stream.io"
+  domains:
+    - "getstream.io"
+    - "stream-io-api.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "in-app-chat"
+  - "video-sdk"
+  - "activity-feeds"
+tags:
+  - "getstream"
+  - "chat-sdk"
+  - "channels"
+  - "moderation"
+docsUrl: "https://getstream.io/chat/docs/rest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://getstream.io/chat/docs/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

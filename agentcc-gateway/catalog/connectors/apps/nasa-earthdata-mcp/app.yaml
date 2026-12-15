@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nasa-earthdata-mcp"
+version: "1.0.0"
+name: "NASA Earthdata MCP"
+description: "Search NASA CMR Earth science satellite granules, MODIS fire alerts, and climate data via MCP."
+vendor:
+  name: "NASA"
+  domains:
+    - "earthdata.nasa.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "satellite"
+  - "climate"
+  - "public-data"
+tags:
+  - "nasa"
+  - "cmr"
+  - "modis"
+  - "mcp"
+docsUrl: "https://www.earthdata.nasa.gov/engage/open-data-services-and-software/api"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.earthdata.nasa.gov/engage/open-data-services-and-software/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

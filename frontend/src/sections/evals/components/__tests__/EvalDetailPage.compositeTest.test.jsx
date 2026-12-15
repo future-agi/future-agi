@@ -553,7 +553,7 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
 
     await waitFor(() => expect(screen.getByText("V1")).toBeInTheDocument());
     expect(screen.queryByText("V2")).not.toBeInTheDocument();
-    expect(window.location.search).toBe("?v=1");
+    await waitFor(() => expect(window.location.search).toBe("?v=1"));
     expect(screen.queryByText("Test completed")).not.toBeInTheDocument();
     expect(mocks.playgroundMounts).toBeGreaterThan(mountsBeforeDuplicate);
 
@@ -578,7 +578,7 @@ describe("EvalDetailPage: a composite's Test and Save", () => {
       ).not.toBeInTheDocument(),
     );
     expect(screen.getByText("V1")).toBeInTheDocument();
-    expect(window.location.search).toBe("?v=1");
+    await waitFor(() => expect(window.location.search).toBe("?v=1"));
   });
 
   it("shows the backend refusal message when duplicating a composite fails", async () => {

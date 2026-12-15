@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "highlight-io"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/highlight-io/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Highlight.io API key"
+      help: "API credential from your Highlight.io developer settings."
+      helpUrl: "https://www.highlight.io/docs/general/company/open-source/hosting/self-host-enterprise"
+  verify:
+    tool: "list_hl_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.highlight.io/docs/general/company/open-source/hosting/self-host-enterprise"
+    format: "openapi-3"
+    sha256: "16078966dc5dd126b38550098ac050051bcb4ea0df2ab1ef4b84889127cc64f7"
+    licence: "Vendor API specification at highlight.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.highlight.io/docs/general/company/open-source/hosting/self-host-enterprise"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

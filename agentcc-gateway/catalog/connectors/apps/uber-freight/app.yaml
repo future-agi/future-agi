@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "uber-freight"
+version: "1.0.0"
+name: "Uber Freight"
+description: "Quote instant FTL spot freight rates, tender truckloads, and download signed BOLs via Uber Freight."
+vendor:
+  name: "Uber Freight"
+  domains:
+    - "uberfreight.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "freight"
+  - "truckload"
+  - "brokerage"
+tags:
+  - "uber-freight"
+  - "spot-quotes"
+  - "tenders"
+  - "bol"
+docsUrl: "https://developer.uberfreight.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.uberfreight.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

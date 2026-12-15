@@ -34,9 +34,11 @@ def test_resolve_sentry_release_precedence_and_empty_fallthrough(monkeypatch):
     monkeypatch.setenv("GIT_SHA", "abc1234")
     assert sentry_mod._resolve_sentry_release() == "1.64.2"
 
+    monkeypatch.setenv("SERVICE_VERSION", "")
+    assert sentry_mod._resolve_sentry_release() == "abc1234"
+
     monkeypatch.delenv("SERVICE_VERSION")
     assert sentry_mod._resolve_sentry_release() == "abc1234"
-    monkeypatch.setenv("SERVICE_VERSION", "1.64.2")
 
     monkeypatch.setenv("APP_VERSION", "2.0.0")
     assert sentry_mod._resolve_sentry_release() == "2.0.0"

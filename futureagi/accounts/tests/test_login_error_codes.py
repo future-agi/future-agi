@@ -118,11 +118,11 @@ class TestInvalidCredentialsErrorCode:
         result = _result(resp)
         assert result["error"] == "Invalid credentials"
 
-    def test_wrong_password_includes_remaining_attempts(self, api_client, user):
+    def test_wrong_password_omits_remaining_attempts(self, api_client, user):
+        """Invalid credentials response must not expose remaining_attempts."""
         resp = _login(api_client, user.email, "absolutelywrong")
         result = _result(resp)
-        assert "remaining_attempts" in result
-        assert isinstance(result["remaining_attempts"], int)
+        assert "remaining_attempts" not in result
 
     def test_nonexistent_email_error_code(self, api_client, db):
         resp = _login(api_client, "nobody@futureagi.com", "anypass")

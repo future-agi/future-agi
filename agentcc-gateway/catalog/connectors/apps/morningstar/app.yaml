@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "morningstar"
+version: "1.0.0"
+name: "Morningstar Data"
+description: "Investment research API covering mutual funds, ETFs, Morningstar Star Ratings, and ESG risk."
+vendor:
+  name: "Morningstar"
+  domains:
+    - "morningstar.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "wealth-mgmt"
+  - "mutual-funds"
+  - "market-data"
+tags:
+  - "morningstar"
+  - "etfs"
+  - "star-ratings"
+  - "esg"
+docsUrl: "https://developer.morningstar.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.morningstar.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

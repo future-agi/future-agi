@@ -1347,6 +1347,11 @@ def _card(target: str, facts: Mapping[str, Any], label: str) -> str:
     if target == Target.SUITE:
         summary = facts.get("environment_summary") or "it changed"
         return f"The environment changed ({label}): {summary}. Rebuild the scenarios?"
+    if facts.get("first_build"):
+        return (
+            f"Agent {label} is available ({_changes(facts)} changed). Try the build"
+            " again on it?"
+        )
     if facts.get("agent_default_moved"):
         return f"Agent {label} changed: {_changes(facts)}. Rebuild the environment?"
     return (
@@ -1529,8 +1534,11 @@ def _raise_environment_nudge(
         moved_quietly,
         values_only,
     )
+    from simulate.services.harness_versioning import first_build
 
     environment = _head(environment_id)
+    if first_build.never_built_failed(environment):
+        return first_build.offer_first_build(environment_id)
     if (
         environment is None
         or not _raisable(environment)
@@ -1767,7 +1775,9 @@ def _missed_offer(environment: HostedHarnessJob) -> Any:
             job=environment,
             target=Target.ENVIRONMENT,
             trigger_agent_version_id=runtime.agent_version_id,
-        ).exclude(state=State.REPLACED),
+        )
+        .exclude(state=State.REPLACED)
+        .exclude(facts__contains={"first_build": True}),
         _asked_at(environment, runtime.agent_version_id),
     ).exists()
     return None if offered else runtime.agent_version_id
@@ -1833,7 +1843,14 @@ def reconcile_environment_nudges(environment_id: Any) -> str:
     """Raise what busy guards, flag timing or a lost schedule skipped; the one offer
     is ``_missed_offer``'s. It schedules another reconcile only when it closes a
     pending default-move card, which the next one can't raise again."""
+    from simulate.services.harness_versioning import first_build
+
     environment = _head(environment_id)
+    if first_build.never_built_failed(environment):
+        first_build.offer_first_build(environment_id)
+        return "first_build"
+    if environment is not None and environment.environment_version_id is not None:
+        first_build.close_stale_cards(environment.id)
     if not _raisable(environment):
         return "skipped"
     built = environment.environment_version.agent_version_id
@@ -2050,9 +2067,23 @@ def _closed(nudge: HarnessNudge) -> HostedHarnessError:
 
 
 def answer_nudge(
-    environment: HostedHarnessJob, nudge_id: Any, *, answer: str, user: Any
+    environment: HostedHarnessJob,
+    nudge_id: Any,
+    *,
+    answer: str,
+    user: Any,
+    request: Any = None,
 ) -> dict[str, Any]:
     """Skip ("no") a pending nudge, or Rebuild ("yes") a pending or failed one."""
+    from simulate.services.harness_versioning import first_build
+
+    if answer == "yes" and first_build.is_first_build_card(
+        HarnessNudge.no_workspace_objects.filter(job=environment, id=nudge_id).first()
+    ):
+        nudge = first_build.answer_first_build(
+            environment, nudge_id, user=user, request=request
+        )
+        return nudge_item(_nudges(environment).get(id=nudge.id))
     if answer == "yes":
         from simulate.services.harness_versioning.rebuild import answer_rebuild
 
