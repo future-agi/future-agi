@@ -57,6 +57,17 @@ def seat_admits_workspace_admin(seat):
     )
 
 
+def admitted_seat_level(seat) -> int:
+    """Workspace level a seat admits its holder at under the strict Workspace
+    Admin rule. A seat carrying an organization role text ("Owner", "Admin")
+    cannot admit its holder as Workspace Admin and is capped at
+    WORKSPACE_MEMBER."""
+    level = effective_seat_level(seat)
+    if level >= Level.WORKSPACE_ADMIN and not seat_admits_workspace_admin(seat):
+        return Level.WORKSPACE_MEMBER
+    return level
+
+
 class Workspace(BaseModel):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.CharField(max_length=255)

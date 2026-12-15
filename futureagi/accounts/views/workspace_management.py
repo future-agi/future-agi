@@ -35,7 +35,13 @@ from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_invite import InviteStatus, OrganizationInvite
 from accounts.models.organization_membership import OrganizationMembership, org_admin_q
 from accounts.models.user import User
-from accounts.models.workspace import OrganizationRoles, Workspace, WorkspaceMembership
+from accounts.models.workspace import (
+    OrganizationRoles,
+    Workspace,
+    WorkspaceMembership,
+    admitted_seat_level,
+    seat_admits_workspace_admin,
+)
 from accounts.permissions import MemberWorkspaceScope, RefuseOrgApiKeyChanges
 from accounts.serializers.contracts import (
     ACCOUNTS_ERROR_RESPONSES,
@@ -911,8 +917,8 @@ class UserListAPIView(APIView):
                     workspace_membership = WorkspaceMembership.no_workspace_objects.get(
                         workspace=current_workspace, user=user, is_active=True
                     )
-                    has_workspace_permission = (
-                        workspace_membership.level_or_legacy >= Level.WORKSPACE_ADMIN
+                    has_workspace_permission = seat_admits_workspace_admin(
+                        workspace_membership
                     )
                 except WorkspaceMembership.DoesNotExist:
                     pass
@@ -1361,9 +1367,7 @@ class UserRoleUpdateAPIView(APIView):
                 if current_workspace
                 else None
             )
-            actor_ws_level = (
-                actor_ws_seat.level_or_legacy if actor_ws_seat is not None else 0
-            )
+            actor_ws_level = admitted_seat_level(actor_ws_seat)
             has_workspace_permission = (
                 actor_ws_level >= Level.WORKSPACE_ADMIN
                 if current_workspace and not has_org_permission
