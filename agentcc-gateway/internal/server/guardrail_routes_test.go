@@ -17,6 +17,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/cache"
 	"github.com/futureagi/agentcc-gateway/internal/config"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
+	"github.com/futureagi/agentcc-gateway/internal/guardrails/blocklist"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/secrets"
 	"github.com/futureagi/agentcc-gateway/internal/pipeline"
 	authplugin "github.com/futureagi/agentcc-gateway/internal/plugins/auth"
@@ -28,18 +29,18 @@ import (
 // awsKey is the AWS documentation's example key, which Secret Detection finds.
 const awsKey = "AKIAIOSFODNN7EXAMPLE"
 
-// dialectUpstream answers in OpenAI, Responses, Anthropic and GenAI format,
+// guardrailDialectUpstream answers in OpenAI, Responses, Anthropic and GenAI format,
 // streamed or not, with reply as the text, and counts the generation calls
 // it gets.
-type dialectUpstream struct {
+type guardrailDialectUpstream struct {
 	reply string
 	mu    sync.Mutex
 	calls int
 }
 
-func (u *dialectUpstream) served() int { u.mu.Lock(); defer u.mu.Unlock(); return u.calls }
+func (u *guardrailDialectUpstream) served() int { u.mu.Lock(); defer u.mu.Unlock(); return u.calls }
 
-func (u *dialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (u *guardrailDialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	if r.Method != http.MethodPost { // the server lists models at start
 		fmt.Fprint(w, `{"data":[],"models":[]}`)
@@ -57,6 +58,10 @@ func (u *dialectUpstream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case r.URL.Path == "/v1/embeddings":
+		fmt.Fprint(w, `{"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.5]}]}`)
+	case r.URL.Path == "/v1/messages/count_tokens":
+		fmt.Fprint(w, `{"input_tokens":1}`)
 	case r.URL.Path == "/v1/chat/completions" && stream:
 		sse(`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{"content":`+string(text)+`}}]}`,
 			`data: {"id":"c","object":"chat.completion.chunk","model":"gpt-5.5","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":3,"total_tokens":8}}`,
@@ -141,7 +146,7 @@ func TestInputGuardrailBlocksOnEveryRoute(t *testing.T) {
 	for _, rt := range guardedRoutes {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s stream=%v", rt.name, stream), func(t *testing.T) {
-				up := &dialectUpstream{reply: "ok"}
+				up := &guardrailDialectUpstream{reply: "ok"}
 				upSrv := httptest.NewServer(up)
 				defer upSrv.Close()
 				srv := guardrailServer(t, upSrv, "pre")
@@ -162,13 +167,53 @@ func TestInputGuardrailBlocksOnEveryRoute(t *testing.T) {
 	}
 }
 
+func TestNativeGenAIRefusesUninspectableToolSchema(t *testing.T) {
+	up := &guardrailDialectUpstream{reply: "ok"}
+	upstream := httptest.NewServer(up)
+	defer upstream.Close()
+	org := &tenant.GuardrailConfig{Checks: map[string]*tenant.GuardrailCheck{
+		"keyword-blocklist": {Enabled: true, Action: "block", ConfidenceThreshold: .5},
+	}}
+	srv, _ := runtimePolicyServer(t, upstream.URL, org, map[string]guardrails.Guardrail{
+		"keyword-blocklist": blocklist.New(map[string]interface{}{"words": []interface{}{"fixtureword"}}),
+	})
+	for _, action := range []string{"generateContent", "streamGenerateContent"} {
+		for _, tc := range []struct {
+			text, params string
+			status       int
+		}{
+			{"fixtureword", `{"type":"OBJECT"}`, http.StatusForbidden}, // control: the org rule blocks the text
+			{"fixtureword", `42`, http.StatusBadRequest},               // the parameters are not a schema object
+			// Valid native fields the canonical conversion does not list are
+			// forwarded unchanged, as the body always was.
+			{"hello", `{"type":"OBJECT","properties":{"n":{"type":"INTEGER","format":"int32"}}}`, http.StatusOK},
+			{"hello", `{"type":"OBJECT","properties":{"a":{"type":"STRING"},"b":{"type":"STRING"}},"propertyOrdering":["b","a"]}`, http.StatusOK},
+		} {
+			before := up.served()
+			body := `{"contents":[{"role":"user","parts":[{"text":"` + tc.text + `"}]}],"tools":[{"functionDeclarations":[{"name":"lookup","parameters":` + tc.params + `}]}]}`
+			req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3.8-flash:"+action, strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer sk-agentcc-runtime-a")
+			w := httptest.NewRecorder()
+			srv.httpServer.Handler.ServeHTTP(w, req)
+			wantCalls := 0
+			if tc.status == http.StatusOK {
+				wantCalls = 1
+			}
+			if calls := up.served() - before; w.Code != tc.status || calls != wantCalls {
+				t.Fatalf("%s %s: status %d, upstream calls %d; want %d and %d calls: %s", action, tc.params, w.Code, calls, tc.status, wantCalls, w.Body.String())
+			}
+		}
+	}
+}
+
 // An output guardrail's block refuses a non-streamed response on every route.
 // Chat used to answer 500 "no response from provider"; the other routes sent
 // the blocked text.
 func TestOutputGuardrailRefusesANonStreamedResponseOnEveryRoute(t *testing.T) {
 	for _, rt := range guardedRoutes {
 		t.Run(rt.name, func(t *testing.T) {
-			up := &dialectUpstream{reply: "your key is " + awsKey}
+			up := &guardrailDialectUpstream{reply: "your key is " + awsKey}
 			upSrv := httptest.NewServer(up)
 			defer upSrv.Close()
 			srv := guardrailServer(t, upSrv, "post")
@@ -193,7 +238,7 @@ func TestOutputGuardrailRefusesANonStreamedResponseOnEveryRoute(t *testing.T) {
 // before the guardrail ran, so the same request was then served the blocked
 // response from the cache, without calling the upstream again.
 func TestBlockedResponseIsNotCached(t *testing.T) {
-	up := &dialectUpstream{reply: "your key is " + awsKey}
+	up := &guardrailDialectUpstream{reply: "your key is " + awsKey}
 	upSrv := httptest.NewServer(up)
 	defer upSrv.Close()
 	cfg := config.DefaultConfig()
@@ -258,7 +303,7 @@ func TestKeyGuardrailPolicyRoutes(t *testing.T) {
 	for _, rt := range guardedRoutes {
 		for _, stream := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s stream=%v", rt.name, stream), func(t *testing.T) {
-				up := &dialectUpstream{reply: "safe reply"}
+				up := &guardrailDialectUpstream{reply: "safe reply"}
 				upstream := httptest.NewServer(up)
 				defer upstream.Close()
 				cfg := config.DefaultConfig()
@@ -272,7 +317,7 @@ func TestKeyGuardrailPolicyRoutes(t *testing.T) {
 				cfg.Providers["gemini"] = config.ProviderConfig{BaseURL: upstream.URL, APIKey: "k", APIFormat: "gemini", Models: []string{"gemini-3.8-flash"}}
 				cfg.Guardrails = config.GuardrailsConfig{Enabled: true, DefaultTimeout: time.Second}
 				store := tenant.NewStore()
-				policy := &tenant.KeyGuardrailPolicy{ID: "test", Name: "test", Mode: "enforce", KeyIDs: []string{"key_1"}, Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block"}}}
+				policy := &tenant.KeyGuardrailPolicy{ID: "test", Name: "test", Mode: "enforce", KeyIDs: []string{"cfg_1"}, Checks: map[string]*tenant.GuardrailCheck{"secret-detection": {Enabled: true, Action: "block"}}}
 				store.Set("org-policy", &tenant.OrgConfig{Guardrails: &tenant.GuardrailConfig{KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}})
 				registry := map[string]guardrails.Guardrail{"secret-detection": secrets.New(nil)}
 				grEngine := guardrails.NewEngine(cfg.Guardrails, registry)
@@ -300,10 +345,9 @@ func TestKeyGuardrailPolicyRoutes(t *testing.T) {
 				}
 				policy.Mode = "monitor"
 				monitor := send("sk-agentcc-policy-a")
-				for name, values := range monitor.Header() {
-					if strings.HasPrefix(strings.ToLower(name), "x-agentcc-guardrail-") && strings.Join(values, ",") != other.Header().Get(name) {
-						t.Fatalf("monitor changed header %s: %v", name, values)
-					}
+				// Contract K3 emits X-Agentcc-Guardrail-Action: log on monitor hits without blocking or mutating the body.
+				if got := monitor.Header().Get("X-Agentcc-Guardrail-Action"); got != "" && got != "log" {
+					t.Fatalf("monitor unexpected X-Agentcc-Guardrail-Action: %q", got)
 				}
 				if monitor.Code != 200 || monitor.Header().Get("x-agentcc-guardrail-triggered") != "" || withoutCreated(monitor.Body.String()) != withoutCreated(other.Body.String()) {
 					t.Fatalf("monitor status=%d header=%q body=%s other=%s", monitor.Code, monitor.Header().Get("x-agentcc-guardrail-triggered"), monitor.Body.String(), other.Body.String())

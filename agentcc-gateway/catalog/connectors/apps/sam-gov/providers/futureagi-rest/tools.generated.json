@@ -1,0 +1,533 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://open.gsa.gov/api/get-opportunities-public-api/",
+    "sha256": "486c848a8cfb9f3f0d88c6919c2a86a8d39ddf6f4ba5603f9a1f70cf058ae51f"
+  },
+  "tools": [
+    {
+      "name": "list_fed_opportunities",
+      "title": "List SAM.gov Federal Data fed opportunities",
+      "description": "Retrieve a paginated list of fed opportunities from SAM.gov Federal Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/opportunities/v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum fed opportunities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_fed_opportunity",
+      "title": "Get SAM.gov Federal Data fed opportunity",
+      "description": "Fetch full details for one SAM.gov Federal Data fed opportunity by notice_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/opportunities/v2/search/{notice_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "notice_id": {
+            "type": "string",
+            "description": "SAM.gov Federal Data fed opportunity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "notice_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_fed_opportunities",
+      "title": "Search SAM.gov Federal Data fed opportunities",
+      "description": "Search and filter SAM.gov Federal Data fed opportunities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/opportunities/v2/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for fed opportunities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sam_entities",
+      "title": "List SAM.gov Federal Data sam entities",
+      "description": "Retrieve a paginated list of sam entities from SAM.gov Federal Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v3/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sam entities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sam_entity",
+      "title": "Get SAM.gov Federal Data sam entity",
+      "description": "Fetch full details for one SAM.gov Federal Data sam entity by uei_sam.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v3/entities/{uei_sam}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "uei_sam": {
+            "type": "string",
+            "description": "SAM.gov Federal Data sam entity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "uei_sam"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sam_entities",
+      "title": "Search SAM.gov Federal Data sam entities",
+      "description": "Search and filter SAM.gov Federal Data sam entities by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v3/entities/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sam entities"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_sam_exclusions",
+      "title": "List SAM.gov Federal Data sam exclusions",
+      "description": "Retrieve a paginated list of sam exclusions from SAM.gov Federal Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v4/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum sam exclusions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_sam_exclusion",
+      "title": "Get SAM.gov Federal Data sam exclusion",
+      "description": "Fetch full details for one SAM.gov Federal Data sam exclusion by exclusion_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v4/exclusions/{exclusion_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "exclusion_id": {
+            "type": "string",
+            "description": "SAM.gov Federal Data sam exclusion identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "exclusion_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_sam_exclusions",
+      "title": "Search SAM.gov Federal Data sam exclusions",
+      "description": "Search and filter SAM.gov Federal Data sam exclusions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v4/exclusions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for sam exclusions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_contract_awards",
+      "title": "List SAM.gov Federal Data contract awards",
+      "description": "Retrieve a paginated list of contract awards from SAM.gov Federal Data.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/contract-awards/v1/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum contract awards per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_contract_award",
+      "title": "Get SAM.gov Federal Data contract award",
+      "description": "Fetch full details for one SAM.gov Federal Data contract award by piid.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/contract-awards/v1/search/{piid}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "piid": {
+            "type": "string",
+            "description": "SAM.gov Federal Data contract award identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "piid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_contract_awards",
+      "title": "Search SAM.gov Federal Data contract awards",
+      "description": "Search and filter SAM.gov Federal Data contract awards by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/contract-awards/v1/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for contract awards"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "verify_contractor_uei",
+      "title": "Verify SAM.gov contractor UEI",
+      "description": "Confirm active federal registration, CAGE code, and small-business set-asides.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v3/entities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ueiSAM": {
+            "type": "string",
+            "description": "12-character SAM.gov UEI"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "ueiSAM"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_rfp_description",
+      "title": "Fetch SAM.gov solicitation text",
+      "description": "Retrieve full Statement of Work and attachment links for a federal RFP.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/opportunities/v1/noticedesc"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "noticeid": {
+            "type": "string",
+            "description": "SAM.gov notice UUID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "noticeid"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "screen_federal_exclusions",
+      "title": "Screen SAM.gov debarment list",
+      "description": "Verify a vendor or principal has zero active federal procurement exclusions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/entity-information/v4/exclusions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ueiSAM": {
+            "type": "string",
+            "description": "Vendor UEI to screen"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "ueiSAM"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_federal_hierarchy",
+      "title": "List federal agency org codes",
+      "description": "Look up contracting department, sub-tier agency, and office codes.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/prod/federalorganizations/v1/orgs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fhname": {
+            "type": "string",
+            "description": "Federal agency name keyword"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.sam.gov",
+        "required": [
+          "fhname"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

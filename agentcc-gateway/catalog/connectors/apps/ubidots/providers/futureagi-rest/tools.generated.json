@@ -1,0 +1,746 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.ubidots.com/v1.6/reference",
+    "sha256": "56df54e7035bdf60f2fa1e922ea7a235124934e26f91c7fdf7c94a707498483b"
+  },
+  "tools": [
+    {
+      "name": "list_ubi_devices",
+      "title": "List Ubidots ubi devices",
+      "description": "Retrieve a paginated list of ubi devices from Ubidots.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ubi devices per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ubi_device",
+      "title": "Get Ubidots ubi device",
+      "description": "Fetch full details for one Ubidots ubi device by device_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/devices/{device_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ubidots ubi device identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ubi_devices",
+      "title": "Search Ubidots ubi devices",
+      "description": "Search and filter Ubidots ubi devices by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/devices/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for ubi devices"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ubi_device",
+      "title": "Create Ubidots ubi device",
+      "description": "Create a new ubi device record in Ubidots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/devices"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "Unique device API label"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sensor station name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "label",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ubi_variables",
+      "title": "List Ubidots ubi variables",
+      "description": "Retrieve a paginated list of ubi variables from Ubidots.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/devices/{device_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ubidots device ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ubi variables per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "device_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ubi_variable",
+      "title": "Get Ubidots ubi variable",
+      "description": "Fetch full details for one Ubidots ubi variable by variable_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/devices/{device_id}/variables/{variable_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ubidots device ID"
+          },
+          "variable_id": {
+            "type": "string",
+            "description": "Ubidots ubi variable identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "device_id",
+          "variable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ubi_variable",
+      "title": "Create Ubidots ubi variable",
+      "description": "Create a new ubi variable record in Ubidots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/devices/{device_id}/variables"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ubidots device ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Sensor metric label e.g. pressure_psi"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Engineering unit symbol"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "device_id",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ubi_variable",
+      "title": "Update Ubidots ubi variable",
+      "description": "Update fields on an existing Ubidots ubi variable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/devices/{device_id}/variables/{variable_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ubidots device ID"
+          },
+          "variable_id": {
+            "type": "string",
+            "description": "Ubidots ubi variable identifier"
+          },
+          "label": {
+            "type": "string",
+            "description": "Sensor metric label e.g. pressure_psi"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Engineering unit symbol"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "device_id",
+          "variable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ubi_variable",
+      "title": "Delete Ubidots ubi variable",
+      "description": "Permanently delete a ubi variable from Ubidots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/devices/{device_id}/variables/{variable_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_id": {
+            "type": "string",
+            "description": "Ubidots device ID"
+          },
+          "variable_id": {
+            "type": "string",
+            "description": "Ubidots ubi variable identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "device_id",
+          "variable_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ubi_events",
+      "title": "List Ubidots ubi events",
+      "description": "Retrieve a paginated list of ubi events from Ubidots.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ubi events per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ubi_event",
+      "title": "Get Ubidots ubi event",
+      "description": "Fetch full details for one Ubidots ubi event by event_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Ubidots ubi event identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ubi_event",
+      "title": "Create Ubidots ubi event",
+      "description": "Create a new ubi event record in Ubidots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Threshold alert rule title"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Boolean trigger condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "name",
+          "expression"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ubi_event",
+      "title": "Update Ubidots ubi event",
+      "description": "Update fields on an existing Ubidots ubi event.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Ubidots ubi event identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Threshold alert rule title"
+          },
+          "expression": {
+            "type": "string",
+            "description": "Boolean trigger condition"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ubi_event",
+      "title": "Delete Ubidots ubi event",
+      "description": "Permanently delete a ubi event from Ubidots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2.0/events/{event_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_id": {
+            "type": "string",
+            "description": "Ubidots ubi event identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "event_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ubi_orgs",
+      "title": "List Ubidots ubi orgs",
+      "description": "Retrieve a paginated list of ubi orgs from Ubidots.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ubi orgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ubi_org",
+      "title": "Get Ubidots ubi org",
+      "description": "Fetch full details for one Ubidots ubi org by org_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2.0/organizations/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Ubidots ubi org identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ubi_org",
+      "title": "Create Ubidots ubi org",
+      "description": "Create a new ubi org record in Ubidots.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/organizations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Customer IoT tenant name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ubi_org",
+      "title": "Update Ubidots ubi org",
+      "description": "Update fields on an existing Ubidots ubi org.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2.0/organizations/{org_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Ubidots ubi org identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer IoT tenant name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "ingest_sensor_dots",
+      "title": "Post Ubidots sensor telemetry dots",
+      "description": "Publish timestamped numerical readings and GPS context for a device.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/devices/{device_label}/values"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "device_label": {
+            "type": "string",
+            "description": "Device API label"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Map of variable labels to numeric readings"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "device_label",
+          "payload"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "aggregate_variable_stats",
+      "title": "Aggregate Ubidots variable stats",
+      "description": "Compute mean, min, max, or RMS over a time range for a sensor variable.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2.0/variables/{variable_id}/statistics"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "variable_id": {
+            "type": "string",
+            "description": "Variable UUID"
+          },
+          "aggregation": {
+            "type": "string",
+            "description": "mean, min, max, or sum"
+          },
+          "start_ms": {
+            "type": "integer",
+            "description": "Epoch ms start"
+          },
+          "end_ms": {
+            "type": "integer",
+            "description": "Epoch ms end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://industrial.api.ubidots.com",
+        "required": [
+          "variable_id",
+          "aggregation",
+          "start_ms",
+          "end_ms"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -66,7 +66,7 @@ export default function StaleRecheckBanner({
 
   const handleConfirm = () => {
     recheck.mutate(
-      { notifyMe: false },
+      { notifyMe: true },
       {
         onSuccess: (next) => {
           setConfirming(false);

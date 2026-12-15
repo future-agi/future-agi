@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "geotab"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/geotab/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Geotab API key"
+      help: "API credential from your Geotab developer settings."
+      helpUrl: "https://developers.geotab.com/myGeotab/introduction/"
+  verify:
+    tool: "list_go_devices"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.geotab.com/myGeotab/introduction/"
+    format: "openapi-3"
+    sha256: "d281b34863b4ad887fff3f5e64fb699397ef0a9f474cb3438eeb39e6b39507c9"
+    licence: "Vendor API specification at geotab.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.geotab.com/myGeotab/introduction/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

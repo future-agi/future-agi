@@ -430,6 +430,14 @@ class ProviderStatusItemSerializer(serializers.Serializer):
     logo_url = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     type = serializers.CharField()
     id = serializers.UUIDField(required=False, allow_null=True)
+    auth_failed_at = serializers.DateTimeField(
+        required=False,
+        allow_null=True,
+        help_text=(
+            "When the provider last rejected the saved key; null once it is "
+            "accepted or replaced, or when no key is saved."
+        ),
+    )
 
 
 class ProviderStatusResultSerializer(serializers.Serializer):
@@ -660,3 +668,50 @@ class CompareEvalListResultSerializer(serializers.Serializer):
 class CompareEvalListResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = CompareEvalListResultSerializer()
+
+
+class DeleteUserEvalRequestSerializer(serializers.Serializer):
+    delete_column = serializers.BooleanField(required=False, default=False)
+    experiment_id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class DatasetColumnRunsStatusQuerySerializer(_StrictSerializer):
+    column_ids = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional comma-separated list of column UUIDs to inspect (max 100).",
+    )
+    source = serializers.ChoiceField(  # type: ignore[assignment]
+        choices=("all", "prompt", "eval", "dynamic"),
+        required=False,
+        default="all",
+        help_text="Filter by column run category: all, prompt, eval, or dynamic.",
+    )
+
+
+class DatasetColumnRunItemSerializer(serializers.Serializer):
+    column_id = serializers.UUIDField()
+    name = serializers.CharField()
+    source = serializers.CharField()  # type: ignore[assignment]
+    source_id = serializers.CharField(allow_null=True, allow_blank=True)
+    status = serializers.CharField()
+    total_cells = serializers.IntegerField()
+    completed_cells = serializers.IntegerField()
+    running_cells = serializers.IntegerField()
+    failed_cells = serializers.IntegerField()
+    pending_cells = serializers.IntegerField()
+
+
+class DatasetColumnRunsStatusResultSerializer(serializers.Serializer):
+    dataset_id = serializers.UUIDField()
+    status = serializers.CharField()
+    total_columns = serializers.IntegerField()
+    running_columns = serializers.IntegerField()
+    completed_columns = serializers.IntegerField()
+    failed_columns = serializers.IntegerField()
+    columns = DatasetColumnRunItemSerializer(many=True)
+
+
+class DatasetColumnRunsStatusResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = DatasetColumnRunsStatusResultSerializer()

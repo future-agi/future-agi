@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
@@ -19,14 +20,19 @@ BACKEND = CASES.parents[2]
         "supplied_frame",
         "authenticated_request",
         "request_span_overflow",
+        "feed_wsgi",
         "preformatted_validation_error",
         "stackless_log_grouping",
+        "provider_event_groups[django]",
+        "provider_event_groups[local]",
+        "provider_event_groups[production]",
         pytest.param("structured_provider_log[django]", id="structured_provider_log"),
         pytest.param("structured_provider_log[local]", id="worker_vapi_console"),
         pytest.param("structured_provider_log[production]", id="worker_vapi_json"),
         pytest.param("embedding_rejection[django]", id="embedding_rejection"),
         pytest.param("embedding_rejection[local]", id="worker_embedding_console"),
         pytest.param("embedding_rejection[production]", id="worker_embedding_json"),
+        "retell_poll_alerts",
         "activity_scope_tags",
         "missing_stage_retryable",
         "worker_local_error",
@@ -65,9 +71,18 @@ def test_runtime_contract(case, tmp_path):
     if case.startswith("structured_provider_log["):
         # The router reads its configured default at module import time.
         env["CHAT_SIMULATION_PROVIDER"] = "vapi"
+    python = sys.executable
+    if case == "feed_wsgi" and version("sentry-sdk") != "2.49.0":
+        # requirements-test and the backend runtime have different SDK pins.
+        # Never install packages or silently exercise the older processor order.
+        locked = BACKEND / ".venv" / "bin" / "python"
+        assert locked.is_file(), (
+            "feed WSGI case requires the backend locked test environment"
+        )
+        python = str(locked)
     subprocess.run(
         [
-            sys.executable,
+            python,
             "-m",
             "pytest",
             "-q",

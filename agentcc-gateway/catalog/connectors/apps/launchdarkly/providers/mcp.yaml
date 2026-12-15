@@ -1,0 +1,78 @@
+# LaunchDarkly's hosted MCP server, OAuth from app.launchdarkly.com, which
+# registers clients by a client ID metadata document or dynamically. The
+# hosted server is not available in federal or EU environments. Refresh
+# rotation is not documented: the hosted-MCP page (saved 2026-11-20) says only
+# that access tokens last two hours, clients refresh them, and the connection
+# must be authorized again every 90 days, so rotates stays false until a page
+# says a refresh returns a new refresh token.
+schema: "connector-manifest/v1#provider"
+app: launchdarkly
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.launchdarkly.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: oauth2
+  oauth2:
+    authorizeUrl: https://app.launchdarkly.com/trust/oauth/authorize
+    tokenUrl: https://app.launchdarkly.com/trust/oauth/token
+    scopes: [reader, writer, observability, offline_access]
+    pkce: true
+    tokenBody: form
+    clientAuth: body
+    refresh: { supported: true, rotates: false }
+    revocation:
+      url: https://app.launchdarkly.com/trust/oauth/revoke
+      method: POST
+      tokenBody: form
+      tokenField: token
+      clientAuth: body
+    registration: [cimd, dcr]
+    clientGroup: launchdarkly-mcp
+  help: "Not available for LaunchDarkly federal or EU accounts. Access follows the signing-in member's role."
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://launchdarkly.com/docs/home/getting-started/mcp-hosted
+    fetchedAt: 2026-11-19
+  - fact: transport.variant
+    url: https://launchdarkly.com/docs/home/getting-started/mcp-hosted
+    fetchedAt: 2026-11-19
+  - fact: auth.kind
+    url: https://launchdarkly.com/docs/home/getting-started/mcp-hosted
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.authorizeUrl
+    url: https://app.launchdarkly.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.tokenUrl
+    url: https://app.launchdarkly.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.scopes
+    url: https://app.launchdarkly.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.pkce
+    url: https://app.launchdarkly.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.refresh
+    url: https://app.launchdarkly.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.revocation.url
+    url: https://app.launchdarkly.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+  - fact: auth.oauth2.registration
+    url: https://app.launchdarkly.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-19
+# OSS: excluded: omega mcp login cannot complete this OAuth sign-in (its public client is not proven).
+x-omega: { oss: exclude, ee: exclude }

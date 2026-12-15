@@ -1,8 +1,12 @@
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, userEvent } from "src/utils/test-utils";
+import { act, render, screen, userEvent } from "src/utils/test-utils";
 
 import VoiceLeftPanel from "../VoiceLeftPanel";
+import useVoiceAudioStore, { VoiceAudioScope } from "../voiceAudioStore";
+
+// The waveform player needs a real browser; the panel's layout is what's tested.
+vi.mock("../VoiceAudioBridge", () => ({ default: () => null }));
 
 // A simulate call with an execution id: the case that shows Checklist and Graph.
 const data = {
@@ -25,6 +29,16 @@ describe("VoiceLeftPanel path tabs", () => {
     expect(screen.getByText("Transcript")).toBeInTheDocument();
     expect(screen.queryByText("Checklist")).not.toBeInTheDocument();
     expect(screen.queryByText("Graph")).not.toBeInTheDocument();
+  });
+});
+
+describe("VoiceLeftPanel recording without a transcript", () => {
+  it("labels the recording and says there is no transcript", () => {
+    render(<VoiceLeftPanel data={{ ...data, audio_url: "https://x/a.wav" }} />);
+    expect(screen.getByText("Recording")).toBeInTheDocument();
+    expect(
+      screen.getByText("No transcript was recorded for this call."),
+    ).toBeInTheDocument();
   });
 });
 
@@ -145,5 +159,50 @@ describe("VoiceLeftPanel when the selected tab goes away", () => {
       "aria-selected",
       "true",
     );
+  });
+});
+
+describe("VoiceLeftPanel queued seek cleanup on drawer close", () => {
+  it("clears a queued seek when unmounted so reopening the same call does not seek", () => {
+    let storeState;
+    const Probe = () => {
+      storeState = useVoiceAudioStore((s) => s);
+      return null;
+    };
+
+    const { rerender } = render(
+      <VoiceAudioScope>
+        <Probe />
+        <VoiceLeftPanel data={data} />
+      </VoiceAudioScope>,
+    );
+
+    act(() => {
+      storeState.setCallId(data.id);
+      storeState.seekTo(14);
+    });
+    expect(storeState.pendingSeek).toEqual({ time: 14, callId: data.id });
+
+    // Closing the drawer unmounts VoiceLeftPanel.
+    rerender(
+      <VoiceAudioScope>
+        <Probe />
+      </VoiceAudioScope>,
+    );
+    expect(storeState.pendingSeek).toBeNull();
+
+    // Reopening on the same call and hydrating a player must not invoke setTime.
+    rerender(
+      <VoiceAudioScope>
+        <Probe />
+        <VoiceLeftPanel data={data} />
+      </VoiceAudioScope>,
+    );
+    const player = { setTime: vi.fn() };
+    act(() => {
+      storeState.setCallId(data.id);
+      storeState.setInstance({ multitrack: player, wavesurfers: [] });
+    });
+    expect(player.setTime).not.toHaveBeenCalled();
   });
 });

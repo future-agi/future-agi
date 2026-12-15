@@ -8,7 +8,7 @@ from pydantic import Field
 from ai_tools.base import BaseTool, ToolContext, ToolResult
 from ai_tools.formatting import format_number, key_value_block, section
 from ai_tools.registry import register_tool
-from ai_tools.tools.tracing._scope import project_scope_q
+from ai_tools.tools.tracing._scope import project_scope_q, write_refusal
 
 logger = structlog.get_logger(__name__)
 
@@ -101,6 +101,7 @@ class SubmitTraceScoresTool(BaseTool):
         # workspace access via the PG Project (kept). A project outside them
         # answers like an unknown trace id. Trace ids are client-set, so the
         # root is read only from the caller's in-scope projects.
+        trace_id = str(params.trace_id)
         scoped_projects = Project.no_workspace_objects.filter(
             project_scope_q(context, project_prefix="")
         )
@@ -108,9 +109,10 @@ class SubmitTraceScoresTool(BaseTool):
             str(pk) for pk in scoped_projects.values_list("id", flat=True)
         ]
         if not scoped_project_ids:
-            return ToolResult.not_found("Trace", str(params.trace_id))
+            return ToolResult.not_found("Trace", trace_id)
         # A named analysis in scope decides the project when that project
-        # holds the trace; otherwise the earliest in-scope root does.
+        # holds the trace; otherwise the trace must resolve to a single
+        # in-scope project root.
         analysis = None
         if params.analysis_id:
             analysis = TraceErrorAnalysis.objects.filter(
@@ -122,49 +124,89 @@ class SubmitTraceScoresTool(BaseTool):
             root = None
             if analysis is not None:
                 roots = reader.root_ids_by_trace_ids(
-                    [str(params.trace_id)], project_ids=[str(analysis.project_id)]
+                    [trace_id], project_ids=[str(analysis.project_id)]
                 )
-                root = roots.get(str(params.trace_id))
+                root = roots.get(trace_id)
             if root is None:
                 analysis = None
                 roots = reader.root_ids_by_trace_ids(
-                    [str(params.trace_id)], project_ids=scoped_project_ids
+                    [trace_id], project_ids=scoped_project_ids
                 )
-                root = roots.get(str(params.trace_id))
-        project_id = root[1] if root else None
-        project = (
-            Project.objects.filter(
-                project_scope_q(context, project_prefix=""), id=project_id
-            ).first()
-            if project_id
-            else None
-        )
-        if project is None:
-            return ToolResult.not_found("Trace", str(params.trace_id))
+                root = roots.get(trace_id)
+            project_id = root[1] if root else None
+            project = (
+                Project.objects.filter(
+                    project_scope_q(context, project_prefix=""), id=project_id
+                ).first()
+                if project_id
+                else None
+            )
+            if project is None:
+                return ToolResult.not_found("Trace", trace_id)
+
+            # Saving scores, releasing the analysis marker, embedding and
+            # clustering all need write access to the caller's workspace.
+            refusal = write_refusal(context)
+            if refusal is not None:
+                return refusal
+
+            # Without a named analysis pinning the project, a root in a second
+            # in-scope project leaves the trace's project ambiguous; refuse
+            # instead of picking one arbitrarily.
+            if analysis is None:
+                resolved_project_id = str(project.id)
+                other_project_ids = [
+                    pid for pid in scoped_project_ids if pid != resolved_project_id
+                ]
+                if other_project_ids:
+                    extra_roots = reader.root_ids_by_trace_ids(
+                        [trace_id], project_ids=other_project_ids
+                    )
+                    extra_root = extra_roots.get(trace_id)
+                    extra_project_id = extra_root[1] if extra_root else None
+                    if extra_project_id and extra_project_id in other_project_ids:
+                        return ToolResult.validation_error(
+                            f"Trace `{trace_id}` exists in more than one project "
+                            "in this workspace, so its project cannot be resolved. "
+                            "Pass `analysis_id` to identify the analysis to score."
+                        )
 
         if analysis is not None and analysis.project_id != project.id:
             analysis = None
 
-        # Fallback: get the most recent analysis for this trace in its project
-        if analysis is None:
-            analysis = (
-                TraceErrorAnalysis.objects.filter(
-                    trace_id=params.trace_id, project=project
+        if params.analysis_id is not None:
+            if analysis is None:
+                return ToolResult.not_found("Analysis", str(params.analysis_id))
+        else:
+            run_analysis_id = getattr(context, "trace_analysis_ids", {}).get(
+                (str(project.id), str(params.trace_id))
+            )
+            if run_analysis_id is not None:
+                analysis = TraceErrorAnalysis.objects.filter(
+                    id=run_analysis_id,
+                    trace_id=params.trace_id,
+                    project=project,
+                ).first()
+            if analysis is None:
+                # Fallback: get the most recent analysis for this trace in its project
+                analysis = (
+                    TraceErrorAnalysis.objects.filter(
+                        trace_id=params.trace_id, project=project
+                    )
+                    .order_by("-analysis_date")
+                    .first()
                 )
-                .order_by("-analysis_date")
-                .first()
-            )
 
-        # If still no analysis, create one (scores-only, no findings)
-        if analysis is None:
-            analysis = TraceErrorAnalysis.objects.create(
-                trace_id=params.trace_id,
-                project=project,
-                overall_score=params.overall_score,
-                total_errors=0,
-                recommended_priority=priority,
-                agent_version="falcon-skill-1.0",
-            )
+            # If still no analysis, create one (scores-only, no findings)
+            if analysis is None:
+                analysis = TraceErrorAnalysis.objects.create(
+                    trace_id=params.trace_id,
+                    project=project,
+                    overall_score=params.overall_score,
+                    total_errors=0,
+                    recommended_priority=priority,
+                    agent_version="falcon-skill-1.0",
+                )
 
         # Update scores
         analysis.overall_score = params.overall_score

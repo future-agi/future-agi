@@ -60,10 +60,11 @@ def _project(manager, organization, workspace, name, deleted=False, **extra):
 
 
 # The answer of each read for a trace it will not serve (a missing trace).
+# Every read answers a missing or out-of-scope trace or span with 404.
 REFUSED_STATUS = {
-    "trace": status.HTTP_400_BAD_REQUEST,
+    "trace": status.HTTP_404_NOT_FOUND,
     "voice": status.HTTP_404_NOT_FOUND,
-    "span": status.HTTP_400_BAD_REQUEST,
+    "span": status.HTTP_404_NOT_FOUND,
     "physical": status.HTTP_404_NOT_FOUND,
 }
 PHYSICAL_SERVICE = "svc"
@@ -173,6 +174,12 @@ def world(auth_client, user, organization, workspace, monkeypatch):
     monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", lambda: analytics)
     monkeypatch.setattr(
         "tracer.views.observation_span.V2AnalyticsQueryService", lambda: analytics
+    )
+    # The physical span read also reads its trace's spans for their
+    # simulation call links; no span here links one.
+    monkeypatch.setattr(
+        "tracer.views.observation_span.trace_spans_for_run",
+        lambda *_args, **_kwargs: [],
     )
     monkeypatch.setattr(
         "tracer.views.trace.ObservabilityService.process_raw_logs",

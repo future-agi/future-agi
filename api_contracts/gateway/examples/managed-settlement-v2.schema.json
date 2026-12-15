@@ -1,0 +1,473 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://futureagi.com/contracts/gateway/examples/managed-settlement-v2.schema.json",
+  "title": "managed-settlement-v2",
+  "description": "Opt-in dimensional outbox contract. All v1 fields retain their meaning. dimensions is compact JSON; missing quantity means unknown, never zero. estimated_bound is a conservative charge, not measured provider cost. Do not enable a producer until the consumer supports v2.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "kind",
+    "request_id",
+    "generation_id",
+    "org_id",
+    "api_key_id",
+    "billed_micros",
+    "upstream_micros",
+    "markup_micros",
+    "markup_bps",
+    "hold_micros",
+    "landed_micros",
+    "upstream_fee_bps",
+    "processing_fee_bps",
+    "served_upstream_provider",
+    "upstream_key_id",
+    "model",
+    "provider",
+    "endpoint_id",
+    "cost_source",
+    "usage_estimated",
+    "attempts",
+    "catalog_snapshot_id",
+    "policy_version",
+    "agent_run_id",
+    "agent_id",
+    "ts_ms",
+    "dimensions"
+  ],
+  "properties": {
+    "v": {
+      "const": "2"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "spend",
+        "void"
+      ]
+    },
+    "request_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "generation_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "org_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "idempotency_key": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9:_.-]+$",
+      "description": "Internal-service path: the validated Idempotency-Key, scoped by org_id with a 24-hour deduplication TTL. Tool records (product tool): tool:<attempt id>, one per tool call, the same on every replay; the drain keys it as source_kind=tool_call and must not apply the 24-hour window to it, so a dead-letter replay books once. Omitted on every other path."
+    },
+    "workspace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$",
+      "description": "Validated X-Workspace-Id on the trusted internal-service path only. Omitted when empty and on every other path. Syntax validation is not proof of workspace ownership; tenant config has no workspace registry."
+    },
+    "api_key_id": {
+      "type": "string"
+    },
+    "billed_micros": {
+      "$ref": "#/$defs/Micros"
+    },
+    "upstream_micros": {
+      "$ref": "#/$defs/Micros"
+    },
+    "markup_micros": {
+      "$ref": "#/$defs/Micros"
+    },
+    "markup_bps": {
+      "$ref": "#/$defs/Micros"
+    },
+    "hold_micros": {
+      "$ref": "#/$defs/Micros"
+    },
+    "landed_micros": {
+      "$ref": "#/$defs/Micros"
+    },
+    "upstream_fee_bps": {
+      "$ref": "#/$defs/Micros"
+    },
+    "processing_fee_bps": {
+      "$ref": "#/$defs/Micros"
+    },
+    "served_upstream_provider": {
+      "type": "string"
+    },
+    "upstream_key_id": {
+      "type": "string",
+      "description": "key_hash of the per-org upstream key, or empty. Never the key."
+    },
+    "model": {
+      "type": "string"
+    },
+    "provider": {
+      "type": "string"
+    },
+    "endpoint_id": {
+      "type": "string"
+    },
+    "cost_source": {
+      "type": "string",
+      "enum": [
+        "provider_reported",
+        "catalog",
+        "catalog_max",
+        "price_card",
+        "modeldb",
+        "org_custom",
+        "unpriced"
+      ]
+    },
+    "usage_estimated": {
+      "type": "string",
+      "enum": [
+        "0",
+        "1"
+      ]
+    },
+    "attempts": {
+      "type": "string",
+      "contentMediaType": "application/json",
+      "contentSchema": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/AttemptSummary"
+        }
+      }
+    },
+    "catalog_snapshot_id": {
+      "type": "string"
+    },
+    "policy_version": {
+      "type": "string"
+    },
+    "agent_run_id": {
+      "type": "string"
+    },
+    "agent_id": {
+      "type": "string"
+    },
+    "ts_ms": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "dimensions": {
+      "type": "string",
+      "contentMediaType": "application/json",
+      "contentSchema": {
+        "$ref": "#/$defs/DimensionalReceipt"
+      }
+    },
+    "product": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16,
+      "description": "Set to tool on a managed tool settlement; omitted on model records."
+    },
+    "dimension": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 30,
+      "description": "The tool capability (search, fetch, ...). Tool records only."
+    },
+    "quantity": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]{1,6})?$",
+      "description": "Units priced, decimal(20,6). Tool records only; usd_per_unit is billed_micros / quantity."
+    },
+    "unit": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "The SKU's unit of quantity. Tool records only."
+    },
+    "charge_state": {
+      "enum": [
+        "priced",
+        "price_unknown",
+        "byo"
+      ],
+      "description": "Tool records only. A BYOK call writes no record, or a zero byo record."
+    },
+    "platform_loss_micros": {
+      "$ref": "#/$defs/Micros",
+      "description": "What the vendor charged above the hold: settled at the hold, never billed."
+    }
+  },
+  "$defs": {
+    "Micros": {
+      "type": "string",
+      "pattern": "^[0-9]+$"
+    },
+    "AttemptSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempt_id",
+        "kind",
+        "provider",
+        "model",
+        "credential_type",
+        "upstream_micros",
+        "billed_micros",
+        "outcome"
+      ],
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "primary",
+            "retry",
+            "failover",
+            "model_fallback",
+            "auto_fallback",
+            "request_fallback",
+            "hedge",
+            "selector"
+          ]
+        },
+        "provider": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "credential_type": {
+          "type": "string",
+          "enum": [
+            "managed",
+            "byok"
+          ]
+        },
+        "upstream_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "billed_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "outcome": {
+          "type": "string",
+          "enum": [
+            "success",
+            "error",
+            "timeout",
+            "cancelled",
+            "discarded",
+            "skipped",
+            "circuit_open"
+          ]
+        }
+      }
+    },
+    "DimensionalReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract",
+        "model",
+        "endpoint",
+        "snapshot",
+        "state",
+        "lines"
+      ],
+      "properties": {
+        "contract": {
+          "type": "string",
+          "minLength": 1
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "endpoint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "snapshot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "state": {
+          "enum": [
+            "measured",
+            "estimated_bound",
+            "provider_total",
+            "estimated_pending_reconciliation"
+          ]
+        },
+        "inclusive_attempts": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/InclusiveAttempt"
+          }
+        },
+        "provider_total_usd": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+        },
+        "lines": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 11,
+          "items": {
+            "$ref": "#/$defs/DimensionalLine"
+          }
+        }
+      }
+    },
+    "DimensionalLine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "rate_usd",
+        "cap",
+        "estimated",
+        "covered_by_total"
+      ],
+      "properties": {
+        "unit": {
+          "enum": [
+            "uncached_input_token",
+            "cache_read_token",
+            "cache_write_token",
+            "text_output_token",
+            "reasoning_token",
+            "input_image",
+            "output_image",
+            "song",
+            "clip",
+            "search_query",
+            "request"
+          ]
+        },
+        "rate_usd": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^(0|[1-9][0-9]*)(\\.[0-9]+)?$"
+        },
+        "cap": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        },
+        "estimated": {
+          "type": "boolean"
+        },
+        "covered_by_total": {
+          "type": "boolean"
+        }
+      }
+    },
+    "InclusiveAttempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempt_id",
+        "model",
+        "served_model",
+        "generation_id",
+        "hold_micros",
+        "upstream_micros",
+        "billed_micros",
+        "estimated"
+      ],
+      "properties": {
+        "attempt_id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "served_model": {
+          "type": "string"
+        },
+        "generation_id": {
+          "type": "string"
+        },
+        "anomaly": {
+          "type": "string"
+        },
+        "provider_total_usd": {
+          "type": "string"
+        },
+        "hold_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "upstream_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "billed_micros": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimated": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "agent_id": "researcher",
+      "agent_run_id": "run_R2",
+      "api_key_id": "key-1",
+      "attempts": "[{\"attempt_id\":\"req_01JD8Z3K4M5N6P7Q8R9T.1\",\"kind\":\"primary\",\"provider\":\"exa\",\"model\":\"search/exa.search.neural\",\"credential_type\":\"managed\",\"upstream_micros\":50000,\"billed_micros\":50000,\"outcome\":\"success\"}]",
+      "billed_micros": "50000",
+      "catalog_snapshot_id": "card:search/exa",
+      "charge_state": "priced",
+      "cost_source": "price_card",
+      "dimension": "search",
+      "dimensions": "{\"contract\":\"tool-v1\",\"model\":\"exa.search.neural\",\"endpoint\":\"capability:search:exa\",\"snapshot\":\"card:search/exa\",\"state\":\"measured\",\"lines\":[]}",
+      "endpoint_id": "capability:search:exa",
+      "generation_id": "req_01JD8Z3K4M5N6P7Q8R9T",
+      "hold_micros": "70000",
+      "idempotency_key": "tool:req_01JD8Z3K4M5N6P7Q8R9T.1",
+      "kind": "spend",
+      "landed_micros": "51600",
+      "markup_bps": "0",
+      "markup_micros": "0",
+      "model": "exa.search.neural",
+      "org_id": "0b7c1e52-4f3a-4d0e-9b8a-2a7d6c5e4f31",
+      "platform_loss_micros": "0",
+      "policy_version": "terms:2026-10-16",
+      "processing_fee_bps": "320",
+      "product": "tool",
+      "provider": "exa",
+      "quantity": "10.000000",
+      "request_id": "req_01JD8Z3K4M5N6P7Q8R9T.1",
+      "served_upstream_provider": "",
+      "ts_ms": "1792056612419",
+      "unit": "result",
+      "upstream_fee_bps": "0",
+      "upstream_key_id": "",
+      "upstream_micros": "50000",
+      "usage_estimated": "0",
+      "v": "2"
+    }
+  ]
+}

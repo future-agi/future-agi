@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "google-admin"
+version: "1.0.0"
+name: "Google Workspace Admin"
+description: "Manage Google Workspace directory users, groups, and group memberships via the Google Admin SDK."
+vendor:
+  name: "Google Workspace Admin"
+  domains:
+    - "googleapis.com"
+    - "google.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "identity"
+  - "productivity"
+tags:
+  - "hr-security"
+  - "identity"
+  - "productivity"
+docsUrl: "https://developers.google.com/admin-sdk/directory/reference/rest"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.google.com/admin-sdk/directory/reference/rest"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://developers.google.com/admin-sdk/directory/reference/rest"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

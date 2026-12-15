@@ -110,7 +110,7 @@ const PricingV2 = () => {
       }}
     >
       <PageHeader
-        title="Plans & pricing"
+        title="Plans & Pricing"
         description="Scale your AI evaluations and prompts with feasible pricing that grows with your needs"
         sx={{ mb: 0 }}
       />

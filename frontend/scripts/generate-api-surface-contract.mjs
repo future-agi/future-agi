@@ -1,3 +1,4 @@
+/* eslint-env node */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,7 +56,6 @@ const allPaths = buildAllPaths();
 const contract = {
   generatedFrom: "api_contracts/openapi/swagger.json",
   swaggerVersion: swagger.swagger || swagger.openapi || null,
-  endpointCount: Object.keys(allPaths).length,
   groups: buildGroups(),
 };
 

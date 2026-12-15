@@ -1,0 +1,642 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.eagleeyenetworks.com/",
+    "sha256": "af5a31d462be20e0e0aa4daa027487b888a144dfe3632ca9668d4ef3fb5fddca"
+  },
+  "tools": [
+    {
+      "name": "list_een_cameras",
+      "title": "List Eagle Eye Networks een cameras",
+      "description": "Retrieve a paginated list of een cameras from Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/cameras"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum een cameras per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_een_camera",
+      "title": "Get Eagle Eye Networks een camera",
+      "description": "Fetch full details for one Eagle Eye Networks een camera by camera_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/cameras/{camera_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks een camera identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "camera_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_een_cameras",
+      "title": "Search Eagle Eye Networks een cameras",
+      "description": "Search and filter Eagle Eye Networks een cameras by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/cameras/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for een cameras"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_een_camera",
+      "title": "Update Eagle Eye Networks een camera",
+      "description": "Update fields on an existing Eagle Eye Networks een camera.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3.0/cameras/{camera_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks een camera identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Security camera label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "camera_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_een_bridges",
+      "title": "List Eagle Eye Networks een bridges",
+      "description": "Retrieve a paginated list of een bridges from Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/bridges"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum een bridges per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_een_bridge",
+      "title": "Get Eagle Eye Networks een bridge",
+      "description": "Fetch full details for one Eagle Eye Networks een bridge by bridge_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/bridges/{bridge_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "bridge_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks een bridge identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "bridge_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_een_bridges",
+      "title": "Search Eagle Eye Networks een bridges",
+      "description": "Search and filter Eagle Eye Networks een bridges by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/bridges/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for een bridges"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_een_layouts",
+      "title": "List Eagle Eye Networks een layouts",
+      "description": "Retrieve a paginated list of een layouts from Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/layouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum een layouts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_een_layout",
+      "title": "Get Eagle Eye Networks een layout",
+      "description": "Fetch full details for one Eagle Eye Networks een layout by layout_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/layouts/{layout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layout_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks een layout identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "layout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_een_layout",
+      "title": "Create Eagle Eye Networks een layout",
+      "description": "Create a new een layout record in Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3.0/layouts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SOC video wall layout name"
+          },
+          "panes": {
+            "type": "array",
+            "description": "Camera tile grid assignments",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "name",
+          "panes"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_een_layout",
+      "title": "Update Eagle Eye Networks een layout",
+      "description": "Update fields on an existing Eagle Eye Networks een layout.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v3.0/layouts/{layout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layout_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks een layout identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SOC video wall layout name"
+          },
+          "panes": {
+            "type": "array",
+            "description": "Camera tile grid assignments",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "layout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_een_layout",
+      "title": "Delete Eagle Eye Networks een layout",
+      "description": "Permanently delete a een layout from Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3.0/layouts/{layout_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "layout_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks een layout identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "layout_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_video_exports",
+      "title": "List Eagle Eye Networks video exports",
+      "description": "Retrieve a paginated list of video exports from Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum video exports per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_video_export",
+      "title": "Get Eagle Eye Networks video export",
+      "description": "Fetch full details for one Eagle Eye Networks video export by job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks video export identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_video_export",
+      "title": "Create Eagle Eye Networks video export",
+      "description": "Create a new video export record in Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v3.0/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "camera_id": {
+            "type": "string",
+            "description": "Camera ESN ID"
+          },
+          "start_timestamp": {
+            "type": "string",
+            "description": "ISO clip start"
+          },
+          "end_timestamp": {
+            "type": "string",
+            "description": "ISO clip end"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "camera_id",
+          "start_timestamp",
+          "end_timestamp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_video_export",
+      "title": "Delete Eagle Eye Networks video export",
+      "description": "Permanently delete a video export from Eagle Eye Networks.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v3.0/jobs/{job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "description": "Eagle Eye Networks video export identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_camera_snapshot",
+      "title": "Capture Eagle Eye JPEG frame",
+      "description": "Pull a live or historical high-resolution still image from a VMS camera.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/media/recordedImage.jpeg"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string",
+            "description": "Camera ID"
+          },
+          "timestamp": {
+            "type": "string",
+            "description": "ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "deviceId",
+          "timestamp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_een_events",
+      "title": "Query Eagle Eye analytics events",
+      "description": "Retrieve line-crossing, loitering, and intrusion events from cloud VMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v3.0/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "string",
+            "description": "Camera ID filter"
+          },
+          "startTimestamp": {
+            "type": "string",
+            "description": "ISO start timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.c001.eagleeyenetworks.com",
+        "required": [
+          "actor",
+          "startTimestamp"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

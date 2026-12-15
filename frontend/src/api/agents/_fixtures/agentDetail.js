@@ -220,6 +220,71 @@ export const STORED_AGENT = {
   setup_stale: false,
 };
 
+export const MULTI_AGENT_STORED_AGENT = {
+  ...STORED_AGENT,
+  agent: {
+    ...STORED_AGENT.agent,
+    type: "chat",
+    name: "research_team",
+    behaviour: [
+      {
+        id: "main",
+        shape: "external",
+        instructions: "You coordinate a research team. Route each question.",
+        tools: [],
+        transitions: ["researcher", "data-analyst", "seat_booking_agent"],
+      },
+      {
+        id: "researcher",
+        shape: "external",
+        instructions: "Find sources for the question.",
+        tools: ["web_search"],
+        transitions: ["main", "data-analyst"],
+      },
+      {
+        id: "data-analyst",
+        shape: "external",
+        instructions: "Turn the sources into numbers.",
+        tools: ["run_sql", "make_chart"],
+        transitions: ["researcher", "unknown_unit"],
+      },
+      {
+        id: "seat_booking_agent",
+        shape: "external",
+        instructions: null,
+        tools: [],
+        transitions: [],
+      },
+    ],
+    tools: [
+      {
+        name: "web_search",
+        description: "Search the web.",
+        kind: "builtin",
+        parameters: null,
+        endpoint: null,
+      },
+      {
+        name: "run_sql",
+        description: "Run a query.",
+        kind: "builtin",
+        parameters: null,
+        endpoint: null,
+      },
+      {
+        name: "make_chart",
+        description: "Draw a chart.",
+        kind: "builtin",
+        parameters: null,
+        endpoint: null,
+      },
+    ],
+    telephony: [],
+    voice: null,
+    gaps: [],
+  },
+};
+
 export const CODE_VERSION_DETAIL = {
   id: "93956ae6-b738-4942-aa80-10eb95f608d3",
   version_number: 1,

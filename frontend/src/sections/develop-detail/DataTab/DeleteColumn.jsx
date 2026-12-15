@@ -1,15 +1,13 @@
 import React from "react";
 import PropTypes from "prop-types";
 import {
-  Dialog,
   DialogTitle,
   DialogActions,
   Button,
   Typography,
-  IconButton,
   Box,
 } from "@mui/material";
-import Iconify from "src/components/iconify";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
@@ -55,7 +53,7 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
   };
 
   return (
-    <Dialog
+    <ClosableDialog
       open={Boolean(deleteColumn)}
       onClose={onClose}
       aria-labelledby="confirm-dialog-title"
@@ -79,9 +77,6 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
           <Typography variant="h6">
             Are you sure you want to delete this column?
           </Typography>
-          <IconButton onClick={onClose}>
-            <Iconify icon="solar:close-linear" />
-          </IconButton>
         </Box>
       </DialogTitle>
       <DialogActions sx={{ padding: 2 }}>
@@ -99,7 +94,7 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
           Delete
         </LoadingButton>
       </DialogActions>
-    </Dialog>
+    </ClosableDialog>
   );
 };
 

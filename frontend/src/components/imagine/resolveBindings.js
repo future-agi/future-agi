@@ -8,12 +8,17 @@
  * This makes saved views work across any trace.
  */
 
+import { isSameSource } from "./widgetOrigin";
+
 // ---------------------------------------------------------------------------
 // Context builder — flattens trace data into a queryable shape
 // ---------------------------------------------------------------------------
 
+// Trace trees wrap each span as { observation_span, children }. Voice and chat
+// call detail sends the span objects themselves as a flat list.
 function getSpan(entry) {
-  return entry?.observation_span || entry?.observation_span || {};
+  if (entry?.observation_span) return entry.observation_span;
+  return entry?.id ? entry : {};
 }
 
 function flattenSpans(entries, result = []) {
@@ -143,11 +148,17 @@ function evaluateCompute(expr, ctx) {
   if (!expr) return undefined;
 
   // Replace aggregate functions: max(spans.field, filter) → number
+  let noMatchingSpans = false;
   let resolved = expr.replace(
     /(max|min|sum|avg|count)\(spans\.(\w+)(?:\s*,\s*([^)]+))?\)/g,
-    (_, func, field, filter) =>
-      String(evalAggregate(func, ctx.spans, field, filter)),
+    (_, func, field, filter) => {
+      if (!filterSpans(ctx.spans, filter).length) noMatchingSpans = true;
+      return String(evalAggregate(func, ctx.spans, field, filter));
+    },
   );
+  // An aggregate over no spans has no value: show "—" (formatValue), not a
+  // made-up 0 such as "0ms" or "0 turns".
+  if (noMatchingSpans) return undefined;
 
   // Replace path references: summary.totalDurationMs → number
   resolved = resolved.replace(/([a-zA-Z][\w.]+)/g, (match) => {
@@ -433,8 +444,15 @@ function resolveScreenshotBinding(binding, ctx) {
  * @param {Array} widgets
  * @param {Object} traceData
  * @param {Function} [getAnalysisCache] - (widgetId) => cachedContent or null
+ * @param {Object} [draftSource] - { traceId, projectId } on screen, given only
+ *   for a view that is not saved yet
  */
-export function resolveBindings(widgets, traceData, getAnalysisCache) {
+export function resolveBindings(
+  widgets,
+  traceData,
+  getAnalysisCache,
+  draftSource,
+) {
   if (!widgets?.length) return widgets;
 
   const ctx = buildContext(traceData);
@@ -446,8 +464,21 @@ export function resolveBindings(widgets, traceData, getAnalysisCache) {
     const resolved = { ...widget, config: { ...(widget.config || {}) } };
     const binding = widget.dataBinding;
 
-    // Handle dynamic analysis — cache is the ONLY source of truth per trace
+    // Handle dynamic analysis — for a saved view the cache is the ONLY source
+    // of truth per trace
     if (widget.dynamicAnalysis && widget.type === "markdown") {
+      // A view that is not saved yet cannot run analysis. It shows the summary
+      // Falcon wrote for exactly this trace and project, or asks to be saved.
+      if (draftSource) {
+        const content = widget.config?.content;
+        if (content && isSameSource(widget._source, draftSource)) {
+          resolved.config = { content };
+        } else {
+          resolved._needsSave = true;
+          resolved.config = {};
+        }
+        return resolved;
+      }
       if (getAnalysisCache) {
         const cached = getAnalysisCache(widget.id);
         if (cached) {

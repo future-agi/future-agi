@@ -46,10 +46,15 @@ def selection_inventory(ci=CI):
     for path in sorted(live | set(retired["files"])):
         candidate = backend / path
         try:
-            valid = re.fullmatch(r"(?:\w+/)+test_\w+\.py", path) and (
+            valid = bool(re.fullmatch(r"(?:\w+/)+test_\w+\.py", path)) and (
                 candidate.resolve().is_relative_to(backend)
             )
-        except (OSError, RuntimeError):  # Includes symlink loops on Python 3.12.
+            if valid:
+                try:
+                    candidate.stat()
+                except FileNotFoundError:
+                    pass
+        except (OSError, RuntimeError):  # Includes ELOOP on Python 3.12+.
             valid = False
         if not valid:
             errors.append(f"Not a backend test file: {path!r}")

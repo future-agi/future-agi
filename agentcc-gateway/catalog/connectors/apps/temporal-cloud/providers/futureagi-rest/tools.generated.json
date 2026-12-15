@@ -1,0 +1,728 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.temporal.io",
+    "sha256": "f9788488eed78a79c67f307aced1f06906b851f12c93f72bd867b8ac92d5bba1"
+  },
+  "tools": [
+    {
+      "name": "list_temporal_namespaces",
+      "title": "List Temporal Cloud temporal namespaces",
+      "description": "Retrieve a paginated list of temporal namespaces from Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum temporal namespaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_temporal_namespace",
+      "title": "Get Temporal Cloud temporal namespace",
+      "description": "Fetch full details for one Temporal Cloud temporal namespace by temporal_namespace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{temporal_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "temporal_namespace_id": {
+            "type": "string",
+            "description": "Temporal Cloud temporal namespace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "temporal_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_temporal_namespace",
+      "title": "Create Temporal Cloud temporal namespace",
+      "description": "Create a new temporal namespace record in Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Namespace name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          },
+          "retention_days": {
+            "type": "integer",
+            "description": "History retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "name",
+          "region",
+          "retention_days"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_temporal_namespace",
+      "title": "Update Temporal Cloud temporal namespace",
+      "description": "Update fields on an existing Temporal Cloud temporal namespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/cloud/v1/namespaces/{temporal_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "temporal_namespace_id": {
+            "type": "string",
+            "description": "Temporal Cloud temporal namespace identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Namespace name"
+          },
+          "region": {
+            "type": "string",
+            "description": "Cloud region"
+          },
+          "retention_days": {
+            "type": "integer",
+            "description": "History retention days"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "temporal_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_temporal_namespace",
+      "title": "Delete Temporal Cloud temporal namespace",
+      "description": "Permanently delete a temporal namespace from Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloud/v1/namespaces/{temporal_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "temporal_namespace_id": {
+            "type": "string",
+            "description": "Temporal Cloud temporal namespace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "temporal_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_temporal_schedules",
+      "title": "List Temporal Cloud temporal schedules",
+      "description": "Retrieve a paginated list of temporal schedules from Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum temporal schedules per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_temporal_schedule",
+      "title": "Get Temporal Cloud temporal schedule",
+      "description": "Fetch full details for one Temporal Cloud temporal schedule by temporal_schedule_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/schedules/{temporal_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "temporal_schedule_id": {
+            "type": "string",
+            "description": "Temporal Cloud temporal schedule identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "temporal_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_temporal_schedule",
+      "title": "Create Temporal Cloud temporal schedule",
+      "description": "Create a new temporal schedule record in Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/namespaces/{namespace}/schedules"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "Schedule ID"
+          },
+          "workflow_type": {
+            "type": "string",
+            "description": "Target workflow type"
+          },
+          "cron_spec": {
+            "type": "string",
+            "description": "Calendar or interval spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "schedule_id",
+          "workflow_type",
+          "cron_spec"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_temporal_schedule",
+      "title": "Update Temporal Cloud temporal schedule",
+      "description": "Update fields on an existing Temporal Cloud temporal schedule.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/cloud/v1/namespaces/{namespace}/schedules/{temporal_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "temporal_schedule_id": {
+            "type": "string",
+            "description": "Temporal Cloud temporal schedule identifier"
+          },
+          "schedule_id": {
+            "type": "string",
+            "description": "Schedule ID"
+          },
+          "workflow_type": {
+            "type": "string",
+            "description": "Target workflow type"
+          },
+          "cron_spec": {
+            "type": "string",
+            "description": "Calendar or interval spec"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "temporal_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_temporal_schedule",
+      "title": "Delete Temporal Cloud temporal schedule",
+      "description": "Permanently delete a temporal schedule from Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/cloud/v1/namespaces/{namespace}/schedules/{temporal_schedule_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "temporal_schedule_id": {
+            "type": "string",
+            "description": "Temporal Cloud temporal schedule identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "temporal_schedule_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_workflow_executions",
+      "title": "List Temporal Cloud workflow executions",
+      "description": "Retrieve a paginated list of workflow executions from Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/workflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum workflow executions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_workflow_execution",
+      "title": "Get Temporal Cloud workflow execution",
+      "description": "Fetch full details for one Temporal Cloud workflow execution by workflow_execution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/workflows/{workflow_execution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "workflow_execution_id": {
+            "type": "string",
+            "description": "Temporal Cloud workflow execution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "workflow_execution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_workflow_executions",
+      "title": "Search Temporal Cloud workflow executions",
+      "description": "Search and filter Temporal Cloud workflow executions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/workflows/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for workflow executions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_task_queues",
+      "title": "List Temporal Cloud task queues",
+      "description": "Retrieve a paginated list of task queues from Temporal Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/task-queues"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum task queues per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_task_queue",
+      "title": "Get Temporal Cloud task queue",
+      "description": "Fetch full details for one Temporal Cloud task queue by task_queue_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/task-queues/{task_queue_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "task_queue_id": {
+            "type": "string",
+            "description": "Temporal Cloud task queue identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "task_queue_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_task_queues",
+      "title": "Search Temporal Cloud task queues",
+      "description": "Search and filter Temporal Cloud task queues by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/cloud/v1/namespaces/{namespace}/task-queues/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for task queues"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "signal_temporal_workflow",
+      "title": "Signal Temporal workflow",
+      "description": "Send an asynchronous durable signal payload to a running workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/namespaces/{namespace}/workflows/{workflow_id}/signal/{signal_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "signal_name": {
+            "type": "string",
+            "description": "Signal name"
+          },
+          "payload": {
+            "type": "object",
+            "description": "Signal JSON argument"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "workflow_id",
+          "signal_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "terminate_temporal_workflow",
+      "title": "Terminate Temporal workflow",
+      "description": "Forcefully terminate a stuck durable workflow execution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/cloud/v1/namespaces/{namespace}/workflows/{workflow_id}/terminate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow ID"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Termination reason"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://cloud.temporal.io",
+        "required": [
+          "namespace",
+          "workflow_id",
+          "reason"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

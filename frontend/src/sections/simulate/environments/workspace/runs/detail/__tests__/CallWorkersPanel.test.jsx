@@ -93,10 +93,10 @@ describe("CallWorkersPanel", () => {
       view.unmount();
     }
   });
-  it("shows a spinner until the record is read, and an error only with nothing to show", () => {
+  it("shows a skeleton until the record is read, and an error only with nothing to show", () => {
     result = { data: undefined, isLoading: true, isError: false };
     const { unmount } = render(<CallWorkersPanel callExecutionId="c1" />);
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading participants")).toBeInTheDocument();
     unmount();
     result = { data: undefined, isLoading: false, isError: true };
     const failed = render(<CallWorkersPanel callExecutionId="c1" />);
@@ -795,7 +795,7 @@ describe("CallWorkersPanel, a record not read yet or lost", () => {
     result = { data: null, isLoading: false, isError: false };
     render(<CallWorkersPanel callExecutionId="c1" attempt="a1" />);
     expect(screen.getByText(C.noHandOffInAttempt)).toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByLabelText("Loading participants")).toBeNull();
   });
 
   it("says a stopped call's participants are still being collected, instead of hiding them", async () => {
@@ -807,13 +807,13 @@ describe("CallWorkersPanel, a record not read yet or lost", () => {
     expect(
       screen.getByText("Collecting this call's participants…"),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByLabelText("Loading participants")).toBeNull();
   });
 
   it("still waits while the latest attempt's record is unread", () => {
     result = { data: null, isLoading: false, isError: false };
     render(<CallWorkersPanel callExecutionId="c1" />);
-    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getByLabelText("Loading participants")).toBeInTheDocument();
   });
 
   it("says an attempt lost to an infrastructure failure was lost, never that the app sent nothing", () => {

@@ -1,0 +1,673 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.estuary.dev",
+    "sha256": "6b668bb249f3185e662217e91b3f6b5578c6765a8061d0aff8de2c766e961516"
+  },
+  "tools": [
+    {
+      "name": "list_flow_captures",
+      "title": "List Estuary Flow flow captures",
+      "description": "Retrieve a paginated list of flow captures from Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/captures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flow captures per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flow_capture",
+      "title": "Get Estuary Flow flow capture",
+      "description": "Fetch full details for one Estuary Flow flow capture by flow_capture_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/captures/{flow_capture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_capture_id": {
+            "type": "string",
+            "description": "Estuary Flow flow capture identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "flow_capture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flow_capture",
+      "title": "Create Estuary Flow flow capture",
+      "description": "Create a new flow capture record in Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/captures"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Capture spec name"
+          },
+          "endpoint_connector": {
+            "type": "string",
+            "description": "Source connector image"
+          },
+          "bindings": {
+            "type": "array",
+            "description": "Captured collection bindings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "name",
+          "endpoint_connector",
+          "bindings"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flow_capture",
+      "title": "Update Estuary Flow flow capture",
+      "description": "Update fields on an existing Estuary Flow flow capture.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/captures/{flow_capture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_capture_id": {
+            "type": "string",
+            "description": "Estuary Flow flow capture identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Capture spec name"
+          },
+          "endpoint_connector": {
+            "type": "string",
+            "description": "Source connector image"
+          },
+          "bindings": {
+            "type": "array",
+            "description": "Captured collection bindings",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "flow_capture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_flow_capture",
+      "title": "Delete Estuary Flow flow capture",
+      "description": "Permanently delete a flow capture from Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/captures/{flow_capture_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_capture_id": {
+            "type": "string",
+            "description": "Estuary Flow flow capture identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "flow_capture_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flow_collections",
+      "title": "List Estuary Flow flow collections",
+      "description": "Retrieve a paginated list of flow collections from Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flow collections per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flow_collection",
+      "title": "Get Estuary Flow flow collection",
+      "description": "Fetch full details for one Estuary Flow flow collection by flow_collection_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/collections/{flow_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_collection_id": {
+            "type": "string",
+            "description": "Estuary Flow flow collection identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "flow_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flow_collection",
+      "title": "Create Estuary Flow flow collection",
+      "description": "Create a new flow collection record in Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/collections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Collection path"
+          },
+          "schema_uri": {
+            "type": "string",
+            "description": "JSON Schema definition"
+          },
+          "key_pointers": {
+            "type": "array",
+            "description": "Primary key JSON pointers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "name",
+          "schema_uri",
+          "key_pointers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_flow_collection",
+      "title": "Update Estuary Flow flow collection",
+      "description": "Update fields on an existing Estuary Flow flow collection.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/collections/{flow_collection_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_collection_id": {
+            "type": "string",
+            "description": "Estuary Flow flow collection identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Collection path"
+          },
+          "schema_uri": {
+            "type": "string",
+            "description": "JSON Schema definition"
+          },
+          "key_pointers": {
+            "type": "array",
+            "description": "Primary key JSON pointers",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "flow_collection_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_materializations",
+      "title": "List Estuary Flow materializations",
+      "description": "Retrieve a paginated list of materializations from Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/materializations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum materializations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_materialization",
+      "title": "Get Estuary Flow materialization",
+      "description": "Fetch full details for one Estuary Flow materialization by materialization_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/materializations/{materialization_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "materialization_id": {
+            "type": "string",
+            "description": "Estuary Flow materialization identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "materialization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_materialization",
+      "title": "Create Estuary Flow materialization",
+      "description": "Create a new materialization record in Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/materializations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Materialization name"
+          },
+          "destination_connector": {
+            "type": "string",
+            "description": "Destination connector image"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "name",
+          "destination_connector"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_materialization",
+      "title": "Update Estuary Flow materialization",
+      "description": "Update fields on an existing Estuary Flow materialization.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/materializations/{materialization_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "materialization_id": {
+            "type": "string",
+            "description": "Estuary Flow materialization identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Materialization name"
+          },
+          "destination_connector": {
+            "type": "string",
+            "description": "Destination connector image"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "materialization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_flow_derivations",
+      "title": "List Estuary Flow flow derivations",
+      "description": "Retrieve a paginated list of flow derivations from Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/derivations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum flow derivations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_flow_derivation",
+      "title": "Get Estuary Flow flow derivation",
+      "description": "Fetch full details for one Estuary Flow flow derivation by flow_derivation_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/derivations/{flow_derivation_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "flow_derivation_id": {
+            "type": "string",
+            "description": "Estuary Flow flow derivation identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "flow_derivation_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_flow_derivation",
+      "title": "Create Estuary Flow flow derivation",
+      "description": "Create a new flow derivation record in Estuary Flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/derivations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Derivation collection name"
+          },
+          "transform_language": {
+            "type": "string",
+            "description": "sql or typescript"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "name",
+          "transform_language"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "backfill_materialization",
+      "title": "Backfill Estuary materialization",
+      "description": "Re-materialize historical collection state to a destination.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/materializations/{materialization_id}/backfill"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "materialization_id": {
+            "type": "string",
+            "description": "Materialization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "materialization_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "validate_flow_spec",
+      "title": "Validate Estuary Flow spec",
+      "description": "Dry-run and schema-validate a Flow capture or derivation spec.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/specs/validate"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "spec_yaml": {
+            "type": "string",
+            "description": "YAML catalog specification"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.estuary.dev",
+        "required": [
+          "spec_yaml"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
