@@ -62,7 +62,7 @@ def admitted_seat_level(seat) -> int:
     Admin rule. A seat carrying an organization role text ("Owner", "Admin")
     cannot admit its holder as Workspace Admin and is capped at
     WORKSPACE_MEMBER."""
-    level = effective_seat_level(seat)
+    level = int(effective_seat_level(seat))
     if level >= Level.WORKSPACE_ADMIN and not seat_admits_workspace_admin(seat):
         return Level.WORKSPACE_MEMBER
     return level
