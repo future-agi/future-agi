@@ -18,8 +18,10 @@ import SkillEditorSession from '../editor/SkillEditorSession';
 import { useAuthoringOperation, AuthoringError } from '../editor/HotfixHeadReview';
 
 function Library({ scopeKey, state }) {
+  // Search, Filter panel rows, sort and paging stay in this React state, not in the URL; the view changes them only through onFilterChange.
   const [filters, setFilters] = useState({ page: 1, pageSize: 25, sort: 'updated', order: 'desc' });
-  const query = useContexts(filters);
+  // The rows on screen stay while the next search, filter, sort or page loads.
+  const query = useContexts(filters, { keepPrevious: true });
   const create = useCreateContext();
   const navigate = useNavigate();
   const proposedLinks = useLocation().state?.proposedLinks;
