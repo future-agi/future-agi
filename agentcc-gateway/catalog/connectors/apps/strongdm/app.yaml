@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "strongdm"
+version: "1.0.0"
+name: "strongDM"
+description: "Zero-trust access proxy providing just-in-time access to databases, servers, and K8s clusters."
+vendor:
+  name: "strongDM"
+  domains:
+    - "strongdm.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "pam"
+  - "zero-trust"
+  - "security"
+tags:
+  - "strongdm"
+  - "jit-access"
+  - "db-proxy"
+  - "ssh"
+docsUrl: "https://www.strongdm.com/docs/api/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.strongdm.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

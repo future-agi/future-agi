@@ -80,3 +80,7 @@ class HarnessSourceScenarioGeneration(models.Model):
     basis = models.JSONField()
     result = models.JSONField(default=dict)
     error = models.CharField(max_length=128, blank=True)
+    writer_output = models.JSONField(null=True, blank=True)
+    manual_retries = models.PositiveIntegerField(default=0, db_default=0)
+    writer_attempts = models.PositiveIntegerField(default=0, db_default=0)
+    usage_reports = models.JSONField(default=list, db_default=[], blank=True)

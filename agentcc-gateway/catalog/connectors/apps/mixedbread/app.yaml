@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "mixedbread"
+version: "1.0.0"
+name: "Mixedbread"
+description: "High-precision search embeddings, reranking models, and multimodal vector stores."
+vendor:
+  name: "Mixedbread AI"
+  domains:
+    - "mixedbread.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "embeddings"
+  - "reranking"
+  - "document-parsing"
+tags:
+  - "mixedbread"
+  - "mxbai"
+  - "embeddings"
+  - "parsing"
+docsUrl: "https://www.mixedbread.ai/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.mixedbread.ai/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

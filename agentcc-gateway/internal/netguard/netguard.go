@@ -36,7 +36,9 @@ const (
 
 var (
 	forbiddenNets = mustParseCIDRs(
-		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "255.255.255.255/32",
+		"0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4", "255.255.255.255/32",
+		// Discard-only (RFC 6666).
+		"100::/64",
 		// ::/8 holds ::, deprecated IPv4-compatible (::/96), IPv4-translated
 		// SIIT (::ffff:0:0/96), local-use NAT64 (64:ff9b:1::/48), and the rest
 		// of the zero block. ::1 matches loopbackNets first, IPv4-mapped
@@ -176,6 +178,14 @@ func DialContext(d net.Dialer, allowPrivate bool) func(ctx context.Context, netw
 		return check(address, allowPrivate)
 	}
 	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		// Fail closed on cloud metadata hostnames before any DNS lookup so
+		// neither DNS exfiltration nor a poisoned resolver can reach them.
+		if host, _, splitErr := net.SplitHostPort(address); splitErr == nil && IsMetadataHost(host) {
+			blocked := &BlockedError{Class: Forbidden}
+			slog.Warn("refused an outbound connection",
+				"address", address, "host", host, "class", blocked.Class)
+			return nil, &refusedError{blocked}
+		}
 		conn, err := d.DialContext(ctx, network, address)
 		var blocked *BlockedError
 		if errors.As(err, &blocked) {

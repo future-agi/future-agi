@@ -27,7 +27,7 @@ func TestSyncKeysErrorBodyIsRedacted(t *testing.T) {
 	if strings.Contains(msg, marker) {
 		t.Fatalf("error leaked credential: %s", msg)
 	}
-	if !strings.Contains(msg, "REDACTED") {
-		t.Fatalf("expected REDACTED in error: %s", msg)
+	if !strings.Contains(msg, "502") && !strings.Contains(msg, "status_class=5xx") {
+		t.Fatalf("expected status 502 or status_class=5xx in error: %s", msg)
 	}
 }

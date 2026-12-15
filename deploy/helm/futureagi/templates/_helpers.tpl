@@ -211,6 +211,16 @@ every run until the key is added. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* Where GATEWAY_POOL_MASTER_KEY lives: the chart's Secret when it is given
+inline, else with the application keys. */}}
+{{- define "futureagi.gatewayPoolSecretName" -}}
+{{- if .Values.secrets.gatewayPoolMasterKey -}}
+{{- include "futureagi.secretName" . -}}
+{{- else -}}
+{{- include "futureagi.appSecretName" . -}}
+{{- end -}}
+{{- end -}}
+
 {{/* env entry reading a Secret key: dict "name" "secret" "key" ["optional"]. */}}
 {{- define "futureagi.secretEnv" -}}
 - name: {{ .name }}

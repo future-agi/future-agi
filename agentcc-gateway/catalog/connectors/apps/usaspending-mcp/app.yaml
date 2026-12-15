@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "usaspending-mcp"
+version: "1.0.0"
+name: "USAspending.gov MCP"
+description: "Analyze federal agency budgets, prime contract awards, and research grants via USAspending MCP."
+vendor:
+  name: "U.S. Treasury"
+  domains:
+    - "usaspending.gov"
+eeCategory: "research"
+group: "other"
+categories:
+  - "public-data"
+  - "govcon"
+  - "federal-budget"
+tags:
+  - "usaspending"
+  - "grants"
+  - "awards"
+  - "mcp"
+docsUrl: "https://api.usaspending.gov/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.usaspending.gov/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

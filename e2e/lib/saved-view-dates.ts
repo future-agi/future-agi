@@ -203,7 +203,7 @@ export const readRows = async (
     if (apiIds.length === 0) {
       // UsersView hides the grid after a confirmed empty first page; the
       // UsersEmptyScreen is the UI witness, not a viewport we can wheel-scroll.
-      await expect(page.getByText('Setup Telemetry', { exact: true }))
+      await expect(page.getByText('Set up telemetry', { exact: true }))
         .toBeVisible({ timeout: UI_READY });
       await expect(page.getByText("Configure your application to send user ID's to Future AGI", { exact: true }))
         .toBeVisible({ timeout: UI_READY });

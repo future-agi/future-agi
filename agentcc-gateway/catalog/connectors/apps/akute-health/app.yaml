@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "akute-health"
+version: "1.0.0"
+name: "Akute Health"
+description: "Automate modern digital health EHR workflows, patient queues, labs, and prescriptions in Akute."
+vendor:
+  name: "Akute Health"
+  domains:
+    - "akutehealth.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "ehr"
+  - "digital-health"
+tags:
+  - "akute"
+  - "eprescribe"
+  - "labs"
+  - "dpc"
+docsUrl: "https://docs.akutehealth.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.akutehealth.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

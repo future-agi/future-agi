@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dose-spot"
+version: "1.0.0"
+name: "DoseSpot"
+description: "Embed Surescripts e-prescribing, EPCS controlled scripts, and formulary checks via DoseSpot."
+vendor:
+  name: "DoseSpot"
+  domains:
+    - "dosespot.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "healthcare"
+  - "eprescribe"
+  - "pharmacy"
+tags:
+  - "dosespot"
+  - "epcs"
+  - "rx"
+  - "formulary"
+docsUrl: "https://developers.dosespot.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.dosespot.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

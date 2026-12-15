@@ -9,9 +9,10 @@ import { HOST_API } from "src/config-global";
 import { AuthContext } from "./auth-context";
 import { confirmPendingAuthMethod } from "../../last-auth-method";
 import {
+  adoptRefreshCookie,
   clearTokens,
-  getRefreshToken,
-  setRefreshToken,
+  dropSosRefreshToken,
+  getLegacyRefreshToken,
   setRememberMe,
   setSession,
 } from "./utils";
@@ -133,6 +134,7 @@ export function AuthProvider({ children }) {
 
   const initialize = useCallback(async () => {
     try {
+      dropSosRefreshToken();
       const storedToken = localStorage.getItem(STORAGE_KEY);
       const current = storedToken ? await readStoredSession(storedToken) : null;
 
@@ -300,8 +302,10 @@ export function AuthProvider({ children }) {
     const user = userResponse.data;
 
     setSession(accessToken, pinResolvedOrganization(user));
-    if (refreshToken) {
-      setRefreshToken(refreshToken);
+    // The API kept the refresh token in its HttpOnly cookie when the response
+    // carries none. One still in the body is never stored.
+    if (!refreshToken) {
+      adoptRefreshCookie();
     }
 
     // Store user ID in sessionStorage for cross-tab user detection
@@ -371,9 +375,10 @@ export function AuthProvider({ children }) {
   const logout = useCallback(async () => {
     try {
       const accessToken = localStorage.getItem(STORAGE_KEY);
-      // Sent with the logout so the server retires this session's refresh
-      // token too; read it before the local tokens are cleared.
-      const refreshToken = getRefreshToken();
+      // A refresh token an older version of the app stored is sent with the
+      // logout so the server retires it too; read it before the local tokens
+      // are cleared. The API clears its cookie on logout.
+      const refreshToken = getLegacyRefreshToken();
       setSession(null);
       clearTokens();
       resetPostHogUser();
