@@ -1125,8 +1125,8 @@ describe("Skills library", () => {
       const tokenText = queryTokens().map((token) => token.textContent);
       expect(tokenText.some((text) => /^Latest test .* Failed$/.test(text))).toBe(true);
       expect(tokenText.some((text) => /^Last production change .* Made it worse$/.test(text))).toBe(true);
-      // Never the raw values.
-      for (const text of tokenText) expect(text).not.toMatch(/ (failed|worse)$/);
+      // Never the raw values ("is failed", "is worse").
+      for (const text of tokenText) expect(text).not.toMatch(/ is (failed|worse)$/);
     });
 
     it("reads a regression link as production made worse, with no label chip", () => {
@@ -1495,8 +1495,9 @@ describe("Skills library", () => {
     const request = api.list.mock.lastCall[0];
     expect(request).toMatchObject({ frontmatterKey: "metadata.owner", frontmatterOp: "is_set" });
     expect(request).not.toHaveProperty("frontmatterValue");
-    // Chips are read back from the URL, so this one names what was sent.
-    expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is not null/);
+    // Chips are read back from the URL, so this one names what was sent. The
+    // URL changes before the transition that re-renders the strip commits.
+    await waitFor(() => expect(chip("fm:metadata.owner")).toHaveTextContent(/Owner\s*is not null/));
   });
 });
 
