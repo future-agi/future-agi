@@ -6,13 +6,7 @@ import { ReleaseNotes } from "./CauseRows";
 import { BalanceNote, PairedBars } from "./ChipPopover";
 import InteractionGrid from "./InteractionGrid";
 import ToolSpeedProof from "./ToolSpeedProof";
-import {
-  LANE_ICON,
-  STATE,
-  STATE_WORD,
-  sourceTip,
-  toolProofOf,
-} from "./whyApi";
+import { LANE_ICON, STATE, STATE_WORD, sourceTip, toolProofOf } from "./whyApi";
 
 // The changes that were checked and are not the cause, one quiet line per
 // lane as the strip shows them: the change's icon, its name and "Not it",
@@ -78,12 +72,7 @@ function RuledOutRow({ row, unit, lowerWorse, result }) {
       data-lane={row.lane}
       data-state={row.state ?? STATE.NOT_IT}
     >
-      <Stack
-        direction="row"
-        alignItems="center"
-        gap={1}
-        sx={{ minHeight: 32 }}
-      >
+      <Stack direction="row" alignItems="center" gap={1} sx={{ minHeight: 32 }}>
         <Iconify
           icon={LANE_ICON[row.lane] ?? "solar:info-circle-linear"}
           width={14}

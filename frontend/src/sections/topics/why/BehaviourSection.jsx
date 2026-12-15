@@ -46,10 +46,7 @@ export default function BehaviourSection({
   // runs that are before and after (not two groups of requests, nor the same
   // runs scored by a new eval).
   const failing =
-    worse === true &&
-    (flips?.worse ?? 0) > 0 &&
-    !model?.groups &&
-    !measurement;
+    worse === true && (flips?.worse ?? 0) > 0 && !model?.groups && !measurement;
 
   const toggle = section.folded ? (
     <IconButton

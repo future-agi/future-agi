@@ -50,6 +50,7 @@ needs. No key or credential is written.
 
 from __future__ import annotations
 
+import json
 import random
 import uuid
 from collections import Counter
@@ -2042,6 +2043,43 @@ def seed_prompt(seed: ProjectSeed) -> dict:
     return found
 
 
+def align_cause(project: Project, prompt: dict) -> str:
+    """Once the spans are written, Why reads the release's prompt version from
+    them and names that change by its first span, not by the marker the seed
+    wrote. The saved explanation then takes the id the live read gives, so the
+    changes list marks the same change as its cause. Returns a line for the
+    command's output, or "" when nothing changed."""
+    from tracer.services.why import events as why_events
+
+    explanation = WhyExplanation._base_manager.filter(
+        id=explanation_id(project.id)
+    ).first()
+    if explanation is None:
+        return ""
+    result = explanation.result or {}
+    old = str(result.get("cause_event_id") or "")
+    window = (explanation.request or {}).get("window") or {}
+    start = parse_datetime(str(window.get("start") or ""))
+    end = parse_datetime(str(window.get("end") or ""))
+    release = SUPPORT.release
+    if not old or start is None or end is None or release is None:
+        return ""
+    ref = str(prompt[release.version])
+    found = why_events.collect(project, start, end, kinds={"prompt"}).get("events")
+    live = next(
+        (event for event in found or [] if str(event.get("ref") or "") == ref), None
+    )
+    if live is None or live["id"] == old:
+        return ""
+    # The id appears as a whole JSON string wherever the result names it.
+    text = json.dumps(result).replace(json.dumps(old), json.dumps(live["id"]))
+    explanation.result = json.loads(text)
+    WhyExplanation._base_manager.filter(pk=explanation.pk).update(
+        result=explanation.result
+    )
+    return f"Why: the explanation's cause now names the live change {live['id']}."
+
+
 def seed_explanation(seed: ProjectSeed, prompt: dict) -> WhyExplanation:
     """A saved explanation of the release topic's drop in resolution rate,
     scoped to that topic, built with the explainer's own analysis on the
@@ -2884,6 +2922,9 @@ class Command(BaseCommand):
 
         for done in published:
             self.stdout.write(done.backfill())
+        note = align_cause(support.project, prompt)
+        if note:
+            self.stdout.write(note)
         for line in demo_ask.seed_asks(plans, timeline, user):
             self.stdout.write(line)
         self.stdout.write(demo_ask.KEY_NOTE)

@@ -144,10 +144,7 @@ export default function ToolSpeedProof({ proof, width = 180 }) {
               label={`${held.label}, holding`}
             />
           )}
-          <Typography
-            variant="s3"
-            sx={{ fontVariantNumeric: "tabular-nums" }}
-          >
+          <Typography variant="s3" sx={{ fontVariantNumeric: "tabular-nums" }}>
             {held.text}
           </Typography>
         </Stack>

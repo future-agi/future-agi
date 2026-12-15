@@ -634,3 +634,42 @@ def test_scope_and_scale_are_checked(organization, workspace):
     assert not Project._base_manager.filter(
         pk=seed.project_id(organization.id, workspace.id, "support")
     ).exists()
+
+
+def test_the_explanation_takes_the_id_the_live_read_gives_its_cause(
+    organization, workspace, monkeypatch
+):
+    from tracer.services.why import events as why_events
+
+    _run(organization, workspace, scale=STORY_SCALE)
+    project = _project(organization, workspace)
+    explanation = WhyExplanation._base_manager.get(pk=seed.explanation_id(project.id))
+    old = explanation.result["cause_event_id"]
+    assert old in explanation.result["comparisons"]
+    release = seed.SUPPORT.release
+    template = seed.prompt_template_id(project.id)
+    prompt = {
+        "template": template,
+        release.version: seed.prompt_version_id(template, release.version),
+    }
+    live = f"prompt:{prompt[release.version]}:20261208T0900"
+    asked = []
+
+    def collect(project_, start, end, kinds=None, **_):
+        asked.append((project_.pk, kinds))
+        return {
+            "events": [
+                {"id": "prompt:other:20261201T0000", "ref": "other"},
+                {"id": live, "ref": str(prompt[release.version])},
+            ]
+        }
+
+    monkeypatch.setattr(why_events, "collect", collect)
+    assert live in seed.align_cause(project, prompt)
+    assert asked == [(project.pk, {"prompt"})]
+    explanation.refresh_from_db()
+    assert explanation.result["cause_event_id"] == live
+    assert live in explanation.result["comparisons"]
+    assert old not in explanation.result["comparisons"]
+    # A second run finds the ids already agree and changes nothing.
+    assert seed.align_cause(project, prompt) == ""

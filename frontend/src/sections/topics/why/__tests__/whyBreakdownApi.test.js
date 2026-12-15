@@ -604,12 +604,10 @@ describe("causeRows", () => {
     expect(row.diff).toEqual([]);
     expect(row.diffTitle).toBe("");
     const link = "https://ci.example.com/run/42";
-    expect(row.notes.map((note) => [note.name, note.text, note.href])).toEqual(
-      [
-        ["commit", "abc123", null],
-        ["url", link, link],
-      ],
-    );
+    expect(row.notes.map((note) => [note.name, note.text, note.href])).toEqual([
+      ["commit", "abc123", null],
+      ["url", link, link],
+    ]);
   });
 
   it("gives changes that landed together no notes or measures of their own", () => {

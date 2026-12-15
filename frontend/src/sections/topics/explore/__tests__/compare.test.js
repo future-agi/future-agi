@@ -304,9 +304,7 @@ describe("usePreviousReport", () => {
   // The report's full first page of runs, for the config's read; for the
   // others, the tests below answer each older run as failed (stopped).
   const fullList = (url) =>
-    url === "/configs/c1"
-      ? ok({ id: "c1", runs: newerRuns(FULL_PAGE) })
-      : null;
+    url === "/configs/c1" ? ok({ id: "c1", runs: newerRuns(FULL_PAGE) }) : null;
 
   it("reads at most 20 runs a lookup, then fails without retrying by itself", async () => {
     const shown = { ...current, config_id: "c1", previous_run_id: "s0" };

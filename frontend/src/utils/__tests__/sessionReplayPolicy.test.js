@@ -91,15 +91,17 @@ describe("sessionReplayPolicy", () => {
     "blocks the authentication or shared-link route %s by default",
     (pathname) => {
       expect(policy.isSessionReplayBlockedPath(pathname)).toBe(true);
-      expect(blocklistMatches(policy.SESSION_REPLAY_URL_BLOCKLIST, pathname)).toBe(
-        true,
-      );
+      expect(
+        blocklistMatches(policy.SESSION_REPLAY_URL_BLOCKLIST, pathname),
+      ).toBe(true);
     },
   );
 
   it("produces a PostHog regex block for every configured prefix", () => {
-    const { SESSION_REPLAY_URL_BLOCKLIST, SESSION_REPLAY_BLOCKED_PATH_PREFIXES } =
-      policy;
+    const {
+      SESSION_REPLAY_URL_BLOCKLIST,
+      SESSION_REPLAY_BLOCKED_PATH_PREFIXES,
+    } = policy;
     expect(SESSION_REPLAY_URL_BLOCKLIST).toHaveLength(
       SESSION_REPLAY_BLOCKED_PATH_PREFIXES.length,
     );
@@ -172,7 +174,9 @@ describe("replay input masking", () => {
     "always masks passwords on %s",
     (pathname) => {
       at(pathname);
-      expect(policy.maskReplayInput("secret", field("password"))).toBe("******");
+      expect(policy.maskReplayInput("secret", field("password"))).toBe(
+        "******",
+      );
       // A password field switched to text, as the recorder marks it.
       expect(
         policy.maskReplayInput(

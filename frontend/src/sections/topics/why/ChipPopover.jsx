@@ -88,13 +88,7 @@ function MiniTimeline({ explanation, event }) {
       aria-label="When it landed, against when the number started to move"
       data-testid="why-mini-timeline"
     >
-      <line
-        x1={6}
-        x2={W - 6}
-        y1={18}
-        y2={18}
-        stroke={theme.palette.divider}
-      />
+      <line x1={6} x2={W - 6} y1={18} y2={18} stroke={theme.palette.divider} />
       {ticks.map((t) => (
         <line
           key={t}

@@ -5,11 +5,7 @@ vi.mock(
   () => ({ MAX_HANDOVER: 2 }),
 );
 
-import {
-  checkEverySeed,
-  checkQuestion,
-  newReportSeed,
-} from "../topicHandoffs";
+import { checkEverySeed, checkQuestion, newReportSeed } from "../topicHandoffs";
 
 const ROWS = [
   { unit_id: "u1", time: "t1", user_id: "a" },

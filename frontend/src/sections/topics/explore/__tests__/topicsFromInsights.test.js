@@ -24,7 +24,13 @@ const runAt = (id, status, finished = null) => ({
   created_at: finished ?? "2026-10-20T00:00:00Z",
   finished_at: finished,
 });
-const report = (id, unit, lens, latest_run, runs) => ({ id, unit, lens, latest_run, runs });
+const report = (id, unit, lens, latest_run, runs) => ({
+  id,
+  unit,
+  lens,
+  latest_run,
+  runs,
+});
 
 describe("categoryResolution", () => {
   it("is the category's resolved share of its sessions", () => {
@@ -45,7 +51,10 @@ describe("categoryResolution", () => {
 describe("pickSources", () => {
   it("maps session reports to their Topics lens", () => {
     const sources = pickSources(configs);
-    expect(sources.short).toEqual({ config: failures, run: failures.latest_run });
+    expect(sources.short).toEqual({
+      config: failures,
+      run: failures.latest_run,
+    });
     expect(sources.want).toBeNull();
     expect(sources.feel).toBeNull();
   });
@@ -64,7 +73,12 @@ describe("pickSources", () => {
   it("takes the report whose newest finished run is newest", () => {
     const n1 = runAt("n1", "completed", "2026-10-12T00:00:00Z");
     const { want } = pickSources([
-      report("old", "sessions", "usage", runAt("o1", "completed", "2026-10-10")),
+      report(
+        "old",
+        "sessions",
+        "usage",
+        runAt("o1", "completed", "2026-10-10"),
+      ),
       // Its latest run failed; its run list holds a newer finished one.
       report("new", "sessions", "usage", runAt("n2", "failed"), [
         runAt("n2", "failed"),
@@ -120,7 +134,9 @@ describe("topicsOverview", () => {
       ...run,
       result: {
         ...run.result,
-        changes: { categories: [{ category_id: "3ffe0720fc9b", is_new: true }] },
+        changes: {
+          categories: [{ category_id: "3ffe0720fc9b", is_new: true }],
+        },
       },
     });
     const byId = Object.fromEntries(fresh.topics.map((t) => [t.id, t]));

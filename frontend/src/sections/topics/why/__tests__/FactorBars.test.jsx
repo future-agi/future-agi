@@ -295,7 +295,9 @@ describe("FactorBars", () => {
   it("keeps to the word budget: a short title, no caption, short rows", () => {
     renderBars(costFactorsModel(costOverlapExplanation()));
     const block = screen.getByTestId("why-factors");
-    expect(within(block).getByRole("heading")).toHaveTextContent(/^Cost per run$/);
+    expect(within(block).getByRole("heading")).toHaveTextContent(
+      /^Cost per run$/,
+    );
     factorRows().forEach((row) => expect(wordsIn(row)).toBeLessThanOrEqual(5));
     expect(wordsIn(block)).toBeLessThanOrEqual(12);
   });

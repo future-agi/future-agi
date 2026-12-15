@@ -338,7 +338,9 @@ function Crumbs({ root, crumbsAfter, lens = null }) {
       }}
     >
       <Crumb crumb={root} />
-      {rest.map((crumb) => <Crumb key={crumb.key} crumb={crumb} />)}
+      {rest.map((crumb) => (
+        <Crumb key={crumb.key} crumb={crumb} />
+      ))}
     </Breadcrumbs>
   );
 }

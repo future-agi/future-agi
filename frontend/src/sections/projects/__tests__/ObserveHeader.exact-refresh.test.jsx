@@ -418,11 +418,7 @@ describe("ObserveHeader exact aggregation refresh state", () => {
 
       try {
         render(
-          <ObserveHeader
-            text={text}
-            refreshData={vi.fn()}
-            {...filterProps}
-          />,
+          <ObserveHeader text={text} refreshData={vi.fn()} {...filterProps} />,
         );
 
         const exportButton = screen.getByRole("button", {

@@ -144,7 +144,9 @@ describe("Observe and Error Feed change analysis", () => {
     });
     const route = screen.getByTestId("location");
     await waitFor(() =>
-      expect(route).toHaveTextContent("/dashboard/insights/p1/reports/why/solution"),
+      expect(route).toHaveTextContent(
+        "/dashboard/insights/p1/reports/why/solution",
+      ),
     );
     expect(route).toHaveTextContent("observe-graph");
     expect(route).not.toHaveTextContent("private segment");

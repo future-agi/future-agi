@@ -701,12 +701,7 @@ function ScopeCard({
           ) : (
             <Typography variant="caption" color="text.secondary" component="p">
               {status || about}
-              {useView && (
-                <>
-                  {" "}
-                  {useView}
-                </>
-              )}
+              {useView && <> {useView}</>}
             </Typography>
           )}
           {!fixed && (

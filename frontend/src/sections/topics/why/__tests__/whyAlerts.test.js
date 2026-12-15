@@ -178,9 +178,8 @@ describe("monitorFor", () => {
   it("reads the output type whatever its spelling", () => {
     for (const output of ["PASS_FAIL", "pass_fail", "Pass/Fail"]) {
       expect(
-        monitorFor(
-          withMetric({ type: "eval_metric", id: EVAL_ID, output }),
-        )?.choice,
+        monitorFor(withMetric({ type: "eval_metric", id: EVAL_ID, output }))
+          ?.choice,
       ).toBe("Passed");
     }
   });

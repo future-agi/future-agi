@@ -457,7 +457,9 @@ describe("The example's trace view", () => {
       },
     });
     renderPage();
-    expect(within(pairOf()).queryByRole("button", { name: "Trace" })).toBeNull();
+    expect(
+      within(pairOf()).queryByRole("button", { name: "Trace" }),
+    ).toBeNull();
   });
 });
 

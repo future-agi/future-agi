@@ -97,7 +97,10 @@ const renderAt = (search = "") =>
     <ThemeProvider theme={theme}>
       <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
         <Routes>
-          <Route path={`${HUB}/:observeId/topics`} element={<TopicsOverview />} />
+          <Route
+            path={`${HUB}/:observeId/topics`}
+            element={<TopicsOverview />}
+          />
           <Route
             path={`${HUB}/:observeId/topics/:lens/:topicId`}
             element={<TopicProbe />}
@@ -1481,7 +1484,10 @@ const renderWithMenu = (search = "?lens=short") =>
     <ThemeProvider theme={theme}>
       <MemoryRouter initialEntries={[`${HUB}/p1/topics${search}`]}>
         <Routes>
-          <Route path={`${HUB}/:observeId/topics`} element={<TopicsOverview />} />
+          <Route
+            path={`${HUB}/:observeId/topics`}
+            element={<TopicsOverview />}
+          />
           <Route
             path={`${HUB}/:observeId/topics/:lens/:topicId`}
             element={<TopicProbe />}
@@ -1529,9 +1535,7 @@ describe("TopicsOverview row menu", () => {
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Explain in Reports" }),
     );
-    await waitFor(() =>
-      expect(landed().pathname).toBe(`${HUB}/p1/reports`),
-    );
+    await waitFor(() => expect(landed().pathname).toBe(`${HUB}/p1/reports`));
     expect(collectRunUnits).toHaveBeenCalledWith(
       run.id,
       { category_id: TOPIC_ID },

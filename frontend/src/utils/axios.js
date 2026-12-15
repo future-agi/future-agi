@@ -2426,9 +2426,13 @@ export const endpoints = {
     testPlayground: (id) =>
       apiPath("/agentcc/gateways/{id}/test-playground/", { id: id }),
     testPlaygroundStream: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", { id }),
+      uncontractedApiPath("/agentcc/gateways/{id}/test-playground-stream/", {
+        id,
+      }),
     managedModels: uncontractedApiPath("/agentcc/managed-models/"),
-    managedModelsCatalog: uncontractedApiPath("/agentcc/managed-models/catalog/"),
+    managedModelsCatalog: uncontractedApiPath(
+      "/agentcc/managed-models/catalog/",
+    ),
     toggleGuardrail: (id) =>
       apiPath("/agentcc/gateways/{id}/toggle-guardrail/", { id: id }),
     updateGuardrail: (id) =>
@@ -2508,9 +2512,12 @@ export const endpoints = {
       "/agentcc/connectors/oauth-clients/",
     ),
     connectorOAuthClient: (credentialId) =>
-      uncontractedApiPath("/agentcc/connectors/oauth-clients/{credential_id}/", {
-        credential_id: credentialId,
-      }),
+      uncontractedApiPath(
+        "/agentcc/connectors/oauth-clients/{credential_id}/",
+        {
+          credential_id: credentialId,
+        },
+      ),
     connectorAdd: (appId) =>
       uncontractedApiPath("/agentcc/connectors/apps/{app_id}/add/", {
         app_id: appId,

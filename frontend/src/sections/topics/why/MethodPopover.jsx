@@ -68,11 +68,7 @@ export default function MethodPopover({ anchorEl, onClose }) {
         </Box>
         <Stack gap={0.5} data-testid="why-method-confidence">
           {CONFIDENCE_MEANING.map(({ key, text }) => (
-            <Typography
-              key={key}
-              variant="s3"
-              sx={{ color: "text.secondary" }}
-            >
+            <Typography key={key} variant="s3" sx={{ color: "text.secondary" }}>
               <Box
                 component="span"
                 sx={{ fontWeight: 600, color: "text.primary" }}

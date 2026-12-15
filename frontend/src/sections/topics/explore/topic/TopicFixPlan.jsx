@@ -399,8 +399,7 @@ export default function TopicFixPlan({
       setActive(null);
       leaveAction();
     } catch {
-      if (mounted.current)
-        setError("Could not remove the alert. Try again.");
+      if (mounted.current) setError("Could not remove the alert. Try again.");
     } finally {
       if (mounted.current) setPending(false);
     }

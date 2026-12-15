@@ -318,10 +318,10 @@ const ObserveHeader = ({
     );
     const activeTab = selectedTab ?? headerConfig?.selectedTab ?? "trace";
     const localFilters = isSessionsExport
-      ? (filterSession ?? headerConfig?.filterSession)
+      ? filterSession ?? headerConfig?.filterSession
       : activeTab === "span"
-        ? (filterSpan ?? headerConfig?.filterSpan)
-        : (filterTrace ?? headerConfig?.filterTrace);
+        ? filterSpan ?? headerConfig?.filterSpan
+        : filterTrace ?? headerConfig?.filterTrace;
 
     let combinedFilters = Array.isArray(localFilters) ? [...localFilters] : [];
     const viewConfig =
@@ -431,7 +431,12 @@ const ObserveHeader = ({
         sx={{ minHeight: 38 }}
       >
         {/* ── Left: Back + Project dropdown + Tag icon ── */}
-        <Box display="flex" alignItems="center" gap={1.5} flexWrap={isLLMTracingTab ? "wrap" : undefined}>
+        <Box
+          display="flex"
+          alignItems="center"
+          gap={1.5}
+          flexWrap={isLLMTracingTab ? "wrap" : undefined}
+        >
           {/* Back button */}
           <Button
             variant="outlined"

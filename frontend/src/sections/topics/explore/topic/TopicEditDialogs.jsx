@@ -159,7 +159,10 @@ function MergeTargets({
       item?.id &&
       item.id !== topicId &&
       !item.parent_id &&
-      (!words || String(item.name ?? "").toLowerCase().includes(words)),
+      (!words ||
+        String(item.name ?? "")
+          .toLowerCase()
+          .includes(words)),
   );
   if (!targets.length)
     return (

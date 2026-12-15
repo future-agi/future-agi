@@ -303,8 +303,7 @@ PairTraces.propTypes = {
   pair: PropTypes.shape({
     before: PropTypes.shape({ traceId: PropTypes.string.isRequired })
       .isRequired,
-    after: PropTypes.shape({ traceId: PropTypes.string.isRequired })
-      .isRequired,
+    after: PropTypes.shape({ traceId: PropTypes.string.isRequired }).isRequired,
   }).isRequired,
   /** The explanation's project, which the trace reads are pinned to. */
   projectId: PropTypes.string.isRequired,

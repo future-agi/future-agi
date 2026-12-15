@@ -1039,7 +1039,10 @@ export default function AskRunView({
   // each answer's share (shown side by side, so they add up to 100%), which
   // question they count, and how a user's answer is decided.
   const splitShares = split
-    ? formatShares(split.labels.map((entry) => entry.count), split.answered)
+    ? formatShares(
+        split.labels.map((entry) => entry.count),
+        split.answered,
+      )
     : [];
   const numbersDetail =
     inHub && split

@@ -402,10 +402,9 @@ describe("The CI calls", () => {
     // need sh and jq, as the CI runner has.
     const lines = markerShellSnippet(odd).split("\n");
     const start = lines.findIndex((line) => line.startsWith("BODY="));
-    const script = [
-      ...lines.slice(start, start + 2),
-      'printf %s "$BODY"',
-    ].join("\n");
+    const script = [...lines.slice(start, start + 2), 'printf %s "$BODY"'].join(
+      "\n",
+    );
     const name = 'v1 "rc" \\ $HOME `id` it\'s';
     const at = "2026-12-05T10:30:00Z";
     const run = spawnSync("sh", ["-c", script], {

@@ -86,24 +86,24 @@ describe("sectionOf", () => {
   });
 
   it("puts the flip bar and the example on a cause or a new eval only", () => {
-    expect(
-      showsPairs({ verdict: { kind: "cause" }, family: "agent" }),
-    ).toBe(true);
+    expect(showsPairs({ verdict: { kind: "cause" }, family: "agent" })).toBe(
+      true,
+    );
     expect(
       showsPairs({ verdict: { kind: "cause" }, family: "measurement" }),
     ).toBe(true);
     // A single cause that is a new mix of requests, or a verdict that is not
     // a single cause, gets neither.
-    expect(
-      showsPairs({ verdict: { kind: "cause" }, family: "users" }),
-    ).toBe(false);
+    expect(showsPairs({ verdict: { kind: "cause" }, family: "users" })).toBe(
+      false,
+    );
     expect(showsPairs({ verdict: { kind: "cause" } })).toBe(false);
     expect(
       showsPairs({ verdict: { kind: "partial" }, family: "measurement" }),
     ).toBe(false);
-    expect(
-      showsPairs({ verdict: { kind: "overlap" }, family: "agent" }),
-    ).toBe(false);
+    expect(showsPairs({ verdict: { kind: "overlap" }, family: "agent" })).toBe(
+      false,
+    );
     expect(showsPairs(null)).toBe(false);
   });
 });
@@ -423,9 +423,9 @@ describe("flipsOf", () => {
       same: 135,
       matchedOn: "same kind of request, same tool reply",
     });
-    expect(
-      flipsOf({ flips: { worse: 3, better: 0, same: 0 } }).matchedOn,
-    ).toBe("");
+    expect(flipsOf({ flips: { worse: 3, better: 0, same: 0 } }).matchedOn).toBe(
+      "",
+    );
   });
 
   it.each([
@@ -556,7 +556,13 @@ describe("examplePairOf", () => {
 describe("the path's step times and failing reply", () => {
   it("reads a step's median time, never a ghost's", () => {
     const path = pathOf({
-      a: { share: 0.5, steps: [{ name: "x", ms: 420 }, { name: "y", ms: 0 }] },
+      a: {
+        share: 0.5,
+        steps: [
+          { name: "x", ms: 420 },
+          { name: "y", ms: 0 },
+        ],
+      },
       b: {
         share: 0.5,
         steps: [
@@ -788,13 +794,11 @@ describe("See all", () => {
 
   it("splits only by a version or a model", () => {
     const result = explanation().result;
-    expect(versionSplitOf({ ...result, cause_event_id: MODEL_EVENT })).toEqual(
-      {
-        lane: "model",
-        value: "claude-haiku-5-5",
-        label: "claude-haiku-5-5",
-      },
-    );
+    expect(versionSplitOf({ ...result, cause_event_id: MODEL_EVENT })).toEqual({
+      lane: "model",
+      value: "claude-haiku-5-5",
+      label: "claude-haiku-5-5",
+    });
     expect(
       versionSplitOf({ ...result, cause_event_id: null, waterfall: [] }),
     ).toBeNull();

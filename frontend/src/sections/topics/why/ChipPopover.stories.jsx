@@ -55,7 +55,9 @@ const sideBySide = async () => {
     dialog.querySelector(`[data-testid="${id}"]`).getBoundingClientRect(),
   );
   const pictures = [
-    ...dialog.querySelectorAll('[data-testid="why-tool-proof"] svg[role="img"]'),
+    ...dialog.querySelectorAll(
+      '[data-testid="why-tool-proof"] svg[role="img"]',
+    ),
   ].map((picture) => picture.getBoundingClientRect());
   await expect(pictures).toHaveLength(2);
   for (const rect of pictures) {

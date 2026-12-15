@@ -2108,9 +2108,7 @@ describe("Restore", () => {
       renderPage();
       fireEvent.click(action());
       const drawer = screen.getByRole("dialog", { name: "Restore v2.3" });
-      expect(
-        within(drawer).getByText("Prompts · Support"),
-      ).toBeInTheDocument();
+      expect(within(drawer).getByText("Prompts · Support")).toBeInTheDocument();
       fireEvent.click(within(drawer).getByRole("button", { name: "Cancel" }));
       expect(post).not.toHaveBeenCalled();
     } finally {

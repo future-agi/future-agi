@@ -20,12 +20,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
 import { setTopicsTabOverride } from "../../topicsTabFlag";
 import { setWhyExplainerOverride } from "../whyExplainerFlag";
 import { REPLAY_ACTION, registerWhyAction } from "../whyActions";
-import {
-  causeRows,
-  countWords,
-  doseModel,
-  niceTicks,
-} from "../whyApi";
+import { causeRows, countWords, doseModel, niceTicks } from "../whyApi";
 import DoseChart from "../DoseChart";
 import WhyPage from "../WhyPage";
 import {
@@ -373,7 +368,9 @@ describe("doseModel", () => {
   });
 
   it("draws no bracket for a change that is not the cause", () => {
-    const model = modelOf(doseExplanation({ result: { cause_event_id: null } }));
+    const model = modelOf(
+      doseExplanation({ result: { cause_event_id: null } }),
+    );
     expect(model.title).toBe("Fitted line falls");
     expect(model.bracket).toBeNull();
   });
@@ -731,9 +728,9 @@ describe("The dose chart on the page", () => {
       doseExplanation({ result: { series: { unit: "%", points } } }),
     );
     openCause();
-    expect(
-      within(dose()).getByRole("heading", { level: 4 }),
-    ).toHaveTextContent("Fitted line rises");
+    expect(within(dose()).getByRole("heading", { level: 4 })).toHaveTextContent(
+      "Fitted line rises",
+    );
     expect(within(dose()).getByTestId("why-dose-fit")).toHaveAttribute(
       "stroke",
       light.palette.status.success.solid,
@@ -907,9 +904,11 @@ describe.each([
         backgroundColor: theme.palette.text.tertiary,
       }),
     );
-    screen.getAllByTestId("why-dose-y-tick").forEach((tick) =>
-      expect(tick).toHaveStyle({ color: theme.palette.text.tertiary }),
-    );
+    screen
+      .getAllByTestId("why-dose-y-tick")
+      .forEach((tick) =>
+        expect(tick).toHaveStyle({ color: theme.palette.text.tertiary }),
+      );
     expect(screen.getByTestId("why-dose-bracket-label")).toHaveStyle({
       color: theme.palette.text.secondary,
     });

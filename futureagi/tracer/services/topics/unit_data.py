@@ -111,7 +111,7 @@ def _in_window(span, window) -> bool:
     end = window[1]
     if isinstance(start, datetime) and isinstance(end, datetime):
         return _as_utc(start) < _as_utc(end)
-    return start < end
+    return bool(start < end)
 
 
 def _roots(project_id: str, unit: str, ids: list[str], window) -> dict[str, list]:

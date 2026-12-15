@@ -531,8 +531,7 @@ export const BASELINE_SOURCE = {
   state: "before_after",
   origin: "",
   event_id: null,
-  word:
-    "Before and after v1.4.2; fewer than four weeks before it, so no same-weekday baseline",
+  word: "Before and after v1.4.2; fewer than four weeks before it, so no same-weekday baseline",
 };
 
 // Filters an explanation can be asked inside, as the server keeps them.

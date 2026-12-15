@@ -311,9 +311,7 @@ describe("Alerts from an explanation", () => {
       threshold_operator: "less_than",
       critical_threshold_value: 0.88,
     });
-    expect(axios.post.mock.calls[0][1]).not.toHaveProperty(
-      "slack_webhook_url",
-    );
+    expect(axios.post.mock.calls[0][1]).not.toHaveProperty("slack_webhook_url");
   });
 
   it("offers an alert if a change for the better is reversed", async () => {

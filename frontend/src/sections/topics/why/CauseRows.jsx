@@ -268,9 +268,7 @@ function CauseRow({ row, unit, digits, delta, worse }) {
           data-testid="why-cause-body"
           sx={{ pl: 3.5, pb: 1.5 }}
         >
-          {diff.length > 0 && (
-            <PromptDiff lines={diff} title={row.diffTitle} />
-          )}
+          {diff.length > 0 && <PromptDiff lines={diff} title={row.diffTitle} />}
           {dose && (
             <DoseChart
               model={dose}

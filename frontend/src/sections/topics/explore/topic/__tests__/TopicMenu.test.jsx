@@ -208,9 +208,7 @@ describe("rename", () => {
       name: "Refund state",
     });
     await waitFor(() =>
-      expect(
-        screen.queryByRole("dialog", { name: "Rename topic" }),
-      ).toBeNull(),
+      expect(screen.queryByRole("dialog", { name: "Rename topic" })).toBeNull(),
     );
   });
 

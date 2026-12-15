@@ -128,7 +128,10 @@ function alertName(label, condition) {
   const head =
     chars.length <= room
       ? label
-      : `${chars.slice(0, room - 1).join("").trimEnd()}…`;
+      : `${chars
+          .slice(0, room - 1)
+          .join("")
+          .trimEnd()}…`;
   return `${head} ${condition}`;
 }
 

@@ -885,9 +885,9 @@ describe("Word caps", () => {
     expect(
       wordsIn(within(proof).getByText("By prompt version and model")),
     ).toBeLessThanOrEqual(6);
-    expect(wordsIn(within(proof).getByTestId("why-balance"))).toBeLessThanOrEqual(
-      6,
-    );
+    expect(
+      wordsIn(within(proof).getByTestId("why-balance")),
+    ).toBeLessThanOrEqual(6);
     for (const cell of within(proof).getAllByTestId("why-grid-cell")) {
       expect(wordsIn(cell)).toBeLessThanOrEqual(1);
     }

@@ -128,9 +128,7 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
   const observed =
     `${points.length} days observed, ${shareText(minX)} to ` +
     `${shareText(maxX)} rollout` +
-    (extrapolated.length
-      ? `; ${extrapolated.join(" and ")} extrapolated`
-      : "");
+    (extrapolated.length ? `; ${extrapolated.join(" and ")} extrapolated` : "");
   const label = [
     `${title}: ${slopeText}, ${DOSE_AXIS.toLowerCase()}`,
     observed,

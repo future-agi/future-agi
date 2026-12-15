@@ -217,7 +217,9 @@ const evalTile = () => screen.getByRole("button", { name: /Create eval/ });
 const posts = (url) => http.post.mock.calls.filter(([u]) => u === url);
 
 async function openDrawer() {
-  await waitFor(() => expect(evalTile()).toHaveTextContent("Every new session"));
+  await waitFor(() =>
+    expect(evalTile()).toHaveTextContent("Every new session"),
+  );
   fireEvent.click(evalTile());
   return screen.findByRole("presentation");
 }
@@ -352,7 +354,9 @@ describe("CloseLoop", () => {
     expect(screen.queryByRole("button", { name: `goal ${GOAL}` })).toBeNull();
     expect(screen.queryByText(/\/4 done/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Create eval/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Watch after release/ })).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /Watch after release/ }),
+    ).toBeNull();
     expect(http.get).not.toHaveBeenCalled();
   });
 
@@ -420,7 +424,9 @@ describe("CloseLoop", () => {
       renderCard();
       const drawer = await openDrawer();
       expect(
-        await within(drawer).findByText("Not enough credits left for this run."),
+        await within(drawer).findByText(
+          "Not enough credits left for this run.",
+        ),
       ).toBeInTheDocument();
       expect(
         within(drawer).getByRole("button", { name: "Create eval" }),
@@ -555,7 +561,10 @@ describe("CloseLoop", () => {
     });
 
     it("leaves the step undone with the error when the start fails", async () => {
-      state.failStart = { statusCode: 400, result: "That scope can't be read." };
+      state.failStart = {
+        statusCode: 400,
+        result: "That scope can't be read.",
+      };
       renderCard();
       const drawer = await openDrawer();
       await within(drawer).findByText("1,000 of 4,210 sessions");

@@ -2961,8 +2961,8 @@ describe("a sample size typed in", () => {
       // composer: its 240 px floor and its share of the row apply only side
       // by side.
       const card = own(
-        screen.getByRole("radio", { name: /Every one of the 42/ })
-          .parentElement.parentElement,
+        screen.getByRole("radio", { name: /Every one of the 42/ }).parentElement
+          .parentElement,
       ).join("|");
       const base = css.match(new RegExp(`(^|[}\\s])\\.(${card})\\{[^}]*\\}`));
       expect(base?.[0]).toMatch(/(\{|;)flex:none/);
