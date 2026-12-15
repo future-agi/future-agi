@@ -108,6 +108,14 @@ logger = structlog.get_logger(__name__)
 IDLE_SECONDS = 15 * 60
 # The sandbox is created with this lifetime and never renewed, so no session outlives it.
 MAX_SESSION_SECONDS = 4 * 60 * 60
+
+
+def _session_ttl_seconds() -> int:
+    """Sandbox lifetime for an RL session, clamped to ``ALK_E2B_MAX_TTL_SECONDS`` when set."""
+    max_ttl = int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0) or 0)
+    if max_ttl > 0:
+        return min(MAX_SESSION_SECONDS, max_ttl)
+    return MAX_SESSION_SECONDS
 SANDBOX_PORT = 8788
 SANDBOX_ROOT = "/work/rl-sandbox"
 # The sandbox loads only from inside its root: the environment release and suite release.
@@ -1176,7 +1184,7 @@ def touch_session(session: RlSession) -> RlSession:
             # Never past the sandbox's own lifetime, nor a starting session past its boot's.
             # Postgres's LEAST skips the NULL a session that is not starting gives.
             expires_at=Least(
-                F("created_at") + timedelta(seconds=MAX_SESSION_SECONDS),
+                F("created_at") + timedelta(seconds=_session_ttl_seconds()),
                 Value(now + timedelta(seconds=IDLE_SECONDS)),
                 Case(
                     When(
@@ -2465,7 +2473,7 @@ def _boot(
         simulator_env = _with_ephemeral_sandbox_key(
             _platform_simulator_material(),
             run_id=key_run_id,
-            ttl_seconds=MAX_SESSION_SECONDS,
+            ttl_seconds=_session_ttl_seconds(),
         )
         try:
             # A ready environment has no job of the organization's: no customer egress of its own.
@@ -2503,7 +2511,7 @@ def _boot(
                 cpu_units=int(getattr(settings, "ALK_E2B_TEMPLATE_CPU_UNITS", 4)),
                 memory_mb=int(getattr(settings, "ALK_E2B_TEMPLATE_MEMORY_MB", 8192)),
                 disk_gb=int(getattr(settings, "ALK_E2B_TEMPLATE_DISK_GB", 10)),
-                ttl_seconds=MAX_SESSION_SECONDS,
+                ttl_seconds=_session_ttl_seconds(),
                 os_user=str(
                     getattr(settings, "ALK_HOSTED_SANDBOX_OS_USER", "svc-control")
                 ),
@@ -2558,7 +2566,7 @@ def _boot(
                         activate_slot(
                             slot.id,
                             provider_ref=exc.unverified_sandbox_id,
-                            ttl_seconds=MAX_SESSION_SECONDS,
+                            ttl_seconds=_session_ttl_seconds(),
                             kind=SandboxSlot.Kind.RL_SESSION,
                             owner_id=str(session.id),
                             organization_id=session.organization_id,
@@ -2587,7 +2595,7 @@ def _boot(
                         activate_slot(
                             slot.id,
                             provider_ref=unverified_id,
-                            ttl_seconds=MAX_SESSION_SECONDS,
+                            ttl_seconds=_session_ttl_seconds(),
                             kind=SandboxSlot.Kind.RL_SESSION,
                             owner_id=str(session.id),
                             organization_id=session.organization_id,
@@ -2599,7 +2607,7 @@ def _boot(
             activate_slot(
                 slot.id,
                 provider_ref=str(sandbox.id),
-                ttl_seconds=MAX_SESSION_SECONDS,
+                ttl_seconds=_session_ttl_seconds(),
                 kind=SandboxSlot.Kind.RL_SESSION,
                 owner_id=str(session.id),
                 organization_id=session.organization_id,
@@ -2684,7 +2692,7 @@ def _boot(
         )
         raise _refuse(SANDBOX_ISOLATION_UNAVAILABLE, ISOLATION_MESSAGE, 503) from exc
     preview = provider.create_preview_url(
-        sandbox, SANDBOX_PORT, expires_in_seconds=MAX_SESSION_SECONDS
+        sandbox, SANDBOX_PORT, expires_in_seconds=_session_ttl_seconds()
     )
     health = _wait_until_up(preview)
     isolation = health.get("isolation")
