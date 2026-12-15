@@ -3924,12 +3924,15 @@ class EvaluationRunner:
                             "evaluation_run_usage_declined",
                             eval_id=str(self.user_eval_metric_id),
                         )
-                    metric_qs = UserEvalMetric.objects.filter(
-                        id=self.user_eval_metric_id
+                    filter_args = (
+                        (~models.Q(status=StatusType.FAILED.value),)
+                        if final_status == StatusType.COMPLETED.value
+                        else ()
                     )
-                    if final_status == StatusType.COMPLETED.value:
-                        metric_qs = metric_qs.exclude(status=StatusType.FAILED.value)
-                    if metric_qs.update(status=final_status):
+                    updated = UserEvalMetric.objects.filter(
+                        *filter_args, id=self.user_eval_metric_id
+                    ).update(status=final_status)
+                    if updated is None or updated:
                         self.user_eval_metric.status = final_status
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
@@ -4041,10 +4044,15 @@ class EvaluationRunner:
                         "evaluation_run_usage_declined",
                         eval_id=str(self.user_eval_metric_id),
                     )
-                metric_qs = UserEvalMetric.objects.filter(id=self.user_eval_metric_id)
-                if final_status == StatusType.COMPLETED.value:
-                    metric_qs = metric_qs.exclude(status=StatusType.FAILED.value)
-                if metric_qs.update(status=final_status):
+                filter_args = (
+                    (~models.Q(status=StatusType.FAILED.value),)
+                    if final_status == StatusType.COMPLETED.value
+                    else ()
+                )
+                updated = UserEvalMetric.objects.filter(
+                    *filter_args, id=self.user_eval_metric_id
+                ).update(status=final_status)
+                if updated is None or updated:
                     self.user_eval_metric.status = final_status
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
