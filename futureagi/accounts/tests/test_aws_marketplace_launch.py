@@ -1118,11 +1118,11 @@ class TestVerifyTokenCreatesUnlinkedCustomer:
         access = issue_tokens(user)["access"]
         new_customer_id = f"synthetic-unlinked-{uuid4().hex[:8]}"
         service = _aws_service()
-        service.resolve_customer_token.return_value = {
-            "CustomerIdentifier": new_customer_id,
-            "CustomerAWSAccountId": "111122223333",
-            "ProductCode": PRODUCT_CODE,
-        }
+        service.resolve_customer_token.return_value = (
+            new_customer_id,
+            "111122223333",
+            PRODUCT_CODE,
+        )
 
         client = APIClient()
         body = urllib.parse.urlencode(
