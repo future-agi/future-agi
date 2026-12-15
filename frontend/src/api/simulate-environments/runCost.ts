@@ -1,12 +1,17 @@
 import { useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getHarnessJob, listHarnessJobs } from "src/api/harness/harness";
 import type {
   HarnessJobReadApi,
   RunCostDetailApi,
 } from "src/generated/api-contracts/api.schemas";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
-const COST_POLL_MS = 5000;
+const COST_POLL_MS = MIN_FALLBACK_POLL_MS;
 
 export const MAX_RUN_CREDITS = 2_147_483_647;
 export const SIMULATION_CREDIT_USD = 0.01;
@@ -140,6 +145,22 @@ export function useRunCostDetail(
     resolvedJobIdRef.current = harnessJobId;
   }
 
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(executionId) && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.test_execution_id === String(executionId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        (event.test_execution_id === String(executionId) ||
+          (resolvedJobIdRef.current !== null &&
+            event.job_id === String(resolvedJobIdRef.current)))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: runCostDetailKey(executionId) });
+    },
+  });
+
   return useQuery<RunCostDetailApi | null>({
     queryKey: runCostDetailKey(executionId),
     queryFn: async () => {
@@ -151,15 +172,18 @@ export function useRunCostDetail(
       if (result.jobId) resolvedJobIdRef.current = result.jobId;
       return result.cost;
     },
-    enabled: Boolean(executionId) && enabled,
+    enabled: isEnabled,
     retry: false,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) => {
-      if (!enabled) return false;
       const state = query.state.data?.state;
-      if (live || state === "running" || state === "provisional") {
-        return COST_POLL_MS;
-      }
-      return false;
+      const active =
+        enabled && (live || state === "running" || state === "provisional");
+      return fallbackRefetchInterval(query, {
+        active,
+        baseMs: COST_POLL_MS,
+      });
     },
     meta: { errorHandled: true },
   });

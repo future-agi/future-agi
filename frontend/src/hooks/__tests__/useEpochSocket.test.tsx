@@ -151,6 +151,21 @@ describe("useEpochSocket", () => {
     expect(onEventA).toHaveBeenCalledWith(frame);
     expect(onEventB).toHaveBeenCalledWith(frame);
 
+    const envFrame = {
+      type: "environment_update",
+      data: {
+        resource: "harness_job",
+        organization_id: "org-1",
+        job_id: "job-1",
+        environment_id: "job-1",
+        workspace_id: "ws-1",
+        state: "completed",
+      },
+    };
+    act(() => ws.emitMessage(envFrame));
+    expect(onEventA).toHaveBeenCalledWith(envFrame);
+    expect(onEventB).toHaveBeenCalledWith(envFrame);
+
     // Keepalive ping every 30s
     act(() => vi.advanceTimersByTime(30_000));
     expect(ws.sent).toEqual([JSON.stringify({ type: "ping" })]);

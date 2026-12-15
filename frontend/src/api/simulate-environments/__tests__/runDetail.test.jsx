@@ -905,7 +905,7 @@ describe("useCallDetail", () => {
     );
     const query = queryClient.getQueryCache().find({ queryKey });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(queryKey, {
       ...callDetailPayload(),
       eval_metrics: {
@@ -940,7 +940,7 @@ describe("useCallDetail", () => {
     );
     const query = queryClient.getQueryCache().find({ queryKey });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(queryKey, withEval("timed_out"));
     expect(query.options.refetchInterval(query)).toBe(false);
     for (const live of [
@@ -950,7 +950,7 @@ describe("useCallDetail", () => {
       { csat_status: "pending" },
     ]) {
       queryClient.setQueryData(queryKey, { ...withEval("succeeded"), ...live });
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(5000);
     }
     unmount();
   });
@@ -1365,7 +1365,7 @@ describe("useRunDetail", () => {
       queryKey: ["simulation-run-results-v3", "ex-new", "summary"],
     });
 
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
     queryClient.setQueryData(query.queryKey, {
       execution: {
         id: "ex-new",
@@ -1408,7 +1408,7 @@ describe("useRunDetail while calls are scoring", () => {
         await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(1));
 
         await act(async () => {
-          await vi.advanceTimersByTimeAsync(3000);
+          await vi.advanceTimersByTimeAsync(5000);
         });
 
         expect(axios.get).toHaveBeenCalledTimes(reads);
@@ -1937,7 +1937,7 @@ describe("useRunDetail fed by the calls table", () => {
     const query = queryClient
       .getQueryCache()
       .find({ queryKey: runSummaryKey("ex-new") });
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
   });
 
   it("orders a header response landing before the table's write", async () => {
@@ -2057,7 +2057,7 @@ describe("useRunDetail fed by the calls table", () => {
     expect(result.current.header.identity.scoringPending).toBe(true);
     // The header reads the run itself while it grades …
     const query = headerQuery(queryClient);
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
 
     // … and sees grading finish over the whole run.
     runPending = 0;
@@ -2132,7 +2132,7 @@ describe("useRunDetail fed by the calls table", () => {
     // The header's own count, never the filtered page's.
     expect(headerPending(queryClient)).toBe(5);
     const query = headerQuery(queryClient);
-    expect(query.options.refetchInterval(query)).toBe(3000);
+    expect(query.options.refetchInterval(query)).toBe(5000);
   });
 
   it("reads the run again when a filtered page sees calls still scoring", async () => {

@@ -15,6 +15,11 @@ import {
 } from "src/sections/simulate/environments/workspace/runs/detail/trace/subGoalTooltip.constants";
 import { TRACE_COLUMNS } from "src/sections/simulate/environments/workspace/runs/detail/trace/traceTable.constants";
 import { ACTIVE_EXECUTION_STATUSES } from "src/sections/simulate/environments/workspace/runs/runs.constants";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /** Adapt the v3 run-results contract for the trace table. */
 
@@ -603,6 +608,8 @@ export function runCallsQueryOptions(executionId, opts = {}) {
         ...(unit === "scenario" ? { rows: "scenarios" } : {}),
       }),
     staleTime: 1000 * 60,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
   };
 }
 
@@ -618,22 +625,38 @@ export function runCallsQueryOptions(executionId, opts = {}) {
 export function useRunCalls(executionId, opts = {}) {
   // `keepPrevious` keeps the last page's facets and columns visible while the next loads.
   const { enabled = true, keepPrevious = false, ...listOpts } = opts;
+  const queryClient = useQueryClient();
+  const isEnabled = !!executionId && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      event.test_execution_id === String(executionId),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["simulation-run-results-v3", executionId],
+      });
+    },
+  });
   const query = useQuery({
     ...runCallsQueryOptions(executionId, listOpts),
     ...(keepPrevious ? { placeholderData: keepPreviousData } : {}),
-    enabled: !!executionId && enabled,
+    enabled: isEnabled,
     // A finished run can still have calls scoring (an eval added later, a
     // failed run's late verdicts), so keep polling until none are pending.
-    refetchInterval: (query) =>
-      ACTIVE_EXECUTION_STATUSES.has(query.state.data?.execution?.status) ||
-      query.state.data?.summary?.scoring?.pending > 0
-        ? 3000
-        : false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active:
+          ACTIVE_EXECUTION_STATUSES.has(
+            queryState.state.data?.execution?.status,
+          ) || queryState.state.data?.summary?.scoring?.pending > 0,
+        baseMs: MIN_FALLBACK_POLL_MS,
+      }),
   });
 
   const data = query.data;
   const { dataUpdatedAt, isPlaceholderData } = query;
-  const queryClient = useQueryClient();
   const wholeRun = countsWholeRun(listOpts);
   useEffect(() => {
     // A page kept on screen while the next loads answers the query before

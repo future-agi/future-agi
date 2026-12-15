@@ -2,6 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { draftsKey } from "src/api/simulate-environments/versions";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * A scenario's starting records: the seeded rows of the world its facts name, each looked up by its key and worded
@@ -43,13 +47,33 @@ export const startingRecordsKey = (envId, scenarioKey) => [
 ];
 
 export function useStartingRecords(envId, scenarioKey) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId && scenarioKey);
+  const queryKey = startingRecordsKey(envId, scenarioKey);
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.CONVERSATION ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey });
+    },
+  });
+
   return useQuery({
-    queryKey: startingRecordsKey(envId, scenarioKey),
+    queryKey,
     queryFn: () => getStartingRecords(envId, scenarioKey),
-    enabled: Boolean(envId && scenarioKey),
+    enabled: isEnabled,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     // While the builder works on a request, its state is asked again until the turn ends.
     refetchInterval: (query) =>
-      query.state.data?.rework?.state === "pending" ? REWORK_POLL_MS : false,
+      fallbackRefetchInterval(query, {
+        active: query.state.data?.rework?.state === "pending",
+        baseMs: REWORK_POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }

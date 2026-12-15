@@ -1,8 +1,16 @@
+import { useRef } from "react";
 import { useMutation, useQueries, useQuery } from "@tanstack/react-query";
 
 import axios, { endpoints } from "src/utils/axios";
 import { apiPath } from "src/api/contracts/api-surface";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
+import { usePageVisible } from "src/hooks/useEpochSocket";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  MIN_FALLBACK_POLL_MS,
+  createBackoffTracker,
+  isDocumentHidden,
+} from "src/hooks/useEnvironmentStatusSocket";
 import type {
   DatasetCreationProgressResponseApi,
   DatasetListResponseApi,
@@ -31,6 +39,8 @@ export function useEvidenceDatasets(search: string, enabled = true) {
   return useQuery({
     queryKey: [EVIDENCE_DATASETS_KEY, search],
     enabled,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
     queryFn: async () => {
       const { data } = await axios.get(endpoints.develop.getDatasets(), {
         params: {
@@ -114,10 +124,13 @@ export async function matchingRowIds(
   return ids.slice(0, cap);
 }
 
-const UPLOAD_POLL_MS = 2_000;
+const UPLOAD_POLL_MS = MIN_FALLBACK_POLL_MS;
 
 // A file's dataset is filled in the background; this asks until it is done.
 export function useDatasetCreationProgress(datasetId: string | null) {
+  const pageVisible = usePageVisible();
+  const backoffRef = useRef(createBackoffTracker());
+
   return useQuery({
     queryKey: ["evidence-dataset-progress", datasetId],
     queryFn: async () => {
@@ -129,8 +142,16 @@ export function useDatasetCreationProgress(datasetId: string | null) {
       return (data as DatasetCreationProgressResponseApi | undefined)?.result;
     },
     enabled: Boolean(datasetId),
-    refetchInterval: (query) =>
-      query.state.data?.is_processing === false ? false : UPLOAD_POLL_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (query) => {
+      if (query.state.data?.is_processing === false) {
+        backoffRef.current.reset();
+        return false;
+      }
+      if (!pageVisible || isDocumentHidden()) return false;
+      return backoffRef.current.nextDelay(query, { baseMs: UPLOAD_POLL_MS });
+    },
     meta: { errorHandled: true },
   });
 }

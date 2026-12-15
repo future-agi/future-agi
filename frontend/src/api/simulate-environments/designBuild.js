@@ -124,6 +124,8 @@ export function useDesignBuild(draftId) {
       designBuildOf(useDesignDraftStore.getState().drafts[draftId]),
     initialData: () => designBuildOf(draft),
     enabled: !!startedAt,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
       FINAL_BUILD.includes(query.state.data?.status) ? false : POLL_MS,
   });

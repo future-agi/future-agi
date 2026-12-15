@@ -15,6 +15,12 @@ import {
 import { MOCK_RUNS } from "./_fixtures/runs";
 import { harnessEnvironmentKey } from "./environment";
 import { automaticRunOutcome } from "./automaticRun";
+import {
+  ENVIRONMENT_LIST_STALE_TIME_MS,
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 export { automaticRunOutcome } from "./automaticRun";
 
@@ -236,23 +242,55 @@ export async function listRunFilterIndex(runTestId) {
   };
 }
 
+const runsStatusSignature = (runs = []) =>
+  runs
+    .map(
+      (run) =>
+        `${run.executionId ?? run.id ?? ""}:${run.executionStatus ?? ""}:${run.runState ?? ""}:${run.passed ?? ""}:${run.failed ?? ""}:${run.scored ?? ""}`,
+    )
+    .join("|");
+
 export function useRunFilterIndex(env, envState, { poll = true } = {}) {
   const [params] = useSearchParams();
+  const queryClient = useQueryClient();
   const mockRuns = import.meta.env.DEV && params.get("mockRuns") === "1";
   const runTestId = env?.platform?.runTestId;
+  const enabled = !!runTestId && !mockRuns;
+
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: enabled && poll,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.run_test_id === String(runTestId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        Boolean(env?.id) &&
+        (event.job_id === String(env.id) ||
+          event.environment_id === String(env.id))),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["run-test-executions", runTestId, "filter-index"],
+      });
+    },
+  });
 
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, "filter-index"],
     queryFn: () => listRunFilterIndex(runTestId),
-    enabled: !!runTestId && !mockRuns,
+    enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      poll &&
-      (q.state.data?.runs || []).some((r) =>
-        ACTIVE_EXECUTION_STATUSES.has(r.executionStatus),
-      )
-        ? 5000
-        : false,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active:
+          poll &&
+          (queryState.state.data?.runs || []).some((run) =>
+            ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+          ),
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: runsStatusSignature(queryState.state.data?.runs),
+      }),
   });
 
   if (mockRuns) {
@@ -305,6 +343,25 @@ export function useEnvironmentRuns(
     : null;
   const pageIdsKey = pageIds?.join(",") ?? null;
 
+  const enabled =
+    !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0);
+
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.SIMULATION_RUN &&
+        event.run_test_id === String(runTestId)) ||
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB &&
+        Boolean(env?.id) &&
+        (event.job_id === String(env.id) ||
+          event.environment_id === String(env.id))),
+    onInvalidate: () => {
+      client.invalidateQueries({
+        queryKey: ["run-test-executions", runTestId],
+      });
+    },
+  });
+
   const query = useQuery({
     queryKey: ["run-test-executions", runTestId, page, pageSize, pageIdsKey],
     queryFn: async ({ queryKey }) => {
@@ -344,14 +401,19 @@ export function useEnvironmentRuns(
         coveredScenarioCount: payload?.covered_scenario_count ?? null,
       };
     },
-    enabled: !!runTestId && !mockRuns && (!pageIds || pageIds.length > 0),
+    enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) =>
-      (q.state.data?.runs || []).some((run) =>
-        ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
-      )
-        ? 2000
-        : false,
+    staleTime: ENVIRONMENT_LIST_STALE_TIME_MS,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
+    refetchInterval: (queryState) =>
+      fallbackRefetchInterval(queryState, {
+        active: (queryState.state.data?.runs || []).some((run) =>
+          ACTIVE_EXECUTION_STATUSES.has(run.executionStatus),
+        ),
+        baseMs: MIN_FALLBACK_POLL_MS,
+        signature: runsStatusSignature(queryState.state.data?.runs),
+      }),
   });
 
   const pageOf = (list) => list.slice(page * pageSize, (page + 1) * pageSize);

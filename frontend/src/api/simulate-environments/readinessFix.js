@@ -12,6 +12,11 @@ import {
   retryServerFailures,
   versionPickFields,
 } from "./versions";
+import {
+  ENVIRONMENT_UPDATE_RESOURCE,
+  MIN_FALLBACK_POLL_MS,
+  useEnvironmentStatusSocket,
+} from "src/hooks/useEnvironmentStatusSocket";
 
 /**
  * The builder chat's fix run for an environment: the run plan starts it with
@@ -19,7 +24,7 @@ import {
  * state.
  */
 
-const POLL_MS = 5000;
+const POLL_MS = MIN_FALLBACK_POLL_MS;
 
 const fixPath = (envId) =>
   apiPath("/simulate/api/harness-environments/{id}/capabilities/fix/", {
@@ -45,15 +50,33 @@ export const startGroupFix = async (envId, vars) => {
   ).data;
 };
 
-// The environment's latest fix run. Polls every 5 s while it is active.
 export function useFixRun(envId, { enabled = true } = {}) {
+  const queryClient = useQueryClient();
+  const isEnabled = Boolean(envId) && enabled;
+  const { fallbackRefetchInterval } = useEnvironmentStatusSocket({
+    enabled: isEnabled,
+    matches: (event) =>
+      (event.resource === ENVIRONMENT_UPDATE_RESOURCE.VERSIONING ||
+        event.resource === ENVIRONMENT_UPDATE_RESOURCE.HARNESS_JOB) &&
+      (event.environment_id === String(envId) ||
+        event.job_id === String(envId)),
+    onInvalidate: () => {
+      queryClient.invalidateQueries({ queryKey: readinessFixKey(envId) });
+    },
+  });
+
   return useQuery({
     queryKey: readinessFixKey(envId),
     queryFn: () => getFixRun(envId),
-    enabled: Boolean(envId) && enabled,
+    enabled: isEnabled,
     retry: retryServerFailures,
+    refetchOnWindowFocus: false,
+    refetchIntervalInBackground: false,
     refetchInterval: (query) =>
-      fixIsActive(query.state.data) ? POLL_MS : false,
+      fallbackRefetchInterval(query, {
+        active: fixIsActive(query.state.data),
+        baseMs: POLL_MS,
+      }),
     meta: { errorHandled: true },
   });
 }
