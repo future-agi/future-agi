@@ -10160,6 +10160,7 @@ class PreviewRunEvalView(APIView):
                         dataset_id,
                         model,
                         runtime_config,
+                        organization=_request_organization(request),
                     )
                     futures.append(future)
 

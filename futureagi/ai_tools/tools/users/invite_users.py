@@ -313,6 +313,41 @@ class InviteUsersTool(BaseTool):
                 # written for the address before it, an account or the
                 # pending invite written first included, is kept.
                 with transaction.atomic():
+                    # Lock the inviter account and organization membership and
+                    # re-verify invite authority inside the transaction so a
+                    # concurrent demotion cannot be bypassed.
+                    locked_inviter = (
+                        User.objects.select_for_update(no_key=True)
+                        .filter(pk=inviter.pk)
+                        .first()
+                    )
+                    locked_inviter_om = (
+                        OrganizationMembership._base_manager.select_for_update()
+                        .filter(
+                            user_id=inviter.pk,
+                            organization=org,
+                            is_active=True,
+                            deleted=False,
+                        )
+                        .first()
+                    )
+                    locked_inviter_level = (
+                        locked_inviter_om.level_or_legacy
+                        if locked_inviter_om is not None
+                        else 0
+                    )
+                    if (
+                        locked_inviter is None
+                        or not locked_inviter.is_active
+                        or (
+                            is_org_role
+                            and not can_invite_at_level(locked_inviter_level, org_level)
+                        )
+                    ):
+                        return ToolResult.error(
+                            "You can't invite someone with a role above your own.",
+                            error_code="PERMISSION_DENIED",
+                        )
                     # Lock all matching accounts by pk before resolving the
                     # address. Then lock the pending invite, organization
                     # memberships and workspace seats, in that order.

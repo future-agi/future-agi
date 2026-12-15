@@ -908,6 +908,71 @@ class WorkspaceManagementView(APIView):
         # Both writes land together or not at all, so a failure part way never
         # leaves active memberships in an inactive workspace.
         with transaction.atomic():
+            active_seats = list(
+                WorkspaceMembership.no_workspace_objects.select_for_update(of=("self",))
+                .filter(workspace=workspace, is_active=True)
+                .select_related("user", "organization_membership")
+                .order_by("pk")
+            )
+            member_ids = [seat.user_id for seat in active_seats]
+            other_ws_user_ids = (
+                set(
+                    WorkspaceMembership.no_workspace_objects.filter(
+                        user_id__in=member_ids,
+                        workspace__organization=organization,
+                        workspace__is_active=True,
+                        workspace__deleted=False,
+                        is_active=True,
+                    )
+                    .exclude(workspace=workspace)
+                    .values_list("user_id", flat=True)
+                )
+                if member_ids
+                else set()
+            )
+            sole_seats = [
+                seat for seat in active_seats if seat.user_id not in other_ws_user_ids
+            ]
+            if sole_seats:
+                default_ws = (
+                    Workspace.no_workspace_objects.filter(
+                        organization=organization,
+                        is_default=True,
+                        is_active=True,
+                        deleted=False,
+                    )
+                    .exclude(pk=workspace.pk)
+                    .first()
+                )
+                if default_ws is None:
+                    affected = ", ".join(
+                        sorted(
+                            {
+                                seat.user.email or str(seat.user_id)
+                                for seat in sole_seats
+                            }
+                        )
+                    )
+                    return self._gm.bad_request(
+                        "Cannot delete workspace because the organization has no "
+                        f"default workspace for sole-workspace members: {affected}"
+                    )
+                for seat in sole_seats:
+                    capped_level = min(seat.level_or_legacy, Level.WORKSPACE_MEMBER)
+                    WorkspaceMembership._base_manager.update_or_create(
+                        workspace=default_ws,
+                        user_id=seat.user_id,
+                        defaults={
+                            "organization_membership": seat.organization_membership,
+                            "level": capped_level,
+                            "role": Level.to_ws_role(capped_level),
+                            "is_active": True,
+                            "deleted": False,
+                            "deleted_at": None,
+                            "invited_by": user,
+                        },
+                    )
+
             # Soft delete workspace
             workspace.is_active = False
             workspace.save()
