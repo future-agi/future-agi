@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "local-sqlite-mcp"
+version: "1.0.0"
+name: "SQLite Local MCP"
+description: "Official stdio MCP server for querying, creating tables, and analyzing local SQLite databases."
+vendor:
+  name: "Model Context Protocol"
+  domains:
+    - "modelcontextprotocol.io"
+    - "github.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "sqlite"
+  - "databases"
+  - "mcp"
+tags:
+  - "sqlite"
+  - "sql"
+  - "local-db"
+  - "stdio"
+docsUrl: "https://github.com/modelcontextprotocol/servers"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://github.com/modelcontextprotocol/servers"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

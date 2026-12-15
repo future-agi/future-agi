@@ -1,0 +1,730 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.smartsuite.com",
+    "sha256": "fc9c14dd13d300fc61036488f2951152f9f26631589a7c24be2af1f90d6b42dd"
+  },
+  "tools": [
+    {
+      "name": "list_ss_solutions",
+      "title": "List SmartSuite ss solutions",
+      "description": "Retrieve a paginated list of ss solutions from SmartSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss solutions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_solution",
+      "title": "Get SmartSuite ss solution",
+      "description": "Fetch full details for one SmartSuite ss solution by ss_solution_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/solutions/{ss_solution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ss_solution_id": {
+            "type": "string",
+            "description": "SmartSuite ss solution identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "ss_solution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ss_solution",
+      "title": "Create SmartSuite ss solution",
+      "description": "Create a new ss solution record in SmartSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/solutions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Solution name"
+          },
+          "logo_color": {
+            "type": "string",
+            "description": "Accent hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ss_solution",
+      "title": "Update SmartSuite ss solution",
+      "description": "Update fields on an existing SmartSuite ss solution.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/solutions/{ss_solution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ss_solution_id": {
+            "type": "string",
+            "description": "SmartSuite ss solution identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Solution name"
+          },
+          "logo_color": {
+            "type": "string",
+            "description": "Accent hex color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "ss_solution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ss_solution",
+      "title": "Delete SmartSuite ss solution",
+      "description": "Permanently delete a ss solution from SmartSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/solutions/{ss_solution_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ss_solution_id": {
+            "type": "string",
+            "description": "SmartSuite ss solution identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "ss_solution_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ss_applications",
+      "title": "List SmartSuite ss applications",
+      "description": "Retrieve a paginated list of ss applications from SmartSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss applications per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_application",
+      "title": "Get SmartSuite ss application",
+      "description": "Fetch full details for one SmartSuite ss application by ss_application_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{ss_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ss_application_id": {
+            "type": "string",
+            "description": "SmartSuite ss application identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "ss_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ss_application",
+      "title": "Create SmartSuite ss application",
+      "description": "Create a new ss application record in SmartSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Table application name"
+          },
+          "solution": {
+            "type": "string",
+            "description": "Parent solution ID"
+          },
+          "structure": {
+            "type": "array",
+            "description": "Field schema array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "name",
+          "solution",
+          "structure"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ss_application",
+      "title": "Update SmartSuite ss application",
+      "description": "Update fields on an existing SmartSuite ss application.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/applications/{ss_application_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ss_application_id": {
+            "type": "string",
+            "description": "SmartSuite ss application identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Table application name"
+          },
+          "solution": {
+            "type": "string",
+            "description": "Parent solution ID"
+          },
+          "structure": {
+            "type": "array",
+            "description": "Field schema array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "ss_application_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ss_records",
+      "title": "List SmartSuite ss records",
+      "description": "Retrieve a paginated list of ss records from SmartSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{table_id}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss records per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "table_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_record",
+      "title": "Get SmartSuite ss record",
+      "description": "Fetch full details for one SmartSuite ss record by ss_record_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/applications/{table_id}/records/{ss_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "ss_record_id": {
+            "type": "string",
+            "description": "SmartSuite ss record identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "table_id",
+          "ss_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ss_record",
+      "title": "Create SmartSuite ss record",
+      "description": "Create a new ss record record in SmartSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications/{table_id}/records"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "title": {
+            "type": "string",
+            "description": "Record title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Record field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "table_id",
+          "title",
+          "fields"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ss_record",
+      "title": "Update SmartSuite ss record",
+      "description": "Update fields on an existing SmartSuite ss record.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/applications/{table_id}/records/{ss_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "ss_record_id": {
+            "type": "string",
+            "description": "SmartSuite ss record identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Record title"
+          },
+          "fields": {
+            "type": "object",
+            "description": "Record field values"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "table_id",
+          "ss_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ss_record",
+      "title": "Delete SmartSuite ss record",
+      "description": "Permanently delete a ss record from SmartSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/applications/{table_id}/records/{ss_record_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "ss_record_id": {
+            "type": "string",
+            "description": "SmartSuite ss record identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "table_id",
+          "ss_record_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ss_comments",
+      "title": "List SmartSuite ss comments",
+      "description": "Retrieve a paginated list of ss comments from SmartSuite.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ss comments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ss_comment",
+      "title": "Get SmartSuite ss comment",
+      "description": "Fetch full details for one SmartSuite ss comment by ss_comment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/comments/{ss_comment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ss_comment_id": {
+            "type": "string",
+            "description": "SmartSuite ss comment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "ss_comment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ss_comment",
+      "title": "Create SmartSuite ss comment",
+      "description": "Create a new ss comment record in SmartSuite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/comments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "record_id": {
+            "type": "string",
+            "description": "Record ID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Comment body"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "record_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "bulk_create_ss_records",
+      "title": "Bulk create SmartSuite records",
+      "description": "Insert up to 100 structured records into a SmartSuite table.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications/{table_id}/records/bulk"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "items": {
+            "type": "array",
+            "description": "Record payload list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "table_id",
+          "items"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_ss_filtered_records",
+      "title": "Filter SmartSuite records",
+      "description": "Retrieve records matching multi-condition SmartSuite filter rules.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/applications/{table_id}/records/list"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "table_id": {
+            "type": "string",
+            "description": "Table ID"
+          },
+          "filter": {
+            "type": "object",
+            "description": "Filter criteria"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://app.smartsuite.com",
+        "required": [
+          "table_id",
+          "filter"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

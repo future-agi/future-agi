@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "genetec-clearid"
+version: "1.0.0"
+name: "Genetec ClearID"
+description: "Automate physical access requests, area approvals, and visitor workflows in Genetec ClearID."
+vendor:
+  name: "Genetec"
+  domains:
+    - "genetec.com"
+    - "clearid.io"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "physical-security"
+  - "piam"
+  - "access-governance"
+tags:
+  - "genetec"
+  - "clearid"
+  - "identities"
+  - "areas"
+docsUrl: "https://developer.genetec.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.genetec.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

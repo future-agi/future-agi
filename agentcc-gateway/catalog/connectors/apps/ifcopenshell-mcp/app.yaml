@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ifcopenshell-mcp"
+version: "1.0.0"
+name: "IfcOpenShell BIM MCP"
+description: "Query local IFC architectural BIM models, floor spaces, and material takeoffs via IfcOpenShell."
+vendor:
+  name: "IfcOpenShell"
+  domains:
+    - "ifcopenshell.org"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bim"
+  - "construction"
+  - "mcp-local"
+tags:
+  - "ifc"
+  - "revit"
+  - "quantity-takeoff"
+  - "stdio"
+docsUrl: "https://docs.ifcopenshell.org/"
+defaultProvider: "local"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ifcopenshell.org/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

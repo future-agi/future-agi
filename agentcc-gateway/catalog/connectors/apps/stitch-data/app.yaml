@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stitch-data"
+version: "1.0.0"
+name: "Stitch"
+description: "Developer-focused cloud ETL ingestion into analytics warehouses."
+vendor:
+  name: "Talend"
+  domains:
+    - "stitchdata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "etl"
+  - "data-pipelines"
+  - "data-integration"
+tags:
+  - "stitch"
+  - "singer"
+  - "etl"
+  - "ingestion"
+docsUrl: "https://www.stitchdata.com/docs"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.stitchdata.com/docs"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

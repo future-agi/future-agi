@@ -8,7 +8,6 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 import structlog
-from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -353,11 +352,13 @@ def start_verify(
 def _dispatch(run: HostedHarnessJob) -> None:
     """Start the verify run's workflow; if it cannot start, the run fails at once instead
     of waiting queued for a workflow that will never come."""
+    from simulate.services.hosted_harness_ingress import public_base_url
+
     retry = run.payload["retry"]
     try:
         start_hosted_harness_gateway_workflow(
             str(run.id),
-            str(settings.HARNESS_PUBLIC_BASE_URL).rstrip("/"),
+            public_base_url(),
             retry["max_infrastructure_attempts"],
             retry["initial_backoff_seconds"],
             retry["max_backoff_seconds"],

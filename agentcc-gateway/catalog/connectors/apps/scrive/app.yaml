@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "scrive"
+version: "1.0.0"
+name: "Scrive eSign"
+description: "Nordic e-signing and eID verification platform supporting Swedish BankID, MitID, and Freja eID."
+vendor:
+  name: "Scrive"
+  domains:
+    - "scrive.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "esignature"
+  - "nordics"
+  - "eid"
+tags:
+  - "scrive"
+  - "bankid"
+  - "mitid"
+  - "eidas"
+docsUrl: "https://apidocs.scrive.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://apidocs.scrive.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

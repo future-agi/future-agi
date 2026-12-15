@@ -2,6 +2,37 @@ from rest_framework import serializers
 
 from agent_playground.models.choices import RESERVED_NAME_RE, PortDirection
 from agent_playground.models.port import Port
+from agent_playground.utils.reference_locks import (
+    ReferenceChecks,
+    port_reference_unusable,
+)
+
+
+def reference_checks(serializer) -> ReferenceChecks:
+    """Return the reference-check answers shared by one serialization pass.
+
+    They live in the root serializer's context, so nested node and port
+    serializers check each linked version once per response.
+    """
+    context = serializer.context
+    checks: ReferenceChecks = context.setdefault("reference_checks", {})
+    return checks
+
+
+def redact_port_data(data: dict) -> dict:
+    """
+    Blank the fields of a serialized port that come from a referenced graph.
+
+    The port keeps its own id, key, direction and required flag so the
+    response shape stays the same; name, schema, default, metadata and the
+    linked port id are emptied.
+    """
+    data["display_name"] = ""
+    data["data_schema"] = {}
+    data["default_value"] = None
+    data["metadata"] = {}
+    data["ref_port_id"] = None
+    return data
 
 
 class PortCreateSerializer(serializers.Serializer):
@@ -54,6 +85,18 @@ class PortReadSerializer(serializers.ModelSerializer):
             "ref_port_id",
         ]
         read_only_fields = fields
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if isinstance(instance, Port) and port_reference_unusable(
+            instance, reference_checks(self)
+        ):
+            # Ports of a subgraph node mirror the referenced graph; describe
+            # them only when the node's graph may use that graph, and for a
+            # port left from an earlier link, that earlier version too. This
+            # is the one place a serialized port is blanked.
+            redact_port_data(data)
+        return data
 
 
 class PortWriteSerializer(serializers.Serializer):

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aleph-finance"
+version: "1.0.0"
+name: "Aleph FP&A"
+description: "Modern FP&A automation syncing ERP, HRIS, and CRM data directly into Excel and Google Sheets models."
+vendor:
+  name: "Aleph"
+  domains:
+    - "getaleph.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "fpa"
+  - "planning"
+  - "finance"
+tags:
+  - "aleph"
+  - "spreadsheet-sync"
+  - "actuals"
+  - "headcount"
+docsUrl: "https://www.getaleph.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.getaleph.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

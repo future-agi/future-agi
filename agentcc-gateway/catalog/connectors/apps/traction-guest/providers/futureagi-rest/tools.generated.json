@@ -1,0 +1,665 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.tractionguest.com/",
+    "sha256": "42cf787e31cbc20719da7420c1616b62d63146a34a6fe8b796762d63dd93993e"
+  },
+  "tools": [
+    {
+      "name": "list_tg_invites",
+      "title": "List Sign In Enterprise tg invites",
+      "description": "Retrieve a paginated list of tg invites from Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/invites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tg invites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tg_invite",
+      "title": "Get Sign In Enterprise tg invite",
+      "description": "Fetch full details for one Sign In Enterprise tg invite by invite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/invites/{invite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invite_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg invite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "invite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tg_invites",
+      "title": "Search Sign In Enterprise tg invites",
+      "description": "Search and filter Sign In Enterprise tg invites by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/invites/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tg invites"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tg_invite",
+      "title": "Create Sign In Enterprise tg invite",
+      "description": "Create a new tg invite record in Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/invites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Pre-registered visitor email"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Facility location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "email",
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tg_invite",
+      "title": "Update Sign In Enterprise tg invite",
+      "description": "Update fields on an existing Sign In Enterprise tg invite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/invites/{invite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invite_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg invite identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Pre-registered visitor email"
+          },
+          "location_id": {
+            "type": "string",
+            "description": "Facility location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "invite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tg_invite",
+      "title": "Delete Sign In Enterprise tg invite",
+      "description": "Permanently delete a tg invite from Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/invites/{invite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "invite_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg invite identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "invite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tg_signins",
+      "title": "List Sign In Enterprise tg signins",
+      "description": "Retrieve a paginated list of tg signins from Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signins"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tg signins per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tg_signin",
+      "title": "Get Sign In Enterprise tg signin",
+      "description": "Fetch full details for one Sign In Enterprise tg signin by signin_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signins/{signin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signin_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg signin identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "signin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tg_signins",
+      "title": "Search Sign In Enterprise tg signins",
+      "description": "Search and filter Sign In Enterprise tg signins by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/signins/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tg signins"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tg_signin",
+      "title": "Update Sign In Enterprise tg signin",
+      "description": "Update fields on an existing Sign In Enterprise tg signin.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/signins/{signin_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "signin_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg signin identifier"
+          },
+          "is_signed_out": {
+            "type": "boolean",
+            "description": "Sign-out flag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "signin_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tg_watchlists",
+      "title": "List Sign In Enterprise tg watchlists",
+      "description": "Retrieve a paginated list of tg watchlists from Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tg watchlists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tg_watchlist",
+      "title": "Get Sign In Enterprise tg watchlist",
+      "description": "Fetch full details for one Sign In Enterprise tg watchlist by watchlist_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/watchlists/{watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "watchlist_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg watchlist identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tg_watchlist",
+      "title": "Create Sign In Enterprise tg watchlist",
+      "description": "Create a new tg watchlist record in Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/watchlists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "description": "Restricted or VIP person email"
+          },
+          "colour": {
+            "type": "string",
+            "description": "RED, ORANGE, or GREEN watchlist tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "email",
+          "colour"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tg_watchlist",
+      "title": "Update Sign In Enterprise tg watchlist",
+      "description": "Update fields on an existing Sign In Enterprise tg watchlist.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v3/watchlists/{watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "watchlist_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg watchlist identifier"
+          },
+          "email": {
+            "type": "string",
+            "description": "Restricted or VIP person email"
+          },
+          "colour": {
+            "type": "string",
+            "description": "RED, ORANGE, or GREEN watchlist tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tg_watchlist",
+      "title": "Delete Sign In Enterprise tg watchlist",
+      "description": "Permanently delete a tg watchlist from Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v3/watchlists/{watchlist_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "watchlist_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg watchlist identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "watchlist_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tg_locations",
+      "title": "List Sign In Enterprise tg locations",
+      "description": "Retrieve a paginated list of tg locations from Sign In Enterprise.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/locations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tg locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tg_location",
+      "title": "Get Sign In Enterprise tg location",
+      "description": "Fetch full details for one Sign In Enterprise tg location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/locations/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Sign In Enterprise tg location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "batch_delete_invites",
+      "title": "Bulk cancel Sign In invitations",
+      "description": "Cancel multiple outdated visitor pre-registrations in one request.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v3/invites/batch_delete"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ids": {
+            "type": "array",
+            "description": "Invite UUIDs to cancel",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_muster_roll",
+      "title": "Export emergency facility muster list",
+      "description": "Retrieve all currently signed-in visitors and contractors on site.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v3/locations/{location_id}/muster"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Facility location ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tractionguest.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

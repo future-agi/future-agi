@@ -1,0 +1,770 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developer.icims.com",
+    "sha256": "41d6d754bfd8528d84a22b084eb58c4480ccbad2f927427301c2f5d9b41bfbd9"
+  },
+  "tools": [
+    {
+      "name": "list_icims_jobs",
+      "title": "List iCIMS icims jobs",
+      "description": "Retrieve a paginated list of icims jobs from iCIMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum icims jobs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_icims_job",
+      "title": "Get iCIMS icims job",
+      "description": "Fetch full details for one iCIMS icims job by icims_job_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/jobs/{icims_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "icims_job_id": {
+            "type": "string",
+            "description": "iCIMS icims job identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "icims_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_icims_job",
+      "title": "Create iCIMS icims job",
+      "description": "Create a new icims job record in iCIMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/customers/{customer_id}/jobs"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "job_title": {
+            "type": "string",
+            "description": "Requisition title"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Approval status folder"
+          },
+          "number_of_positions": {
+            "type": "integer",
+            "description": "Open headcount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "job_title",
+          "folder"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_icims_job",
+      "title": "Update iCIMS icims job",
+      "description": "Update fields on an existing iCIMS icims job.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/customers/{customer_id}/jobs/{icims_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "icims_job_id": {
+            "type": "string",
+            "description": "iCIMS icims job identifier"
+          },
+          "job_title": {
+            "type": "string",
+            "description": "Requisition title"
+          },
+          "folder": {
+            "type": "string",
+            "description": "Approval status folder"
+          },
+          "number_of_positions": {
+            "type": "integer",
+            "description": "Open headcount"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "icims_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_icims_job",
+      "title": "Delete iCIMS icims job",
+      "description": "Permanently delete a icims job from iCIMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/customers/{customer_id}/jobs/{icims_job_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "icims_job_id": {
+            "type": "string",
+            "description": "iCIMS icims job identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "icims_job_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_icims_people",
+      "title": "List iCIMS icims people",
+      "description": "Retrieve a paginated list of icims people from iCIMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum icims people per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_icims_person",
+      "title": "Get iCIMS icims person",
+      "description": "Fetch full details for one iCIMS icims person by icims_person_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/people/{icims_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "icims_person_id": {
+            "type": "string",
+            "description": "iCIMS icims person identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "icims_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_icims_person",
+      "title": "Create iCIMS icims person",
+      "description": "Create a new icims person record in iCIMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/customers/{customer_id}/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Candidate first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Candidate last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "first_name",
+          "last_name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_icims_person",
+      "title": "Update iCIMS icims person",
+      "description": "Update fields on an existing iCIMS icims person.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/customers/{customer_id}/people/{icims_person_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "icims_person_id": {
+            "type": "string",
+            "description": "iCIMS icims person identifier"
+          },
+          "first_name": {
+            "type": "string",
+            "description": "Candidate first name"
+          },
+          "last_name": {
+            "type": "string",
+            "description": "Candidate last name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Candidate email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "icims_person_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_recruiting_workflows",
+      "title": "List iCIMS recruiting workflows",
+      "description": "Retrieve a paginated list of recruiting workflows from iCIMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/applicantworkflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum recruiting workflows per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_recruiting_workflow",
+      "title": "Get iCIMS recruiting workflow",
+      "description": "Fetch full details for one iCIMS recruiting workflow by recruiting_workflow_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/applicantworkflows/{recruiting_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "recruiting_workflow_id": {
+            "type": "string",
+            "description": "iCIMS recruiting workflow identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "recruiting_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_recruiting_workflow",
+      "title": "Create iCIMS recruiting workflow",
+      "description": "Create a new recruiting workflow record in iCIMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/customers/{customer_id}/applicantworkflows"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "associated_profile": {
+            "type": "integer",
+            "description": "Person profile ID"
+          },
+          "base_profile": {
+            "type": "integer",
+            "description": "Job requisition ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Workflow bin/status ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "associated_profile",
+          "base_profile",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_recruiting_workflow",
+      "title": "Update iCIMS recruiting workflow",
+      "description": "Update fields on an existing iCIMS recruiting workflow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/customers/{customer_id}/applicantworkflows/{recruiting_workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "recruiting_workflow_id": {
+            "type": "string",
+            "description": "iCIMS recruiting workflow identifier"
+          },
+          "associated_profile": {
+            "type": "integer",
+            "description": "Person profile ID"
+          },
+          "base_profile": {
+            "type": "integer",
+            "description": "Job requisition ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Workflow bin/status ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "recruiting_workflow_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_icims_companies",
+      "title": "List iCIMS icims companies",
+      "description": "Retrieve a paginated list of icims companies from iCIMS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum icims companies per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_icims_company",
+      "title": "Get iCIMS icims company",
+      "description": "Fetch full details for one iCIMS icims company by icims_company_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/customers/{customer_id}/companies/{icims_company_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "icims_company_id": {
+            "type": "string",
+            "description": "iCIMS icims company identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "icims_company_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_icims_company",
+      "title": "Create iCIMS icims company",
+      "description": "Create a new icims company record in iCIMS.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/customers/{customer_id}/companies"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "name": {
+            "type": "string",
+            "description": "Hiring location or org name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_icims_candidates",
+      "title": "Search iCIMS talent pool",
+      "description": "Execute structured filter queries over iCIMS applicant profiles.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/customers/{customer_id}/search/people"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Field filter criteria",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "advance_icims_workflow",
+      "title": "Advance iCIMS applicant stage",
+      "description": "Move an applicant workflow record into a new recruiting status.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/customers/{customer_id}/applicantworkflows/{workflow_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "iCIMS customer ID"
+          },
+          "workflow_id": {
+            "type": "integer",
+            "description": "Applicant workflow ID"
+          },
+          "status": {
+            "type": "string",
+            "description": "Destination status code"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.icims.com",
+        "required": [
+          "customer_id",
+          "workflow_id",
+          "status"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

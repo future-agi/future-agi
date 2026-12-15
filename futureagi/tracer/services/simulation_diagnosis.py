@@ -188,19 +188,26 @@ def build_diagnosis(
         elif finding.recovery not in _RECOVERED:
             one_offs.append(finding)
 
-    def ways(members: list) -> list[dict[str, Any]]:
+    def ways(members: list, by_kind: bool = False) -> list[dict[str, Any]]:
         grouped: dict = {}
         for finding in members:
             cluster = clusters.get(finding.cluster_id)
-            key = cluster.id if cluster else finding.id
+            kind = str(finding.kind or "").strip()
+            if cluster:
+                key = cluster.id
+            elif by_kind and kind:
+                # Under one goal, unclustered findings of one kind read as the same
+                # way; listing each would print the same line twice.
+                key = f"kind:{kind}"
+            else:
+                key = finding.id
             title = cluster.title if cluster else ""
             way = grouped.setdefault(
                 key,
                 {
                     "id": str(key),
                     "title": title or finding.statement,
-                    "phrase": _phrase(title)
-                    or str(finding.kind or "").replace("_", " "),
+                    "phrase": _phrase(title) or kind.replace("_", " "),
                     "call_ids": [],
                 },
             )
@@ -222,7 +229,7 @@ def build_diagnosis(
     )
     goals = []
     for name, call_ids in broken.items():
-        goal_ways = ways(by_goal.get(name, []))
+        goal_ways = ways(by_goal.get(name, []), by_kind=True)
         explained = {call_id for way in goal_ways for call_id in way["call_ids"]}
         entry = catalogue.get(name, {})
         goals.append(
