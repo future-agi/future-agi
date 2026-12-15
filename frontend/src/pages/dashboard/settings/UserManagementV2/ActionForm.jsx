@@ -12,7 +12,13 @@ import {
 import PropTypes from "prop-types";
 import Iconify from "src/components/iconify";
 import { ProcessingStatusCell } from "./CellRender";
-import { orgLevelToString, wsLevelToString } from "./constant";
+import {
+  FIXED_ROLES_NOTICE,
+  ROLE_DESCRIPTIONS,
+  WORKSPACE_ROLES_NOTE,
+  orgLevelToString,
+  wsLevelToString,
+} from "./constant";
 
 const ActionForm = ({
   userData = { email: "", role: "", status: "", name: "" },
@@ -81,18 +87,19 @@ const ActionForm = ({
               borderRadius: 1,
             }}
           >
-            <Typography variant="body2" sx={{ fontWeight: 600, mb: 0.5 }}>
-              Owner: Full control. Can manage billing and members.
-            </Typography>
+            {ROLE_DESCRIPTIONS.map(({ role, summary, agents }) => (
+              <Typography key={role} variant="body2" sx={{ mb: 0.5 }}>
+                <Box component="span" sx={{ fontWeight: 600 }}>
+                  {role}:
+                </Box>{" "}
+                {summary} {agents}
+              </Typography>
+            ))}
             <Typography variant="body2" sx={{ mb: 0.5 }}>
-              Admin: Full control on manage settings, members, and permissions.
+              {WORKSPACE_ROLES_NOTE}
             </Typography>
-            <Typography variant="body2" sx={{ mb: 0.5 }}>
-              Member: Collaborate within the space, accessing tools and tasks
-              shared with them.
-            </Typography>
-            <Typography variant="body2">
-              Viewer: Read-only access to shared resources.
+            <Typography variant="body2" sx={{ mt: 1, fontWeight: 600 }}>
+              {FIXED_ROLES_NOTICE}
             </Typography>
           </Box>
         )}

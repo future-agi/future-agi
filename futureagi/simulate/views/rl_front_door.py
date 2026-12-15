@@ -23,6 +23,10 @@ from rest_framework.views import APIView
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
 from simulate.selectors import rl_ready
+from simulate.serializers.rl_access import (
+    RlAccessErrorSerializer,
+    RlAccessResponseSerializer,
+)
 from simulate.serializers.rl_evaluations import (
     RlEvaluationRequestSerializer,
     RlEvaluationSerializer,
@@ -348,7 +352,10 @@ class CreateView(_OrsView):
         status, content, content_type = rl_sessions.relay_buffered(
             session, "POST", "create", json.dumps(vetted).encode()
         )
-        if 200 <= status < 300:
+        # A `/create` repeated for the episode the session already holds answers as the first did.
+        if 200 <= status < 300 or rl_sessions.episode_already_created(
+            session, status, content, vetted, playable
+        ):
             rl_sessions.record_start(session, vetted, playable)
             return JsonResponse({"sid": str(session.id)})
         return HttpResponse(content, status=status, content_type=content_type)
@@ -639,7 +646,6 @@ class _RlAccessScreenView(APIView):
     key is refused by the default authentication. Its refusals use the API's error body, as the
     trainer routes do."""
 
-    swagger_schema = None
     permission_classes = [IsAuthenticated]
 
     def handle_exception(self, exc):
@@ -658,6 +664,12 @@ class RlAccessView(_RlAccessScreenView):
     """What the RL access tab shows for one environment: whether it can be trained on, its
     lock, train and test task counts, the address and name a trainer uses, and its sessions."""
 
+    @validated_request(
+        responses={
+            200: RlAccessResponseSerializer,
+            404: RlAccessErrorSerializer,
+        },
+    )
     def get(self, request, environment_id):
         # "Train my model" episodes on this environment sit in the same attempts list.
         body = rl_sessions.rl_access(
@@ -672,6 +684,8 @@ class ReadyRlAccessView(_RlAccessScreenView):
     """The RL access tab of a ready environment in the catalogue: trainable straight away,
     without a copy or a lock of the organization's own. Its release's own split, the name a
     trainer uses, and this organization's sessions on it."""
+
+    swagger_schema = None
 
     def get(self, request, suite_release_id):
         found = rl_ready.ready_access_release(request, suite_release_id)

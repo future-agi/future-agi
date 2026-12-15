@@ -12,6 +12,7 @@ CONFIG_NAMES="
 VITE_HOST_API
 VITE_PUBLIC_API_ORIGIN
 VITE_AG_GRID_LICENSE_KEY
+VITE_OMEGA_CONSOLE
 VITE_OMEGA_CONSOLE_URL
 AGENTCC_GATEWAY_PORT
 VITE_HELP_LINK
@@ -269,6 +270,98 @@ fi
       'ssl_session_tickets off;'
   fi
 } > /tmp/futureagi-nginx/listen.conf
+
+validate_omega_upstream() {
+  if ! printf '%s' "$2" | grep -Eq '^https?://[A-Za-z0-9._-]+(:[0-9]{1,5})?/?$'; then
+    echo "[entrypoint] $1 must be http(s)://host[:port], with no path" >&2
+    exit 1
+  fi
+}
+
+# Prints the proxy_pass lines of one Omega upstream (http(s)://host[:port]).
+# An IP literal or a name in /etc/hosts is proxied as is. Any other host name
+# goes through a variable, so nginx resolves it per request with the
+# container's DNS server: when it does not resolve (the gateway is not
+# running, or COMPOSE_PROFILES=omega without the overlay) /omega/* answers
+# 502 and the rest of the UI keeps working, instead of nginx refusing to
+# start with "host not found in upstream".
+omega_proxy_pass() {
+  omega_host=${2#*://}
+  omega_host=${omega_host%%:*}
+  if printf '%s' "$omega_host" | grep -Eq '^[0-9.]+$' \
+    || awk -v h="$omega_host" '$1 !~ /^#/ { for (i = 2; i <= NF; i++) if ($i == h) found = 1 } END { exit !found }' /etc/hosts 2>/dev/null; then
+    printf '    proxy_pass %s;\n' "$2"
+    return 0
+  fi
+  omega_resolvers=$(awk '$1 == "nameserver" && !seen[$2]++ { ns = $2; if (ns ~ /:/) ns = "[" ns "]"; out = out (out == "" ? "" : " ") ns } END { print out }' /etc/resolv.conf 2>/dev/null || true)
+  if [ -n "$omega_resolvers" ]; then
+    printf '    resolver %s valid=10s;\n' "$omega_resolvers"
+  fi
+  printf '    set $%s %s;\n' "$1" "$2"
+  printf '    proxy_pass $%s;\n' "$1"
+}
+
+omega_gateway_upstream=${OMEGA_GATEWAY_UPSTREAM:-}
+omega_console_upstream=${OMEGA_CONSOLE_UPSTREAM:-}
+if [ -n "$omega_gateway_upstream" ]; then
+  validate_omega_upstream OMEGA_GATEWAY_UPSTREAM "$omega_gateway_upstream"
+  omega_gateway_upstream=${omega_gateway_upstream%/}
+fi
+if [ -n "$omega_console_upstream" ]; then
+  validate_omega_upstream OMEGA_CONSOLE_UPSTREAM "$omega_console_upstream"
+  omega_console_upstream=${omega_console_upstream%/}
+fi
+if ! (: > /tmp/futureagi-nginx/omega.conf) 2>/dev/null; then
+  echo '[entrypoint] cannot write /tmp/futureagi-nginx/omega.conf: mount a writable /tmp on a read-only root filesystem' >&2
+  exit 1
+fi
+{
+  if [ -n "$omega_gateway_upstream" ]; then
+    cat <<EOF
+location ^~ /omega/api/ {
+$(omega_proxy_pass omega_api_upstream "$omega_gateway_upstream")
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+    proxy_set_header Upgrade \$http_upgrade;
+    proxy_set_header Connection \$http_connection;
+}
+EOF
+  else
+    cat <<'EOF'
+location = /omega/api/healthz {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 200 '{"live":false}';
+}
+location ^~ /omega/api/ {
+    default_type application/json;
+    add_header Cache-Control "no-store" always;
+    include /etc/nginx/security-headers.conf;
+    return 404 '{"error":"omega_gateway_not_configured"}';
+}
+EOF
+  fi
+  if [ -n "$omega_console_upstream" ]; then
+    cat <<EOF
+location ^~ /omega/console/ {
+$(omega_proxy_pass omega_console_upstream "$omega_console_upstream")
+    # Comes after any set: break also stops set directives below it.
+    rewrite ^/omega/console/(.*)\$ /\$1 break;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_set_header Host \$http_host;
+    proxy_set_header X-Real-IP \$remote_addr;
+    proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto \$scheme;
+}
+EOF
+  fi
+} > /tmp/futureagi-nginx/omega.conf
 
 if [ "$tls_enabled" = true ] && [ "${1:-}" = nginx ]; then
   # After exec this PID becomes nginx's master; HUP replaces workers without

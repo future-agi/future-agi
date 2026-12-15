@@ -87,8 +87,7 @@ type ReplicatedStore interface {
 	// Register adds a created batch to the list the reaper takes over from.
 	Register(ctx context.Context, id string, maxAge time.Duration) error
 	// Confirm accepts a created batch: from then on it can be claimed and run.
-	// It is idempotent, so a lost reply is safe to retry: a batch it already
-	// accepted is confirmed again even after it has ended. ErrNotFound when the
+	// It is idempotent, so a lost reply is safe to retry. ErrNotFound when the
 	// batch is missing or was discarded.
 	Confirm(ctx context.Context, id string) error
 	// Discard ends a batch that was never accepted, in one step with the check:

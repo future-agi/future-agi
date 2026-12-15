@@ -43,7 +43,6 @@ import { notify } from "src/sections/common/ux/toast";
 import { searchGlossary } from "src/sections/common/ux/glossary";
 import { isGlossaryShown } from "src/launch/launchSwitch";
 import usePhone from "src/sections/common/ux/usePhone";
-import { isTextInput } from "src/utils/keyboard-guards";
 import {
   COMMAND_GROUPS,
   COPY_VIEW_LABEL,
@@ -67,6 +66,8 @@ import {
   useRowCommands,
   useRunCommands,
 } from "./providers";
+import { paths } from "src/routes/paths";
+import { useConnectorAppCommands } from "src/sections/gateway/connectors/connector-app-commands";
 
 // One fixed order: the current area first, then Go to, then actions, then
 // what the search finds (glossary terms, datasets, runs, rows).
@@ -292,21 +293,15 @@ export default function CommandPalette({ host = "app" }) {
   const inputRef = useRef(null);
   const listRef = useRef(null);
 
-  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette"),
-  // Cmd/Ctrl+Shift+K, and plain Cmd/Ctrl+K (when not already claimed by
-  // FalconAIFab and not focused in a text input, textarea, or contenteditable).
+  // Palette shortcuts: Cmd/Ctrl+Shift+P (matchesAction "palette") and
+  // Cmd/Ctrl+Shift+K. Plain Cmd/Ctrl+K belongs to FalconAIFab so both never
+  // double-fire. Capture phase, for every focused element.
   useEffect(() => {
     const onKey = (e) => {
       if (activePaletteHost() !== hostId) return;
-      const isPaletteAction = matchesAction(e, "palette");
-      const isModK =
-        (e.metaKey || e.ctrlKey) &&
-        !e.altKey &&
-        String(e.key).toLowerCase() === "k";
-      if (!isPaletteAction && !isModK) return;
-      if (!isPaletteAction && !e.shiftKey) {
-        if (e.defaultPrevented) return;
-        if (!useShortcutStore.getState().paletteOpen && (isTextInput(e.target) || isTextInput(document.activeElement))) return;
+      if (!matchesAction(e, "palette")) {
+        if (!(e.metaKey || e.ctrlKey) || e.altKey || !e.shiftKey) return;
+        if (String(e.key).toLowerCase() !== "k") return;
       }
       e.preventDefault();
       e.stopPropagation();
@@ -353,7 +348,14 @@ export default function CommandPalette({ host = "app" }) {
     toggleDark: () => settings.onUpdate("themeMode", isDark ? "light" : "dark"),
   });
   const datasets = useDatasetCommands(query, { enabled: open });
-  const connectorApps = useMemo(() => [], []);
+  // Connector apps by name, only where the page may offer the catalog (the
+  // gateway rail registered its Go to row) and from the catalog already read.
+  const catalogOffered = Object.values(sources).some((list) =>
+    list.some((c) => c.href === paths.dashboard.gateway.integrations),
+  );
+  const connectorApps = useConnectorAppCommands({
+    enabled: open && catalogOffered,
+  });
   const datasetKind = useDatasetKind(datasetId, { enabled: open });
   const {
     commands: runs,

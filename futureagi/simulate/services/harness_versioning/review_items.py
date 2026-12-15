@@ -147,8 +147,6 @@ class SavedChange(TypedDict):
     affects: list[str] | str
     graded: bool
     revalidate: list[str]
-    # The member keys `revalidate` named when the version was saved, kept because a key survives a rename.
-    revalidate_keys: NotRequired[list[str]]
 
 
 def saved_changes(documents: Any) -> list[SavedChange]:
@@ -167,22 +165,21 @@ def saved_changes(documents: Any) -> list[SavedChange]:
         ):
             continue
         affects = one.get("affects")
-        change = SavedChange(
-            id=str(one.get("id") or ""),
-            kind=str(one.get("kind") or ""),
-            key=str(one.get("key") or ""),
-            action=str(one.get("action") or ""),
-            summary=str(one.get("summary") or ""),
-            decision=one["decision"],
-            affects=affects
-            if isinstance(affects, str)
-            else [str(key) for key in affects or []],
-            graded=one.get("graded") is True,
-            revalidate=[str(key) for key in one.get("revalidate") or []],
+        changes.append(
+            SavedChange(
+                id=str(one.get("id") or ""),
+                kind=str(one.get("kind") or ""),
+                key=str(one.get("key") or ""),
+                action=str(one.get("action") or ""),
+                summary=str(one.get("summary") or ""),
+                decision=one["decision"],
+                affects=affects
+                if isinstance(affects, str)
+                else [str(key) for key in affects or []],
+                graded=one.get("graded") is True,
+                revalidate=[str(key) for key in one.get("revalidate") or []],
+            )
         )
-        if one.get("revalidate_keys"):
-            change["revalidate_keys"] = [str(key) for key in one["revalidate_keys"]]
-        changes.append(change)
     return changes
 
 
@@ -269,8 +266,9 @@ def whole_documents(
 ) -> set[str]:
     """The keyed documents that cannot be split into items without losing content: not JSON of the expected shape,
     an entry without its key, or two entries with one key; with ``other`` (the tree it is compared with), also a
-    listed document whose data next to its entries differs between the two. Such a document is reviewed as one
-    file, so nothing in it can change unseen."""
+    listed document whose data next to its entries differs between the two. An empty value there (`limits: {}`)
+    reads as unset, as the actors writer leaves it out. Such a document is reviewed as one file, so nothing in it
+    can change unseen."""
     whole = _malformed(files)
     if other is not None:
         whole |= _malformed(other)
@@ -279,7 +277,11 @@ def whole_documents(
                 continue
             sides = [read_json(tree[document]) for tree in (files, other)]
             rest = [
-                {name: one for name, one in side.items() if name != field}
+                {
+                    name: one
+                    for name, one in side.items()
+                    if name != field and one not in (None, {}, [])
+                }
                 if isinstance(side, dict)
                 else {}
                 for side in sides

@@ -1,9 +1,16 @@
-# Outbound Channels Contract (v1.4)
+# Outbound Channels Contract (v1.5)
 
-**Date:** 2026-08-25 · **Status:** FROZEN — conform, don't redesign
+**Date:** 2026-12-12 · **Status:** FROZEN — conform, don't redesign
 **Owners / defects:** Khushal (guest emitters) ↔ Azain (platform ingestion).
 **Pinned against:** seam contract ≥ v1.5.
-**Changelog:** 1.4 (2026-08-25) — `baseline_frozen` cardinality pinned:
+**Changelog:** 1.5 (2026-12-12) — Artifact budget is now **per attempt** (re-run,
+resume, and infrastructure retry each start fresh), with a protected evidence
+share (`job.artifacts.protected_evidence_bytes`, optional; defaults to 0 when
+absent) reserved for `build`, `transcript`, `tool_trace`, `world_state`,
+`result`, and `log`. Artifact `kind` vocabulary synced to Platform's accepted
+kinds (adding `recording_video`, `visual_timeline`, `screenshot`, `cua_guards`,
+`rlds_trajectory`, `world_state`, and Platform-accepted `video`).
+1.4 (2026-08-25) — `baseline_frozen` cardinality pinned:
 one event per store (multi-store bundles were ambiguous). Terminal/fence
 ordering clarified: "fenced never emits a terminal" means fenced before
 the terminal was delivered; a fence arriving after the delivered
@@ -330,9 +337,12 @@ job's level forbids; guest logs, scenario NOT errored). Uploads >64 MB
 use chunked transfer.
 
 `kind` vocabulary (closed): `recording_combined`, `recording_stereo`,
-`recording_customer`, `recording_assistant`, `transcript`, `tool_trace`,
-`result`, `build`, `trace`, `log`, `other`. (Local sealer mapping:
-`agent-tool-calls.jsonl` → `tool_trace`; `result.json` → `result`.)
+`recording_customer`, `recording_assistant`, `recording_video`,
+`visual_timeline`, `screenshot`, `cua_guards`, `rlds_trajectory`,
+`transcript`, `tool_trace`, `world_state`, `result`, `build`, `trace`,
+`log`, `other`, plus `video` (Platform-accepted only; ALK guests never
+emit `video`). (Local sealer mapping: `agent-tool-calls.jsonl` →
+`tool_trace`; `result.json` → `result`.)
 
 **Formats:** recordings mp4 (AAC-LC, ≥16 kHz; stereo = customer left,
 assistant right). `transcript` = JSON array of
@@ -344,19 +354,23 @@ carries `call_execution_id` (the UUID from `execution_manifest` or
 legacy untagged rows from the call's trace.
 
 **Budget = upload admission** (there is no retroactive dropping —
-uploads are immutable): `job.artifacts.max_artifact_bytes` is a
-**per-job cumulative** cap across attempts, deduplicated by digest; the
-platform enforces it server-side (+10% slack → `413`), the guest
-enforces it first. The budget is partitioned by reservation:
-`build` + `transcript` + `tool_trace` + `result` are reserved (always
-admitted); recordings next; `trace`/`log`/`other` last — when the
-remaining budget cannot admit an artifact of a non-reserved kind, the
-upload is **refused newest-first** and named in a `log` event; the
-receipt then carries `null`/omits that id. Silent truncation is
-forbidden. (Implementation delta: `seal_artifacts` raises at the cap
-today and treats level-suppressed kinds as missing; the hosted sealer
-refuses-by-class with a log event and treats level-suppressed kinds as
-not-expected.)
+uploads are immutable): `job.artifacts.max_artifact_bytes` (`B`) is a
+**per-attempt** cap, deduplicated by digest across the job's namespace —
+a digest already stored by any attempt of the job returns `200` and is
+free. Re-run, resume, and infrastructure retry each register a new
+attempt with a fresh attempt budget. Reserved evidence kinds are
+`build`, `transcript`, `tool_trace`, `world_state`, `result`, and `log`.
+Media and other non-reserved kinds cannot use the last
+`job.artifacts.protected_evidence_bytes` (`P`, 10% of `B` on Platform;
+optional in the guest job document — a guest treats a missing value as
+`0`). Server admission enforces `attempt.uploaded + size ≤ int(B · 1.1)`
+for reserved evidence kinds and `≤ int((B − P) · 1.1)` for all other
+kinds, returning `413 artifact_budget_exceeded` past that. Guest
+admission enforces the cap first, refusing non-reserved kinds past
+`B − P` newest-first and naming each refusal in a `log` event; the
+receipt then carries `null`/omits that id. Ordering among non-reserved
+kinds (e.g. recordings ahead of `trace`/`other`) is a guest-side policy
+not enforced by the server. Silent truncation is forbidden.
 
 **Artifact level table** (`job.artifacts.level`; ingestion reads the
 level off the job record):

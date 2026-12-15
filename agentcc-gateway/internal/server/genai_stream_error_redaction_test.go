@@ -134,19 +134,21 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 	// The error chunk a native stream's failed read ends with: the kind of
 	// failure common.RelayReadError gives the fixture's error, which is no
 	// timeout and none of the kinds told apart, and none of its text.
-	kindOnly := "genai stream could not be read: " + common.RelayResponseIncomplete
-	// readFailure marks the case whose error chunk names the kind of failure
-	// only.
+	nativeReadMsg := "genai stream could not be read: " + common.RelayResponseIncomplete
+	// Translated mid-stream read failures go through common.ReadError and carry
+	// only the classified transport cause, never the upstream host or API key.
+	translatedReadMsg := "stream read: " + common.TransportCause(failure)
+	// readMessage marks cases whose error chunk carries a classified cause only.
 	for _, tc := range []struct {
 		name        string
 		model       string
 		midStream   bool
-		readFailure bool
+		readMessage string
 	}{
-		{"translated/open", redactionTranslatedModel, false, false},
-		{"translated/mid-stream", redactionTranslatedModel, true, false},
-		{"native/open", redactionGenAINativeModel, false, false},
-		{"native/mid-stream", redactionGenAINativeModel, true, true},
+		{"translated/open", redactionTranslatedModel, false, ""},
+		{"translated/mid-stream", redactionTranslatedModel, true, translatedReadMsg},
+		{"native/open", redactionGenAINativeModel, false, ""},
+		{"native/mid-stream", redactionGenAINativeModel, true, nativeReadMsg},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newGenAIStreamFailureServer(t, failure, tc.midStream)
@@ -154,12 +156,12 @@ func TestGenAIStreamErrorsRedactTransportCredentials(t *testing.T) {
 				`{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, nil)
 			raw := w.Body.String()
 			t.Logf("status=%d content-type=%q body=%s", w.Code, w.Header().Get("Content-Type"), raw)
-			if tc.readFailure {
+			if tc.readMessage != "" {
 				if strings.Contains(raw, redactionTestKey) {
 					t.Errorf("error chunk holds the provider's API key: %s", raw)
 				}
-				if !strings.Contains(raw, `"message":"`+kindOnly+`"`) {
-					t.Errorf("stream = %s, want an error chunk with the message %q", raw, kindOnly)
+				if !strings.Contains(raw, `"message":"`+tc.readMessage+`"`) {
+					t.Errorf("stream = %s, want an error chunk with the message %q", raw, tc.readMessage)
 				}
 				if strings.Contains(raw, redactionUpstreamHost) {
 					t.Errorf("error chunk names the upstream host %q, want the kind of failure only: %s", redactionUpstreamHost, raw)

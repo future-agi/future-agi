@@ -6,7 +6,6 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Typography,
   IconButton,
   useTheme,
 } from "@mui/material";
@@ -79,19 +78,9 @@ const DeleteProject = ({
         </Box>
       </DialogTitle>
       <DialogContent
-        sx={{ paddingX: theme.spacing(1.5), color: "text.secondary" }}
+        sx={{ paddingX: theme.spacing(1.5), color: "text.disabled" }}
       >
-        <Typography variant="body2" color="text.secondary">
-          Are you sure you want to delete{" "}
-          {projectName ? `project "${projectName}"?` : "this project?"}
-        </Typography>
-        <Typography
-          variant="caption"
-          color="text.secondary"
-          sx={{ display: "block", mt: 1 }}
-        >
-          All traces, spans, evaluations, and scores in this project will be permanently removed.
-        </Typography>
+        Are you sure you want to delete this project?
       </DialogContent>
       <DialogActions
         sx={{ paddingX: theme.spacing(1.5), paddingBottom: theme.spacing(2) }}
@@ -112,7 +101,7 @@ const DeleteProject = ({
 
         <LoadingButton
           size="small"
-          aria-label="update-project"
+          aria-label="delete-project"
           onClick={() => mutate()}
           disabled={isPending}
           sx={{

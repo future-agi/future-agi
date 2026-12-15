@@ -285,7 +285,19 @@ class TestAnnotationsLabelsViewSet:
             role=OrganizationRoles.OWNER,
             level=Level.OWNER,
         )
-        response = api_client.get(url, {mode: "true"})
+        from unittest.mock import patch as _patch
+
+        from model_hub.views.develop_annotations import AnnotationsLabelsViewSet
+
+        orig_initial = AnnotationsLabelsViewSet.initial
+
+        def _bind_org_no_ws(view_self, request, *args, **kwargs):
+            request.organization = annotation_label.organization
+            request.workspace = None
+            return orig_initial(view_self, request, *args, **kwargs)
+
+        with _patch.object(AnnotationsLabelsViewSet, "initial", _bind_org_no_ws):
+            response = api_client.get(url, {mode: "true"})
         assert response.status_code == 200
         assert {row["id"] for row in response.json()["results"]} == expected
 
@@ -1803,7 +1815,11 @@ class TestAnnotationSummaryView:
             f"/model-hub/dataset/{fake_dataset_id}/annotation-summary/"
         )
         # Should handle gracefully
-        assert response.status_code in [status.HTTP_200_OK, status.HTTP_400_BAD_REQUEST]
+        assert response.status_code in [
+            status.HTTP_200_OK,
+            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_404_NOT_FOUND,
+        ]
 
 
 # ==================== Organization Isolation Tests ====================

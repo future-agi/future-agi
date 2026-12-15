@@ -1,6 +1,5 @@
 import json
 import os
-import re
 from datetime import datetime
 
 import httpx
@@ -39,10 +38,19 @@ def resolve_gateway_internal_url():
     )
 
 
+def resolve_gateway_admin_url():
+    # Admin routes (/-/*) are served on a dedicated internal listener when
+    # AGENTCC_ADMIN_URL is configured; otherwise fall back to the internal
+    # gateway URL for backwards compatibility.
+    return os.environ.get("AGENTCC_ADMIN_URL") or resolve_gateway_internal_url()
+
+
 # Default gateway address — set via env vars in docker-compose / .env
 AGENTCC_GATEWAY_URL = resolve_gateway_public_url()
 # Internal URL for container-to-container communication (e.g. http://agentcc-gateway:8080)
 AGENTCC_GATEWAY_INTERNAL_URL = resolve_gateway_internal_url()
+# Optional dedicated internal URL for gateway admin API calls (e.g. http://agentcc-gateway:8081)
+AGENTCC_ADMIN_URL = os.environ.get("AGENTCC_ADMIN_URL", "")
 AGENTCC_ADMIN_TOKEN = os.environ.get("AGENTCC_ADMIN_TOKEN", "")
 AGENTCC_ADMIN_TOKEN_PREVIOUS = os.environ.get("AGENTCC_ADMIN_TOKEN_PREVIOUS", "")
 
@@ -68,28 +76,12 @@ class GatewayClientError(Exception):
         self.error_code = error_code or "gateway_error"
 
 
-_GATEWAY_ERROR_CODE = re.compile(r"[a-z0-9_]{1,64}")
-
-
-def _gateway_error_code(resp):
-    """The gateway's structured error code (``{"error": {"code": ...}}``), or None
-    when the body has none. Only a short lowercase code is kept, never other text."""
-    try:
-        body = resp.json()
-    except ValueError:
-        return None
-    error = body.get("error") if isinstance(body, dict) else None
-    code = error.get("code") if isinstance(error, dict) else None
-    if isinstance(code, str) and _GATEWAY_ERROR_CODE.fullmatch(code):
-        return code
-    return None
-
-
 class GatewayClient:
     """HTTP client for communicating with the Agentcc Go gateway admin API."""
 
-    def __init__(self, base_url, admin_token=""):
+    def __init__(self, base_url, admin_token="", admin_base_url=None):
         self.base_url = base_url.rstrip("/")
+        self.admin_base_url = (admin_base_url or base_url).rstrip("/")
         self.admin_token = admin_token
 
     def _headers(self):
@@ -99,7 +91,8 @@ class GatewayClient:
         return headers
 
     def _request(self, method, path, params=None, json_body=None, extra_headers=None):
-        url = f"{self.base_url}{path}"
+        target_base = self.admin_base_url if path.startswith("/-/") else self.base_url
+        url = f"{target_base}{path}"
         try:
             with httpx.Client(timeout=DEFAULT_TIMEOUT) as client:
                 resp = client.request(
@@ -110,10 +103,23 @@ class GatewayClient:
                     json=json_body,
                 )
             if resp.status_code >= 400:
+                error_code = None
+                try:
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        err_obj = payload.get("error")
+                        if isinstance(err_obj, dict) and isinstance(
+                            err_obj.get("code"), str
+                        ):
+                            error_code = err_obj["code"]
+                        elif isinstance(payload.get("code"), str):
+                            error_code = payload["code"]
+                except (ValueError, TypeError):
+                    pass
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
-                    error_code=_gateway_error_code(resp),
+                    error_code=error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -151,7 +157,6 @@ class GatewayClient:
         owner="",
         models=None,
         providers=None,
-        allowed_ips=None,
         metadata=None,
         metadata_enforcement="off",
         expires_at=None,
@@ -164,7 +169,6 @@ class GatewayClient:
             owner=owner or None,
             models=models or None,
             providers=providers or None,
-            allowed_ips=allowed_ips or None,
             metadata=_stringify_metadata(metadata) if metadata else None,
             metadata_enforcement=metadata_enforcement,
             expires_at=_expires_at_for_gateway(expires_at),
@@ -189,7 +193,6 @@ class GatewayClient:
             "owner",
             "models",
             "providers",
-            "allowed_ips",
             "metadata",
             "metadata_enforcement",
         ):
@@ -394,9 +397,15 @@ class GatewayClient:
 
 def get_gateway_client():
     """Factory: create a GatewayClient from environment variables."""
+    admin_url = (
+        os.environ.get("AGENTCC_ADMIN_URL")
+        or AGENTCC_ADMIN_URL
+        or AGENTCC_GATEWAY_INTERNAL_URL
+    )
     return GatewayClient(
         base_url=AGENTCC_GATEWAY_INTERNAL_URL,
         admin_token=AGENTCC_ADMIN_TOKEN,
+        admin_base_url=admin_url,
     )
 
 

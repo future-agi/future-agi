@@ -651,7 +651,7 @@ const DashboardRoutes = () => {
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false , omega} = {},
+  { isCloud = false, omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -712,14 +712,6 @@ export const dashboardRoutes = (
           <ApiKeys />
         </RoleProtection>
       ),
-    },
-    {
-      path: "keys",
-      element: <Navigate to="/dashboard/keys" replace />,
-    },
-    {
-      path: "sandboxes",
-      element: <Navigate to="/dashboard/settings/profile-settings" replace />,
     },
     {
       path: "usage-summary",
@@ -1143,14 +1135,6 @@ export const dashboardRoutes = (
     //   element: <Evals />,
     // },
     {
-      path: "evaluate",
-      element: <Navigate to="/dashboard/evaluations" replace />,
-    },
-    {
-      path: "evaluate/*",
-      element: <Navigate to="/dashboard/evaluations" replace />,
-    },
-    {
       path: "evaluations",
       children: [
         {
@@ -1424,14 +1408,6 @@ export const dashboardRoutes = (
           ],
         },
       ],
-    },
-    {
-      path: "knowledge-base",
-      element: <Navigate to="/dashboard/knowledge" replace />,
-    },
-    {
-      path: "knowledge-base/*",
-      element: <Navigate to="/dashboard/knowledge" replace />,
     },
     {
       path: "knowledge",
@@ -1927,15 +1903,6 @@ export const dashboardRoutes = (
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
             { path: "accounts", element: <GatewayConnectedAccounts /> },
-            {
-              path: "connectors",
-              element: (
-                <Navigate
-                  to={paths.dashboard.settings.falconAIConnectors}
-                  replace
-                />
-              ),
-            },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },

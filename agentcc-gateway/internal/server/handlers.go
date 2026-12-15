@@ -609,27 +609,46 @@ func (h *Handlers) applyPeekedKey(rc *models.RequestContext, found *authpkg.APIK
 	rc.Metadata[privacy.KeyLogContentRequestMetadata] = apiKey.Metadata[privacy.KeyLogContentMetadata]
 }
 
-// applyOrgProviderOverride checks if the org has a custom API key for the
-// resolved provider and returns a provider instance with the org's key.
-// If no override exists, returns the original provider unchanged.
-func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider, dryRun ...bool) providers.Provider {
+// orgProviderOverride returns the org's own provider instance for providerID
+// when the org has enabled credentials for it. It returns (nil, nil) when no
+// enabled org credentials exist for providerID, or (nil, err) when they do but
+// building the provider instance fails.
+func (h *Handlers) orgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, dryRun ...bool) (providers.Provider, error) {
 	if orgCfg == nil || h.orgProviderCache == nil || orgID == "" {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the org has a custom config for this provider.
 	provCfg, ok := orgCfg.Providers[providerID]
 	if !ok || provCfg == nil || !provCfg.HasCredentials() {
-		return provider
+		return nil, nil
 	}
 
 	// Check if the provider is enabled for this org.
 	if !provCfg.Enabled {
-		return provider
+		return nil, nil
 	}
 
 	// Get or create a cached provider instance with the org's API key.
 	orgProvider, err := h.orgProviderCache.GetOrCreateWithTenantConfig(orgID, providerID, provCfg.APIKey, provCfg, dryRun...)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(dryRun) == 0 || !dryRun[0] {
+		slog.Debug("using per-org provider API key",
+			"org_id", orgID,
+			"provider", providerID,
+		)
+	}
+	return orgProvider, nil
+}
+
+// applyOrgProviderOverride checks if the org has a custom API key for the
+// resolved provider and returns a provider instance with the org's key.
+// If no override exists, returns the original provider unchanged.
+func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConfig, providerID string, provider providers.Provider, dryRun ...bool) providers.Provider {
+	orgProvider, err := h.orgProviderOverride(orgID, orgCfg, providerID, dryRun...)
 	if err != nil {
 		if len(dryRun) > 0 && dryRun[0] {
 			return provider
@@ -641,14 +660,9 @@ func (h *Handlers) applyOrgProviderOverride(orgID string, orgCfg *tenant.OrgConf
 		)
 		return provider
 	}
-
-	if len(dryRun) > 0 && dryRun[0] {
-		return orgProvider
+	if orgProvider == nil {
+		return provider
 	}
-	slog.Debug("using per-org provider API key",
-		"org_id", orgID,
-		"provider", providerID,
-	)
 	return orgProvider
 }
 
@@ -1641,6 +1655,39 @@ func (h *Handlers) orgProvidersOnlyForKeyType(ctx context.Context, keyType strin
 	return h.keyStore != nil && keyType != "internal" && !middleware.IsLicenseAuthorized(ctx)
 }
 
+// requestedProviderLock applies the routing settings for just this request.
+// The shared resolver stays immutable across organizations.
+func (h *Handlers) requestedProviderLock(rc *models.RequestContext, header http.Header, orgCfg *tenant.OrgConfig) (string, *models.APIError) {
+	var orgLock *tenant.ProviderLockConfig
+	if orgCfg != nil && orgCfg.Routing != nil {
+		orgLock = orgCfg.Routing.ProviderLock
+	}
+	_, fromMetadata := rc.Metadata["provider_lock"]
+	requested := fromMetadata || len(header.Values("x-agentcc-provider-lock")) > 0
+	if !requested {
+		return "", nil
+	}
+	resolver := h.providerLockResolver
+	if resolver == nil || !resolver.IsEnabled() {
+		return "", models.ErrBadRequest("provider_lock_disabled", "Provider locking is disabled for this request.")
+	}
+	target := strings.TrimSpace(resolver.ExtractLock(rc, header))
+	if target == "" {
+		return "", models.ErrBadRequest("invalid_provider_lock", "A provider lock requires a provider ID.")
+	}
+	// Organization lists apply only when the organization enables its lock;
+	// they can only narrow the operator policy checked by ValidateForOrg.
+	var allowed, denied []string
+	if orgLock != nil && orgLock.Enabled {
+		allowed = orgLock.AllowedProviders
+		denied = orgLock.DenyProviders
+	}
+	if err := resolver.ValidateForOrg(target, allowed, denied); err != nil {
+		return "", models.ErrForbidden(err.Error())
+	}
+	return target, nil
+}
+
 // resolveProvider resolves the provider for a model under the stored config
 // of the request's org: resolveProviderFor for the handlers that do not run
 // call-order step 4.
@@ -1799,6 +1846,9 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			return result.Provider, model, nil
 		}
 		if rc.Request != nil {
+			if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+				return nil, "", refusal
+			}
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
 				if h.keyModelAllowed(rc, fbModel) != nil {
 					continue
@@ -1809,7 +1859,7 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 					if !ok || fbExcluded[id] {
 						break
 					}
-					refusal, stop := scheduledCandidateRefusal(ctx, fbModel, upstream, id, h.scheduledGroupsFor(fbModel))
+					refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fbModel, upstream, id)
 					if stop {
 						return nil, "", refusal
 					}
@@ -1973,6 +2023,72 @@ func allowsResolutionFallback(rc *models.RequestContext) bool {
 		return true
 	default:
 		return false
+	}
+}
+
+// waitForFirstStreamChunkWithErrCh waits for the first chunk or a startup error.
+// If an error is observed while a chunk is already buffered on chunks, the
+// stream has produced output: it returns that chunk, an error channel still
+// carrying any saved terminal error, and a nil startup error so the caller
+// forwards and accounts for the queued output before reporting the error.
+func waitForFirstStreamChunkWithErrCh(ctx context.Context, chunks <-chan models.StreamChunk, errCh <-chan error) (*models.StreamChunk, <-chan error, error) {
+	isEmptyAck := func(c models.StreamChunk) bool {
+		return c.Acknowledgement && len(c.Choices) == 0 && c.Usage == nil
+	}
+	// Handle a queued failure exactly like one selected while waiting. A
+	// provider queues its output before its terminal error, while an empty
+	// acknowledgement carries no payload and must not suppress startup fallback.
+	onError := func(err error) (*models.StreamChunk, <-chan error, error) {
+		for {
+			select {
+			case chunk, ok := <-chunks:
+				if !ok {
+					return nil, errCh, err
+				}
+				if isEmptyAck(chunk) {
+					continue
+				}
+				saved := make(chan error, 1)
+				saved <- err
+				close(saved)
+				return &chunk, saved, nil
+			default:
+				return nil, errCh, err
+			}
+		}
+	}
+	if err := pendingStreamOutcome(errCh); err != nil {
+		return onError(err)
+	}
+
+	for {
+		select {
+		case chunk, ok := <-chunks:
+			if !ok {
+				// A provider sends its error before it closes chunks, and
+				// sends none once ctx is done; see closedStreamError.
+				if outcome := closedStreamOutcome(ctx, errCh); outcome.err != nil {
+					return nil, errCh, outcome.err
+				}
+				return nil, errCh, models.ErrUpstreamProvider(http.StatusBadGateway, "upstream stream closed before sending any chunks")
+			}
+			if isEmptyAck(chunk) {
+				if err := pendingStreamOutcome(errCh); err != nil {
+					return onError(err)
+				}
+			}
+			return &chunk, errCh, nil
+		case err, ok := <-errCh:
+			if !ok {
+				errCh = nil
+				continue
+			}
+			if err != nil {
+				return onError(err)
+			}
+		case <-ctx.Done():
+			return nil, errCh, closedStreamOutcome(ctx, errCh).err
+		}
 	}
 }
 

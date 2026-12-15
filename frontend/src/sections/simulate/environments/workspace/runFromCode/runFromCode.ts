@@ -5,7 +5,13 @@
   here is real.
 */
 
-export type RunFromCodeTabId = "cli" | "python" | "node" | "mcp" | "improve";
+export type RunFromCodeTabId =
+  | "cli"
+  | "python"
+  | "node"
+  | "mcp"
+  | "improve"
+  | "rl_train";
 
 export interface RunFromCodeStep {
   title: string;
@@ -60,27 +66,29 @@ export type RunFromCodeTab = TabBase &
         steps: (input: RunFromCodeInput) => RunFromCodeStep[];
       }
     | { kind: "prompt"; prompt: (input: RunFromCodeInput) => string }
+    | { kind: "rl_access" }
   );
 
-// The SDK releases after these carry `client.simulation.environments.run` and
-// `client.simulation.epochs`; the CLI needs this release or later. Both the
-// Needs line and the install commands are built from these, so an install
-// can't bring in an older release. Once those SDK releases ship, name each by
-// its first release, as the CLI is.
-const SDK_LAST_WITHOUT = Object.freeze({ python: "0.8.1", node: "0.3.1" });
-const CLI_FIRST_WITH = "0.3.1";
-
-export const CLIENT_NEEDS = Object.freeze({
-  python: `the futureagi Python SDK release after ${SDK_LAST_WITHOUT.python}`,
-  node: `the @future-agi/sdk release after ${SDK_LAST_WITHOUT.node}`,
-  cli: `@future-agi/cli ${CLI_FIRST_WITH} or later`,
+// Concrete published client versions that carry `client.simulation.environments.run`,
+// `client.simulation.epochs`, and the `fagi sim` / `fagi epoch` CLI commands.
+// Both the Needs line and copyable install commands are built from these versions.
+export const CLIENT_FIRST_WITH = Object.freeze({
+  python: "0.9.0",
+  node: "0.4.0",
+  cli: "0.3.1",
 });
 
-// Quoted, so the shell reads > as part of the version, not as a redirect.
-const CLIENT_INSTALL = Object.freeze({
-  python: `pip install --upgrade "futureagi>${SDK_LAST_WITHOUT.python}"`,
-  node: `npm install "@future-agi/sdk@>${SDK_LAST_WITHOUT.node}"`,
-  cli: `npm install -g "@future-agi/cli@>=${CLI_FIRST_WITH}"`,
+export const CLIENT_NEEDS = Object.freeze({
+  python: `futureagi ${CLIENT_FIRST_WITH.python} or later`,
+  node: `@future-agi/sdk ${CLIENT_FIRST_WITH.node} or later`,
+  cli: `@future-agi/cli ${CLIENT_FIRST_WITH.cli} or later`,
+});
+
+// Quoted so shells read >= as part of the version constraint rather than redirection.
+export const CLIENT_INSTALL = Object.freeze({
+  python: `pip install --upgrade "futureagi>=${CLIENT_FIRST_WITH.python}"`,
+  node: `npm install "@future-agi/sdk@>=${CLIENT_FIRST_WITH.node}"`,
+  cli: `npm install -g "@future-agi/cli@>=${CLIENT_FIRST_WITH.cli}"`,
 });
 
 const CLI_INSTALL_AND_SIGN_IN = `${CLIENT_INSTALL.cli} && fagi auth login`;
@@ -100,7 +108,7 @@ export const RUN_FROM_CODE_COPY = Object.freeze({
   improveIntro: "The same Epoch as on the Epochs tab.",
   askAgent: "Ask your coding agent",
   mcpNote:
-    "Results, failures and Epochs from your coding agent. Connect it once in",
+    "Results, failures, Epochs, and RL training tools (create_rl_run, list_rl_run_episodes) from your coding agent. Connect it once in",
   mcpLink: "Settings → MCP Server",
 });
 
@@ -145,7 +153,7 @@ export function cliSteps({
       body:
         maxCredits != null
           ? "Runs every scenario in that suite version against the default agent and environment versions and stops admitting new calls at the credit limit."
-          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at standard rates.",
+          : "Runs every scenario in that suite version against the default agent and environment versions and prints the run's ID. Pass --max-credits N to cap a run at list rates.",
       cmd: `fagi sim run --env ${envId} --suite <suite-version-id> --trials ${trials}${maxCreditsFlag} --wait`,
       hint:
         maxCredits != null
@@ -154,7 +162,7 @@ export function cliSteps({
     },
     {
       title: "Read the results",
-      body: "Pass rate, provisional or final credits used at standard rates, and any calls not started at the limit.",
+      body: "Pass rate, provisional or final credits used at list rates, and any calls not started at the limit.",
       cmd: "fagi sim runs results <run-id>",
     },
   ];
@@ -334,7 +342,108 @@ export const RUN_FROM_CODE_TABS: readonly RunFromCodeTab[] = Object.freeze([
     intro: RUN_FROM_CODE_COPY.improveIntro,
     steps: improveSteps,
   },
+  {
+    id: "rl_train",
+    label: "Train externally",
+    kind: "rl_access",
+  },
 ]);
+
+export function openRewardExample({
+  baseUrl,
+  envName,
+}: {
+  baseUrl: string;
+  envName: string;
+}): string {
+  const trimmedBase = baseUrl.replace(/\/+$/, "");
+  return `import json
+import os
+import time
+import requests
+
+BASE = "${trimmedBase}"
+ENV_NAME = "${envName}"
+AUTH = {
+    "X-Api-Key": os.environ["FI_RL_API_KEY"],
+    "X-Secret-Key": os.environ["FI_RL_SECRET_KEY"],
+}
+
+
+def parse_sse(response: requests.Response) -> dict[str, str]:
+    events: dict[str, str] = {}
+    event_name = ""
+    for line in response.text.splitlines():
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:") and event_name:
+            events[event_name] = line[5:].strip()
+    return events
+
+
+# 1. Open a session (SSE returns task_id as the session ID)
+open_resp = requests.post(
+    f"{BASE}/create_session",
+    headers={**AUTH, "X-Deployment": ENV_NAME, "Accept": "text/event-stream"},
+    timeout=30,
+)
+open_resp.raise_for_status()
+session_id = parse_sse(open_resp)["task_id"]
+SESSION_HEADERS = {**AUTH, "X-Deployment": ENV_NAME, "X-Session-ID": session_id}
+
+try:
+    # 2. List train-split tasks (test split is refused)
+    tasks_resp = requests.post(
+        f"{BASE}/tasks",
+        json={"split": "train"},
+        headers=SESSION_HEADERS,
+        timeout=30,
+    )
+    tasks_resp.raise_for_status()
+    print("train tasks:", tasks_resp.json()["tasks"])
+
+    # 3. Start an episode on train task 0 (retry while sandbox is starting)
+    for _ in range(10):
+        created = requests.post(
+            f"{BASE}/create",
+            json={"split": "train", "index": 0},
+            headers=SESSION_HEADERS,
+            timeout=60,
+        )
+        if created.status_code == 503 and created.headers.get("X-Backend-State") == "starting":
+            time.sleep(2)
+            continue
+        created.raise_for_status()
+        break
+
+    # 4. Inspect tools and call a tool (SSE end event carries output.reward)
+    tools = requests.get(f"{BASE}/task_tools", headers=SESSION_HEADERS, timeout=30).json()
+    terminal_tool = tools["terminal_tool"]["name"]
+    end_resp = requests.post(
+        f"{BASE}/call",
+        json={"name": terminal_tool, "input": {}},
+        headers={**SESSION_HEADERS, "Accept": "text/event-stream"},
+        timeout=60,
+    )
+    end_resp.raise_for_status()
+    end_event = json.loads(parse_sse(end_resp)["end"])
+    print("reward:", end_event["output"]["reward"])
+finally:
+    # 5. Release the episode and close the session
+    requests.post(f"{BASE}/delete", headers=SESSION_HEADERS, timeout=30)
+    requests.post(f"{BASE}/delete_session", headers=SESSION_HEADERS, timeout=30)`;
+}
+
+export function rlAccessLookupCommand({
+  apiUrl,
+  envId,
+}: {
+  apiUrl: string;
+  envId: string;
+}): string {
+  const origin = apiUrl.replace(/\/+$/, "");
+  return `curl -sS -H "X-Api-Key: $FI_API_KEY" -H "X-Secret-Key: $FI_SECRET_KEY" "${origin}/simulate/api/rl-access/${envId}/"`;
+}
 
 export const visibleTabs = (epochs: boolean): RunFromCodeTab[] =>
   RUN_FROM_CODE_TABS.filter((tab) => !tab.epoch || epochs);

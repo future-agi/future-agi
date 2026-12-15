@@ -17,6 +17,7 @@ export const DESIGN_READING = "reading";
 export const ENV_STATUS = {
   // A design, waiting for the person to approve it.
   AWAITING_APPROVAL: "awaiting_approval",
+  WAITING_FOR_CAPACITY: "waiting_for_capacity",
   NEEDS_INPUT: "needs_input",
   NEEDS_REVIEW: "needs_review",
   NEEDS_CHANGES: "needs_changes",
@@ -52,6 +53,7 @@ export const PARKED_REFETCH_MS = 30000;
 
 export const LIVE_ENV_STATUSES = new Set([
   ENV_STATUS.AWAITING_APPROVAL,
+  ENV_STATUS.WAITING_FOR_CAPACITY,
   ENV_STATUS.NEEDS_INPUT,
   ENV_STATUS.NEEDS_REVIEW,
   ENV_STATUS.READING,
@@ -80,6 +82,7 @@ export const BUILD_STATUS = {
 // pill; StatusBadge turns the role into colours.
 export const STATUS_META = {
   awaiting_approval: { label: "Awaiting approval", role: "warning" },
+  waiting_for_capacity: { label: "Waiting for capacity", role: "warning" },
   needs_input: { label: "Needs input", role: "warning" },
   needs_review: { label: "Needs review", role: "warning" },
   needs_changes: { label: "Needs changes", role: "warning" },

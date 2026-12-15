@@ -92,6 +92,7 @@ func checkConditionalRoutes(cfg *config.Config) error {
 func main() {
 	configPath := flag.String("config", "", "Path to config file (YAML/JSON)")
 	checkConfig := flag.Bool("check-config", false, "Validate effective local configuration without resolving secrets or contacting services")
+	requireDurableStateStore := flag.Bool("require-durable-state-store", false, "Fail startup unless the shared Redis state store has maxmemory-policy noeviction and AOF persistence enabled")
 	flag.Parse()
 
 	// Also check env var for config path.
@@ -116,7 +117,8 @@ func main() {
 
 	// Resolve provider API keys from secret managers (if any use secret URIs).
 	if err := secretspkg.ResolveProviderSecrets(cfg); err != nil {
-		slog.Error("failed to resolve secrets", "error", models.RedactCredentials(err.Error()))
+		models.AddConfigSecrets(cfg.ProviderCredentials()...)
+		slog.Error("failed to resolve secrets", "error", models.RedactSecrets(err.Error()))
 		os.Exit(1)
 	}
 	// Configured provider credentials are removed from every error text the
@@ -149,22 +151,52 @@ func main() {
 	tenantStore := tenant.NewStore()
 
 	// Initialize shared Redis client for multi-replica state (rate limits,
-	// budgets, credits, cluster). Non-fatal: if Redis is unavailable, the
-	// gateway operates in single-instance mode with in-memory state.
+	// budgets, credits, run charges, batches, cluster) and run one durability
+	// probe naming each dependent store. Defaults to warn-only unless
+	// redis.require_durable / --require-durable-state-store is enabled.
 	var redisClient *redisstate.Client
 	var redisBudgetStore *redisstate.BudgetStore
 	var redisCreditStore *redisstate.CreditStore
+	var redisDurability *redisstate.DurabilityReport
 	redisPrefix := redisKeyPrefix(cfg)
-	if cfg.IsHosted() || !cfg.Redis.Enabled {
-		if rc, err := connectRedisState(cfg, redisstate.NewClient); err != nil {
+	requireDurable := cfg.Redis.RequireDurable || *requireDurableStateStore
+	stores := redisstate.DependentStores(cfg.Video.Enabled)
+	if !cfg.Redis.Enabled {
+		if requireDurable {
+			slog.Error("shared redis state initialization failed", "error", fmt.Sprintf("durable Redis state store required for [%s], but redis.enabled is false", joinComma(stores)))
+			os.Exit(1)
+		}
+		_, _ = connectRedisState(cfg, redisstate.NewClient)
+	} else if cfg.IsHosted() {
+		rc, err := connectRedisState(cfg, redisstate.NewClient)
+		if err != nil {
 			slog.Error("hosted shared Redis initialization failed")
 			os.Exit(1)
-		} else if rc != nil {
+		}
+		if rc != nil {
+			report := redisstate.ProbeDurability(context.Background(), rc, stores)
+			redisstate.LogDurability(report)
+			if err := redisstate.EnforceDurability(report, requireDurable); err != nil {
+				_ = rc.Close()
+				slog.Error("shared redis state initialization failed", "error", err)
+				os.Exit(1)
+			}
 			redisClient = rc
 			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
 			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
+			redisDurability = &report
 			slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
 		}
+	} else if requireDurable {
+		sharedRedis, err := initSharedRedisState(context.Background(), cfg, true, redisstate.NewClient)
+		if err != nil {
+			slog.Error("shared redis state initialization failed", "error", err)
+			os.Exit(1)
+		}
+		redisClient = sharedRedis.client
+		redisBudgetStore = sharedRedis.budgetStore
+		redisCreditStore = sharedRedis.creditStore
+		redisDurability = sharedRedis.durability
 	} else {
 		rc, connected, err := redisstate.NewResilientClient(redisstate.Config{
 			Address:  cfg.Redis.Address,
@@ -180,6 +212,9 @@ func main() {
 			redisBudgetStore = redisstate.NewBudgetStore(redisClient, redisPrefix+"budget:")
 			redisCreditStore = redisstate.NewCreditStore(redisClient, redisPrefix+"credits:")
 			if connected {
+				report := redisstate.ProbeDurability(context.Background(), rc, stores)
+				redisstate.LogDurability(report)
+				redisDurability = &report
 				slog.Info("redis state enabled", "address", cfg.Redis.Address, "prefix", redisPrefix)
 			} else {
 				slog.Warn("redis unavailable at startup; shared stores stay bound to Redis and will fail closed until Redis recovers", "address", cfg.Redis.Address, "prefix", redisPrefix)
@@ -267,17 +302,87 @@ func main() {
 		slog.Info("quota enforcement enabled")
 	}
 
-	// Create guardrail plugin. Wire org/tenant guardrail hooks whenever
-	// guardrails.enabled is true OR a tenant store / org config sync is active,
-	// so org-configured guardrails always run even if the node config omits
-	// guardrails.enabled.
-	grEngine, policyStore, guardrailPlugin, err := buildGuardrailPlugin(cfg, keyStore, tenantStore)
-	if err != nil {
-		slog.Error("guardrail egress dialer", "error", err)
-		os.Exit(1)
-	}
-	if guardrailPlugin != nil {
+	// Create guardrail plugin.
+	var grEngine *guardrails.Engine
+	var policyStore *policy.Store
+	var guardrailPlugin *guardrails.GuardrailPlugin
+	if cfg.Guardrails.Enabled {
+		guardrailRegistry := make(map[string]guardrails.Guardrail)
+
+		// Register built-in guardrails.
+		guardrailRegistry["pii-detection"] = pii.New(findRuleConfig(cfg.Guardrails.Rules, "pii-detection"))
+		guardrailRegistry["content-moderation"] = contentmod.New(findRuleConfig(cfg.Guardrails.Rules, "content-moderation"))
+		guardrailRegistry["keyword-blocklist"] = blocklist.New(findRuleConfig(cfg.Guardrails.Rules, "keyword-blocklist"))
+		guardrailRegistry["input-validation"] = validation.New(findRuleConfig(cfg.Guardrails.Rules, "input-validation"))
+		guardrailRegistry["prompt-injection"] = injection.New(findRuleConfig(cfg.Guardrails.Rules, "prompt-injection"))
+		guardrailRegistry["secret-detection"] = secrets.New(findRuleConfig(cfg.Guardrails.Rules, "secret-detection"))
+		guardrailRegistry["topic-restriction"] = topic.New(findRuleConfig(cfg.Guardrails.Rules, "topic-restriction"))
+		guardrailRegistry["language-detection"] = language.New(findRuleConfig(cfg.Guardrails.Rules, "language-detection"))
+		guardrailRegistry["system-prompt-protection"] = sysprompt.New(findRuleConfig(cfg.Guardrails.Rules, "system-prompt-protection"))
+		guardrailRegistry["hallucination-detection"] = hallucination.New(findRuleConfig(cfg.Guardrails.Rules, "hallucination-detection"))
+		guardrailRegistry["data-leakage-prevention"] = leakage.New(findRuleConfig(cfg.Guardrails.Rules, "data-leakage-prevention"))
+
+		// Register dynamic guardrails: webhooks and expressions.
+		for _, rule := range cfg.Guardrails.Rules {
+			if _, exists := guardrailRegistry[rule.Name]; exists {
+				continue
+			}
+			if webhook.IsWebhookConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = webhook.NewConfigFileRule(rule.Name, rule.Config)
+				slog.Info("registered webhook guardrail", "name", rule.Name)
+			} else if expression.IsExpressionConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = expression.New(rule.Name, rule.Config)
+				slog.Info("registered expression guardrail", "name", rule.Name)
+			} else if futureagi.IsFutureAGIConfig(rule.Config) {
+				// A config-file rule is operator-trusted: the one place a
+				// guardrail expands ${VAR} from the environment.
+				guardrailRegistry[rule.Name] = futureagi.NewConfigFileRule(rule.Name, rule.Config)
+				slog.Info("registered futureagi guardrail", "name", rule.Name)
+			} else if toolperm.IsToolPermConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = toolperm.New(rule.Name, rule.Config)
+				slog.Info("registered tool permission guardrail", "name", rule.Name)
+			} else if mcpsec.IsMCPSecConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = mcpsec.New(rule.Name, rule.Config)
+				slog.Info("registered MCP security guardrail", "name", rule.Name)
+			} else if external.IsExternalProviderConfig(rule.Config) {
+				guardrailRegistry[rule.Name] = external.NewConfigFileRule(rule.Name, rule.Config)
+				slog.Info("registered external guardrail", "name", rule.Name, "provider", rule.Config["provider"])
+			}
+		}
+
+		grEngine = guardrails.NewEngine(cfg.Guardrails, guardrailRegistry)
+
+		// Build per-key guardrail policy store.
+		policyStore = policy.NewStore()
+		if keyStore != nil {
+			registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
+		}
+
+		// The guarded egress dialer for the callbacks an org config names (a
+		// webhook or external guardrail endpoint, a FutureAGI eval base_url):
+		// built from the operator list mcp.egress.private_allow, so a
+		// self-hosted LAN service is reached only when the operator listed it,
+		// and a loopback, private or cloud-metadata URL is refused. The config.yaml rules above are
+		// operator-trusted and keep a plain client, as does a FutureAGI eval
+		// call to the operator's own FI_BASE_URL.
+		grEgress, err := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow})
+		if err != nil {
+			slog.Error("guardrail egress dialer", "error", err)
+			os.Exit(1)
+		}
+
+		// Dynamic factory creates guardrails from org config for managed mode.
+		// orgfactory.New(grEgress) is the one org-config construction path: it
+		// treats an org config as caller-controlled, reads no gateway
+		// environment variable (unlike the config.yaml registry loop above),
+		// and dials every callback an org config names through grEgress.
+		guardrailPlugin = guardrails.NewPlugin(grEngine, guardrailRegistry, orgfactory.New(grEgress), policyStore, tenantStore)
 		plugins = append(plugins, guardrailPlugin)
+		slog.Info("guardrails enabled",
+			"pre_guardrails", grEngine.PreCount(),
+			"post_guardrails", grEngine.PostCount(),
+			"registry_size", len(guardrailRegistry),
+		)
 	}
 
 	// Create tool policy plugin (priority 60: after guardrails, before
@@ -287,16 +392,45 @@ func main() {
 		plugins = append(plugins, toolPolicyPlugin)
 	}
 
-	// Create cache plugin with pluggable backend. Wire org-level caching
-	// whenever cache.enabled is true OR a tenant store / org config sync is
-	// active (unless explicitly disabled via cache.enabled: false).
-	cachePlugin, err := buildCachePlugin(cfg, tenantStore, guardrailPlugin)
-	if err != nil {
-		slog.Error("failed to create cache plugin", "error", err)
-		os.Exit(1)
-	}
-	if cachePlugin != nil {
+	// Create cache plugin with pluggable backend.
+	if cfg.Cache.Enabled {
+		cacheBackend, err := cache.NewBackend(cfg.Cache)
+		if err != nil {
+			slog.Error("failed to create cache backend", "error", err)
+			os.Exit(1)
+		}
+		cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
+		cachePlugin.SetTenantStore(tenantStore)
+		if guardrailPlugin != nil {
+			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
+
+		if cfg.Cache.Semantic.Enabled {
+			semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
+			if err != nil {
+				slog.Error("failed to create semantic cache backend", "error", err)
+				os.Exit(1)
+			}
+			cachePlugin.SetSemanticStore(semBackend)
+			slog.Info("semantic cache enabled",
+				"backend", cfg.Cache.Semantic.Backend,
+				"threshold", cfg.Cache.Semantic.Threshold,
+				"dims", cfg.Cache.Semantic.Dimensions,
+			)
+		}
+
+		// Edge caching support.
+		if cfg.Cache.Edge.Enabled {
+			edgeHandler := cacheplugin.NewEdgeCacheHandler(cfg.Cache.Edge)
+			cachePlugin.SetEdgeHandler(edgeHandler)
+			slog.Info("edge cache enabled",
+				"default_ttl", cfg.Cache.Edge.DefaultTTL,
+				"cacheable_models", len(cfg.Cache.Edge.CacheableModels),
+			)
+		}
+
 		plugins = append(plugins, cachePlugin)
+		slog.Info("cache enabled", "backend", cfg.Cache.Backend, "ttl", cfg.Cache.DefaultTTL)
 	}
 
 	// Create rate limit plugin with optional Redis backend.
@@ -468,11 +602,11 @@ func main() {
 	if cfg.Prometheus.Enabled {
 		metricsRegistry = metrics.NewRegistry()
 		plugins = append(plugins, promplugin.New(metricsRegistry, true))
-		if spoolingFlusher != nil {
-			metricsRegistry.SetCollector("logflusher", spoolingFlusher.FlusherMetrics)
-			if spoolingFlusher.Spool() != nil {
-				metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
-			}
+		if spoolingFlusher != nil && spoolingFlusher.Spool() != nil {
+			metricsRegistry.SetCollector("logspool", spoolingFlusher.SpoolMetrics)
+		}
+		if redisDurability != nil {
+			metricsRegistry.RecordStateStoreDurability(redisDurability.Stores, string(redisDurability.Status), redisDurability.Durable)
 		}
 		slog.Info("prometheus metrics enabled")
 	}
@@ -500,6 +634,9 @@ func main() {
 	srv := server.NewWithStartupContext(lifetime, cfg, *configPath, registry, engine, keyStore, grEngine, policyStore, metricsRegistry, &sharedModelDB, tenantStore, onOrgConfigChange, redisClient, stateRedis)
 	srv.SetCatalogue(catalogue)
 	srv.SetEarlyHTTPListener(earlyHTTP)
+	if redisDurability != nil {
+		srv.SetStateStoreDurability(redisDurability)
+	}
 	if spendSeed != nil {
 		// The spend seed's hold on the blocking budgets, in /readyz,
 		// /-/health and the metrics, and the operator's re-seed (OME-1159).
@@ -1505,106 +1642,6 @@ func orgBudgetsEnabled(tenantStore *tenant.Store, orgID string) bool {
 	return orgCfg != nil && orgCfg.Budgets != nil && orgCfg.Budgets.Enabled
 }
 
-// buildGuardrailPlugin builds the guardrail pipeline plugin: with the node's
-// rules when guardrails.enabled is true, and with org-only guardrail hooks
-// (zero node-level rules) whenever tenantStore is non-nil or org configs can
-// arrive. Returns nil when neither applies.
-func buildGuardrailPlugin(cfg *config.Config, keyStore *auth.KeyStore, tenantStore *tenant.Store) (*guardrails.Engine, *policy.Store, *guardrails.GuardrailPlugin, error) {
-	if !cfg.Guardrails.Enabled && tenantStore == nil && !orgConfigsArrive(cfg) {
-		return nil, nil, nil, nil
-	}
-
-	var nodeRules []config.GuardrailRuleConfig
-	if cfg.Guardrails.Enabled {
-		nodeRules = cfg.Guardrails.Rules
-	}
-
-	guardrailRegistry := make(map[string]guardrails.Guardrail)
-	// Register built-in guardrails.
-	guardrailRegistry["pii-detection"] = pii.New(findRuleConfig(nodeRules, "pii-detection"))
-	guardrailRegistry["content-moderation"] = contentmod.New(findRuleConfig(nodeRules, "content-moderation"))
-	guardrailRegistry["keyword-blocklist"] = blocklist.New(findRuleConfig(nodeRules, "keyword-blocklist"))
-	guardrailRegistry["input-validation"] = validation.New(findRuleConfig(nodeRules, "input-validation"))
-	guardrailRegistry["prompt-injection"] = injection.New(findRuleConfig(nodeRules, "prompt-injection"))
-	guardrailRegistry["secret-detection"] = secrets.New(findRuleConfig(nodeRules, "secret-detection"))
-	guardrailRegistry["topic-restriction"] = topic.New(findRuleConfig(nodeRules, "topic-restriction"))
-	guardrailRegistry["language-detection"] = language.New(findRuleConfig(nodeRules, "language-detection"))
-	guardrailRegistry["system-prompt-protection"] = sysprompt.New(findRuleConfig(nodeRules, "system-prompt-protection"))
-	guardrailRegistry["hallucination-detection"] = hallucination.New(findRuleConfig(nodeRules, "hallucination-detection"))
-	guardrailRegistry["data-leakage-prevention"] = leakage.New(findRuleConfig(nodeRules, "data-leakage-prevention"))
-
-	var engineCfg config.GuardrailsConfig
-	if cfg.Guardrails.Enabled {
-		engineCfg = cfg.Guardrails
-		// Register dynamic guardrails: webhooks and expressions.
-		for _, rule := range cfg.Guardrails.Rules {
-			if _, exists := guardrailRegistry[rule.Name]; exists {
-				continue
-			}
-			if webhook.IsWebhookConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = webhook.NewConfigFileRule(rule.Name, rule.Config)
-				slog.Info("registered webhook guardrail", "name", rule.Name)
-			} else if expression.IsExpressionConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = expression.New(rule.Name, rule.Config)
-				slog.Info("registered expression guardrail", "name", rule.Name)
-			} else if futureagi.IsFutureAGIConfig(rule.Config) {
-				// A config-file rule is operator-trusted: the one place a
-				// guardrail expands ${VAR} from the environment.
-				guardrailRegistry[rule.Name] = futureagi.NewConfigFileRule(rule.Name, rule.Config)
-				slog.Info("registered futureagi guardrail", "name", rule.Name)
-			} else if toolperm.IsToolPermConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = toolperm.New(rule.Name, rule.Config)
-				slog.Info("registered tool permission guardrail", "name", rule.Name)
-			} else if mcpsec.IsMCPSecConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = mcpsec.New(rule.Name, rule.Config)
-				slog.Info("registered MCP security guardrail", "name", rule.Name)
-			} else if external.IsExternalProviderConfig(rule.Config) {
-				guardrailRegistry[rule.Name] = external.NewConfigFileRule(rule.Name, rule.Config)
-				slog.Info("registered external guardrail", "name", rule.Name, "provider", rule.Config["provider"])
-			}
-		}
-	}
-
-	grEngine := guardrails.NewEngine(engineCfg, guardrailRegistry)
-
-	// Build per-key guardrail policy store.
-	policyStore := policy.NewStore()
-	if cfg.Guardrails.Enabled && keyStore != nil {
-		registerConfigKeyPolicies(policyStore, keyStore, cfg.Auth.Keys)
-	}
-
-	// The guarded egress dialer for the callbacks an org config names (a
-	// webhook or external guardrail endpoint, a FutureAGI eval base_url):
-	// built from the operator list mcp.egress.private_allow, so a
-	// self-hosted LAN service is reached only when the operator listed it,
-	// and a loopback, private or cloud-metadata URL is refused. The config.yaml rules above are
-	// operator-trusted and keep a plain client, as does a FutureAGI eval
-	// call to the operator's own FI_BASE_URL.
-	grEgress, err := egress.New(egress.Options{PrivateAllow: cfg.MCP.Egress.PrivateAllow})
-	if err != nil {
-		return nil, nil, nil, err
-	}
-
-	// Dynamic factory creates guardrails from org config for managed mode.
-	// orgfactory.New(grEgress) is the one org-config construction path: it
-	// treats an org config as caller-controlled, reads no gateway
-	// environment variable (unlike the config.yaml registry loop above),
-	// and dials every callback an org config names through grEgress.
-	guardrailPlugin := guardrails.NewPlugin(grEngine, guardrailRegistry, orgfactory.New(grEgress), policyStore, tenantStore)
-
-	scope := "org"
-	if cfg.Guardrails.Enabled {
-		scope = "node+org"
-	}
-	slog.Info("guardrails enabled",
-		"scope", scope,
-		"pre_guardrails", grEngine.PreCount(),
-		"post_guardrails", grEngine.PostCount(),
-		"registry_size", len(guardrailRegistry),
-	)
-	return grEngine, policyStore, guardrailPlugin, nil
-}
-
 // buildToolPolicyPlugin builds the tool policy plugin: with the node's policy
 // when tool_policy.enabled, and with none of it (orgs' tool_policy only) when
 // org configs can arrive. nil when neither applies.
@@ -1618,62 +1655,11 @@ func buildToolPolicyPlugin(cfg *config.Config, tenantStore *tenant.Store) *toolp
 			"max_tools", cfg.ToolPolicy.MaxToolsPerRequest,
 		)
 		return toolpolicyplugin.New(cfg.ToolPolicy, tenantStore)
-	case tenantStore != nil || orgConfigsArrive(cfg):
+	case orgConfigsArrive(cfg):
 		slog.Info("tool policy enabled", "scope", "org", "node_rules", false)
 		return toolpolicyplugin.New(config.ToolPolicyConfig{}, tenantStore)
 	}
 	return nil
-}
-
-// buildCachePlugin creates the response cache plugin whenever cache.enabled is
-// true, or whenever org configs / tenantStore are active and the operator did
-// not explicitly set cache.enabled: false. Organizations opt in individually
-// via their own cache.enabled flag.
-func buildCachePlugin(cfg *config.Config, tenantStore *tenant.Store, guardrailPlugin *guardrails.GuardrailPlugin) (*cacheplugin.Plugin, error) {
-	if cfg.Cache.ExplicitlyDisabled {
-		return nil, nil
-	}
-	if !cfg.Cache.Enabled && tenantStore == nil && !orgConfigsArrive(cfg) {
-		return nil, nil
-	}
-	cacheBackend, err := cache.NewBackend(cfg.Cache)
-	if err != nil {
-		return nil, fmt.Errorf("cache backend: %w", err)
-	}
-	cachePlugin := cacheplugin.New(cacheBackend, cfg.Cache.DefaultTTL)
-	cachePlugin.SetTenantStore(tenantStore)
-	if guardrailPlugin != nil {
-		cachePlugin.SetKeyPolicySelection(guardrailPlugin)
-	}
-
-	if cfg.Cache.Semantic.Enabled {
-		semBackend, err := cache.NewSemanticBackend(cfg.Cache.Semantic)
-		if err != nil {
-			return nil, fmt.Errorf("semantic cache backend: %w", err)
-		}
-		cachePlugin.SetSemanticStore(semBackend)
-		slog.Info("semantic cache enabled",
-			"backend", cfg.Cache.Semantic.Backend,
-			"threshold", cfg.Cache.Semantic.Threshold,
-			"dims", cfg.Cache.Semantic.Dimensions,
-		)
-	}
-
-	if cfg.Cache.Edge.Enabled {
-		edgeHandler := cacheplugin.NewEdgeCacheHandler(cfg.Cache.Edge)
-		cachePlugin.SetEdgeHandler(edgeHandler)
-		slog.Info("edge cache enabled",
-			"default_ttl", cfg.Cache.Edge.DefaultTTL,
-			"cacheable_models", len(cfg.Cache.Edge.CacheableModels),
-		)
-	}
-
-	scope := "node+org"
-	if !cfg.Cache.Enabled {
-		scope = "org"
-	}
-	slog.Info("cache enabled", "scope", scope, "backend", cfg.Cache.Backend, "ttl", cfg.Cache.DefaultTTL)
-	return cachePlugin, nil
 }
 
 // buildAlertingPlugin builds the alerting plugin: with the node's rules and

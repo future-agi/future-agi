@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, unquote, urlencode
 
 import structlog
 from channels.db import database_sync_to_async
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import close_old_connections, connection
 from django.utils import timezone
@@ -12,6 +13,7 @@ from accounts.authentication import (
     INFRASTRUCTURE_ERRORS,
     bearer_is_support_session,
     decode_token,
+    decrypt_message,
 )
 from accounts.models.auth_token import (
     AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES,
@@ -42,11 +44,25 @@ User = get_user_model()
 # not be completed (database or cache unavailable); the client may retry.
 INVALID_TOKEN_CLOSE_CODE = 4003
 AUTH_UNAVAILABLE_CLOSE_CODE = 1011
+# The token is valid but belongs to another user than the browser tab shows
+# (another account signed in from a different tab). The browser client names
+# the tab's account in every offer (authProtocols and openSocketWithToken in
+# frontend/src/components/websocket/open-authenticated-socket.js), so this
+# applies to every route in AUTH_PATHS. Clients do not reconnect.
+ACCOUNT_SWITCHED_CLOSE_CODE = 4001
+ACCOUNT_SWITCHED_REASON = "account_switched"
 # An unexpected server error; the client may retry with back-off.
 UNEXPECTED_ERROR_CLOSE_CODE = 1011
 _AUTH_UNAVAILABLE = object()
 
 AUTH_PROTOCOL = "fi.auth.v1"
+BEARER_PREFIX = "bearer."
+# Third offer: the user id the browser tab shows, percent-encoded. The browser
+# client sends it on every socket that offers a token: a signed-in tab that
+# does not know its account yet waits before opening one. The offer stays
+# optional here for clients that do not send it. Sent in the offer rather than
+# the query string, which is access-logged.
+USER_ID_PREFIX = "uid."
 # Routes whose browser clients send the credential in the subprotocol offer.
 # Matched exactly against the path with root_path removed; the query string is
 # not part of the ASGI path, so query parameters such as test_id and
@@ -54,12 +70,34 @@ AUTH_PROTOCOL = "fi.auth.v1"
 AUTH_PATHS = {
     "/ws/connect/",
     "/ws/falcon-ai/",
+    "/ws/graphs/",
     "/ws/prompt-stream/",
     "/ws/simulation-updates/",
 }
-# Emitted once per handshake that authenticates with ``?token=``. Carries the
-# path only, never the token.
+# Emitted once per handshake that authenticates with ``?token=`` when legacy
+# query-token auth is explicitly enabled. Carries the path only, never the token.
 QUERY_TOKEN_AUTH_EVENT = "ws_query_token_auth"
+# Emitted once per handshake refused for carrying ``?token=`` in the URL query
+# string. Carries the path only, never the token.
+QUERY_TOKEN_REFUSED_EVENT = "ws_query_token_refused"
+
+
+def _allow_query_token_auth() -> bool:
+    return bool(getattr(settings, "WS_ALLOW_QUERY_TOKEN_AUTH", False))
+
+
+def _access_token_id(token: str) -> str | None:
+    """Return the id of the access row behind an accepted token, or ``None``.
+
+    Open sockets recheck that row, so a logout or password reset closes them.
+    The token was already validated; this only reads its payload.
+    """
+
+    try:
+        token_id = decrypt_message(token).get("id")
+    except Exception:  # noqa: BLE001 - an unreadable payload names no row
+        return None
+    return str(token_id) if token_id else None
 
 
 class JWTAuthMiddleware:
@@ -69,10 +107,10 @@ class JWTAuthMiddleware:
         self.inner = inner
 
     async def close_connection(self, send, code, reason):
-        # A browser can only see our application-specific token rejection code
-        # after acceptance. An unavailable auth check must not open a socket;
+        # A browser can only see our application-specific close codes after
+        # acceptance. An unavailable auth check must not open a socket;
         # browsers surface that handshake failure as an ordinary network drop.
-        if code == INVALID_TOKEN_CLOSE_CODE:
+        if code in (INVALID_TOKEN_CLOSE_CODE, ACCOUNT_SWITCHED_CLOSE_CODE):
             await send({"type": "websocket.accept"})
 
         await send(
@@ -182,6 +220,7 @@ class JWTAuthMiddleware:
             return await self.inner(scope, receive, send)
 
         reply = send
+        offered_user_id = None
         if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
             # Browsers require a selected protocol even to receive a 4003 close.
             async def select_protocol(message):
@@ -190,23 +229,38 @@ class JWTAuthMiddleware:
                 await send(message)
 
             reply = select_protocol
+
+        if "token" in query_params and not _allow_query_token_auth():
+            logger.warning(QUERY_TOKEN_REFUSED_EVENT, path=path)
+            await self.close_connection(
+                reply, INVALID_TOKEN_CLOSE_CODE, "Invalid token provided"
+            )
+            return
+
+        if path in AUTH_PATHS and AUTH_PROTOCOL in protocols:
             token = None
+            # Exactly [fi.auth.v1, bearer.<token>] or, with the tab's user id,
+            # [fi.auth.v1, bearer.<token>, uid.<id>]; anything else is refused.
             if (
-                len(protocols) == 2
+                len(protocols) in (2, 3)
                 and protocols[0] == AUTH_PROTOCOL
-                and protocols[1].startswith("bearer.")
+                and protocols[1].startswith(BEARER_PREFIX)
+                and (len(protocols) == 2 or protocols[2].startswith(USER_ID_PREFIX))
             ):
-                token = unquote(protocols[1].removeprefix("bearer."))
-        else:
-            # Older clients and routes not yet migrated use the original handshake.
-            # Keep this fallback until QUERY_TOKEN_AUTH_EVENT stops appearing for
-            # the migrated paths; removing it is a separate, later change.
-            # A query string that is not UTF-8 must not raise here; its token
-            # cannot be valid and is refused like any other.
+                if len(protocols) == 3:
+                    offered_user_id = unquote(protocols[2].removeprefix(USER_ID_PREFIX))
+                # An empty user id offer is malformed, not absent.
+                if offered_user_id != "":
+                    token = unquote(protocols[1].removeprefix(BEARER_PREFIX))
+        elif _allow_query_token_auth():
+            # Explicit legacy opt-in for environments still transitioning off
+            # query-string tokens. Refused by default above.
             query = scope["query_string"].decode("utf-8", errors="replace")
             token = parse_qs(query).get("token", [""])[0]
             if token:
                 logger.info(QUERY_TOKEN_AUTH_EVENT, path=path)
+        else:
+            token = None
 
         if token:
             auth_result = await self.get_user_from_token(token)
@@ -229,11 +283,23 @@ class JWTAuthMiddleware:
             return
 
         user, auth_scope, bearer = auth_result
+        user_id = str(getattr(user, "id", ""))
+        if offered_user_id is not None and offered_user_id.lower() != user_id.lower():
+            # The shared token now belongs to an account another tab signed
+            # in to. Logs carry the path only, never either user id.
+            logger.info("websocket_account_switched", path=path)
+            await self.close_connection(
+                reply, ACCOUNT_SWITCHED_CLOSE_CODE, ACCOUNT_SWITCHED_REASON
+            )
+            return
         # An error here closes the socket through the guard in ``__call__``.
         support_session = await self.is_support_bearer(user, bearer)
         scope["user"] = user
         scope["auth_scope"] = auth_scope
-        scope["auth_token_id"] = getattr(auth_scope, "token_id", None)
+        # A SAML scope carries its token id; any other sign-in has no auth
+        # scope, so the id comes from the token itself.
+        token_id = getattr(auth_scope, "token_id", None)
+        scope["auth_token_id"] = token_id or _access_token_id(bearer)
         # Whether the bearer is a session support started for the user.
         scope["support_session"] = support_session
         return await self.inner(scope, receive, reply)
@@ -352,7 +418,7 @@ class JWTAuthMiddleware:
         except INFRASTRUCTURE_ERRORS as exc:
             logger.error("websocket_auth_unavailable", error_type=type(exc).__name__)
             return _AUTH_UNAVAILABLE
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - websocket auth boundary fails closed
             logger.warning("websocket_auth_failed", error_type=type(exc).__name__)
             return None
         finally:

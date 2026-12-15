@@ -245,60 +245,6 @@ func TestLostConfirmReplyIsRetriedAndTheBatchRunsOnce(t *testing.T) {
 	})
 }
 
-// confirmAfterEndStore accepts the batch on the first Confirm but answers it
-// with an error only once the batch has run to completion, so every retry of
-// the confirm comes after the batch ended.
-type confirmAfterEndStore struct {
-	ReplicatedStore
-	calls atomic.Int32
-	// endedBeforeReply is set when the first Confirm saw the batch end before
-	// it answered.
-	endedBeforeReply atomic.Bool
-}
-
-func (s *confirmAfterEndStore) Confirm(ctx context.Context, id string) error {
-	if s.calls.Add(1) > 1 {
-		return s.ReplicatedStore.Confirm(ctx, id)
-	}
-	if err := s.ReplicatedStore.Confirm(ctx, id); err != nil {
-		return err
-	}
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if m, err := s.ReplicatedStore.Meta(context.Background(), id); err == nil && m.CompletedAt != nil {
-			s.endedBeforeReply.Store(true)
-			break
-		}
-	}
-	return &StoreError{Op: "confirm"}
-}
-
-// A confirm whose reply was lost is retried after the batch it accepted has
-// already run to completion: the retry still confirms it, the caller gets the
-// batch, and each item ran once.
-func TestLostConfirmReplyRetriedAfterTheBatchEndedReturnsTheBatch(t *testing.T) {
-	forEachStore(t, func(t *testing.T, inner ReplicatedStore) {
-		store := &confirmAfterEndStore{ReplicatedStore: inner}
-		h := newCountingHandler()
-		p := fastReplica(t, h.handle, store)
-		b, err := p.SubmitCtx(context.Background(), testOwner, namedRequests(3), 2)
-		if err != nil || b == nil {
-			t.Fatalf("SubmitCtx = %+v, %v; want the batch", b, err)
-		}
-		if got := store.calls.Load(); got < 2 {
-			t.Fatalf("Confirm was called %d times, want the lost reply retried", got)
-		}
-		if !store.endedBeforeReply.Load() {
-			t.Fatal("the batch did not end before the first confirm answered; want every retry after the end")
-		}
-		waitDone(t, p, b.ID)
-		for i := 0; i < 3; i++ {
-			if n := h.count(fmt.Sprintf("m%d", i)); n != 1 {
-				t.Fatalf("m%d was sent upstream %d times, want 1", i, n)
-			}
-		}
-	})
-}
-
 // When the confirm never succeeds the caller gets the error, and the batch is
 // never run, whether or not the cleanup works.
 func TestSubmitWhoseConfirmFailsNeverRuns(t *testing.T) {

@@ -125,11 +125,8 @@ redis.call('SET', KEYS[3], '1')
 redis.call('PEXPIREAT', KEYS[3], ARGV[7])
 return 1
 `)
-	// confirmScript accepts a created batch. Idempotent: a batch already
-	// accepted answers 1 even once it has ended, so a retried confirm whose
-	// first reply was lost gets the batch it accepted. Refuses a missing or
-	// discarded batch (-1), so a confirm cannot revive a discarded one; a
-	// discarded batch is never accepted (discardScript).
+	// confirmScript accepts a created batch. Idempotent; refuses a missing or
+	// discarded batch (-1), so a confirm cannot revive a discarded one.
 	confirmScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
 if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return 1 end

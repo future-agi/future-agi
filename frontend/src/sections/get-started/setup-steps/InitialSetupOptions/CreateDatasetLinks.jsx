@@ -37,7 +37,7 @@ const CreateDatasetLinks = ({
           flexDirection: "column",
           "& > ul > li::marker": {
             fontSize: "12px",
-            color: "text.secondary",
+            color: "text.disabled",
           },
         }}
       >

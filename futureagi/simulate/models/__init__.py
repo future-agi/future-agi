@@ -22,6 +22,7 @@ from .agent_setup import (
 )
 from .agent_skill import AgentVersionSkill
 from .agent_version import AgentVersion
+from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
@@ -105,6 +106,7 @@ from .rl_session import RlSession
 from .rl_training_run import RlTrainingRun
 from .run_policy import SimulationRunPolicy
 from .run_test import RunTest
+from .sandbox_slot import SandboxSlot
 from .scenario_graph import NodeType, ScenarioGraph
 from .scenarios import Scenarios
 from .simulation_phone_number import SimulationPhoneNumber
@@ -140,6 +142,7 @@ __all__ = [
     "AgentPromptOptimiserRunStep",
     "AgentScan",
     "AgentVersion",
+    "ALKSimulateIdempotency",
     "AgentVersionSkill",
     "AgentVersionSetup",
     "AgentBehaviourUnit",
@@ -226,5 +229,6 @@ __all__ = [
     "HostedHarnessScenario",
     "HostedHarnessStageOutput",
     "ReadinessFixRun",
+    "SandboxSlot",
     "SimulationRunPolicy",
 ]
