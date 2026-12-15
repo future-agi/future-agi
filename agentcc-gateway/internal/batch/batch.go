@@ -191,6 +191,18 @@ func (p *Processor) cleanupLoop() {
 	}
 }
 
+const maxLocalExpiredKeys = 100000
+
+func (p *Processor) expiredKeyTTL() time.Duration {
+	if p.maxAge > 0 {
+		return p.maxAge
+	}
+	if p.retention > 24*time.Hour {
+		return p.retention
+	}
+	return 24 * time.Hour
+}
+
 func (p *Processor) evictExpiredLocal(now time.Time) {
 	p.batches.Range(func(key, val any) bool {
 		b := val.(*Batch)
@@ -200,6 +212,18 @@ func (p *Processor) evictExpiredLocal(now time.Time) {
 			}
 			p.batches.Delete(key)
 		}
+		return true
+	})
+
+	ttl := p.expiredKeyTTL()
+	kept := 0
+	p.expiredKeys.Range(func(key, val any) bool {
+		ts, ok := val.(time.Time)
+		if !ok || now.Sub(ts) > ttl || kept >= maxLocalExpiredKeys {
+			p.expiredKeys.Delete(key)
+			return true
+		}
+		kept++
 		return true
 	})
 }

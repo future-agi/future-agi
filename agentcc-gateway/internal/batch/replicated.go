@@ -1132,6 +1132,17 @@ func (p *Processor) submit(owner, key string, as runAs, requests []*models.ChatC
 		return existing, nil
 	}
 
+	// Re-check expiredKeys after winning LoadOrStore to close the TOCTOU window
+	// where evictExpiredLocal stored the tombstone and deleted the old batch
+	// between our initial Load and LoadOrStore.
+	if key != "" {
+		if _, expired := p.expiredKeys.Load(id); expired {
+			p.batches.CompareAndDelete(b.ID, b)
+			cancel()
+			return nil, ErrIdempotencyKeyExpired
+		}
+	}
+
 	go p.processBatch(ctx, b, requests)
 
 	return b, nil
