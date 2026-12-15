@@ -7128,3 +7128,6 @@ class DashboardWidgetViewSet(BaseModelViewSetMixin, ModelViewSet):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request("Dashboard query could not be completed")
+
+
+DashboardViewSet.query._read_query_post = True  # type: ignore[attr-defined]
