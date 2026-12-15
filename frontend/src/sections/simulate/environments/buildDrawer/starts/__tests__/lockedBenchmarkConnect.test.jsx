@@ -434,7 +434,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     ).toBeNull();
   });
 
-  it("ReadyEnvironmentCard is one target: it opens the details, with no actions of its own", () => {
+  it("ReadyEnvironmentCard is one target: it opens on Use with my agent, with no actions of its own", () => {
     const onOpen = vi.fn();
     const lockedWorld = makeLockedBenchmarkWorld();
     wrap(<ReadyEnvironmentCard world={lockedWorld} onOpen={onOpen} />);
@@ -443,7 +443,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     fireEvent.click(
       screen.getByRole("button", { name: `Open ${lockedWorld.name}` }),
     );
-    expect(onOpen).toHaveBeenCalledWith(lockedWorld);
+    expect(onOpen).toHaveBeenCalledWith(lockedWorld, "start");
   });
 
   it("the details' World tab labels the customize action Copy to edit for locked benchmarks", () => {
@@ -853,7 +853,7 @@ describe("Locked public benchmark connect-agent flow", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Retail" }));
     expect(onOpen).toHaveBeenLastCalledWith(
       expect.objectContaining({ entry_key: "release:retail" }),
-      "world",
+      "start",
     );
   });
 });

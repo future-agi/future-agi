@@ -15,7 +15,7 @@ import { formatCardMetaLine, labelForFilterValue } from "./catalogueParams";
 
 // The card follows the Build environment drawer's ReadyEnvironmentCard: name and
 // agent type, one line of description, a divider, one meta line. The card opens
-// the details; only a card that can't run here keeps its own actions.
+// on Use with my agent; only a card that can't run here keeps its own actions.
 const CLAMP_SX = {
   ...T12,
   color: "text.secondary",
@@ -101,7 +101,7 @@ const CatalogueCard = forwardRef(function CatalogueCard(
       }}
     >
       <ButtonBase
-        onClick={() => onOpen(entry, "world")}
+        onClick={() => onOpen(entry, "start")}
         aria-label={`Open ${entry.name}`}
         sx={{
           p: 1.5,

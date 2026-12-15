@@ -22,7 +22,7 @@ describe("ready release lock cards", () => {
     expect(screen.queryByText(/RL access/)).not.toBeInTheDocument();
     expect(screen.getAllByRole("button")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Open Retail" }));
-    expect(open).toHaveBeenLastCalledWith(world);
+    expect(open).toHaveBeenLastCalledWith(world, "start");
   });
   it.each([
     [undefined, "Not locked"],

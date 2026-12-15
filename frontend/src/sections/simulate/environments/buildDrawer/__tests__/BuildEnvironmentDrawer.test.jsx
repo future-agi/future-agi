@@ -367,7 +367,6 @@ describe("agent reading availability", () => {
     window.history.replaceState({}, "", "/");
     render({}, false);
     fireEvent.click(screen.getByRole("button", { name: "Open Retail" }));
-    fireEvent.click(screen.getByRole("button", { name: "Use with my agent" }));
     const worldTab = screen.getByRole("tab", { name: "Use with my agent" });
     fireEvent.click(
       screen.getByRole("button", { name: "Connect a new agent" }),

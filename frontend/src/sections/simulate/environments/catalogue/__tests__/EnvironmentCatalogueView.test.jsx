@@ -850,7 +850,7 @@ describe("T29 Environment Catalogue", () => {
       }),
     );
     expect(await screen.findByTestId("ready-panel-stub")).toHaveTextContent(
-      "Retail Order Desk on world",
+      "Retail Order Desk on start",
     );
   });
 
