@@ -1734,13 +1734,15 @@ def test_nested_shape_init_kwargs_match_between_run_and_ask(
         )
     stored_q = ask.questions[0]
 
+    from simulate.models.eval_config import resolve_eval_config_kb_id
+
     run_instance = evals_module.build_eval_instance(
         copy.deepcopy(eval_config.config),
         template,
         organization,
         model=eval_config.model,
         workspace=workspace,
-        kb_id=eval_config.kb_id,
+        kb_id=resolve_eval_config_kb_id(eval_config),
     )
     ask_instance = evals_module.build_eval_instance(
         copy.deepcopy(stored_q["runtime_config"]),
