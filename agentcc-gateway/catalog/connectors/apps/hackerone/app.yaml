@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hackerone"
+version: "1.0.0"
+name: "HackerOne"
+description: "Security platform managing bug bounty programs, vulnerability disclosure, and pentests."
+vendor:
+  name: "HackerOne"
+  domains:
+    - "hackerone.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "bug-bounty"
+  - "appsec"
+  - "security"
+tags:
+  - "hackerone"
+  - "vdp"
+  - "pentest"
+  - "crowd-security"
+docsUrl: "https://api.hackerone.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.hackerone.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

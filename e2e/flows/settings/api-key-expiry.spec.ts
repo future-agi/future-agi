@@ -83,25 +83,27 @@ test('SET-E2E-003: optional-expiry keys stop access and remain distinguishable f
     contentType: 'application/json',
   });
 
+  const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const tomorrow = new Date();
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const year = tomorrow.getUTCFullYear();
   const month = String(tomorrow.getUTCMonth() + 1).padStart(2, '0');
   const day = String(tomorrow.getUTCDate()).padStart(2, '0');
   const futureExpiry = `${year}-${month}-${day}T23:59:59.999Z`;
-  const futureDateLabel = `${month}-${day}-${year}`;
+  // sections/keys/view/KeyExpiryStatus.jsx renders expires_at with fDate ("dd MMM yyyy").
+  const futureDateLabel = `${day} ${MONTHS[tomorrow.getUTCMonth()]} ${year}`;
   const keys: CreatedKey[] = [];
 
   await test.step('UI: optional expiry remains optional and is saved without a reload', async () => {
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await expect(page.getByRole('button', { name: 'Add API Key', exact: true }))
+    await expect(page.getByRole('button', { name: 'Create API key', exact: true }))
       .toBeVisible({ timeout: UI_READY });
     await page.getByPlaceholder('Search', { exact: true }).fill(prefix);
   }, { timeout: UI_READY });
 
   for (const kind of ['never', 'future']) {
     await test.step(`UI: create ${kind} key and read its exact expiry`, async () => {
-      await page.getByRole('button', { name: 'Add API Key', exact: true }).click();
+      await page.getByRole('button', { name: 'Create API key', exact: true }).click();
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('textbox', { name: 'Key name', exact: true }).fill(names[kind]);
       if (kind === 'future') {

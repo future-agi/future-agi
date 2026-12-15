@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "dwolla"
+version: "1.0.0"
+name: "Dwolla"
+description: "US account-to-account payment API for same-day ACH, RTP, FedNow, and bank verification."
+vendor:
+  name: "Dwolla"
+  domains:
+    - "dwolla.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "payments"
+  - "ach"
+  - "a2a"
+tags:
+  - "dwolla"
+  - "ach"
+  - "rtp"
+  - "fednow"
+  - "open-banking"
+docsUrl: "https://developers.dwolla.com/docs/api-reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.dwolla.com/docs/api-reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

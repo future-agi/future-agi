@@ -10,6 +10,7 @@ import pytest
 from django.core.cache import cache
 from django.http import HttpRequest
 
+from integrations.services.github_app import GitHubAppError
 from simulate.tasks import harness_agent_changes as tasks
 from simulate.views.harness_github_webhook import _WebhookThrottle
 
@@ -55,21 +56,29 @@ def _post(client, body=None, *, signature="sign", event="push", **extra):
     return client.post(URL, data=body, content_type="application/json", **headers)
 
 
-def test_a_failed_installation_apply_lets_the_redelivery_through(api_client):
+@pytest.mark.parametrize(
+    "failure",
+    [RuntimeError("down"), GitHubAppError("github_unreachable", "GitHub down")],
+)
+def test_a_failed_installation_apply_lets_the_redelivery_through(api_client, failure):
     body = json.dumps({"action": "deleted", "installation": {"id": 42}}).encode()
     with patch(
         "simulate.views.harness_github_webhook.apply_installation_event",
-        side_effect=[RuntimeError("down"), None],
+        side_effect=[failure, None],
     ) as apply:
-        with pytest.raises(RuntimeError):
-            _post(api_client, body, event="installation")
+        failed = _post(api_client, body, event="installation")
         again = _post(api_client, body, event="installation")
         third = _post(api_client, body, event="installation")
 
+    assert failed.status_code == 503
     assert again.status_code == 204
     assert third.status_code == 204
     assert apply.call_count == 2
-    assert apply.call_args.kwargs == {"installation_id": "42", "action": "deleted"}
+    assert apply.call_args.kwargs == {
+        "installation_id": "42",
+        "action": "deleted",
+        "requester_id": None,
+    }
 
 
 def _reasons(caplog):

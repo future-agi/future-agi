@@ -1,0 +1,633 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://ghostinspector.com/docs/api/",
+    "sha256": "b86a700fb4f793ff804077a29ff1a5e4c6a72bd4f87a47b5e2874151a11a0791"
+  },
+  "tools": [
+    {
+      "name": "list_gi_suites",
+      "title": "List Ghost Inspector gi suites",
+      "description": "Retrieve a paginated list of gi suites from Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gi suites per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gi_suite",
+      "title": "Get Ghost Inspector gi suite",
+      "description": "Fetch full details for one Ghost Inspector gi suite by suite_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/suites/{suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi suite identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gi_suite",
+      "title": "Create Ghost Inspector gi suite",
+      "description": "Create a new gi suite record in Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/suites"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Test suite name"
+          },
+          "organization": {
+            "type": "string",
+            "description": "Organization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "name",
+          "organization"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gi_suite",
+      "title": "Update Ghost Inspector gi suite",
+      "description": "Update fields on an existing Ghost Inspector gi suite.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/suites/{suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi suite identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test suite name"
+          },
+          "organization": {
+            "type": "string",
+            "description": "Organization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gi_suite",
+      "title": "Delete Ghost Inspector gi suite",
+      "description": "Permanently delete a gi suite from Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/suites/{suite_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi suite identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gi_tests",
+      "title": "List Ghost Inspector gi tests",
+      "description": "Retrieve a paginated list of gi tests from Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gi tests per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gi_test",
+      "title": "Get Ghost Inspector gi test",
+      "description": "Fetch full details for one Ghost Inspector gi test by test_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi test identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gi_test",
+      "title": "Update Ghost Inspector gi test",
+      "description": "Update fields on an existing Ghost Inspector gi test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi test identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Test name"
+          },
+          "startUrl": {
+            "type": "string",
+            "description": "Initial target URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gi_test",
+      "title": "Delete Ghost Inspector gi test",
+      "description": "Permanently delete a gi test from Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/tests/{test_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi test identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gi_results",
+      "title": "List Ghost Inspector gi results",
+      "description": "Retrieve a paginated list of gi results from Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gi results per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gi_result",
+      "title": "Get Ghost Inspector gi result",
+      "description": "Fetch full details for one Ghost Inspector gi result by result_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/results/{result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi result identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gi_folders",
+      "title": "List Ghost Inspector gi folders",
+      "description": "Retrieve a paginated list of gi folders from Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gi folders per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gi_folder",
+      "title": "Get Ghost Inspector gi folder",
+      "description": "Fetch full details for one Ghost Inspector gi folder by folder_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi folder identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gi_folder",
+      "title": "Create Ghost Inspector gi folder",
+      "description": "Create a new gi folder record in Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/folders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Folder label"
+          },
+          "organization": {
+            "type": "string",
+            "description": "Organization ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "name",
+          "organization"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gi_folder",
+      "title": "Delete Ghost Inspector gi folder",
+      "description": "Permanently delete a gi folder from Ghost Inspector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/folders/{folder_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "folder_id": {
+            "type": "string",
+            "description": "Ghost Inspector gi folder identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "folder_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "execute_gi_suite",
+      "title": "Execute Ghost Inspector suite",
+      "description": "Run all browser tests in a Ghost Inspector suite with a custom startUrl.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/suites/{suite_id}/execute"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "suite_id": {
+            "type": "string",
+            "description": "Suite ID"
+          },
+          "startUrl": {
+            "type": "string",
+            "description": "Override staging URL"
+          },
+          "browser": {
+            "type": "string",
+            "description": "chrome or firefox"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "suite_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "accept_gi_screenshot",
+      "title": "Accept Ghost Inspector visual baseline",
+      "description": "Approve the latest screenshot capture as the new visual diff baseline.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/tests/{test_id}/accept-screenshot"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "test_id": {
+            "type": "string",
+            "description": "Test ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "test_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "cancel_gi_result",
+      "title": "Cancel Ghost Inspector test run",
+      "description": "Abort a currently executing Ghost Inspector browser test.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/results/{result_id}/cancel"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "result_id": {
+            "type": "string",
+            "description": "Result ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.ghostinspector.com",
+        "required": [
+          "result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

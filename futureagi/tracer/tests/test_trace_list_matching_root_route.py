@@ -697,6 +697,139 @@ def test_span_filter_matches_only_spans_of_the_requested_version_on_chdb(engine)
     assert result[1]["metadata"]["total_rows"] == 1
 
 
+def test_span_filter_matches_only_each_spans_latest_version_on_chdb(engine):
+    cutoff = NOW - timedelta(minutes=30)
+    older_end = NOW - timedelta(minutes=45)
+    leaf = _end_time_filter(cutoff)
+    _assert_legacy_page_route([leaf])
+    store = _ChdbSpans(
+        engine,
+        [
+            # Trace whose child span's latest version matches the filter.
+            _span("trace-live", "root-live", 10, end_time=older_end),
+            _span(
+                "trace-live",
+                "child-live",
+                9,
+                parent_span_id="root-live",
+                _version=1,
+                end_time=older_end,
+            ),
+            _span(
+                "trace-live",
+                "child-live",
+                9,
+                parent_span_id="root-live",
+                _version=2,
+                end_time=NOW,
+            ),
+            # Child span matched in v1, superseded to non-matching value in v2.
+            _span("trace-superseded", "root-superseded", 12, end_time=older_end),
+            _span(
+                "trace-superseded",
+                "child-superseded",
+                11,
+                parent_span_id="root-superseded",
+                _version=1,
+                end_time=NOW,
+            ),
+            _span(
+                "trace-superseded",
+                "child-superseded",
+                11,
+                parent_span_id="root-superseded",
+                _version=2,
+                end_time=older_end,
+            ),
+            # Child span matched in v1, cleared to NULL in v2.
+            _span("trace-nulled", "root-nulled", 14, end_time=older_end),
+            _span(
+                "trace-nulled",
+                "child-nulled",
+                13,
+                parent_span_id="root-nulled",
+                _version=1,
+                end_time=NOW,
+            ),
+            _span(
+                "trace-nulled",
+                "child-nulled",
+                13,
+                parent_span_id="root-nulled",
+                _version=2,
+                end_time=None,
+            ),
+            # Child span matched in v1, soft-deleted in v2.
+            _span("trace-deleted", "root-deleted", 16, end_time=older_end),
+            _span(
+                "trace-deleted",
+                "child-deleted",
+                15,
+                parent_span_id="root-deleted",
+                _version=1,
+                end_time=NOW,
+            ),
+            _span(
+                "trace-deleted",
+                "child-deleted",
+                15,
+                parent_span_id="root-deleted",
+                _version=2,
+                is_deleted=1,
+                end_time=NOW,
+            ),
+            # Child span matched in v1 under VERSION, moved to OTHER_VERSION in v2.
+            _span("trace-moved", "root-moved", 18, end_time=older_end),
+            _span(
+                "trace-moved",
+                "child-moved",
+                17,
+                parent_span_id="root-moved",
+                _version=1,
+                version=VERSION,
+                end_time=NOW,
+            ),
+            _span(
+                "trace-moved",
+                "child-moved",
+                17,
+                parent_span_id="root-moved",
+                _version=2,
+                version=OTHER_VERSION,
+                end_time=NOW,
+            ),
+        ],
+    )
+
+    result = _list_traces(store, [leaf])
+
+    assert result[0] == "ok", result
+    assert [row["trace_id"] for row in result[1]["table"]] == ["trace-live"]
+    assert result[1]["metadata"]["total_rows"] == 1
+
+
+def test_span_filter_version_scoped_subquery_uses_latest_span_state():
+    cutoff = NOW - timedelta(minutes=30)
+    builder = TraceListQueryBuilderV2(
+        project_id=PROJECT,
+        filters=[_time_filter(), _end_time_filter(cutoff)],
+        project_version_id=VERSION,
+    )
+
+    page_sql, _ = builder.build(include_root_identity=True, root_row_metrics=True)
+    count_sql, _ = builder.build_count_query(root_row_metrics=True)
+
+    for sql in (page_sql, count_sql):
+        assert "argMax(is_deleted, _version) AS latest_is_deleted" in sql
+        assert (
+            "argMax(tuple(project_version_id), _version).1 AS latest_project_version_id"
+            in sql
+        )
+        assert "GROUP BY project_id, trace_id, id, start_time" in sql
+        assert "latest_project_version_id = %(project_version_id)s" in sql
+        assert "latest_match = 1" in sql
+
+
 def test_unsupported_filter_still_returns_400_before_any_read(monkeypatch):
     from tracer.views import trace as trace_view
 

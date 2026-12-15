@@ -1,0 +1,706 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://checkmarx.stoplight.io/docs/checkmarx-one-api-reference-guide/",
+    "sha256": "8566f49a7a50591cc7f9a5912ab3223610a0e97007522fb668f638d533c86b94"
+  },
+  "tools": [
+    {
+      "name": "list_cx_projects",
+      "title": "List Checkmarx One cx projects",
+      "description": "Retrieve a paginated list of cx projects from Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags_keys": {
+            "type": "string",
+            "description": "Filter by tag key"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cx projects per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cx_project",
+      "title": "Get Checkmarx One cx project",
+      "description": "Fetch full details for one Checkmarx One cx project by cx_project_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/{cx_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags_keys": {
+            "type": "string",
+            "description": "Filter by tag key"
+          },
+          "cx_project_id": {
+            "type": "string",
+            "description": "Checkmarx One cx project identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "cx_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cx_projects",
+      "title": "Search Checkmarx One cx projects",
+      "description": "Search and filter Checkmarx One cx projects by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/projects/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags_keys": {
+            "type": "string",
+            "description": "Filter by tag key"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cx projects"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cx_project",
+      "title": "Create Checkmarx One cx project",
+      "description": "Create a new cx project record in Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/projects"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags_keys": {
+            "type": "string",
+            "description": "Filter by tag key"
+          },
+          "name": {
+            "type": "string",
+            "description": "Checkmarx project name"
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Source repository URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cx_project",
+      "title": "Update Checkmarx One cx project",
+      "description": "Update fields on an existing Checkmarx One cx project.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/projects/{cx_project_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tags_keys": {
+            "type": "string",
+            "description": "Filter by tag key"
+          },
+          "cx_project_id": {
+            "type": "string",
+            "description": "Checkmarx One cx project identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Checkmarx project name"
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Source repository URL"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "cx_project_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cx_scans",
+      "title": "List Checkmarx One cx scans",
+      "description": "Retrieve a paginated list of cx scans from Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Queued/Running/Completed"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cx scans per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cx_scan",
+      "title": "Get Checkmarx One cx scan",
+      "description": "Fetch full details for one Checkmarx One cx scan by cx_scan_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/scans/{cx_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Queued/Running/Completed"
+          },
+          "cx_scan_id": {
+            "type": "string",
+            "description": "Checkmarx One cx scan identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "cx_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cx_scan",
+      "title": "Create Checkmarx One cx scan",
+      "description": "Create a new cx scan record in Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/scans"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Queued/Running/Completed"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "branch": {
+            "type": "string",
+            "description": "Git branch to scan"
+          },
+          "scanners": {
+            "type": "array",
+            "description": "sast/sca/kics engines",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "project_id",
+          "branch",
+          "scanners"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_cx_scan",
+      "title": "Delete Checkmarx One cx scan",
+      "description": "Permanently delete a cx scan from Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/scans/{cx_scan_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Queued/Running/Completed"
+          },
+          "cx_scan_id": {
+            "type": "string",
+            "description": "Checkmarx One cx scan identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "cx_scan_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cx_sast_results",
+      "title": "List Checkmarx One cx sast results",
+      "description": "Retrieve a paginated list of cx sast results from Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sast-results"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cx sast results per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cx_sast_result",
+      "title": "Get Checkmarx One cx sast result",
+      "description": "Fetch full details for one Checkmarx One cx sast result by cx_sast_result_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sast-results/{cx_sast_result_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "cx_sast_result_id": {
+            "type": "string",
+            "description": "Checkmarx One cx sast result identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "cx_sast_result_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_cx_sast_results",
+      "title": "Search Checkmarx One cx sast results",
+      "description": "Search and filter Checkmarx One cx sast results by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/sast-results/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "severity": {
+            "type": "string",
+            "description": "HIGH/MEDIUM/LOW"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for cx sast results"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_cx_query_presets",
+      "title": "List Checkmarx One cx query presets",
+      "description": "Retrieve a paginated list of cx query presets from Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum cx query presets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_cx_query_preset",
+      "title": "Get Checkmarx One cx query preset",
+      "description": "Fetch full details for one Checkmarx One cx query preset by cx_query_preset_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/presets/{cx_query_preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cx_query_preset_id": {
+            "type": "string",
+            "description": "Checkmarx One cx query preset identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "cx_query_preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_cx_query_preset",
+      "title": "Create Checkmarx One cx query preset",
+      "description": "Create a new cx query preset record in Checkmarx One.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/presets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SAST rule preset name"
+          },
+          "query_ids": {
+            "type": "array",
+            "description": "Included CxQL query IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "name",
+          "query_ids"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_cx_query_preset",
+      "title": "Update Checkmarx One cx query preset",
+      "description": "Update fields on an existing Checkmarx One cx query preset.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/presets/{cx_query_preset_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "cx_query_preset_id": {
+            "type": "string",
+            "description": "Checkmarx One cx query preset identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SAST rule preset name"
+          },
+          "query_ids": {
+            "type": "array",
+            "description": "Included CxQL query IDs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "cx_query_preset_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "triage_cx_finding",
+      "title": "Update Checkmarx Finding State",
+      "description": "Mark a SAST finding as confirmed, urgent, or not exploitable.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sast-results-predicates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "similarity_id": {
+            "type": "string",
+            "description": "Finding similarity ID"
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Project UUID"
+          },
+          "state": {
+            "type": "string",
+            "description": "CONFIRMED or NOT_EXPLOITABLE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "similarity_id",
+          "project_id",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "generate_cx_sbom",
+      "title": "Generate Checkmarx SCA SBOM",
+      "description": "Generate a CycloneDX SBOM report for a completed Checkmarx scan.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/api/sca/export/requests"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "scan_id": {
+            "type": "string",
+            "description": "Scan UUID"
+          },
+          "file_format": {
+            "type": "string",
+            "description": "CycloneDxJson or SpdxJson"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://ast.checkmarx.net",
+        "required": [
+          "scan_id",
+          "file_format"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

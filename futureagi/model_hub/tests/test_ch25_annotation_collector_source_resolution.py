@@ -39,6 +39,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -168,8 +169,27 @@ class _ReaderCM:
             return {}
         if self._span.parent_span_id:  # roots only
             return {}
+        if project_ids is not None and str(self._span.project_id) not in {
+            str(p) for p in project_ids
+        }:
+            return {}
         pid = str(self._span.project_id) if self._span.project_id else None
         return {str(self._span.trace_id): (str(self._span.id), pid)}
+
+    def scope_by_ids(self, span_ids, *, project_ids=None):
+        ids = {str(s) for s in span_ids}
+        if self._span is None or str(self._span.id) not in ids:
+            return {}
+        if project_ids is not None and str(self._span.project_id) not in {
+            str(p) for p in project_ids
+        }:
+            return {}
+        return {
+            str(self._span.id): SimpleNamespace(
+                project_id=str(self._span.project_id),
+                trace_id=str(self._span.trace_id),
+            )
+        }
 
     def list_by_trace(self, trace_id, *, project_id=None):
         if self._span is None:
