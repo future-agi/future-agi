@@ -24182,7 +24182,7 @@ export const ModelHubDevelopsGetEvalStructureReadParams = zod.object({
 
 export const ModelHubDevelopsGetEvalStructureReadQueryParams = zod.object({
   eval_type: zod.enum(["preset", "user", "previously_configured"]),
-  experiment_id: zod.string().uuid().optional(),
+  experiment_id: zod.guid().optional(),
 });
 
 export const ModelHubDevelopsGetEvalStructureReadResponse = zod.object({
@@ -58460,13 +58460,11 @@ export const SimulateAgentDefinitionsVersionsDiffListParams = zod.object({
 
 export const SimulateAgentDefinitionsVersionsDiffListQueryParams = zod.object({
   base_version_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe("UUID of the baseline version (e.g. prior version)"),
   target_version_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe("UUID of the target version to compare against baseline"),
 });
@@ -58538,13 +58536,11 @@ export const SimulateAgentDefinitionsVersionsDiffListResponse = zod.object({
             .enum(["added", "removed", "modified"])
             .describe("Type of change"),
           base_value: zod
-            .object({})
-            .passthrough()
+            .looseObject({})
             .optional()
             .describe("Value in base version"),
           target_value: zod
-            .object({})
-            .passthrough()
+            .looseObject({})
             .optional()
             .describe("Value in target version"),
         })
@@ -59624,13 +59620,11 @@ export const SimulateAgentDefinitionsVersionsDiffReadParams = zod.object({
 
 export const SimulateAgentDefinitionsVersionsDiffReadQueryParams = zod.object({
   base_version_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe("UUID of the baseline version (e.g. prior version)"),
   target_version_id: zod
-    .string()
-    .uuid()
+    .guid()
     .optional()
     .describe("UUID of the target version to compare against baseline"),
 });
@@ -59702,13 +59696,11 @@ export const SimulateAgentDefinitionsVersionsDiffReadResponse = zod.object({
             .enum(["added", "removed", "modified"])
             .describe("Type of change"),
           base_value: zod
-            .object({})
-            .passthrough()
+            .looseObject({})
             .optional()
             .describe("Value in base version"),
           target_value: zod
-            .object({})
-            .passthrough()
+            .looseObject({})
             .optional()
             .describe("Value in target version"),
         })
@@ -121772,25 +121764,25 @@ export const SimulateV3TestExecutionsInsightsConfigsListResponse = zod.object({
   result: zod.object({
     configs: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         name: zod.string().min(1),
         unit: zod.string().min(1),
         lens: zod.string().min(1),
         question: zod.string().min(1),
         agent_description: zod.string(),
         instructions: zod.string(),
-        attributes: zod.array(zod.object({}).passthrough()),
+        attributes: zod.array(zod.looseObject({})),
         sample_size: zod.number(),
-        scope: zod.object({}).passthrough(),
+        scope: zod.looseObject({}),
         has_taxonomy: zod.boolean(),
-        taxonomy: zod.object({}).passthrough(),
-        created_at: zod.string().datetime({ offset: true }),
+        taxonomy: zod.looseObject({}),
+        created_at: zod.iso.datetime({ offset: true }),
         latest_run: zod.object({
-          id: zod.string().uuid(),
+          id: zod.guid(),
           status: zod.string().min(1),
           stage: zod.string().min(1),
-          created_at: zod.string().datetime({ offset: true }),
-          finished_at: zod.string().datetime({ offset: true }),
+          created_at: zod.iso.datetime({ offset: true }),
+          finished_at: zod.iso.datetime({ offset: true }),
           population_size: zod.number(),
           sample_size: zod.number(),
           analysed_count: zod.number(),
@@ -121798,19 +121790,19 @@ export const SimulateV3TestExecutionsInsightsConfigsListResponse = zod.object({
           failed_count: zod.number(),
           skipped_count: zod.number(),
           taxonomy_mode: zod.string().min(1),
-          distribution: zod.array(zod.object({}).passthrough()),
+          distribution: zod.array(zod.looseObject({})),
           error: zod.string(),
           error_code: zod.string(),
-          scope: zod.object({}).passthrough(),
+          scope: zod.looseObject({}),
         }),
         runs: zod
           .array(
             zod.object({
-              id: zod.string().uuid(),
+              id: zod.guid(),
               status: zod.string().min(1),
               stage: zod.string().min(1),
-              created_at: zod.string().datetime({ offset: true }),
-              finished_at: zod.string().datetime({ offset: true }),
+              created_at: zod.iso.datetime({ offset: true }),
+              finished_at: zod.iso.datetime({ offset: true }),
               population_size: zod.number(),
               sample_size: zod.number(),
               analysed_count: zod.number(),
@@ -121818,10 +121810,10 @@ export const SimulateV3TestExecutionsInsightsConfigsListResponse = zod.object({
               failed_count: zod.number(),
               skipped_count: zod.number(),
               taxonomy_mode: zod.string().min(1),
-              distribution: zod.array(zod.object({}).passthrough()),
+              distribution: zod.array(zod.looseObject({})),
               error: zod.string(),
               error_code: zod.string(),
-              scope: zod.object({}).passthrough(),
+              scope: zod.looseObject({}),
             }),
           )
           .optional(),
@@ -121907,25 +121899,25 @@ export const SimulateV3TestExecutionsInsightsConfigsCreateResponse = zod.object(
         simulateV3TestExecutionsInsightsConfigsCreateResponseStatusDefault,
       ),
     result: zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       name: zod.string().min(1),
       unit: zod.string().min(1),
       lens: zod.string().min(1),
       question: zod.string().min(1),
       agent_description: zod.string(),
       instructions: zod.string(),
-      attributes: zod.array(zod.object({}).passthrough()),
+      attributes: zod.array(zod.looseObject({})),
       sample_size: zod.number(),
-      scope: zod.object({}).passthrough(),
+      scope: zod.looseObject({}),
       has_taxonomy: zod.boolean(),
-      taxonomy: zod.object({}).passthrough(),
-      created_at: zod.string().datetime({ offset: true }),
+      taxonomy: zod.looseObject({}),
+      created_at: zod.iso.datetime({ offset: true }),
       latest_run: zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         status: zod.string().min(1),
         stage: zod.string().min(1),
-        created_at: zod.string().datetime({ offset: true }),
-        finished_at: zod.string().datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        finished_at: zod.iso.datetime({ offset: true }),
         population_size: zod.number(),
         sample_size: zod.number(),
         analysed_count: zod.number(),
@@ -121933,19 +121925,19 @@ export const SimulateV3TestExecutionsInsightsConfigsCreateResponse = zod.object(
         failed_count: zod.number(),
         skipped_count: zod.number(),
         taxonomy_mode: zod.string().min(1),
-        distribution: zod.array(zod.object({}).passthrough()),
+        distribution: zod.array(zod.looseObject({})),
         error: zod.string(),
         error_code: zod.string(),
-        scope: zod.object({}).passthrough(),
+        scope: zod.looseObject({}),
       }),
       runs: zod
         .array(
           zod.object({
-            id: zod.string().uuid(),
+            id: zod.guid(),
             status: zod.string().min(1),
             stage: zod.string().min(1),
-            created_at: zod.string().datetime({ offset: true }),
-            finished_at: zod.string().datetime({ offset: true }),
+            created_at: zod.iso.datetime({ offset: true }),
+            finished_at: zod.iso.datetime({ offset: true }),
             population_size: zod.number(),
             sample_size: zod.number(),
             analysed_count: zod.number(),
@@ -121953,10 +121945,10 @@ export const SimulateV3TestExecutionsInsightsConfigsCreateResponse = zod.object(
             failed_count: zod.number(),
             skipped_count: zod.number(),
             taxonomy_mode: zod.string().min(1),
-            distribution: zod.array(zod.object({}).passthrough()),
+            distribution: zod.array(zod.looseObject({})),
             error: zod.string(),
             error_code: zod.string(),
-            scope: zod.object({}).passthrough(),
+            scope: zod.looseObject({}),
           }),
         )
         .optional(),
@@ -121977,25 +121969,25 @@ export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
     .boolean()
     .default(simulateV3TestExecutionsInsightsConfigsReadResponseStatusDefault),
   result: zod.object({
-    id: zod.string().uuid(),
+    id: zod.guid(),
     name: zod.string().min(1),
     unit: zod.string().min(1),
     lens: zod.string().min(1),
     question: zod.string().min(1),
     agent_description: zod.string(),
     instructions: zod.string(),
-    attributes: zod.array(zod.object({}).passthrough()),
+    attributes: zod.array(zod.looseObject({})),
     sample_size: zod.number(),
-    scope: zod.object({}).passthrough(),
+    scope: zod.looseObject({}),
     has_taxonomy: zod.boolean(),
-    taxonomy: zod.object({}).passthrough(),
-    created_at: zod.string().datetime({ offset: true }),
+    taxonomy: zod.looseObject({}),
+    created_at: zod.iso.datetime({ offset: true }),
     latest_run: zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       status: zod.string().min(1),
       stage: zod.string().min(1),
-      created_at: zod.string().datetime({ offset: true }),
-      finished_at: zod.string().datetime({ offset: true }),
+      created_at: zod.iso.datetime({ offset: true }),
+      finished_at: zod.iso.datetime({ offset: true }),
       population_size: zod.number(),
       sample_size: zod.number(),
       analysed_count: zod.number(),
@@ -122003,19 +121995,19 @@ export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
       failed_count: zod.number(),
       skipped_count: zod.number(),
       taxonomy_mode: zod.string().min(1),
-      distribution: zod.array(zod.object({}).passthrough()),
+      distribution: zod.array(zod.looseObject({})),
       error: zod.string(),
       error_code: zod.string(),
-      scope: zod.object({}).passthrough(),
+      scope: zod.looseObject({}),
     }),
     runs: zod
       .array(
         zod.object({
-          id: zod.string().uuid(),
+          id: zod.guid(),
           status: zod.string().min(1),
           stage: zod.string().min(1),
-          created_at: zod.string().datetime({ offset: true }),
-          finished_at: zod.string().datetime({ offset: true }),
+          created_at: zod.iso.datetime({ offset: true }),
+          finished_at: zod.iso.datetime({ offset: true }),
           population_size: zod.number(),
           sample_size: zod.number(),
           analysed_count: zod.number(),
@@ -122023,10 +122015,10 @@ export const SimulateV3TestExecutionsInsightsConfigsReadResponse = zod.object({
           failed_count: zod.number(),
           skipped_count: zod.number(),
           taxonomy_mode: zod.string().min(1),
-          distribution: zod.array(zod.object({}).passthrough()),
+          distribution: zod.array(zod.looseObject({})),
           error: zod.string(),
           error_code: zod.string(),
-          scope: zod.object({}).passthrough(),
+          scope: zod.looseObject({}),
         }),
       )
       .optional(),
@@ -122052,25 +122044,25 @@ export const SimulateV3TestExecutionsInsightsConfigsDeleteResponse = zod.object(
         simulateV3TestExecutionsInsightsConfigsDeleteResponseStatusDefault,
       ),
     result: zod.object({
-      id: zod.string().uuid(),
+      id: zod.guid(),
       name: zod.string().min(1),
       unit: zod.string().min(1),
       lens: zod.string().min(1),
       question: zod.string().min(1),
       agent_description: zod.string(),
       instructions: zod.string(),
-      attributes: zod.array(zod.object({}).passthrough()),
+      attributes: zod.array(zod.looseObject({})),
       sample_size: zod.number(),
-      scope: zod.object({}).passthrough(),
+      scope: zod.looseObject({}),
       has_taxonomy: zod.boolean(),
-      taxonomy: zod.object({}).passthrough(),
-      created_at: zod.string().datetime({ offset: true }),
+      taxonomy: zod.looseObject({}),
+      created_at: zod.iso.datetime({ offset: true }),
       latest_run: zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         status: zod.string().min(1),
         stage: zod.string().min(1),
-        created_at: zod.string().datetime({ offset: true }),
-        finished_at: zod.string().datetime({ offset: true }),
+        created_at: zod.iso.datetime({ offset: true }),
+        finished_at: zod.iso.datetime({ offset: true }),
         population_size: zod.number(),
         sample_size: zod.number(),
         analysed_count: zod.number(),
@@ -122078,19 +122070,19 @@ export const SimulateV3TestExecutionsInsightsConfigsDeleteResponse = zod.object(
         failed_count: zod.number(),
         skipped_count: zod.number(),
         taxonomy_mode: zod.string().min(1),
-        distribution: zod.array(zod.object({}).passthrough()),
+        distribution: zod.array(zod.looseObject({})),
         error: zod.string(),
         error_code: zod.string(),
-        scope: zod.object({}).passthrough(),
+        scope: zod.looseObject({}),
       }),
       runs: zod
         .array(
           zod.object({
-            id: zod.string().uuid(),
+            id: zod.guid(),
             status: zod.string().min(1),
             stage: zod.string().min(1),
-            created_at: zod.string().datetime({ offset: true }),
-            finished_at: zod.string().datetime({ offset: true }),
+            created_at: zod.iso.datetime({ offset: true }),
+            finished_at: zod.iso.datetime({ offset: true }),
             population_size: zod.number(),
             sample_size: zod.number(),
             analysed_count: zod.number(),
@@ -122098,10 +122090,10 @@ export const SimulateV3TestExecutionsInsightsConfigsDeleteResponse = zod.object(
             failed_count: zod.number(),
             skipped_count: zod.number(),
             taxonomy_mode: zod.string().min(1),
-            distribution: zod.array(zod.object({}).passthrough()),
+            distribution: zod.array(zod.looseObject({})),
             error: zod.string(),
             error_code: zod.string(),
-            scope: zod.object({}).passthrough(),
+            scope: zod.looseObject({}),
           }),
         )
         .optional(),
@@ -122238,7 +122230,7 @@ export const SimulateV3TestExecutionsInsightsPreviewCreateResponse = zod.object(
         simulateV3TestExecutionsInsightsPreviewCreateResponseStatusDefault,
       ),
     result: zod.object({
-      units: zod.array(zod.object({}).passthrough()),
+      units: zod.array(zod.looseObject({})),
     }),
   },
 );
@@ -122268,7 +122260,7 @@ export const simulateV3TestExecutionsInsightsRunsCreateBodyResetTaxonomyDefault 
   false;
 
 export const SimulateV3TestExecutionsInsightsRunsCreateBody = zod.object({
-  config_id: zod.string().uuid().optional(),
+  config_id: zod.guid().optional(),
   config: zod
     .object({
       name: zod
@@ -122333,8 +122325,8 @@ export const SimulateV3TestExecutionsInsightsRunsCreateResponse = zod.object({
     .boolean()
     .default(simulateV3TestExecutionsInsightsRunsCreateResponseStatusDefault),
   result: zod.object({
-    run_id: zod.string().uuid(),
-    config_id: zod.string().uuid(),
+    run_id: zod.guid(),
+    config_id: zod.guid(),
   }),
 });
 
@@ -122354,15 +122346,15 @@ export const SimulateV3TestExecutionsInsightsRunsReadResponse = zod.object({
     .boolean()
     .default(simulateV3TestExecutionsInsightsRunsReadResponseStatusDefault),
   result: zod.object({
-    id: zod.string().uuid(),
-    config_id: zod.string().uuid(),
-    project_id: zod.string().uuid(),
+    id: zod.guid(),
+    config_id: zod.guid(),
+    project_id: zod.guid(),
     status: zod.string().min(1),
     stage: zod.string().min(1),
-    progress: zod.object({}).passthrough(),
+    progress: zod.looseObject({}),
     unit: zod.string().min(1),
-    scope: zod.object({}).passthrough(),
-    settings: zod.object({}).passthrough(),
+    scope: zod.looseObject({}),
+    settings: zod.looseObject({}),
     population_size: zod.number(),
     sample_size: zod.number(),
     analysed_count: zod.number(),
@@ -122370,16 +122362,16 @@ export const SimulateV3TestExecutionsInsightsRunsReadResponse = zod.object({
     failed_count: zod.number(),
     skipped_count: zod.number(),
     taxonomy_mode: zod.string().min(1),
-    result: zod.object({}).passthrough(),
-    models_used: zod.object({}).passthrough(),
+    result: zod.looseObject({}),
+    models_used: zod.looseObject({}),
     cost_usd: zod.number(),
     error: zod.string(),
     error_code: zod.string(),
-    created_at: zod.string().datetime({ offset: true }),
-    started_at: zod.string().datetime({ offset: true }),
-    finished_at: zod.string().datetime({ offset: true }),
-    previous_run_id: zod.string().uuid(),
-    next_run_id: zod.string().uuid(),
+    created_at: zod.iso.datetime({ offset: true }),
+    started_at: zod.iso.datetime({ offset: true }),
+    finished_at: zod.iso.datetime({ offset: true }),
+    previous_run_id: zod.guid(),
+    next_run_id: zod.guid(),
     unread_count: zod.number(),
   }),
 });
@@ -122458,7 +122450,7 @@ export const SimulateV3TestExecutionsInsightsRunsAskCreateResponse = zod.object(
           }),
         )
         .optional(),
-      verification: zod.object({}).passthrough().optional(),
+      verification: zod.looseObject({}).optional(),
     }),
   },
 );
@@ -122532,12 +122524,12 @@ export const SimulateV3TestExecutionsInsightsRunsUnitsListResponse = zod.object(
           label: zod.string(),
           user_id: zod.string(),
           session_id: zod.string(),
-          time: zod.string().datetime({ offset: true }),
+          time: zod.iso.datetime({ offset: true }),
           excerpt: zod.string(),
           summary: zod.string(),
           lens_answer: zod.string(),
-          facets: zod.object({}).passthrough(),
-          metrics: zod.object({}).passthrough(),
+          facets: zod.looseObject({}),
+          metrics: zod.looseObject({}),
           category_id: zod.string(),
           sub_category_id: zod.string(),
           content: zod.string().optional(),
@@ -153679,14 +153671,14 @@ export const TracerOmegaDeploymentsObserveCreateResponse = zod.object({
     .boolean()
     .default(tracerOmegaDeploymentsObserveCreateResponseStatusDefault),
   result: zod.object({
-    projectId: zod.string().uuid(),
+    projectId: zod.guid(),
     projectName: zod
       .string()
       .min(1)
       .max(tracerOmegaDeploymentsObserveCreateResponseResultProjectNameMax),
     alerts: zod.array(
       zod.object({
-        id: zod.string().uuid(),
+        id: zod.guid(),
         kind: zod.enum(["errors_spike", "daily_tokens"]),
         name: zod.string().min(1),
         metricType: zod.string().min(1),
