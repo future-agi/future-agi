@@ -16,7 +16,6 @@ from django.conf import settings as _settings
 from pydantic import ValidationError
 
 from ee.usage.models.usage import PlanChoices
-from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.schemas.billing_config import (
     AICreditModelConfig,
     ApiCallTypeConfig,
@@ -27,6 +26,7 @@ from ee.usage.schemas.billing_config import (
     PricingTier,
     expand_all_shorthand,
 )
+from ee.usage.schemas.event_types import BillingEventType
 from ee.usage.services.config import BillingConfig, BillingConfigError
 
 # billing.yaml ships only with the private cloud overlay; this whole module
