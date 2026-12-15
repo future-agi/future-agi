@@ -22,6 +22,7 @@ from .agent_setup import (
 )
 from .agent_skill import AgentVersionSkill
 from .agent_version import AgentVersion
+from .alk_idempotency import ALKSimulateIdempotency
 from .ask import SimulateAsk
 from .call_log_entry import CallLogEntry
 from .chat_message import ChatMessageModel
@@ -142,6 +143,7 @@ __all__ = [
     "AgentPromptOptimiserRunStep",
     "AgentScan",
     "AgentVersion",
+    "ALKSimulateIdempotency",
     "AgentVersionSkill",
     "AgentVersionSetup",
     "AgentBehaviourUnit",
