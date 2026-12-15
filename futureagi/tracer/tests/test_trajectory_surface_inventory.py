@@ -153,6 +153,16 @@ READY_HANDLING: dict[str, str] = {
         "while the pointers are projected"
     ),
     "tracer/services/clickhouse/v2/trace_detail_reads.py": HYDRATED,
+    "tracer/services/clickhouse/v2/trace_root_reads.py": (
+        "no caller in this release (only its own tests import it); it returns "
+        "the chosen root's raw attributes_extra, so a caller must hydrate the "
+        "rows (hydrate_span_dicts) or refuse before it serves them while READY"
+    ),
+    "tracer/services/clickhouse/v2/trace_run_reads.py": (
+        "no caller in this release (only its own tests import it); it returns "
+        "raw attributes_extra, so a caller must hydrate the rows "
+        "(hydrate_span_dicts) or refuse before it serves them while READY"
+    ),
     "tracer/services/clickhouse/v2/trajectory_sql.py": (
         "the logical-content helpers themselves"
     ),
@@ -350,6 +360,12 @@ CONTENT_READY_HANDLING: dict[str, str] = {
         "full rows are hydrated (hydrate_chspans / hydrate_span_dicts); the "
         "activity heads are cut from content refs (hydrate_ref_prefixes) and a "
         "missing side or the kill switch raises TrajectoryContentUnavailable"
+    ),
+    "tracer/services/clickhouse/v2/trace_run_reads.py": (
+        "no caller in this release (only its own tests import it); it returns "
+        "the stored input and output, which are previews on items_v1 rows, so "
+        "a caller must hydrate the rows (hydrate_span_dicts) or refuse before "
+        "it serves or evaluates them while READY"
     ),
     "tracer/services/clickhouse/v2/trajectory_canary.py": (
         "the operator canary report reads items_v1 rows' previews and "

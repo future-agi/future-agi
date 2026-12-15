@@ -209,7 +209,8 @@ describe("resolveBindings content_unavailable", () => {
     );
 
     expect(count.contentUnavailable).toEqual(["output"]);
-    expect(filtered.config.value).toBe("0");
+    // No span matches, so the aggregate has no value ("—"), not the child's.
+    expect(filtered.config.value).toBe("—");
     expect(filtered.contentUnavailable).toEqual(["output"]);
     expect(control.config.value).toBe("1200");
     expect(control.contentUnavailable).toBeUndefined();
