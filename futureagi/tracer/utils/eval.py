@@ -1415,6 +1415,23 @@ def _run_failure_text(error: BaseException) -> str:
         return str(refusal)
     if isinstance(error, EvalInputError) or str(error) == _SAFE_FILTER_MAPPING_ERROR:
         return str(error)
+    from tfc.utils.error_codes import UsageLimitDeclined, get_error_for_api_status
+    from tfc.utils.evaluation_denials import EvaluationDenied
+
+    if isinstance(error, UsageLimitDeclined):
+        return str(error)
+    if isinstance(error, EvaluationDenied):
+        code = getattr(error, "code", None)
+        return f"{code}: {error}" if code else str(error)
+    if (
+        isinstance(error, ValueError)
+        and len(error.args) > 1
+        and isinstance(error.args[0], str)
+        and error.args[0].startswith("API call not allowed")
+    ):
+        status = str(error.args[1]).lower()
+        if "rate_limited" in status or "insufficient_credits" in status:
+            return get_error_for_api_status(status)
     return failed_evaluation_reason(error)
 
 
