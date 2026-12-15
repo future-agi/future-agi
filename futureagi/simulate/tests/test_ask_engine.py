@@ -849,6 +849,7 @@ def test_a_grading_delivered_twice_charges_once_and_leaves_one_row(
 @pytest.mark.django_db
 @pytest.mark.parametrize("change", ["instructions", "new_version", "deleted"])
 def test_a_question_edited_in_the_library_after_launch_is_not_graded(
+    settings,
     organization,
     workspace,
     user,
@@ -860,6 +861,8 @@ def test_a_question_edited_in_the_library_after_launch_is_not_graded(
 ):
     """The template is in the org's library and can change while the ask runs; a
     row is graded only on the question as it was launched, and costs nothing."""
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
     from ee.usage.models.usage import APICallLog
     from model_hub.models.evals_metric import EvalTemplateVersion
 
@@ -1211,6 +1214,7 @@ def _put_template(auth_client, template_id, body):
 @pytest.mark.django_db
 @pytest.mark.parametrize("edit", ["label_definitions", "choice_scores"])
 def test_an_in_place_edit_through_the_update_view_is_not_graded(
+    settings,
     organization,
     workspace,
     user,
@@ -1221,8 +1225,56 @@ def test_an_in_place_edit_through_the_update_view_is_not_graded(
     decision_model,
     edit,
 ):
-    """The update view edits a template in place, with no new version; a row is
+    """A draft update edits a template in place, with no new version; a row is
     graded only on the definition the ask launched."""
+    # Switch off: the row decides. Switch on: test_ask_version_switch.py.
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = 0
+    from ee.usage.models.usage import APICallLog
+    from model_hub.models.evals_metric import EvalTemplateVersion
+
+    ask = _launch(selection, organization, workspace, user)
+    template = EvalTemplate.objects.get(id=ask.questions[0]["eval_template_id"])
+    versions = EvalTemplateVersion.objects.filter(eval_template=template).count()
+    if edit == "label_definitions":
+        mapping = json.loads(json.dumps(template.config["jev_mapping"]))
+        mapping["choice"]["descriptions"]["Yes"] = "Only when it refunded twice."
+        _put_template(
+            auth_client, template.id, {"jev_mapping": mapping, "is_draft": True}
+        )
+    else:
+        _put_template(
+            auth_client,
+            template.id,
+            {"choice_scores": {"Yes": 0, "No": 1}, "is_draft": True},
+        )
+    assert (
+        EvalTemplateVersion.objects.filter(eval_template=template).count() == versions
+    )
+
+    _grade_all(ask)
+
+    assert {(r.state, r.cause) for r in _rows(ask)} == {
+        (STATE.GRADING_ERROR, "question_changed")
+    }
+    assert decision_model.requests == []
+    assert not APICallLog.objects.filter(organization=organization).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("edit", ["label_definitions", "choice_scores"])
+def test_a_saved_edit_through_the_update_view_is_not_graded(
+    organization,
+    workspace,
+    user,
+    auth_client,
+    selection,
+    gate_passes,
+    queued,
+    decision_model,
+    edit,
+):
+    """A non-draft update saves a new default version; a row launched on the
+    prior version is not graded on the new definition."""
     from ee.usage.models.usage import APICallLog
     from model_hub.models.evals_metric import EvalTemplateVersion
 
@@ -1236,7 +1288,8 @@ def test_an_in_place_edit_through_the_update_view_is_not_graded(
     else:
         _put_template(auth_client, template.id, {"choice_scores": {"Yes": 0, "No": 1}})
     assert (
-        EvalTemplateVersion.objects.filter(eval_template=template).count() == versions
+        EvalTemplateVersion.objects.filter(eval_template=template).count()
+        == versions + 1
     )
 
     _grade_all(ask)
@@ -1852,22 +1905,22 @@ def test_a_question_key_longer_than_the_column_is_refused_before_anything_is_wri
 
 
 @pytest.mark.django_db
-def test_a_repeated_question_saves_a_new_template_for_now(
+def test_a_repeated_question_reuses_its_template(
     organization, workspace, user, selection, gate_passes, queued
 ):
-    """Today each ask saves its own template; reusing one is plan row 9."""
+    """Asking the same typed question twice reuses the saved library template."""
     first = _launch(selection, organization, workspace, user)
     second = _launch(selection, organization, workspace, user)
 
     assert (
         first.questions[0]["eval_template_id"]
-        != second.questions[0]["eval_template_id"]
+        == second.questions[0]["eval_template_id"]
     )
     assert (
         EvalTemplate.objects.filter(
             organization=organization, eval_tags__contains=[TEMPLATE_TAG]
         ).count()
-        == 2
+        == 1
     )
 
 

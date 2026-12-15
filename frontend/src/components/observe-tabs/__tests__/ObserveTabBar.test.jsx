@@ -12,6 +12,19 @@ import ObserveTabBar, { typingInto } from "../ObserveTabBar";
 import { ObserveHeaderContext } from "src/sections/project/context/ObserveHeaderContext";
 import { setInsightsHubOverride } from "src/sections/insights-hub/insightsHubFlag";
 
+// Creating a view needs edit rights on Observe projects in this workspace.
+const workspace = vi.hoisted(() => ({
+  currentWorkspaceId: "ws",
+  currentWorkspaceRole: "workspace_member",
+  isReady: true,
+}));
+vi.mock("src/contexts/WorkspaceContext", () => ({
+  useWorkspace: () => workspace,
+}));
+vi.mock("src/contexts/OrganizationContext", () => ({
+  useOrganization: () => ({ currentOrganizationId: "org", isReady: true }),
+}));
+
 const mockCreateSavedView = vi.fn();
 let mockSavedViewsList = [];
 // Features the deployment's license or plan denies.
@@ -125,6 +138,37 @@ describe("ObserveTabBar — Query integration", () => {
     renderWithCtx({ activeTab: "query" });
     expect(document.querySelector("[data-create-view-btn]")).toBeNull();
   });
+});
+
+describe("ObserveTabBar — workspace roles", () => {
+  beforeEach(() => {
+    mockSavedViewsList = [
+      { id: "saved", name: "Saved traces", tab_type: "traces" },
+    ];
+  });
+  afterEach(() => {
+    workspace.currentWorkspaceRole = "workspace_member";
+    mockSavedViewsList = [];
+  });
+
+  it.each(["Viewer", "workspace_viewer", null])(
+    "keeps saved views readable without offering Create view for role %s",
+    (role) => {
+      workspace.currentWorkspaceRole = role;
+      renderWithCtx();
+      expect(screen.getByText("Saved traces")).toBeVisible();
+      expect(document.querySelector("[data-create-view-btn]")).toBeNull();
+    },
+  );
+
+  it.each(["workspace_member", "workspace_admin"])(
+    "offers Create view to role %s",
+    (role) => {
+      workspace.currentWorkspaceRole = role;
+      renderWithCtx();
+      expect(document.querySelector("[data-create-view-btn]")).not.toBeNull();
+    },
+  );
 });
 
 describe("ObserveTabBar — Save View snapshots current filters", () => {
@@ -397,5 +441,25 @@ describe("typingInto, the guard of the tab shortcuts", () => {
     expect(typingInto(el("<button>Tab</button>"))).toBe(false);
     expect(typingInto(document.body)).toBe(false);
     expect(typingInto(null)).toBe(false);
+  });
+});
+
+describe("ObserveTabBar — bulk selection toolbar wrapping", () => {
+  it("wraps the toolbar row instead of painting the selection bar over fixed tabs", () => {
+    const { container } = renderWithCtx({ activeTab: "traces" });
+
+    const bar = container.querySelector("[data-observe-tab-bar]");
+    const tabsGroup = container.querySelector("[data-observe-tabs-group]");
+    const toolbarGroup = container.querySelector(
+      "[data-observe-toolbar-group]",
+    );
+    const slot = container.querySelector("#observe-toolbar-slot");
+
+    expect(bar).toBeInTheDocument();
+    expect(window.getComputedStyle(bar).flexWrap).toBe("wrap");
+    expect(window.getComputedStyle(tabsGroup).maxWidth).toBe("100%");
+    expect(window.getComputedStyle(toolbarGroup).flexWrap).toBe("wrap");
+    expect(window.getComputedStyle(toolbarGroup).marginLeft).toBe("auto");
+    expect(window.getComputedStyle(slot).flexWrap).toBe("wrap");
   });
 });

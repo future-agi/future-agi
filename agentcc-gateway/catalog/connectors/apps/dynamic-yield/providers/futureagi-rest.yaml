@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "dynamic-yield"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/dynamic-yield/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "DY-API-Key"
+      secret: true
+      label: "Dynamic Yield API key"
+      help: "API credential from your Dynamic Yield developer settings."
+      helpUrl: "https://dy.dev/reference"
+  verify:
+    tool: "list_dy_feeds"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://dy.dev/reference"
+    format: "openapi-3"
+    sha256: "fde4cfb66278dd83067f0616fbf40a0d02ffd1d36ce9f942377437a8d5780326"
+    licence: "Vendor API specification at dynamicyield.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://dy.dev/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

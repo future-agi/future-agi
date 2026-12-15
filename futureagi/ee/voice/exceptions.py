@@ -1,6 +1,24 @@
 import json
 
 
+class CallDataFetchError(Exception):
+    """The final call read failed before any provider data was stored."""
+
+
+class PermanentCallDataFetchError(CallDataFetchError):
+    """The final call read cannot be retried."""
+
+
+class VapiCallDataFetchError(CallDataFetchError):
+    """The final VAPI call read failed before any provider data was stored."""
+
+
+class VapiPermanentCallDataFetchError(
+    VapiCallDataFetchError, PermanentCallDataFetchError
+):
+    """The final VAPI call read cannot be retried."""
+
+
 class VapiApiError(Exception):
     """Raised when a VAPI API call returns a non-success status code."""
 

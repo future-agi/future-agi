@@ -1,4 +1,8 @@
 import { getRandomId } from "src/utils/utils";
+import {
+  EXPRESSION_COLUMN_OPTION,
+  expressionColumnOffered,
+} from "./Expression/expressionColumnModel";
 
 export const StaticColumns = [
   {
@@ -69,7 +73,19 @@ export const StaticColumns = [
   },
 ];
 
-export const DynamicColumns = [
+// Owner the capability contract-10-22: Execute Custom Code stays out of the Add column
+// menu (and the Conditional Node branches) until its backend test is green.
+export const EXECUTE_CODE_COLUMN_OFFERED = false;
+
+/** How a Save re-runs an edited dynamic column. */
+export const RERUN_SCOPES = [
+  { value: "all", label: "Re-run all rows" },
+  { value: "changed", label: "Only rows whose inputs changed" },
+  { value: "failed", label: "Only failed cells" },
+];
+
+/** The Add column menu list; Execute Custom Code is in it only when offered. */
+export const buildDynamicColumns = (executeCodeOffered) => [
   {
     label: "Run Prompt",
     icon: "token:rune",
@@ -99,17 +115,34 @@ export const DynamicColumns = [
     icon: "solar:code-linear",
     value: "extractJsonKey",
     color: "text.primary",
+    // Opens the path picker (sample values, rows with a value).
     helpingText:
-      "Extract specific keys from JSON using JSONPath syntax, allowing for target retreival of nested information within JSON objects.",
+      "Add a nested value as its own column, e.g. metadata.customer.tier: pick the path, see sample values and how many rows have it.",
+    keywords: [
+      "path",
+      "nested",
+      "extract",
+      "json",
+      "key",
+      "field",
+      "column from path",
+      "jsonpath",
+    ],
   },
-  // {
-  //   icon: "solar:code-linear",
-  //   label: "Execute Custom Code",
-  //   value: "executeCustomCode",
-  //   color: "text.primary",
-  //   helpingText:
-  //     "Execute custom Python code to perform data transformations or complex operations.",
-  // },
+  // Execute Custom Code: sandboxed Python, network off,
+  // 5 s / 256 MB limits) and offered only once its backend test is green.
+  ...(executeCodeOffered
+    ? [
+        {
+          icon: "solar:code-linear",
+          label: "Execute Custom Code",
+          value: "executeCustomCode",
+          color: "text.primary",
+          helpingText:
+            "Run a Python main(row) on every row in a sandbox: network off, 5 s and 256 MB per cell.",
+        },
+      ]
+    : []),
   {
     label: "Classification",
     icon: "solar:tag-horizontal-linear",
@@ -134,7 +167,11 @@ export const DynamicColumns = [
     helpingText:
       "Apply different actions to your data based on specified conditions, allowing for branching logic.",
   },
+  // Expression column, offered when add_expression_column is enabled.
+  ...(expressionColumnOffered() ? [EXPRESSION_COLUMN_OPTION] : []),
 ];
+
+export const DynamicColumns = buildDynamicColumns(EXECUTE_CODE_COLUMN_OFFERED);
 
 export const replaceColumnIdWithName = (text, allColumns) => {
   let updatedText = text;

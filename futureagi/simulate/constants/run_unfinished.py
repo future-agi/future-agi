@@ -13,3 +13,15 @@ class UnfinishedReason(models.TextChoices):
     COULD_NOT_START = "could_not_start", "Could not start"
     NOT_STARTED = "not_started", "Not started"
     OTHER = "other", "Other"
+
+
+RUN_STATUS_REASONS: tuple[UnfinishedReason, ...] = (
+    UnfinishedReason.STOPPED,
+    UnfinishedReason.TIMED_OUT,
+    UnfinishedReason.USAGE_LIMIT,
+    UnfinishedReason.PLATFORM_ERROR,
+    UnfinishedReason.COULD_NOT_START,
+)
+RUN_STATUS_REASON_CHOICES: list[tuple[str, str]] = [
+    (reason.value, reason.label) for reason in RUN_STATUS_REASONS
+]

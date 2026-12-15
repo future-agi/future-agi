@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "onfido"
+version: "1.0.0"
+name: "Entrust Onfido"
+description: "AI-powered identity verification API for document checks, facial biometrics, and Studio workflows."
+vendor:
+  name: "Entrust"
+  domains:
+    - "onfido.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "kyc"
+  - "identity-verification"
+  - "biometrics"
+tags:
+  - "onfido"
+  - "entrust"
+  - "studio"
+  - "document-check"
+docsUrl: "https://documentation.onfido.com/api/latest/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://documentation.onfido.com/api/latest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

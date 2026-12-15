@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "stan-store"
+version: "1.0.0"
+name: "Stan Store"
+description: "Creator link-in-bio storefront publishing digital downloads, coaching slots, and lead magnets."
+vendor:
+  name: "Stan"
+  domains:
+    - "stan.store"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "creator-storefront"
+  - "link-in-bio"
+  - "social-media"
+tags:
+  - "creators"
+  - "bio-store"
+  - "lead-magnets"
+  - "publishing"
+docsUrl: "https://docs.stan.store/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.stan.store/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

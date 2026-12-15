@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "tigris-data"
+version: "1.0.0"
+name: "Tigris Object Storage"
+description: "Provision Tigris globally distributed S3 buckets, access keys, forks, and shadow migrations."
+vendor:
+  name: "Tigris Data"
+  domains:
+    - "tigrisdata.com"
+    - "tigrisdata.cloud"
+eeCategory: "data"
+group: "other"
+categories:
+  - "object-storage"
+  - "global-storage"
+  - "s3-compatible"
+tags:
+  - "tigris"
+  - "s3"
+  - "multi-region"
+  - "edge-cache"
+docsUrl: "https://www.tigrisdata.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.tigrisdata.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

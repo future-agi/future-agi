@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "pusher"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/pusher/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Pusher-Key"
+      secret: true
+      label: "Pusher API key"
+      help: "API credential from your Pusher developer settings."
+      helpUrl: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
+  verify:
+    tool: "list_pusher_channels"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
+    format: "openapi-3"
+    sha256: "de39302bd0b83ab6e1bf8102d4c4638704b7c7120cf24fce36193283fb1508ee"
+    licence: "Vendor API specification at pusher.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://pusher.com/docs/channels/library_auth_reference/rest-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

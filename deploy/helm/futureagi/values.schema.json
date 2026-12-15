@@ -219,11 +219,11 @@
         },
         "telemetry": {
           "type": "boolean",
-          "description": "Deployment telemetry: an instance id, the version, admin emails and usage counts every 6 hours, never traces, prompts or other content. `false` sets FUTURE_AGI_TELEMETRY_DISABLED=true (one minimal ping remains)."
+          "description": "Opt-in deployment telemetry (default `false`): when `true` (and not air-gapped), sets FUTURE_AGI_ANALYTICS=true and FUTURE_AGI_TELEMETRY_DISABLED=false to send pseudonymized usage counts and version metadata every 6 hours, never traces, prompts or other content."
         },
         "recaptcha": {
           "type": "boolean",
-          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend image built with VITE_GOOGLE_SITE_KEY (a build-time setting: the published image has none, so its logins fail)."
+          "description": "[RECAPTCHA_ENABLED] reCAPTCHA on sign-up, login and token refresh, for every Host but localhost. Needs `secrets.extra.RECAPTCHA_SECRET_KEY` (without it every such login is refused) and a frontend site key, VITE_GOOGLE_SITE_KEY, built into the image or set in the frontend container environment (the published image has none built in, so without one its logins fail)."
         },
         "otel": {
           "type": "boolean",
@@ -240,6 +240,10 @@
             "off"
           ],
           "description": "[FI_CDC_MODE] Postgres to ClickHouse change data capture. `outbox`: triggers plus a drain in the Temporal workers (no PeerDB). `off` removes it (Observe views then miss relational data)."
+        },
+        "hostedSandboxMaxConcurrent": {
+          "type": "integer",
+          "description": "[ALK_HOSTED_SANDBOX_MAX_CONCURRENT] platform-wide concurrent hosted sandbox limit across all backend and worker pods (backed by shared Redis leases). `0` disables the cap."
         },
         "email": {
           "type": "object",
@@ -294,7 +298,7 @@
       "properties": {
         "existingSecret": {
           "type": "string",
-          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD and AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
+          "description": "Existing Secret with the application keys: SECRET_KEY, INTEGRATION_ENCRYPTION_KEY, AGENTCC_INTERNAL_API_KEY, AGENTCC_ADMIN_TOKEN, PROPERTY_CATALOG_API_PASSWORD, PROPERTY_CATALOG_CONSUMER_PASSWORD, AGENTCC_WEBHOOK_SECRET (unless `agentccWebhookSecret` is set) and GATEWAY_POOL_MASTER_KEY (unless `gatewayPoolMasterKey` is set). Empty: generated. Required with Argo CD, which cannot `lookup` the generated Secret."
         },
         "llm": {
           "type": "object",
@@ -341,6 +345,10 @@
         "agentccWebhookSecret": {
           "type": "string",
           "description": "[AGENTCC_WEBHOOK_SECRET] shared secret the gateway sends its request logs to the backend with. Empty: read from `existingSecret` when that is set, else generated."
+        },
+        "gatewayPoolMasterKey": {
+          "type": "string",
+          "description": "[GATEWAY_POOL_MASTER_KEY] encryption key for the gateway's Connected Accounts vault (32 random bytes, URL-safe base64). Empty: read from `existingSecret` when that is set, else generated."
         },
         "extra": {
           "type": "object",
@@ -981,7 +989,7 @@
             },
             "maxmemoryPolicy": {
               "type": "string",
-              "description": "Redis `maxmemory-policy`. volatile-lru evicts only keys with a TTL (cache entries), never locks or state."
+              "description": "Redis `maxmemory-policy`. noeviction preserves gateway auth, quota, and budget state under memory pressure."
             },
             "persistence": {
               "type": "object",
@@ -1592,6 +1600,12 @@
           "type": "string",
           "description": "PriorityClass of every worker pod. Empty: the top-level `priorityClassName`. A `queues` entry can set its own."
         },
+        "metricsPort": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "Optional port (for example `9091`) exposing Temporal SDK Prometheus `/metrics` [TEMPORAL_METRICS_PROMETHEUS_BIND_ADDRESS]. `0`: disabled."
+        },
         "allQueues": {
           "type": "object",
           "additionalProperties": false,
@@ -1610,7 +1624,7 @@
               "items": {
                 "type": "string"
               },
-              "description": "[TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner needs the separate simulation-runner image (a `queues` entry with its own image)."
+              "description": "[TEMPORAL_EXCLUDED_QUEUES] queues it does not poll. simulation_runner, simulation_runner_launch and simulation_runner_poll need the separate simulation-runner image (`queues` entries with their own image)."
             },
             "excludeDedicatedQueues": {
               "type": "boolean",
@@ -1819,6 +1833,11 @@
               "preStopSleepSeconds": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "metricsPort": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
               },
               "pdb": {
                 "type": "object",
@@ -2415,6 +2434,32 @@
           "type": "array",
           "description": "Extra volume mounts."
         },
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "description": "Keep the dead-letter file and the observed-attribute spool on a volume, so rollouts, evictions and `helm uninstall` do not delete them. Each pod writes a directory named after itself; a rollout leaves the previous pod's directory, to replay and then delete (see Backup and restore). Off: a 1Gi emptyDir, deleted with the pod."
+            },
+            "accessMode": {
+              "type": "string",
+              "description": "`ReadWriteOnce`: one replica, which a rollout stops before it starts the new pod. `ReadWriteMany`: any number of replicas share the volume."
+            },
+            "size": {
+              "type": "string",
+              "description": "Size of the volume."
+            },
+            "storageClass": {
+              "type": "string",
+              "description": "StorageClass of the volume. Empty: `global.storageClass`, else the cluster default."
+            },
+            "existingClaim": {
+              "type": "string",
+              "description": "An existing PersistentVolumeClaim to use instead of the chart's own; `accessMode` must describe it."
+            }
+          }
+        },
         "nodeSelector": {
           "type": "object",
           "additionalProperties": {
@@ -2557,6 +2602,18 @@
         "allowPrivateProviderURLs": {
           "type": "boolean",
           "description": "Let org providers use base URLs on private networks, such as a local Ollama or vLLM [AGENTCC_ALLOW_PRIVATE_PROVIDER_URLS], for the gateway and the backend. Loopback, link-local and cloud metadata addresses stay refused. Only when everyone who can add a provider is trusted: it puts every in-cluster service in reach of a provider URL. Gateway and backend images from before this setting ignore it and refuse every private URL."
+        },
+        "hostedMcpQualification": {
+          "type": "string",
+          "description": "Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed."
+        },
+        "hostedToolsQualification": {
+          "type": "string",
+          "description": "Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed."
+        },
+        "deploymentEnvironment": {
+          "type": "string",
+          "description": "Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset."
         },
         "redis": {
           "type": "object",
@@ -2701,6 +2758,10 @@
               "description": "At most this many gateway pods down during voluntary disruptions."
             }
           }
+        },
+        "poolStorePath": {
+          "type": "string",
+          "description": "[GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration."
         },
         "extraEnv": {
           "type": "object",
@@ -2940,7 +3001,7 @@
         },
         "allowInternetEgress": {
           "type": "boolean",
-          "description": "With `networkPolicy.enabled`: let eval code reach the internet (every private, link-local and metadata range stays blocked). `false` blocks all egress but DNS."
+          "description": "Let eval code share the pod network and (with `networkPolicy.enabled`) reach the public internet (private, link-local and metadata ranges stay blocked). `false` (default) isolates each nsjail run in its own network namespace and blocks non-DNS egress."
         },
         "extraEnv": {
           "type": "object",

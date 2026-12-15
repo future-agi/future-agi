@@ -42,6 +42,23 @@ const checkpointEndpoint = (kind, resource_id) => {
   if (kind === 'skill') return apiPath('/model-hub/skills/{resource_id}/draft/checkpoints/', { resource_id });
   throw new Error('Choose an explicit resource kind.');
 };
+const checkpointItemEndpoint = (kind, resource_id, checkpoint_id) => {
+  if (kind === 'agent_context') return apiPath('/model-hub/skills/contexts/{resource_id}/draft/checkpoints/{checkpoint_id}/', { resource_id, checkpoint_id });
+  if (kind === 'skill') return apiPath('/model-hub/skills/{resource_id}/draft/checkpoints/{checkpoint_id}/', { resource_id, checkpoint_id });
+  throw new Error('Choose an explicit resource kind.');
+};
+// The author's own checkpoint only; the server refuses any other author's or workspace's.
+export async function deleteDraftCheckpoint(kind, resourceId, checkpointId, config = {}) {
+  if (!checkpointId) throw new Error('Select the checkpoint to delete.');
+  await axios.delete(checkpointItemEndpoint(kind, resourceId, checkpointId), config);
+  return { checkpointId, deleted: true };
+}
+export function useDeleteDraftCheckpoint(kind, resourceId) {
+  return useSkillV11Mutation({
+    send: ({ checkpointId }, config) => deleteDraftCheckpoint(kind, resourceId, checkpointId, config),
+    invalidate: () => [[kind, resourceId]],
+  });
+}
 export const checkpointsReady = (kind) => getContractedApiMethods(kind === 'agent_context' ? '/model-hub/skills/contexts/{resource_id}/draft/checkpoints/' : '/model-hub/skills/{resource_id}/draft/checkpoints/').includes('post');
 export function useDraftCheckpoints(kind, resourceId, params = {}) {
   return useSkillV11Query({ parts: [kind, resourceId, 'checkpoints', params], url: () => checkpointEndpoint(kind, resourceId), params: v11PageParams(params), mapper: (value) => mapV11Page(value, mapCheckpoint), enabled: Boolean(resourceId) && checkpointsReady(kind) });

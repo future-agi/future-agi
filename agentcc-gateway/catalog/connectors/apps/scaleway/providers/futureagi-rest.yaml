@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "scaleway"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/scaleway/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-Auth-Token"
+      secret: true
+      label: "Scaleway API key"
+      help: "API credential from your Scaleway developer settings."
+      helpUrl: "https://www.scaleway.com/en/developers/api/"
+  verify:
+    tool: "list_scw_servers"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.scaleway.com/en/developers/api/"
+    format: "openapi-3"
+    sha256: "7fd5a0f7436c1a5546cae1358bbd12e9f64303d31d175d0b50882b96a9e985bf"
+    licence: "Vendor API specification at scaleway.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.scaleway.com/en/developers/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -10,6 +10,8 @@ import {
   useMediaQuery,
 } from "@mui/material";
 import { paths } from "src/routes/paths";
+import InsightsReplayScope from "src/components/insights-replay-scope";
+import { INSIGHTS_REPLAY_BLOCK_PROPS } from "src/utils/insights-telemetry";
 import {
   INSIGHTS_NEW_PARAM,
   INSIGHTS_SEED_PARAM,
@@ -232,50 +234,56 @@ export default function InsightsView() {
     content = null;
   }
 
+  // Session Replay records the page as an empty box, portals included.
   return (
-    <Box sx={{ display: "flex", height: "100%", minHeight: 0 }}>
-      <ReportRail
-        configsQuery={configs}
-        selectedId={isNew ? null : reportId}
-        // The category explorer has its own tree, so it gets the width.
-        collapsed={collapsed || Boolean(reportId && categoryId)}
-        onToggle={() => {
-          if (reportId && categoryId) {
-            // Showing the reports leaves the explorer for its report.
-            setView({ category: null }, { push: true });
-            if (collapsed) toggleRail();
-          } else toggleRail();
-        }}
-        onNew={newReport}
-        onOpen={openReport}
-        onRerun={setRerunConfig}
-        onDeleted={(id) => {
-          if (id === reportId) go({}, { replace: true });
-        }}
-      />
+    <InsightsReplayScope>
       <Box
-        component="main"
-        id="insights-pane"
-        sx={{
-          flex: 1,
-          minWidth: 0,
-          overflowY: "auto",
-          position: "relative",
-          bgcolor: "background.paper",
-        }}
+        {...INSIGHTS_REPLAY_BLOCK_PROPS}
+        sx={{ display: "flex", height: "100%", minHeight: 0 }}
       >
-        {content}
+        <ReportRail
+          configsQuery={configs}
+          selectedId={isNew ? null : reportId}
+          // The category explorer has its own tree, so it gets the width.
+          collapsed={collapsed || Boolean(reportId && categoryId)}
+          onToggle={() => {
+            if (reportId && categoryId) {
+              // Showing the reports leaves the explorer for its report.
+              setView({ category: null }, { push: true });
+              if (collapsed) toggleRail();
+            } else toggleRail();
+          }}
+          onNew={newReport}
+          onOpen={openReport}
+          onRerun={setRerunConfig}
+          onDeleted={(id) => {
+            if (id === reportId) go({}, { replace: true });
+          }}
+        />
+        <Box
+          component="main"
+          id="insights-pane"
+          sx={{
+            flex: 1,
+            minWidth: 0,
+            overflowY: "auto",
+            position: "relative",
+            bgcolor: "background.paper",
+          }}
+        >
+          {content}
+        </Box>
+        <RerunDialog
+          open={Boolean(rerunConfig)}
+          projectId={observeId}
+          config={rerunConfig}
+          onClose={() => setRerunConfig(null)}
+          onStarted={(configId, nextRunId) => {
+            setRerunConfig(null);
+            showRun(configId, nextRunId);
+          }}
+        />
       </Box>
-      <RerunDialog
-        open={Boolean(rerunConfig)}
-        projectId={observeId}
-        config={rerunConfig}
-        onClose={() => setRerunConfig(null)}
-        onStarted={(configId, nextRunId) => {
-          setRerunConfig(null);
-          showRun(configId, nextRunId);
-        }}
-      />
-    </Box>
+    </InsightsReplayScope>
   );
 }
