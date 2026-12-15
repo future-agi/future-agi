@@ -155,6 +155,18 @@ def resolve_scoped_custom_model(
     return matches[0] if matches else None
 
 
+RETIRED_MODEL_IDS: frozenset[str] = frozenset(
+    {
+        "openrouter/openai/o3",
+        "openrouter/anthropic/claude-3-haiku",
+        "openrouter/google/gemini-pro-1.5",
+    }
+)
+_RETIRED_MODEL_IDS_LOWER: frozenset[str] = frozenset(
+    m.lower() for m in RETIRED_MODEL_IDS
+)
+
+
 class LiteLLMModelManager:
     def __init__(
         self,
@@ -168,7 +180,13 @@ class LiteLLMModelManager:
         self.model_name = model_name
         self.organization_id = organization_id
         self.workspace_id = workspace_id
-        self.models: list[Any] = [m for m in AVAILABLE_MODELS if isinstance(m, dict)]
+        self.models: list[Any] = [
+            m
+            for m in AVAILABLE_MODELS
+            if isinstance(m, dict)
+            and str(m.get("model_name") or "").strip().lower()
+            not in _RETIRED_MODEL_IDS_LOWER
+        ]
         self.exclude_providers = exclude_providers
         # The provider of the credentials get_api_key last returned.
         self.credential_provider: str | None = None

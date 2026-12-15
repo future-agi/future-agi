@@ -5238,6 +5238,11 @@ def _connector_egress_domains(
             endpoint_host = _hostname_from_url(source.get("endpoint"))
             if endpoint_host:
                 domains.add(endpoint_host)
+    elif connector == "http":
+        endpoint_url = _config_value(config, "url", "endpoint", "endpoint_url")
+        endpoint_host = _hostname_from_url(endpoint_url)
+        if endpoint_host:
+            domains.add(endpoint_host)
     return domains
 
 
