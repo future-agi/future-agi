@@ -21,13 +21,21 @@ export const ENFORCED_SECTION_LABELS = Object.freeze({
 export function sectionEnforcement(gatewayConfigQuery, section) {
   if (gatewayConfigQuery?.isLoading) return null;
   if (notEnforcedReason(gatewayConfigQuery, section)) return "not_enforced";
+  const data = gatewayConfigQuery?.data;
+  // The node's own cache flag, as Django passes it on under `gateway`, is the
+  // gateway's answer for the cache section: an org config with caching off
+  // does not mark a cache the gateway runs as off.
   if (
     section === "cache" &&
-    gatewayConfigQuery?.data?.cache?.enabled === false
+    typeof data?.gateway?.cache_enabled === "boolean"
   ) {
+    return data.gateway.cache_enabled ? "enforced" : "not_enforced";
+  }
+  if (section === "cache" && data?.cache?.enabled === false) {
     return "not_enforced";
   }
-  const reported = gatewayConfigQuery?.data?.org_sections_enforced;
+  const reported =
+    data?.org_sections_enforced ?? data?.gateway?.org_sections_enforced;
   if (!Array.isArray(reported)) return "unknown";
   return reported.includes(section) ? "enforced" : "not_enforced";
 }
@@ -39,7 +47,9 @@ export function sectionEnforcement(gatewayConfigQuery, section) {
 // kept from an earlier read still counts after a failed refresh.
 export function enforcementUnknownCause(gatewayConfigQuery) {
   const data = gatewayConfigQuery?.data;
-  const listed = Array.isArray(data?.org_sections_enforced);
+  const listed = Array.isArray(
+    data?.org_sections_enforced ?? data?.gateway?.org_sections_enforced,
+  );
   const failed =
     gatewayConfigQuery?.isError || data?.gateway?.config_read === "failed";
   if (failed && !listed) return "read_failed";
@@ -50,7 +60,9 @@ export function enforcementUnknownCause(gatewayConfigQuery) {
 // gives none.
 export function notEnforcedReason(gatewayConfigQuery, section) {
   if (gatewayConfigQuery?.isLoading) return null;
-  const reasons = gatewayConfigQuery?.data?.org_sections_not_enforced;
+  const data = gatewayConfigQuery?.data;
+  const reasons =
+    data?.org_sections_not_enforced ?? data?.gateway?.org_sections_not_enforced;
   const reason =
     reasons && typeof reasons === "object" ? reasons[section] : null;
   return typeof reason === "string" && reason ? reason : null;

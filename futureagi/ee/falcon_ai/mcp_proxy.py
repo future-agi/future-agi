@@ -930,16 +930,16 @@ class MCPConnectorProxy:
             await database_sync_to_async(self._save_error)(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
         except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
+            message = _mcp_request_error_message(error)
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
-                error="MCP request failed",
+                error=message,
             )
-            msg = _mcp_request_error_message(error)
             from channels.db import database_sync_to_async
 
-            await database_sync_to_async(self._save_error)(connector, msg)
-            return {"success": False, "error": msg}
+            await database_sync_to_async(self._save_error)(connector, message)
+            return {"success": False, "error": message}
 
     def discover_tools_sync(self, connector):
         """Synchronous version for REST API views."""
@@ -965,14 +965,14 @@ class MCPConnectorProxy:
             self._save_error(connector, NOT_A_CONNECTOR)
             return {"success": False, "error": NOT_A_CONNECTOR}
         except Exception as error:  # noqa: BLE001 - fail closed; the cause is not exposed
+            message = _mcp_request_error_message(error)
             logger.error(
                 "mcp_discovery_error",
                 connector=connector.name,
-                error="MCP request failed",
+                error=message,
             )
-            msg = _mcp_request_error_message(error)
-            self._save_error(connector, msg)
-            return {"success": False, "error": msg}
+            self._save_error(connector, message)
+            return {"success": False, "error": message}
 
     async def execute_tool(self, connector, tool_name, params, before_send=None):
         """Execute a tool on an external MCP server.
@@ -1296,7 +1296,7 @@ class MCPConnectorProxy:
     def _save_discovery(self, connector, tools):
         """Save discovered tools to the connector model."""
         tools = self._validate_discovered_tools_catalog(tools)
-        save_connector(
+        return save_connector(
             connector,
             {
                 "discovered_tools": tools,
