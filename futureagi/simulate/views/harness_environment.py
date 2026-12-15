@@ -280,6 +280,7 @@ from simulate.services.evidence_import import (
 from simulate.services.harness_actor_rules import UPLOAD_MAX_BYTES, ActorLimits
 from simulate.services.harness_actor_validation import Problem
 from simulate.services.harness_environment import (
+    EnvironmentStatusPredicates,
     annotate_for_list,
     environment_detail,
     environment_rows,
@@ -3552,8 +3553,10 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         scoped = deduplicate_environment_rows(self._scoped_jobs(request, designs=True))
         # Filter and paginate on lightweight ids first so COUNT(*) and page slicing
         # avoid joins, subqueries and JSONB detoasting on non-page rows.
+        predicates = EnvironmentStatusPredicates()
         filtered = filter_for_list(
             scoped,
+            predicates=predicates,
             search=query.get("search"),
             status=query.get("status"),
             agent_type=query.get("agent_type"),
@@ -3577,7 +3580,8 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
                 job.id: job
                 for job in with_version_contract(
                     annotate_for_list(
-                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids)
+                        HostedHarnessJob.no_workspace_objects.filter(id__in=page_ids),
+                        predicates=predicates,
                     )
                 )
             }
@@ -3589,7 +3593,7 @@ class HarnessEnvironmentViewSet(HarnessStartingRecordsMixin, viewsets.ViewSet):
         else:
             page = []
         response = paginator.get_paginated_response(environment_rows(page))
-        response.data["status_counts"] = status_counts(scoped)
+        response.data["status_counts"] = status_counts(scoped, predicates=predicates)
         return response
 
     @validated_request(
