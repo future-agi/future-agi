@@ -8,6 +8,7 @@ const FRONTEND_ROOT = path.resolve(process.cwd());
 const MIGRATED_RESIDUAL_DRAWERS = [
   "src/sections/experiment-detail/ExperimentData/ManageExperimentEvalsDrawer.jsx",
   "src/sections/common/EvalPicker/EvalPickerDrawer.jsx",
+  "src/sections/common/EvaluationDrawer/CreateEvaluationGroupDrawer.jsx",
 ];
 
 describe("OME-1755 residual drawers use shared SideDrawer", () => {

@@ -198,28 +198,6 @@
       "reason": "Requires LangChain 1.x breaking major upgrade (pinned <0.4 in pyproject.toml)."
     },
     {
-      "package": "mako",
-      "version": "1.3.10",
-      "id": "PYSEC-2026-2617",
-      "severity": "HIGH",
-      "fix_versions": [
-        "1.3.12"
-      ],
-      "tracking_ticket": "OME-1919",
-      "reason": "Floor >=1.3.12 pending merge in #10254; remove exception once #10254 lands."
-    },
-    {
-      "package": "oauthlib",
-      "version": "3.3.1",
-      "id": "CVE-2026-49272",
-      "severity": "HIGH",
-      "fix_versions": [
-        "4.0.1"
-      ],
-      "tracking_ticket": "OME-1919",
-      "reason": "Floor >=4.0.1 pending merge in #10254; remove exception once #10254 lands."
-    },
-    {
       "package": "soupsieve",
       "version": "2.10",
       "id": "CVE-2026-126190",

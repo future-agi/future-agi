@@ -551,6 +551,8 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
+        if not isinstance(dataset.dataset_config, dict):
+            dataset.dataset_config = {}
         dataset.dataset_config.update(
             {
                 "eval_recommendations": recommend_evals,

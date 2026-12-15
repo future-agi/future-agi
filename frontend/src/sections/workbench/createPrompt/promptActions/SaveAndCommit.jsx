@@ -65,10 +65,12 @@ const SaveAndCommit = ({ open, onClose, data, promptName, askName }) => {
     mutate(newPayload);
   };
 
+  const resolvedPromptIdRef = React.useRef(id);
   const { mutate, isPending } = useMutation({
     mutationFn: async (data) => {
       // A new prompt (/create/new) gets its backend draft here first.
       const resolvedId = ensurePromptDraft ? await ensurePromptDraft() : id;
+      resolvedPromptIdRef.current = resolvedId;
       const newName = String(name ?? "").trim();
       if (askName && newName && newName !== promptName) {
         await axios.post(
@@ -93,14 +95,18 @@ const SaveAndCommit = ({ open, onClose, data, promptName, askName }) => {
         </>,
         { variant: "info" },
       );
+      const targetPromptId =
+        resolvedPromptIdRef.current && resolvedPromptIdRef.current !== "new"
+          ? resolvedPromptIdRef.current
+          : id;
       trackEvent(Events.promptCommitClicked, {
-        [PropertyName.promptId]: id,
+        [PropertyName.promptId]: targetPromptId,
       });
       queryClient.invalidateQueries({
-        queryKey: ["prompt-versions", id],
+        queryKey: ["prompt-versions", targetPromptId],
       });
       queryClient.invalidateQueries({
-        queryKey: ["prompt-latest-version", id],
+        queryKey: ["prompt-latest-version", targetPromptId],
       });
       handleOnClose();
     },

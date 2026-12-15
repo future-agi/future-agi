@@ -142,6 +142,16 @@ describe("CreateNewPrompt — lazy draft creation (OME-1652 AC3)", () => {
     );
   });
 
+  it("never navigates to an undefined id (guards the camelCase regression)", () => {
+    renderModal();
+    fireEvent.click(screen.getByText("Start from scratch"));
+
+    expect(mocks.navigate).toHaveBeenCalled();
+    const targetUrl = mocks.navigate.mock.calls[0][0];
+    expect(targetUrl).toBe("/dashboard/workbench/create/new");
+    expect(targetUrl).not.toContain("undefined");
+  });
+
   it("renders with ClosableDialog accessible Close button and opens template drawer without posting a draft (OME-1652)", () => {
     const onClose = vi.fn();
     renderModal({ onClose });
