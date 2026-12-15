@@ -250,7 +250,11 @@ def lock_accounts_memberships_and_seats(
     if not user_ids:
         return {}, []
 
-    list(User.objects.select_for_update(no_key=True).filter(pk__in=user_ids).order_by("pk"))
+    list(
+        User.objects.select_for_update(no_key=True)
+        .filter(pk__in=user_ids)
+        .order_by("pk")
+    )
     org_memberships = list(
         OrganizationMembership.no_workspace_objects.select_for_update(no_key=no_key)
         .filter(user_id__in=user_ids, organization=organization)

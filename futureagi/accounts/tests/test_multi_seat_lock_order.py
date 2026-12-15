@@ -235,9 +235,7 @@ def test_multi_seat_writer_pairs_share_single_canonical_lock_order():
     writer_traces: dict[str, list[tuple[str, str]]] = {}
 
     with CaptureQueriesContext(connection) as ctx, transaction.atomic():
-        lock_account_membership_and_seats(
-            org, member, workspace_ids=[ws_b.id, ws_a.id]
-        )
+        lock_account_membership_and_seats(org, member, workspace_ids=[ws_b.id, ws_a.id])
     writer_traces["lock_account_membership_and_seats"] = _extract_locked_tables(
         ctx.captured_queries
     )
@@ -261,8 +259,14 @@ def test_multi_seat_writer_pairs_share_single_canonical_lock_order():
             target_user=member,
             role=OrganizationRoles.MEMBER,
             workspace_access=[
-                {"workspace_id": str(ws_b.id), "role": OrganizationRoles.WORKSPACE_MEMBER},
-                {"workspace_id": str(ws_a.id), "role": OrganizationRoles.WORKSPACE_MEMBER},
+                {
+                    "workspace_id": str(ws_b.id),
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
+                {
+                    "workspace_id": str(ws_a.id),
+                    "role": OrganizationRoles.WORKSPACE_MEMBER,
+                },
             ],
             workspace_access_provided=True,
         )
@@ -305,4 +309,6 @@ def test_multi_seat_writer_pairs_share_single_canonical_lock_order():
                 for table_b in shared[i + 1 :]:
                     assert (left_pos[table_a] < left_pos[table_b]) == (
                         right_pos[table_a] < right_pos[table_b]
-                    ), f"Deadlock pair between {left} and {right} on ({table_a}, {table_b})"
+                    ), (
+                        f"Deadlock pair between {left} and {right} on ({table_a}, {table_b})"
+                    )
