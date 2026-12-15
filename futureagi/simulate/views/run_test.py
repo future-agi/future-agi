@@ -2131,9 +2131,9 @@ class TestExecutionAPIView(APIView):
             search_query = request.validated_query_data["search"]
             status_filter = request.validated_query_data["status"]
 
-            # Filter test executions by organization and workspace.
-            # Keep aggregate call metrics exact in SQL while bounding nested calls
-            # fetched per listed execution (no unbounded transcript prefetch).
+            # Filter test executions by organization and workspace. Call metrics
+            # are counted for the listed page only, and nested calls are bounded
+            # per execution (no unbounded transcript prefetch).
             test_executions = (
                 user_executions()
                 .filter(
@@ -2146,24 +2146,6 @@ class TestExecutionAPIView(APIView):
                     "run_test__agent_definition",
                     "simulator_agent",
                     "agent_definition",
-                )
-                .annotate(
-                    _calls_total=Count("calls", distinct=True),
-                    _calls_pending=Count(
-                        "calls",
-                        filter=Q(calls__status=CallExecution.CallStatus.PENDING),
-                        distinct=True,
-                    ),
-                    _calls_queued=Count(
-                        "calls",
-                        filter=Q(calls__status=CallExecution.CallStatus.REGISTERED),
-                        distinct=True,
-                    ),
-                    _calls_connected=Count(
-                        "calls",
-                        filter=Q(calls__duration_seconds__gt=0),
-                        distinct=True,
-                    ),
                 )
             )
 
@@ -2192,7 +2174,30 @@ class TestExecutionAPIView(APIView):
             max_calls_per_execution = 25
             page_exec_ids = [te.id for te in (result_page or ())]
             calls_by_exec: dict[Any, list[CallExecution]] = {}
+            call_counts_by_exec: dict[Any, dict[str, Any]] = {}
             if page_exec_ids:
+                # Exact per-execution counts over every visible call (the
+                # manager drops soft-deleted calls, as the serializer's own
+                # aggregate does), in one grouped query for the page.
+                call_counts_by_exec = {
+                    row["test_execution_id"]: row
+                    for row in CallExecution.objects.filter(
+                        test_execution_id__in=page_exec_ids
+                    )
+                    .order_by()
+                    .values("test_execution_id")
+                    .annotate(
+                        calls_total=Count("id"),
+                        calls_pending=Count(
+                            "id", filter=Q(status=CallExecution.CallStatus.PENDING)
+                        ),
+                        calls_queued=Count(
+                            "id",
+                            filter=Q(status=CallExecution.CallStatus.REGISTERED),
+                        ),
+                        calls_connected=Count("id", filter=Q(duration_seconds__gt=0)),
+                    )
+                }
                 ranked_calls = (
                     CallExecution.objects.filter(test_execution_id__in=page_exec_ids)
                     .select_related("scenario")
@@ -2204,12 +2209,20 @@ class TestExecutionAPIView(APIView):
                         )
                     )
                     .filter(_row_num__lte=max_calls_per_execution)
+                    .order_by("test_execution_id", "-created_at", "-id")
                 )
                 for call in ranked_calls:
                     call.__dict__["visible_transcripts"] = []
                     calls_by_exec.setdefault(call.test_execution_id, []).append(call)
             for te in result_page or ():
-                te._prefetched_objects_cache = {  # type: ignore[attr-defined]
+                counts = call_counts_by_exec.get(te.id, {})
+                te.__dict__.update(
+                    _calls_total=counts.get("calls_total", 0),
+                    _calls_pending=counts.get("calls_pending", 0),
+                    _calls_queued=counts.get("calls_queued", 0),
+                    _calls_connected=counts.get("calls_connected", 0),
+                )
+                te.__dict__["_prefetched_objects_cache"] = {
                     **getattr(te, "_prefetched_objects_cache", {}),
                     "calls": calls_by_exec.get(te.id, []),
                 }

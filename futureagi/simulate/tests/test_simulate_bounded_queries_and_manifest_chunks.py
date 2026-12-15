@@ -69,6 +69,20 @@ def test_org_test_executions_list_caps_calls_skips_transcripts_and_keeps_exact_c
         for idx in range(40)
     ]
     CallExecution.objects.bulk_create(calls)
+    # Soft-deleted calls are neither counted nor listed.
+    deleted_calls = [
+        CallExecution(
+            test_execution=execution,
+            scenario=scenario,
+            status=CallExecution.CallStatus.COMPLETED,
+            simulation_call_type=CallExecution.SimulationCallType.TEXT,
+            duration_seconds=10,
+            deleted=True,
+            deleted_at=timezone.now(),
+        )
+        for _ in range(3)
+    ]
+    CallExecution.objects.bulk_create(deleted_calls)
     CallTranscript.objects.bulk_create(
         [
             CallTranscript(
@@ -90,6 +104,8 @@ def test_org_test_executions_list_caps_calls_skips_transcripts_and_keeps_exact_c
     assert len(row["calls"]) == 25
     assert row["calls_attempted"] == 40
     assert row["calls_connected_percentage"] == 50.0
+    deleted_ids = {str(call.id) for call in deleted_calls}
+    assert not deleted_ids & {str(call["id"]) for call in row["calls"]}
     assert all(call["transcripts"] == [] for call in row["calls"])
     transcript_table = CallTranscript._meta.db_table.lower()
     transcript_queries = [
@@ -99,7 +115,8 @@ def test_org_test_executions_list_caps_calls_skips_transcripts_and_keeps_exact_c
 
 
 def test_rl_episodes_query_serializer_bounds_limit_when_tool_calls_included():
-    """include_tool_calls=True clamps default limit and rejects explicit limits above cap."""
+    """include_tool_calls=True clamps the default and any explicit limit above the cap
+    (released clients send limit=500 and page with next_offset)."""
     default_with_tools = RlRunEpisodesQuerySerializer(
         data={"include_tool_calls": "true"}
     )
@@ -107,13 +124,16 @@ def test_rl_episodes_query_serializer_bounds_limit_when_tool_calls_included():
     assert default_with_tools.validated_data["limit"] == MAX_EPISODES_WITH_TOOL_CALLS
 
     over_cap = RlRunEpisodesQuerySerializer(
-        data={
-            "include_tool_calls": "true",
-            "limit": MAX_EPISODES_WITH_TOOL_CALLS + 1,
-        }
+        data={"include_tool_calls": "true", "limit": 500}
     )
-    assert not over_cap.is_valid()
-    assert "limit" in over_cap.errors
+    assert over_cap.is_valid(), over_cap.errors
+    assert over_cap.validated_data["limit"] == MAX_EPISODES_WITH_TOOL_CALLS
+
+    under_cap = RlRunEpisodesQuerySerializer(
+        data={"include_tool_calls": "true", "limit": 10}
+    )
+    assert under_cap.is_valid(), under_cap.errors
+    assert under_cap.validated_data["limit"] == 10
 
     without_tools = RlRunEpisodesQuerySerializer(
         data={"include_tool_calls": "false", "limit": 500}
