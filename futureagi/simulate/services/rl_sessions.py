@@ -3775,17 +3775,44 @@ _VOICE_RL_REFUSAL = (
 )
 
 
+_LOCK_REFUSAL_CACHE = "rl_access:lock_refusal:"
+_LOCK_REFUSAL_SECONDS = 60
+
+
+def _cached_built_refusal(lock: HarnessLockedVersion) -> str | None:
+    """Cached non-retryable ``rl_built.refusal`` message for a built lock, or None."""
+    key = f"{_LOCK_REFUSAL_CACHE}{lock.id}"
+    cached = cache.get(key)
+    if cached is not None:
+        return cached or None
+    try:
+        refusal = rl_built.refusal(lock)
+    except Exception:
+        logger.warning(
+            "rl_access_lock_refusal_failed",
+            lock_id=str(lock.id),
+            exc_info=True,
+        )
+        return None
+    if refusal is not None and refusal.retryable:
+        return None
+    message = refusal.message if refusal is not None else ""
+    cache.set(key, message, _LOCK_REFUSAL_SECONDS)
+    return message or None
+
+
 def rl_availability(
     environment: HostedHarnessJob,
     lock: HarnessLockedVersion | None,
     cua_refusal: Any,
 ) -> tuple[bool, str | None]:
-    """Whether ``environment`` can be trained with RL, and a plain reason when not.
+    """Whether trainer sessions can run on ``environment``, and a plain reason when not.
 
-    Checks voice modality, CUA refusal, and (for active built locks with TREE_V1
-    hashes, matching ``_built_locks`` / ``_built_playable``)
-    ``rl_built.refusal(lock)`` (not built, compose-unsupported, or bundle
-    unavailable). Does not predict runtime ``create_session`` refusals (not
+    Checks voice modality, CUA refusal, and (for active built locks, matching
+    ``_built_locks`` / ``_built_playable``) cached non-retryable
+    ``rl_built.refusal(lock)`` (not built or compose-unsupported). Transient
+    storage errors are skipped here; ``_built_playable`` stays the real gate at
+    session open. Does not predict runtime ``create_session`` refusals (not
     servable, org usage cap, or admissions closed).
     """
     from simulate.services.hosted_harness import _resolve_scenario_modality
@@ -3794,13 +3821,9 @@ def rl_availability(
         return False, _VOICE_RL_REFUSAL
     if cua_refusal is not None:
         return False, cua_refusal.message
-    if (
-        lock is not None
-        and (lock.environment_version.hash_kind, lock.suite_version.hash_kind)
-        == (HashKind.TREE_V1, HashKind.TREE_V1)
-        and (refusal := rl_built.refusal(lock)) is not None
-    ):
-        return False, refusal.message
+    if lock is not None and rl_built.is_built(lock):
+        if (reason := _cached_built_refusal(lock)) is not None:
+            return False, reason
     return True, None
 
 

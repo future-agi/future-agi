@@ -715,10 +715,21 @@ class TestRlAccessScreen:
         monkeypatch.undo()
 
         # Built (TREE_V1) lock refusal surfaced, matching _built_locks/_built_playable.
+        from django.core.cache import cache
+
+        cache.clear()
         not_built = rl_sessions.rl_built.not_built()
-        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: not_built)
+        calls = 0
+
+        def count_not_built(_lock):
+            nonlocal calls
+            calls += 1
+            return not_built
+
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", count_not_built)
         # Published-release lock (RELEASE hashes) is not gated by rl_built.refusal.
         assert read()["rl_available"] is True
+        assert calls == 0
         lock.environment_version.hash_kind = rl_sessions.HashKind.TREE_V1
         lock.environment_version.save(update_fields=["hash_kind"])
         lock.suite_version.hash_kind = rl_sessions.HashKind.TREE_V1
@@ -726,6 +737,23 @@ class TestRlAccessScreen:
         unbuilt = read()
         assert unbuilt["rl_available"] is False
         assert unbuilt["reason"] == not_built.message
+        # Second read hits cache instead of calling rl_built.refusal again.
+        assert read()["rl_available"] is False
+        assert calls == 1
+        # Retryable refusal and unexpected storage error are skipped on rl-access GET.
+        cache.clear()
+        transient = HostedHarnessError(
+            "environment_unavailable", "retry later", status_code=503, retryable=True
+        )
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", lambda _lock: transient)
+        assert read()["rl_available"] is True
+        cache.clear()
+
+        def boom(_lock):
+            raise RuntimeError("s3 boom")
+
+        monkeypatch.setattr(rl_sessions.rl_built, "refusal", boom)
+        assert read()["rl_available"] is True
         monkeypatch.undo()
 
         # No lock on a supported chat environment -> rl_available=True, reason=None.

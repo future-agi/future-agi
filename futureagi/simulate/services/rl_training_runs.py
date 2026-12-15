@@ -119,13 +119,17 @@ def join_or_create_training_run(
         advisory_xact_lock(
             f"rl-training-run:{organization.id}:{ws_key}:{target_key}:{name}"
         )
-        run = RlTrainingRun.no_workspace_objects.filter(
-            organization=organization,
-            workspace=resolved_workspace,
-            target_key=target_key,
-            name=name,
-            deleted=False,
-        ).first()
+        run = (
+            RlTrainingRun.no_workspace_objects.select_for_update()
+            .filter(
+                organization=organization,
+                workspace=resolved_workspace,
+                target_key=target_key,
+                name=name,
+                deleted=False,
+            )
+            .first()
+        )
         if run is not None:
             if run.trains != trains:
                 kind_label = (
@@ -163,7 +167,7 @@ def join_or_create_training_run(
             if run.workspace_id is None and resolved_workspace is not None:
                 run.workspace = resolved_workspace
                 update_fields.append("workspace")
-            if update_fields:
+            if update_fields or run.state == RlTrainingRun.State.RUNNING:
                 run.save(update_fields=[*update_fields, "updated_at"])
             return run
 
@@ -355,13 +359,12 @@ def sweep_idle_training_runs() -> int:
     active_job = Exists(
         HostedHarnessJob.no_workspace_objects.annotate(
             _training_run_id=KT("payload__metadata__training_run_id")
-        )
-        .filter(
+        ).filter(
+            Q(updated_at__gt=cutoff) | ~Q(state__in=TERMINAL_JOB_STATES),
             organization_id=OuterRef("organization_id"),
             deleted=False,
             _training_run_id=Cast(OuterRef("pk"), TextField()),
         )
-        .exclude(state__in=TERMINAL_JOB_STATES)
     )
     return (
         RlTrainingRun.no_workspace_objects.filter(
