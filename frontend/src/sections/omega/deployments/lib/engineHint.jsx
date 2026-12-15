@@ -53,8 +53,8 @@ function GuideLink() {
 
 const EngineStep = () => (
   <span data-testid="deploy-engine-step">
-    This install runs deployments only on a dedicated deployment engine, and
-    none is set up. On Omega EE, set <code>{ENGINE_SETTINGS[0]}</code> and{" "}
+    Deployments here run only on a dedicated deployment engine, and none is set
+    up. On Omega EE, set <code>{ENGINE_SETTINGS[0]}</code> and{" "}
     <code>{ENGINE_SETTINGS[1]}</code>, point <code>DOCKER_HOST</code> at the
     engine over TLS (<code>DOCKER_TLS_VERIFY=1</code> and{" "}
     <code>DOCKER_CERT_PATH</code>), then restart Omega EE. <GuideLink />
@@ -63,8 +63,8 @@ const EngineStep = () => (
 
 const GuidePointer = () => (
   <span data-testid="deploy-engine-pointer">
-    On a self-hosted install, the self-hosting guide lists what Deployments
-    needs, including the dedicated deployment engine. <GuideLink />
+    If you host Future AGI yourself, the self-hosting guide lists what
+    Deployments needs, including the dedicated deployment engine. <GuideLink />
   </span>
 );
 
