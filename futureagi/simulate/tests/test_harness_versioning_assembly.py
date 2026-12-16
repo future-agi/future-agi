@@ -1157,43 +1157,58 @@ class TestCast:
 
 
 class TestLostProviderRecords:
-    """A cached bundle sealed without the provider records its environment keeps is certified again, once."""
+    """A cached bundle sealed without the provider target records its environment keeps is certified again."""
 
     RECORDS = {"provider_lifecycle": {"type": "vapi", "scope": "world"}}
+    PATH = "environment-bundle/manifest.json"
 
-    def test_a_cached_bundle_that_lost_its_provider_records_is_certified_again_once(
-        self, user, workspace, storage, settings
-    ):
+    def _environment(self, user, workspace, storage, settings, key, kept, cached):
+        """An environment whose kept manifest records ``kept`` and whose cached bundle was sealed with ``cached``."""
         settings.HARNESS_BUNDLE_CERTIFY_ENABLED = True
-        manifest = {**MANIFEST, "digest": BUNDLE_DIGEST, "metadata": self.RECORDS}
+        manifest = {**MANIFEST, "digest": BUNDLE_DIGEST}
         environment = _environment(
             user,
             workspace,
-            "asm-records-lost",
+            key,
             storage,
             body=_sealed_authoring(
-                **{"environment-bundle/manifest.json": json.dumps(manifest)}
+                **{self.PATH: json.dumps({**manifest, "metadata": kept})}
             ),
         )
-        # Its cached bundle as a certify before the records were carried over sealed it: without them.
-        cached = _row(environment).object_key
-        files = _files(storage.objects[cached])
-        files["environment-bundle/manifest.json"] = json.dumps(
-            {**manifest, "metadata": {}}
+        self._seal(environment, storage, cached)
+        return environment
+
+    def _seal(self, environment, storage, metadata):
+        key = _row(environment).object_key
+        files = _files(storage.objects[key])
+        files[self.PATH] = json.dumps(
+            {**json.loads(files[self.PATH]), "metadata": metadata}
         ).encode()
-        storage.objects[cached] = archives.pack_archive(files)
+        storage.objects[key] = archives.pack_archive(files)
+
+    def _tried_long_ago(self, environment):
+        row = _row(environment)
+        row.certificate = {
+            **row.certificate,
+            "provider_heal_tried": (timezone.now() - timedelta(days=1)).isoformat(),
+        }
+        row.save(update_fields=["certificate"])
+
+    def test_a_cached_bundle_that_lost_its_provider_records_is_certified_again_with_them(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-lost", self.RECORDS, {}
+        )
 
         first = _run(environment, key="r1")
         assert assembly.prepare_launch(first).outcome == "miss"
         assembled = _files(
             storage.objects[first.payload["metadata"]["authoring_object_key"]]
         )
-        assert (
-            json.loads(assembled["environment-bundle/manifest.json"])["metadata"]
-            == self.RECORDS
-        )
+        assert json.loads(assembled[self.PATH])["metadata"] == self.RECORDS
 
-        # Its new seal lacks them as well (an older harness): it is replayed, never certified a third time.
+        # Its new seal lacks them as well (an older harness): it is replayed, not certified on every launch.
         attempt = register_attempt(
             first.id, endpoint_base_url="https://platform.example.com"
         ).attempt
@@ -1201,6 +1216,65 @@ class TestLostProviderRecords:
         HostedHarnessGateway._sync_authoring_progress(attempt, _fill_sandbox())
         assert _row(environment).state == "ready"
         assert assembly.prepare_launch(_run(environment, key="r2")).hit
+
+        # Later it is tried once more, so a harness that can restore them by then does.
+        self._tried_long_ago(environment)
+        assert assembly.prepare_launch(_run(environment, key="r3")).outcome == "miss"
+
+    def test_a_bundle_certified_again_with_its_records_is_not_certified_for_them_again(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-back", self.RECORDS, {}
+        )
+        first = _run(environment, key="r1")
+        assert assembly.prepare_launch(first).outcome == "miss"
+        attempt = register_attempt(
+            first.id, endpoint_base_url="https://platform.example.com"
+        ).attempt
+        first.refresh_from_db()
+        HostedHarnessGateway._sync_authoring_progress(attempt, _fill_sandbox())
+        # The new seal holds them.
+        self._seal(environment, storage, self.RECORDS)
+        self._tried_long_ago(environment)
+
+        assert assembly.prepare_launch(_run(environment, key="r2")).hit
+        assert _row(environment).certificate["provider_checked"] is True
+
+    def test_a_bundle_that_lacks_only_its_connect_only_record_is_replayed(
+        self, user, workspace, storage, settings
+    ):
+        environment = self._environment(
+            user,
+            workspace,
+            storage,
+            settings,
+            "asm-records-connect",
+            {"provider_connect_only": {"connector": "http"}},
+            {},
+        )
+
+        assert assembly.prepare_launch(_run(environment, key="r1")).hit
+
+    def test_a_launch_racing_the_one_that_certifies_it_again_waits_for_the_new_seal(
+        self, user, workspace, storage, settings, monkeypatch
+    ):
+        environment = self._environment(
+            user, workspace, storage, settings, "asm-records-race", self.RECORDS, {}
+        )
+        winner, loser = _run(environment, key="r1"), _run(environment, key="r2")
+        recertify = assembly._recertify
+
+        def lose(bundle, cast, job, **marks):
+            # The other launch's update lands first, and it claims the certify.
+            assert recertify(bundle, cast, winner, **marks)
+            assembly._claim_certify(bundle.id, winner)
+            return False
+
+        monkeypatch.setattr(assembly, "_recertify", lose)
+
+        with pytest.raises(assembly.CertifyWaitRequired):
+            assembly.prepare_launch(loser)
 
     def test_a_cached_bundle_with_nothing_to_restore_is_checked_once(
         self, user, workspace, storage, settings, monkeypatch

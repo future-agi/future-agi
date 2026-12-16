@@ -953,20 +953,32 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
     return None
 
 
-# On a row's certificate: it was certified again once for the provider records it lost, and what a hit found.
-PROVIDER_HEALED = "provider_healed"
+# On a row's certificate: when it was last certified again for the provider records it lost, and that a hit found
+# none lost.
+_PROVIDER_HEAL_TRIED = "provider_heal_tried"
 _PROVIDER_CHECKED = "provider_checked"
+# The records whose loss leaves a call without its provider target.
+_PROVIDER_TARGET_KEYS = ("provider_import", "provider_lifecycle")
+# A certify that could not restore them (an older harness) is tried again only after this long.
+_PROVIDER_HEAL_RETRY = timedelta(hours=6)
 
 
-def _lost_provider_records(
+def _check_provider_records(
     bundle: HarnessAssembledBundle, job: HostedHarnessJob
 ) -> bool:
-    """Whether a cached bundle was sealed without a provider record its environment's kept manifest holds for the
-    run's agent (`_provider_manifest`), as a certify before the records were carried over left it: replayed, its
-    calls have no provider target. False once the row was certified again for them, whatever that seal holds, so
-    a certify that cannot restore them is never repeated. The answer is found once per sealed row and kept on it."""
+    """Whether a cached bundle was sealed without a provider target record its environment's kept manifest holds
+    for the run's agent (`_provider_manifest`), as a certify before the records were carried over left it:
+    replayed, its calls have no provider target. A row found whole is marked so and never read again; one
+    certified again for them is left alone for `_PROVIDER_HEAL_RETRY`, then checked again, so a certify that
+    cannot restore them is not repeated on every launch."""
     certificate = bundle.certificate or {}
-    if certificate.get(PROVIDER_HEALED) or certificate.get(_PROVIDER_CHECKED):
+    if certificate.get(_PROVIDER_CHECKED):
+        return False
+    try:
+        tried = datetime.fromisoformat(str(certificate.get(_PROVIDER_HEAL_TRIED)))
+    except ValueError:
+        tried = None
+    if tried is not None and timezone.now() - tried < _PROVIDER_HEAL_RETRY:
         return False
     kept = (_json_object(_provider_manifest(job)) or {}).get("metadata") or {}
     files = _cached_files(bundle) if kept else None
@@ -974,7 +986,7 @@ def _lost_provider_records(
     lost = files is not None and any(
         isinstance(kept.get(name), dict)
         and not isinstance((sealed or {}).get(name), dict)
-        for name in _PROVIDER_MANIFEST_METADATA_KEYS
+        for name in _PROVIDER_TARGET_KEYS
     )
     if not lost:
         bundle.certificate = {**certificate, _PROVIDER_CHECKED: True}
@@ -1458,7 +1470,7 @@ def _recertify(
     stays on the row through its fill, so it is never certified again for it."""
     kept = {
         **({"recast": cast} if cast else {}),
-        **({PROVIDER_HEALED: True} if heals else {}),
+        **({_PROVIDER_HEAL_TRIED: timezone.now().isoformat()} if heals else {}),
     }
     sent = (
         HarnessAssembledBundle._base_manager.filter(
@@ -1733,16 +1745,22 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
             else:
                 # Replayed as sealed, without the environment's actors: said on the run.
                 without_actors = True
-        # Sealed without the provider records its environment keeps: certified again once, with them.
-        if (
-            hit
-            and certify_enabled()
-            and _lost_provider_records(bundle, job)
-            and _recertify(
+        # Sealed without the provider records its environment keeps: sent back to be certified with them, by
+        # this launch or one racing it, then claimed as any miss is, so the other waits for the new seal and
+        # never replays this one.
+        if hit and certify_enabled() and _check_provider_records(bundle, job):
+            _recertify(
                 bundle, (bundle.certificate or {}).get("recast"), job, heals=True
             )
-        ):
-            hit, certifies = False, True
+            claimed_bundle = _acquire_or_wait_certify(bundle.id, job, log)
+            if claimed_bundle is None:
+                return None
+            bundle = claimed_bundle
+            hit = bundle.state == HarnessAssembledBundle.State.READY and bool(
+                bundle.object_key
+            )
+            if not hit:
+                claimed, certifies = True, True
 
         kept_manifest: list[bytes | None] = []
 
@@ -2393,7 +2411,7 @@ def fill_bundle(
         # What a row was certified again for stays on it.
         again = {
             name: value
-            for name in ("recast", PROVIDER_HEALED)
+            for name in ("recast", _PROVIDER_HEAL_TRIED)
             if (value := (bundle.certificate or {}).get(name))
         }
         filled = (
