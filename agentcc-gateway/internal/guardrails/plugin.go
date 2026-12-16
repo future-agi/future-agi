@@ -1291,7 +1291,7 @@ func (p *GuardrailPlugin) runGuardrailSafe(ctx context.Context, g Guardrail, inp
 			"fail_open", failOpen,
 		)
 		return &CheckResult{
-			FailureAdmitted: failOpen,
+			FailureAdmitted: failOpen && !errors.Is(res.err, ErrMisconfigured),
 			Pass:            false,
 			Score:           1.0,
 			Message:         failureMessage(g.Name(), res.err),
