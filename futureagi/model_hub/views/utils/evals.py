@@ -17,6 +17,7 @@ from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
     MediaNotAccessibleError,
 )
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -413,6 +414,10 @@ def run_eval_func(
         trace_context = kwargs.get("trace_context")
         session_context = kwargs.get("session_context")
         call_context = kwargs.get("call_context")
+        # Agent evaluator Data Injection handling; eval tasks pass False while
+        # AGENT_EVAL_CONTEXT_DIGEST_TASKS is off (see
+        # EvalRequest.agent_context_evidence). Other evaluators ignore it.
+        agent_context_evidence = kwargs.get("agent_context_evidence", True)
         source = kwargs.get("source", "eval_playground")
         with_examples = kwargs.get("with_examples", True)
 
@@ -658,6 +663,9 @@ def run_eval_func(
         partial_input_warning, _run_kwargs = validate_eval_inputs(template, _run_kwargs)
         validate_eval_configuration(eval_id, eval_instance)
 
+        if not agent_context_evidence and hasattr(eval_instance, "context_evidence"):
+            # Set on this new instance only, as run_eval does.
+            eval_instance.context_evidence = False
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
 
@@ -758,10 +766,10 @@ def run_eval_func(
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            llm_cost = known_total_cost(eval_cost, model=model)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
-            actual_cost = llm_cost + per_run_fee
+            actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
             # Fallback cost for comparison logging and composite eval billing.
@@ -780,7 +788,7 @@ def run_eval_func(
                     or ModelChoices.TURING_LARGE.value
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
+                _fallback_cost = _fallback.get("total_cost") or 0
                 _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass

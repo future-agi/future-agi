@@ -108,6 +108,7 @@ from simulate.services.provider_profile import (
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
 from simulate.services.voice_binding_writer import edit_binding, lock_request_agent
+from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from tfc.ee_stub import _ee_stub
 
 try:
@@ -485,30 +486,25 @@ class AgentDefinitionView(APIView):
                     | models.Q(assistant_id__regex=pattern)
                 )
 
-            # If required_agent_id is provided, fetch it separately to place it first
-            required_agent = None
+            # Order any eligible pinned agent first before paginating so
+            # pinning changes ordering without dropping rows across pages.
             if required_agent_id:
-                required_agent_id_str = str(required_agent_id)
-                try:
-                    required_agent = agents.get(id=required_agent_id_str, deleted=False)
-                except AgentDefinition.DoesNotExist:
-                    pass
-
-            page = int(request.query_params.get("page", 1))
-            if required_agent and page == 1:
-                agents = agents.exclude(id=required_agent.id).order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
-                paginator.page.paginator.count += 1
-                result_page = [required_agent] + (result_page or [])[
-                    : paginator.get_page_size(request) - 1
-                ]
+                agents = agents.annotate(
+                    _pin_order=models.Case(
+                        models.When(
+                            id=required_agent_id,
+                            deleted=False,
+                            then=models.Value(0),
+                        ),
+                        default=models.Value(1),
+                        output_field=models.IntegerField(),
+                    )
+                ).order_by("_pin_order", "-created_at", "-id")
             else:
-                if required_agent:
-                    agents = agents.exclude(id=required_agent.id)
-                agents = agents.order_by("-created_at")
-                paginator = ExtendedPageNumberPagination()
-                result_page = paginator.paginate_queryset(agents, request)
+                agents = agents.order_by("-created_at", "-id")
+
+            paginator = ExtendedPageNumberPagination()
+            result_page = paginator.paginate_queryset(agents, request)
 
             env_refs, _ = hydrate_agent_rows(result_page or [], workspace=workspace)
             serializer = AgentDefinitionListResponseSerializer(
@@ -521,9 +517,7 @@ class AgentDefinitionView(APIView):
         except NotFound:
             raise
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definitions: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.LIST_AGENTS, e)
 
     @viewer_denied("delete agents")
     @validated_request(
@@ -978,9 +972,7 @@ class AgentDefinitionDetailView(APIView):
         except AgentDefinition.DoesNotExist:
             return self._gm.not_found("Agent definition not found")
         except Exception as e:
-            return self._gm.internal_server_error_response(
-                f"Failed to retrieve agent definition: {str(e)}"
-            )
+            return unexpected_error_response(AgentOperation.GET_AGENT, e)
 
 
 class AgentRunsView(APIView):
