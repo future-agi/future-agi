@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -95,7 +96,7 @@ func TestEmitIngestionGoldenFixture(t *testing.T) {
 	var recs []StorageUsageRecord
 	var entries []goldenEntry
 	for i, sp := range specs {
-		key := "4bf92f3577b34da6a3ce929d0e0e47" + string(rune('0'+(i+1)/10)) + string(rune('0'+(i+1)%10))
+		key := fmt.Sprintf("dedup-%04d", i+1)
 		recs = append(recs, StorageUsageRecord{OrgID: goldenOrg, DedupKey: key, AcceptedAt: goldenAt, Properties: goldenProps(sp.basis, sp.credited)})
 		entries = append(entries, goldenEntry{Name: sp.basis, DedupKey: key})
 	}
@@ -104,7 +105,7 @@ func TestEmitIngestionGoldenFixture(t *testing.T) {
 			t.Fatalf("record %d: %+v", i, r)
 		}
 	}
-	eventsKey := "4bf92f3577b34da6a3ce929d0e0e4706"
+	eventsKey := "dedup-events"
 	setTracingMode(t, rdb, goldenOrg, "events")
 	u.EmitIngestion(goldenOrg, 1, 3, 10_000, eventsKey)
 	entries = append(entries, goldenEntry{Name: "events", DedupKey: eventsKey})
