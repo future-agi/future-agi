@@ -112,7 +112,7 @@ func TestInspectionPreflightUsesTheBoundScheduledIdentity(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{}`)).WithContext(ctx)
 	r.Header.Set("Authorization", "Bearer synthetic-header-key")
 	for _, mode := range []string{inspectionAuthMiddleware, inspectionAuthCatalog, inspectionAuthStored, inspectionAuthMCP} {
-		key, authorization := inspectionCredential(r, mode, keys)
+		key, authorization, _ := inspectionCredential(r, mode, keys)
 		if key == nil || key.ID != "bound-id" || authorization != "" {
 			t.Errorf("mode %q: credential %v / %q, want the bound key and no header", mode, key, authorization)
 		}
