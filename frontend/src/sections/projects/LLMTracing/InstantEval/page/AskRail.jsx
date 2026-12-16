@@ -586,6 +586,7 @@ export default function AskRail({
         title="Answers every new trace as it arrives"
         placement="right"
         arrow
+        describeChild
       >
         <Typography
           variant="s3"

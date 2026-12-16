@@ -37,8 +37,10 @@ const pct = (share) => `${(share * 100).toFixed(1)}%`;
  * they average back to the headline answer above. Nothing without a split
  * both sides of which were answered.
  */
-export function SplitCard({ split, question, origin, unit }) {
+export function SplitCard({ split: read, question, origin, unit }) {
   const theme = useTheme();
+  // The server names the split by its value; the origin kept its label.
+  const split = read && { ...read, label: read.label || origin?.split?.label };
   if (!split?.available || !question) return null;
   if (question.answerType === ANSWER_TYPES.CATEGORY) return null;
   const configId = question.configId;
