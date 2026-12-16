@@ -355,21 +355,17 @@ class TestEvalListAndExperimentTableVisibility:
         )
         experiment.user_eval_template_ids.add(own_m, sib_m, for_m)
 
-        for order_idx, (col_name, metric) in enumerate(
-            [
-                ("tbl-own-eval", own_m),
-                ("tbl-sibling-eval", sib_m),
-                ("tbl-foreign-eval", for_m),
-            ],
-            start=1,
-        ):
+        for col_name, metric in [
+            ("tbl-own-eval", own_m),
+            ("tbl-sibling-eval", sib_m),
+            ("tbl-foreign-eval", for_m),
+        ]:
             Column.no_workspace_objects.create(
                 name=col_name,
                 dataset=dataset,
                 data_type=DataTypeChoices.TEXT.value,
                 source=SourceChoices.EVALUATION.value,
                 source_id=str(metric.id),
-                order=order_idx,
             )
 
         url = reverse("experiments-list", kwargs={"experiment_id": experiment.id})
