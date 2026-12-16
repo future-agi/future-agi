@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import os
 import re
+import time
 import uuid
 from contextlib import closing
 from datetime import datetime
@@ -75,6 +76,56 @@ _PLAN_READ_TARGET = re.compile(r"ReadFromMergeTree \(([^)]*)\)")
 # also occurs in byte counts and line numbers, and turning an unrelated driver
 # error into "no projection was used" would report the wrong cause.
 _PROJECTION_NOT_USED = "Code: 584."
+_SEEDED_PROJECT_ID = None
+
+
+def _seed_owned_spans(client):
+    """Insert one uniquely-owned batch and wait for its projection part."""
+
+    global _SEEDED_PROJECT_ID
+    project_id = str(uuid.uuid4())
+    _SEEDED_PROJECT_ID = project_id
+    baseline = client.query(
+        "SELECT "
+        "(SELECT coalesce(max(max_block_number), -1) FROM system.parts "
+        " WHERE database = currentDatabase() AND table = 'spans'), "
+        "(SELECT coalesce(max(max_block_number), -1) FROM system.projection_parts "
+        " WHERE database = currentDatabase() AND table = 'spans')"
+    ).result_rows[0]
+    client.command(
+        "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id) "
+        f"WITH concat('00000000-0000-4000-8000-', leftPad(toString(number), 12, '0')) AS seed_id "
+        f"SELECT toUUID('{project_id}'), 'span', toStartOfHour(now()), seed_id, seed_id "
+        "FROM numbers(65536)"
+    )
+    # The partition ID of a toDate() key is YYYYMMDD; read it from the seeded rows
+    # rather than formatting a date.
+    partition_id = client.query(
+        "SELECT DISTINCT _partition_id FROM spans WHERE project_id = toUUID(%(project_id)s)",
+        parameters={"project_id": project_id},
+    ).result_rows[0][0]
+    client.command(f"OPTIMIZE TABLE spans PARTITION ID '{partition_id}' FINAL")
+    deadline = time.monotonic() + 30
+    last_state = None
+    while time.monotonic() < deadline:
+        state = client.query(
+            "SELECT "
+            "(SELECT coalesce(max(max_block_number), -1) FROM system.parts "
+            " WHERE database = currentDatabase() AND table = 'spans' AND active), "
+            "(SELECT coalesce(max(max_block_number), -1) FROM system.projection_parts "
+            " WHERE database = currentDatabase() AND table = 'spans' AND active)"
+        ).result_rows[0]
+        last_state = tuple(state)
+        if all(
+            int(value) > int(before)
+            for value, before in zip(state, baseline, strict=True)
+        ):
+            return
+        time.sleep(0.25)
+    raise AssertionError(
+        "timed out waiting for spans projection parts after OPTIMIZE TABLE spans FINAL; "
+        f"last system.parts/projection_parts counts: {last_state}"
+    )
 
 
 @pytest.fixture(scope="module")
@@ -96,12 +147,25 @@ def plan_client():
             )
         )
 
-    if not (
-        os.getenv(CH_TEST_SIDECAR_HTTP_PORT_VARIABLE)
-        and os.getenv(CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE)
-    ):
+    has_sidecar_http = bool(os.getenv(CH_TEST_SIDECAR_HTTP_PORT_VARIABLE))
+    has_sidecar_native = bool(os.getenv(CH_TEST_SIDECAR_NATIVE_PORT_VARIABLE))
+    if has_sidecar_http != has_sidecar_native:
+        raise RuntimeError(
+            "ClickHouse sidecar requires both HTTP and native port variables"
+        )
+    if not (has_sidecar_http and has_sidecar_native):
         with connect(database) as client:
-            yield client
+            assert _aggregate_projection_names(client), (
+                "migrated spans lacks aggregate projections"
+            )
+            _seed_owned_spans(client)
+            try:
+                yield client
+            finally:
+                client.command(
+                    "ALTER TABLE spans DELETE WHERE project_id = "
+                    f"toUUID('{_SEEDED_PROJECT_ID}') SYNC"
+                )
         return
 
     # ClickHouse 25.3 requires a literal identifier after CREATE TABLE ... AS.
@@ -116,15 +180,10 @@ def plan_client():
         connect(owned) as client,
     ):
         client.command(f"CREATE TABLE spans AS `{database}`.spans")
-        client.command(
-            "INSERT INTO spans (project_id, observation_type, start_time, trace_id, id) "
-            "WITH concat('00000000-0000-4000-8000-', leftPad(toString(number), 12, '0')) AS seed_id "
-            "SELECT toUUID('497bed39-73c9-4242-901d-54093ddfa189'), 'span', "
-            "toStartOfHour(now()), seed_id, seed_id FROM numbers(65536)"
-        )
         assert _aggregate_projection_names(client), (
             "migrated spans lacks aggregate projections"
         )
+        _seed_owned_spans(client)
         yield client
 
 
@@ -144,16 +203,17 @@ def _aggregate_projection_names(client) -> frozenset[str]:
 
 
 def _busiest_project_window(client):
-    """Return a project and window that actually has rows, or skip."""
+    """Return the uniquely-owned test project and its populated window."""
 
+    assert _SEEDED_PROJECT_ID is not None, "test fixture did not seed owned spans"
     rows = client.query(
         "SELECT project_id,"
         " toString(toStartOfHour(min(start_time))),"
         " toString(toStartOfHour(max(start_time)) + INTERVAL 1 HOUR)"
-        " FROM spans GROUP BY project_id ORDER BY count() DESC LIMIT 1"
+        " FROM spans WHERE project_id = toUUID(%(project_id)s) GROUP BY project_id",
+        parameters={"project_id": _SEEDED_PROJECT_ID},
     ).result_rows
-    if not rows:
-        pytest.skip("test ClickHouse has no spans to plan against")
+    assert rows, f"owned test project {_SEEDED_PROJECT_ID} has no spans"
     return rows[0]
 
 
@@ -227,7 +287,9 @@ def _widget_statement(project_id, window_start, window_end) -> str:
     analytics = _CapturingAnalytics()
     config = {
         "project_ids": [str(project_id)],
-        "time_range": {"start": window_start, "end": window_end},
+        # The keys the dashboard reads; any other shape falls back to the
+        # last 30 days ending now, whose partial last hour is read from rows.
+        "time_range": {"custom_start": window_start, "custom_end": window_end},
         "granularity": "day",
         "metrics": [
             {
@@ -365,7 +427,9 @@ def test_optimiser_selects_a_projection_for_the_shipped_shape(site, plan_client)
     )
 
     targets = _plan_targets(rendered)
-    assert targets and all(target in aggregate for target in targets), _route_failure(
+    # The partial edge hours of the window are read from raw rows, so the plan
+    # also names a row target; the whole-hour half must name an aggregate one.
+    assert any(target in aggregate for target in targets), _route_failure(
         site, targets, aggregate, rendered
     )
 
@@ -391,7 +455,7 @@ def test_force_optimize_projection_accepts_the_shipped_shape(site, plan_client):
         pytest.fail(_explain_failure(site, "force_optimize_projection = 1"))
 
     targets = _plan_targets(rendered)
-    assert targets and all(target in aggregate for target in targets), _route_failure(
+    assert any(target in aggregate for target in targets), _route_failure(
         site, targets, aggregate, rendered
     )
 

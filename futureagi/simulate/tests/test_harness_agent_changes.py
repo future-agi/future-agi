@@ -47,6 +47,7 @@ from simulate.services.harness_provider import _preflight_source_connectors
 from simulate.services.harness_versioning.versions import move_default
 from simulate.services.hosted_harness import HostedHarnessError, _soft_delete
 from simulate.services.hosted_harness_gateway import _empty_source_archive
+from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_agent_overview_api import _environment as _agent_environment
 from simulate.tests.test_harness_agent_creation import VALUES, _body, _job, _post
 from simulate.tests.test_harness_agent_creation import (  # noqa: F401 - fixture
@@ -121,9 +122,15 @@ class _GitHub:
         self.heads: dict[tuple[str, str], str] = {}
         self.ids: dict[str, int] = {}
         self.calls: list[tuple[str, str, str | None]] = []
+        self.anonymous: _GitHub | None = None
 
     def __call__(self, url, headers=None, timeout=None):
+        if self.anonymous is not None and "Authorization" not in (headers or {}):
+            return self.anonymous._get(url, headers)
         assert (headers or {}).get("Authorization") == "Bearer test-token"
+        return self._get(url, headers)
+
+    def _get(self, url, headers):
         named = _REPOSITORY.match(url)
         if named:
             self.calls.append((named[1].lower(), "", None))
@@ -147,6 +154,20 @@ class _GitHub:
             response.status_code, response.headers = 304, {}
             return response
         response.status_code, response.headers, response.text = 200, {"ETag": etag}, sha
+        return response
+
+
+class _Metered(_GitHub):
+    """Answers as ``_GitHub`` does, reporting ``left`` calls remaining in its limit."""
+
+    def __init__(self, left):
+        super().__init__()
+        self.left = left
+
+    def _get(self, url, headers):
+        response = super()._get(url, headers)
+        response.headers = dict(response.headers)
+        response.headers["X-RateLimit-Remaining"] = str(self.left)
         return response
 
 
@@ -363,6 +384,46 @@ class TestWatchedSources:
 
 
 class TestPush:
+    @pytest.mark.parametrize("configured", ["", "https://platform.example/"])
+    def test_push_activation_checks_the_callback_url(
+        self,
+        user,
+        workspace,
+        storage,
+        gh,
+        scheduled,
+        settings,
+        django_capture_on_commit_callbacks,
+        configured,
+    ):
+        environment = _environment(user, workspace, "push-callback", storage)
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+        assert receive_push("acme/agent", "refs/heads/main", "main") == {"created": 1}
+        [row] = _push_rows(environment)
+
+        settings.HARNESS_PUBLIC_BASE_URL = configured
+        with (
+            patch(
+                "simulate.temporal.client.start_hosted_harness_gateway_workflow"
+            ) as start,
+            patch("simulate.tasks.harness_nudges.schedule_reconcile_task"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            assert _preflight(row.agent_version).status == "passed"
+
+        job = HostedHarnessJob.no_workspace_objects.get(
+            environment=environment, agent_version=row.agent_version
+        )
+        if configured:
+            start.assert_called_once()
+            assert start.call_args.args[:2] == (str(job.id), "https://platform.example")
+        else:
+            start.assert_not_called()
+            assert job.state == "failed"
+            assert job.terminal_at is not None
+            assert job.failure["code"] == "public_base_url_missing"
+            assert "callback URL" in job.failure["message"]
+
     def test_a_moved_head_makes_a_draft_that_becomes_the_default(
         self,
         user,
@@ -391,6 +452,7 @@ class TestPush:
         assert scheduled.call_count == 1
 
         assert _preflight(version).status == "passed"
+        settle_validations()
 
         assert _defaults(environment) == [version.id]
         assert _outcomes(version) == {str(environment.id): "activated"}
@@ -399,24 +461,107 @@ class TestPush:
     def test_a_version_from_a_push_keeps_the_app_installation(
         self, user, workspace, storage, gh, scheduled
     ):
-        environment = _environment(user, workspace, "push-app", storage)
-        a1 = HarnessAgentVersionRuntime.no_workspace_objects.get(
-            agent_version_id=_a1(environment).id
+        # The access a push keeps is the environment's own, as its payload holds it.
+        environment = _environment(
+            user,
+            workspace,
+            "push-app",
+            storage,
+            edit=lambda p: p["source"].update(installation_id="42"),
         )
-        a1.agent_payload = {
-            **a1.agent_payload,
-            "source_access": {
-                **a1.agent_payload["source_access"],
-                "installation_id": "42",
-            },
-        }
-        a1.save(update_fields=["agent_payload"])
         gh.heads[("acme/agent", "main")] = HEAD_Y
 
         assert _observe(environment) == {str(environment.id): "created"}
 
         [row] = _push_rows(environment)
         assert row.agent_payload["source_access"]["installation_id"] == "42"
+
+    def test_a_version_from_a_push_keeps_the_subfolder(
+        self, user, workspace, storage, gh, scheduled, settings
+    ):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+        environment = _environment(
+            user,
+            workspace,
+            "push-subfolder",
+            storage,
+            edit=lambda p: p["source"].update(subfolder="apps/support"),
+        )
+        parent = _side(_a1(environment))
+        assert parent.source["subfolder"] == "apps/support"
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+
+        assert _observe(environment) == {str(environment.id): "created"}
+
+        [row] = _push_rows(environment)
+        assert row.source["commit_sha"] == HEAD_Y
+        assert row.source["subfolder"] == "apps/support"
+        assert row.source["repository"] == "acme/agent"
+        # Only the revision moved: every other fact is the parent's.
+        assert {k: v for k, v in row.source.items() if k != "commit_sha"} == {
+            k: v for k, v in parent.source.items() if k != "commit_sha"
+        }
+        assert row.source_kind == parent.source_kind
+        assert row.parent.agent_version_id == parent.agent_version_id
+
+    def test_environments_on_a_shared_legacy_row_keep_their_own_access(
+        self, user, workspace, storage, gh, scheduled, settings
+    ):
+        settings.HARNESS_SOURCE_SUBFOLDER_ENABLED = True
+        definition = _definition(user, workspace)
+        _agent_version(definition)
+        # The shared legacy row records the first environment's facts: a private
+        # repository through installation 42.
+        first = _environment(
+            user,
+            workspace,
+            "push-own-a",
+            storage,
+            definition=definition,
+            edit=lambda p: p["source"].update(
+                subfolder="apps/first", visibility="private", installation_id="42"
+            ),
+        )
+        second = _environment(
+            user,
+            workspace,
+            "push-own-b",
+            storage,
+            definition=definition,
+            edit=lambda p: p["source"].update(
+                repository="acme/other", subfolder="apps/second"
+            ),
+        )
+        assert first.agent_version_id == second.agent_version_id
+        gh.heads[("acme/other", "main")] = HEAD_Z
+
+        with (
+            patch(
+                "integrations.services.github_app.installation_connected",
+                return_value=True,
+            ),
+            patch("integrations.services.github_app.branch_head", return_value=HEAD_Y),
+        ):
+            outcomes = _observe(first)
+
+        assert outcomes == {str(first.id): "created", str(second.id): "created"}
+        # The first environment keeps its own access.
+        [row] = _push_rows(first)
+        assert row.source["repository"] == "acme/agent"
+        assert row.source["subfolder"] == "apps/first"
+        assert row.agent_payload["source_access"]["visibility"] == "private"
+        assert row.agent_payload["source_access"]["installation_id"] == "42"
+        # The second takes none of it: its repository is public, with no installation.
+        [row] = _push_rows(second)
+        assert row.source["repository"] == "acme/other"
+        assert row.source["subfolder"] == "apps/second"
+        assert row.agent_payload["source_access"]["visibility"] == "public"
+        assert "installation_id" not in row.agent_payload["source_access"]
+
+    def test_no_parent_version_inherits_nothing(self, user, workspace, storage):
+        environment = _environment(user, workspace, "push-no-parent", storage)
+
+        assert changes._parent_github_source(environment, None, "acme/agent") == {}
 
     def test_a_version_from_a_push_on_a_private_source_stays_private(
         self, user, workspace, storage, gh, scheduled
@@ -472,6 +617,7 @@ class TestPush:
         # One read of the head for both.
         assert len(gh.calls) == 1
         assert _preflight(row.agent_version).status == "passed"
+        settle_validations()
         assert _defaults(first, second) == [row.agent_version_id] * 2
 
     def test_other_credential_sets_get_versions_of_their_own(
@@ -481,6 +627,7 @@ class TestPush:
         a1 = _a1(first)
         a2 = change_credentials(second, secret_values={"OPENAI_API_KEY": "v2"})
         assert _preflight(a2).status == "passed"
+        settle_validations()
         gh.heads[("acme/agent", "main")] = HEAD_Y
 
         outcomes = _observe(first)
@@ -490,6 +637,7 @@ class TestPush:
         assert len(rows) == 2
         for row in rows:
             assert _preflight(row.agent_version).status == "passed"
+            settle_validations()
         by_parent = {row.parent.agent_version_id: row.agent_version_id for row in rows}
         assert _defaults(first, second) == [by_parent[a1.id], by_parent[a2.id]]
 
@@ -523,6 +671,7 @@ class TestPush:
         _observe(environment)
         [row] = _push_rows(environment)
         assert _preflight(row.agent_version).status == "passed"
+        settle_validations()
         environment.refresh_from_db()
         move_default(
             environment,
@@ -531,6 +680,7 @@ class TestPush:
             expected_default_id=row.agent_version_id,
             user=user,
         )
+        settle_validations()
 
         assert _observe(environment) == {str(environment.id): "unchanged"}
         assert _defaults(environment) == [a1.id]
@@ -557,6 +707,7 @@ class TestPush:
         # Fixed credentials move the default: the head is asked for once more.
         fixed = change_credentials(environment, secret_values={"OPENAI_API_KEY": "v2"})
         assert _preflight(fixed).status == "passed"
+        settle_validations()
         assert _observe(environment) == {str(environment.id): "created"}
         assert _observe(environment) == {str(environment.id): "unchanged"}
         assert len(_push_rows(environment)) == 2
@@ -585,6 +736,7 @@ class TestPush:
         [a2_row] = _push_rows(environment)
         a2 = a2_row.agent_version
         assert _preflight(a2).status == "passed"
+        settle_validations()
         gh.heads[("acme/agent", "main")] = HEAD_Z
         assert _observe(environment) == {str(environment.id): "created"}
         a3 = _push_rows(environment)[1].agent_version
@@ -593,6 +745,7 @@ class TestPush:
             environment, secret_values={"OPENAI_API_KEY": "v4"}, parent=a2
         )
         assert _preflight(a3).status == "passed"
+        settle_validations()
         assert _preflight(a4).status == "passed"
         assert _defaults(environment) == [a4.id]
         assert _side(a4).source["commit_sha"] == HEAD_Y
@@ -625,6 +778,7 @@ class TestPush:
         order = (rotated, pushed) if rotation_lands == "first" else (pushed, rotated)
         for version in order:
             assert _preflight(version).status == "passed"
+            settle_validations()
         assert _defaults(environment) == [pushed.id]
         assert pinned_credential_values(environment)["OPENAI_API_KEY"] == "v2"
         assert _observe(environment) == {str(environment.id): "unchanged"}
@@ -651,12 +805,14 @@ class TestPush:
         fixed = change_credentials(environment, secret_values={"OPENAI_API_KEY": "v3"})
         assert _side(fixed).parent.agent_version_id == a1.id
         assert _preflight(fixed).status == "passed"
+        settle_validations()
 
         assert _observe(environment) == {str(environment.id): "created"}
         again = _push_rows(environment)[-1]
         assert again.parent.agent_version_id == fixed.id
         assert again.source["commit_sha"] == HEAD_Y
         assert _preflight(again.agent_version).status == "passed"
+        settle_validations()
         assert _defaults(environment) == [again.agent_version_id]
         assert pinned_credential_values(environment)["OPENAI_API_KEY"] == "v3"
 
@@ -683,6 +839,7 @@ class TestPush:
         [row] = _push_rows(environment)
         assert row.parent.agent_version_id == rotated.id
         assert _preflight(row.agent_version).status == "passed"
+        settle_validations()
         assert _defaults(environment) == [row.agent_version_id]
         environment.refresh_from_db()
         assert pinned_credential_values(environment)["OPENAI_API_KEY"] == "v2"
@@ -708,6 +865,7 @@ class TestPush:
         )
 
         assert _observe(environment) == {str(environment.id): "reused"}
+        settle_validations()
         assert _defaults(environment) == [row.agent_version_id]
         assert _hand_move(environment) is None
         assert len(_push_rows(environment)) == 1
@@ -729,6 +887,7 @@ class TestPush:
             side_effect=refused,
         ):
             assert _preflight(row.agent_version).status == "passed"
+            settle_validations()
         assert _outcomes(row.agent_version) == {
             str(environment.id): "rollback_unavailable"
         }
@@ -755,6 +914,7 @@ class TestPush:
             side_effect=refused,
         ):
             assert _preflight(row.agent_version).status == "passed"
+            settle_validations()
             assert _observe(environment) == {str(environment.id): "reused"}
             assert _observe(environment) == {str(environment.id): "reused"}
 
@@ -789,6 +949,7 @@ class TestPush:
             side_effect=RuntimeError("storage blip"),
         ):
             assert _observe(environment) == {str(environment.id): "reused"}
+            settle_validations()
         assert _outcomes(row.agent_version) == {str(environment.id): "failed"}
         assert _defaults(environment) == [a1.id]
 
@@ -806,10 +967,12 @@ class TestPush:
         assert _observe(environment) == {str(environment.id): "created"}
         on_y = _push_rows(environment)[0].agent_version
         assert _preflight(on_y).status == "passed"
+        settle_validations()
         gh.heads[("acme/agent", "main")] = HEAD_Z
         assert _observe(environment) == {str(environment.id): "created"}
         on_z = _push_rows(environment)[1].agent_version
         assert _preflight(on_z).status == "passed"
+        settle_validations()
         assert _defaults(environment) == [on_z.id]
 
         # Reset to Y, then Z pushed again.
@@ -838,7 +1001,9 @@ class TestPush:
             second, secret_values={"OPENAI_API_KEY": "v3"}, parent=a1
         )
         assert _preflight(a3).status == "passed"
+        settle_validations()
         assert _preflight(shared.agent_version).status == "passed"
+        settle_validations()
         assert _outcomes(shared.agent_version) == {
             str(first.id): "activated",
             str(second.id): "superseded",
@@ -851,6 +1016,7 @@ class TestPush:
             expected_default_id=shared.agent_version_id,
             user=user,
         )
+        settle_validations()
         discard_agent_version(shared.agent_version, by_environment=first.id)
 
         assert _observe(first) == {
@@ -876,6 +1042,7 @@ class TestPush:
         discard_agent_version(row.agent_version, by_environment=environment.id)
         a3 = change_credentials(environment, secret_values={"OPENAI_API_KEY": "v3"})
         assert _preflight(a3).status == "passed"
+        settle_validations()
         assert _defaults(environment) == [a3.id]
         assert _hand_move(environment) is None
 
@@ -921,6 +1088,7 @@ class TestPush:
             side_effect=refused,
         ):
             assert _preflight(shared.agent_version).status == "passed"
+            settle_validations()
         assert _outcomes(shared.agent_version) == {
             str(first.id): "rollback_unavailable",
             str(second.id): "rollback_unavailable",
@@ -960,6 +1128,7 @@ class TestPush:
             ),
         ):
             assert _preflight(shared.agent_version).status == "passed"
+            settle_validations()
         assert _outcomes(shared.agent_version) == {
             str(first.id): "activated",
             str(second.id): "not_bound",
@@ -972,6 +1141,7 @@ class TestPush:
             expected_default_id=shared.agent_version_id,
             user=user,
         )
+        settle_validations()
         discard_agent_version(shared.agent_version, by_environment=first.id)
 
         assert _observe(first) == {
@@ -1000,6 +1170,7 @@ class TestPush:
             ),
         ):
             assert _preflight(shared.agent_version).status == "passed"
+            settle_validations()
         assert _outcomes(shared.agent_version) == {
             str(first.id): "activated",
             str(second.id): "not_bound",
@@ -1021,6 +1192,7 @@ class TestPush:
             expected_default_id=shared.agent_version_id,
             user=user,
         )
+        settle_validations()
         discard_agent_version(shared.agent_version, by_environment=first.id)
 
         assert _observe(first) == {
@@ -1041,6 +1213,7 @@ class TestBackgroundReuse:
         assert _observe(first) == {str(first.id): "created"}
         [row] = _push_versions(_a1(first).agent_definition_id)
         assert _preflight(row.agent_version).status == "passed"
+        settle_validations()
         HostedHarnessJob.no_workspace_objects.filter(id=second.id).update(
             state="completed"
         )
@@ -1049,6 +1222,7 @@ class TestBackgroundReuse:
             str(first.id): "unchanged",
             str(second.id): "reused",
         }
+        settle_validations()
 
         assert _defaults(first, second) == [row.agent_version_id] * 2
         assert _hand_move(second) is None
@@ -1060,11 +1234,13 @@ class TestBackgroundReuse:
         first, second = _shared(user, workspace, storage, "reuse-person")
         a2 = _create(_a1(first), first, secret_values={"OPENAI_API_KEY": "v2"})
         assert _preflight(a2).status == "passed"
+        settle_validations()
 
         assert (
             change_credentials(second, secret_values={"OPENAI_API_KEY": "v2"}).id
             == a2.id
         )
+        settle_validations()
 
         assert _defaults(second) == [a2.id]
         assert _hand_move(second)["to"] == str(a2.id)
@@ -1076,8 +1252,10 @@ class TestBackgroundReuse:
         a1 = _a1(first)
         a2 = _create(a1, first, secret_values={"OPENAI_API_KEY": "v2"})
         assert _preflight(a2).status == "passed"
+        settle_validations()
         a3 = change_credentials(second, secret_values={"OPENAI_API_KEY": "v3"})
         assert _preflight(a3).status == "passed"
+        settle_validations()
         second.refresh_from_db()
         move_default(second, "agent", a1.id, expected_default_id=a3.id, user=user)
         moved = _hand_move(second)
@@ -1148,6 +1326,7 @@ class TestLegacyAndRuns:
 
         assert version_credential_names(row) == refs
         assert _preflight(row.agent_version).status == "passed"
+        settle_validations()
         environment.refresh_from_db()
         values = pinned_credential_values(environment)
         for name, value in OLD.items():
@@ -1233,6 +1412,7 @@ class TestFirstObservation:
         assert _observe(environment) == {str(environment.id): "created"}
         on_y = _push_rows(environment)[0].agent_version
         assert _preflight(on_y).status == "passed"
+        settle_validations()
         assert _defaults(environment) == [on_y.id]
 
         gh.heads[("acme/agent", "main")] = HEAD_X
@@ -1267,11 +1447,33 @@ class TestFirstObservation:
         environment = _environment(user, workspace, "seed-a2", storage)
         a2 = change_credentials(environment, secret_values={"OPENAI_API_KEY": "v2"})
         assert _preflight(a2).status == "passed"
+        settle_validations()
         assert _defaults(environment) == [a2.id]
         gh.heads[("acme/agent", "main")] = HEAD_Y
 
         assert _observe(environment) == {str(environment.id): "seeded"}
         assert _push_rows(environment) == []
+
+    def test_explicit_commit_with_branch_ref_does_not_follow_branch(
+        self, settings, user, workspace, gh, gates, scheduled
+    ):
+        settings.HARNESS_PROVIDER = "hosted"
+        api = APIClient()
+        api.force_authenticate(user=user)
+        body = _body(values=VALUES)
+        body["source"].update(ref="main", commit_sha=HEAD_X, commit_sha_explicit=True)
+        environment = _job(_post(api, workspace, body))
+        a1 = environment.agent_version
+        assert _side(a1).source["commit_sha"] == HEAD_X
+        assert environment.payload["metadata"]["agent_source_explicit_commit"] is True
+        HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+            state=HostedHarnessJob.State.COMPLETED
+        )
+        gh.heads[("acme/agent", "main")] = HEAD_Y
+
+        assert _observe(environment) == {}
+        assert _push_rows(environment) == []
+        assert _defaults(environment) == [a1.id]
 
     @pytest.mark.parametrize("stamped", [True, False])
     def test_a_new_environments_build_is_its_starting_point_and_never_seeded(
@@ -1622,6 +1824,25 @@ def _source(ref, repository="acme/agent", n=0):
     )
 
 
+@contextlib.contextmanager
+def _anonymous(gh, left):
+    """``_source("main")`` watched with no installation and no fallback token: its
+    head is read anonymously, with ``left`` calls of GitHub's shared anonymous limit
+    recorded as remaining."""
+    gh.anonymous = _GitHub()
+    gh.anonymous.heads[("acme/agent", "main")] = HEAD_Y
+    gh.anonymous.ids["acme/agent"] = 77
+    cache.set(github._remaining_key(None), left, 600)
+    with (
+        patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ),
+        patch.object(changes, "watched_sources", return_value=[_source("main")]),
+    ):
+        yield
+
+
 class TestRefsAndBudget:
     @pytest.mark.parametrize(
         ("pushed", "default", "matched"),
@@ -1808,6 +2029,72 @@ class TestRefsAndBudget:
             assert poll_repository_heads() == {"rate_limited": 1}
         assert head.call_count == 4
 
+    def test_the_poller_leaves_the_anonymous_reserve_until_the_reset(self, gh):
+        with (
+            _anonymous(gh, left=11),
+            patch.object(changes, "observe_repository_head", return_value={}) as seen,
+        ):
+            assert poll_repository_heads(budget=10) == {"rate_limited": 1}
+            assert gh.anonymous.calls == []
+            seen.assert_not_called()
+            assert cache.get(_checked("acme/agent")) is None
+
+            # GitHub's window resets: the recorded remaining expires with it.
+            cache.delete(github._remaining_key(None))
+            assert poll_repository_heads(budget=10) == {}
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [("acme/agent", "main", None)]
+        assert seen.call_args.kwargs["purpose"] == "poll"
+        assert cache.get(_checked("acme/agent")) > 0
+
+    def test_the_poller_reads_anonymously_down_to_the_reserve(self, gh):
+        with (
+            _anonymous(gh, left=12),
+            patch.object(changes, "observe_repository_head", return_value={}) as seen,
+        ):
+            assert poll_repository_heads(budget=10) == {}
+
+        assert gh.anonymous.calls == [("acme/agent", "main", None)]
+        [heads] = [call.kwargs["heads"] for call in seen.call_args_list]
+        assert list(heads.values()) == [HeadResult("ok", HEAD_Y)]
+
+    @pytest.mark.parametrize("read", ["connect", "direct"])
+    def test_connect_and_a_direct_observe_still_read_under_the_reserve(self, read, gh):
+        with _anonymous(gh, left=11):
+            if read == "connect":
+                source = {"kind": "github", "repository": "acme/agent"}
+                found = validate_github_source(
+                    {"source": {**source, "visibility": "public"}}, required=True
+                )
+                assert found == 77
+            else:
+                # Its purpose is "poll" too: only the poller's tick and a push keep
+                # the reserve for a head. The stub names no stored environment, so
+                # none moves.
+                outcomes = observe_repository_head(_source("main").definition_id)
+                assert list(outcomes.values()) == ["default_moved"]
+
+        assert gh.calls == []
+        assert len(gh.anonymous.calls) == 1
+
+    @pytest.mark.parametrize(
+        ("left", "counts", "calls", "checked"),
+        [
+            (11, {"head_unavailable": 1}, [], -1),
+            (12, {"default_moved": 1}, [("acme/agent", "main", None)], None),
+        ],
+    )
+    def test_a_push_under_the_anonymous_reserve_is_left_to_the_poller(
+        self, left, counts, calls, checked, gh
+    ):
+        with _anonymous(gh, left=left):
+            assert receive_push("acme/agent", "refs/heads/main", "main") == counts
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == calls
+        assert cache.get(_checked("acme/agent")) == checked
+
     def test_a_tick_reads_up_to_the_poll_budget(self, settings):
         settings.HARNESS_GITHUB_POLL_BUDGET = 3
         sources = [_source("main", f"acme/r{n:02d}", n) for n in range(6)]
@@ -1840,7 +2127,8 @@ class TestRefsAndBudget:
         credentials = []
 
         @contextlib.contextmanager
-        def credential(organization_id=None, workspace_id=None):
+        def credential(organization_id=None, workspace_id=None, *, allow_public=False):
+            assert allow_public
             made.append(workspace_id)
             yield ReadCredential(f"tok-{workspace_id}", workspace_id)
 
@@ -1926,6 +2214,72 @@ class TestRepositoryId:
         assert row.agent_payload["source_access"]["repository_id"] == 77
         assert gh.calls[-1][:2] == ("id:77", "main")
         assert _defaults(environment) == [a1.id]
+
+    @pytest.mark.parametrize("read", ["poll", "direct"])
+    def test_public_watch_without_installations_identifies_then_versions(
+        self, read, user, workspace, storage, gh, scheduled
+    ):
+        environment = _environment(user, workspace, "rid-public", storage)
+        before = AgentVersion._base_manager.count()
+        gh.anonymous = _GitHub()
+        gh.anonymous.ids["acme/agent"] = 77
+        gh.anonymous.heads[("acme/agent", "main")] = HEAD_X
+        gh.anonymous.heads[("id:77", "main")] = HEAD_Y
+
+        def check(outcome):
+            if read == "poll":
+                assert poll_repository_heads(budget=10) == {outcome: 1}
+            else:
+                assert _observe(environment) == {str(environment.id): outcome}
+
+        with patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ):
+            check("skipped_unidentified")
+            assert AgentVersion._base_manager.count() == before
+            environment.refresh_from_db()
+            assert environment.payload["metadata"][changes._REPOSITORY_ID_KEY] == {
+                "repository": "acme/agent",
+                "id": 77,
+            }
+            check("created")
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [
+            ("acme/agent", "main", None),
+            ("acme/agent", "", None),
+            ("id:77", "main", None),
+        ]
+        [row] = _push_rows(environment)
+        assert row.source["commit_sha"] == HEAD_Y
+        assert row.agent_payload["source_access"]["repository_id"] == 77
+
+    @pytest.mark.parametrize("read", ["poll", "push"])
+    @pytest.mark.parametrize(
+        ("left", "lookup"),
+        [(11, []), (12, [("acme/agent", "", None)])],
+    )
+    def test_a_first_sight_leaves_the_anonymous_reserve_to_interactive_reads(
+        self, read, left, lookup, user, workspace, storage, gh
+    ):
+        environment = _environment(user, workspace, "rid-reserve", storage)
+        # The head read itself leaves ``left`` calls of GitHub's anonymous limit.
+        gh.anonymous = _Metered(left)
+        gh.anonymous.ids["acme/agent"] = 77
+        gh.anonymous.heads[("acme/agent", "main")] = HEAD_X
+
+        with patch(
+            "integrations.services.github_app.fallback_read_token",
+            return_value=None,
+        ):
+            assert _READS[read]() == {"skipped_unidentified": 1}
+
+        assert gh.calls == []
+        assert gh.anonymous.calls == [("acme/agent", "main", None), *lookup]
+        environment.refresh_from_db()
+        metadata = environment.payload.get("metadata") or {}
+        assert (changes._REPOSITORY_ID_KEY in metadata) == bool(lookup)
 
     def test_a_push_from_another_repository_by_the_same_name_is_ignored(
         self, user, workspace, storage, gh
@@ -2120,15 +2474,19 @@ _READS = {
 
 class TestHeadsPerInstallation:
     @pytest.fixture
-    def other(self, organization, user):
+    def other(self, user):
+        from accounts.models.organization import Organization
         from accounts.models.workspace import Workspace
 
-        return Workspace.objects.create(
+        other_org = Organization.objects.create(name="Other Organization")
+        other_ws = Workspace.objects.create(
             name="Other Workspace",
-            organization=organization,
+            organization=other_org,
+            is_default=True,
             is_active=True,
             created_by=user,
         )
+        return other_org, other_ws
 
     @staticmethod
     def _agent(organization, workspace, name):
@@ -2161,13 +2519,14 @@ class TestHeadsPerInstallation:
         )
 
     @pytest.mark.parametrize("read", sorted(_READS))
-    def test_a_paused_connection_gets_no_version_from_another_workspaces_read(
+    def test_a_paused_connection_gets_no_version_from_another_organizations_read(
         self, read, organization, workspace, other, user, gh
     ):
         from integrations.models import ConnectionStatus
 
+        other_org, other_ws = other
         kept = self._agent(organization, workspace, "kept")
-        paused = self._agent(organization, other, "paused")
+        paused = self._agent(other_org, other_ws, "paused")
         for agent, status in (
             (kept, ConnectionStatus.ACTIVE),
             (paused, ConnectionStatus.PAUSED),
@@ -2194,11 +2553,13 @@ class TestHeadsPerInstallation:
     ):
         from integrations.models import ConnectionStatus
 
+        other_org, other_ws = other
         unconnected = self._agent(organization, workspace, "unconnected")
-        connected = self._agent(organization, other, "connected")
+        connected = self._agent(other_org, other_ws, "connected")
         self._connection(connected, user, "55", ConnectionStatus.ACTIVE)
         for agent in (unconnected, connected):
             TestConnectedAgentsWithNoEnvironment._production(agent, repository_id=77)
+        gh.anonymous = _GitHub()  # Only the installation can see this head.
         gh.heads[("id:77", "main")] = HEAD_Y
 
         with (
@@ -2221,6 +2582,7 @@ class TestHeadsPerInstallation:
         assert _push_versions(unconnected.id) == []
         assert {call.args for call in token.call_args_list} == {("55",)}
         assert len(gh.calls) == 1
+        assert [call[:2] for call in gh.anonymous.calls] == [("id:77", "main")]
 
 
 class TestDisconnectedInstallation:
@@ -2272,3 +2634,29 @@ class TestDisconnectedInstallation:
 
         assert result == changes.HeadResult("ok", HEAD_X)
         head.assert_called_once()
+
+
+def test_drawer_scanned_commit_with_branch_ref_remains_watched(
+    settings, user, workspace, gh, gates, scheduled
+):
+    settings.HARNESS_PROVIDER = "hosted"
+    api = APIClient()
+    api.force_authenticate(user=user)
+    body = _body(values=VALUES)
+    body["source"].update(ref="main", commit_sha=HEAD_X)
+    environment = _job(_post(api, workspace, body))
+    assert "agent_source_explicit_commit" not in (
+        environment.payload.get("metadata") or {}
+    )
+    a1 = environment.agent_version
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        state=HostedHarnessJob.State.COMPLETED
+    )
+    gh.heads[("acme/agent", "main")] = HEAD_Y
+
+    assert _observe(environment) == {str(environment.id): "created"}
+    [row] = _push_rows(environment)
+    assert row.source["commit_sha"] == HEAD_Y
+    assert _defaults(environment) == [a1.id]
+    assert _preflight(row.agent_version).status == "passed"
+    assert _defaults(environment) == [row.agent_version_id]

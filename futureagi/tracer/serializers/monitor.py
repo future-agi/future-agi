@@ -1,5 +1,7 @@
 import json
+import math
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from accounts.serializers.user import UserSerializer
@@ -7,6 +9,7 @@ from tfc.utils.api_serializers import (
     ApiErrorObjectSerializer,
     ApiErrorResponseSerializer,
 )
+from tfc.utils.email_fields import IDNAEmailField
 from tfc.utils.serializer_fields import JsonValueField
 from tfc.utils.ssrf_guard import SsrfBlocked
 from tfc.utils.webhook_delivery import validate_webhook_url
@@ -17,6 +20,7 @@ from tracer.models.monitor import (
     ThresholdCalculationMethodChoices,
     UserAlertMonitor,
     UserAlertMonitorLog,
+    mask_delivery_credential,
 )
 from tracer.models.observation_span import ObservationSpan
 from tracer.models.project import Project
@@ -27,6 +31,7 @@ from tracer.serializers.filters import (
     filter_list_query_param_field,
 )
 from tracer.utils.monitor import uses_choice_threshold
+from tracer.validators import validate_slack_webhook_url
 
 OBSERVATION_SPAN_TYPES = [t[0] for t in ObservationSpan.OBSERVATION_SPAN_TYPES]
 
@@ -79,7 +84,7 @@ class UserAlertMonitorListItemSerializer(serializers.Serializer):
     updated_at = serializers.DateTimeField()
     metric_type = serializers.CharField()
     filters = serializers.JSONField(allow_null=True)
-    status = serializers.ChoiceField(choices=["triggered", "healthy"])
+    status = serializers.ChoiceField(choices=["triggered", "healthy", "needs_project"])
     no_of_alerts = serializers.IntegerField(min_value=0)
     last_triggered = serializers.DateTimeField(allow_null=True)
     is_mute = serializers.BooleanField()
@@ -110,12 +115,31 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     # Switching from email to webhook explicitly clears the email channel.
     notification_emails = serializers.ListField(
-        child=serializers.EmailField(), required=False, allow_empty=True
+        child=IDNAEmailField(), required=False, allow_empty=True
     )
+    slack_webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
+    webhook_url = serializers.URLField(
+        max_length=200, required=False, allow_null=True, allow_blank=True
+    )
+
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        return super().build_standard_field(field_name, model_field)
 
     class Meta:
         model = UserAlertMonitor
         fields = "__all__"
+        extra_kwargs = {
+            "slack_webhook_url": {"validators": [validate_slack_webhook_url]},
+        }
         read_only_fields = (
             "last_checked_at",
             "last_derived_run_id",
@@ -148,11 +172,40 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
 
     def validate_webhook_url(self, value):
         if value:
+            if (
+                self.instance is not None
+                and isinstance(value, str)
+                and "****" in value
+                and value == mask_delivery_credential(self.instance.webhook_url)
+            ):
+                return self.instance.webhook_url
             try:
                 validate_webhook_url(value)
             except SsrfBlocked as error:
                 raise serializers.ValidationError(str(error)) from None
         return value
+
+    def validate_slack_webhook_url(self, value):
+        if value:
+            if (
+                self.instance is not None
+                and isinstance(value, str)
+                and "****" in value
+                and value == mask_delivery_credential(self.instance.slack_webhook_url)
+            ):
+                return self.instance.slack_webhook_url
+            try:
+                validate_webhook_url(value)
+            except SsrfBlocked as error:
+                raise serializers.ValidationError(str(error)) from None
+        return value
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in ("slack_webhook_url", "webhook_url"):
+            if data.get(field_name):
+                data[field_name] = mask_delivery_credential(data[field_name])
+        return data
 
     def validate_notification_emails(self, value):
         if value and len(value) > 5:
@@ -362,6 +415,15 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         else:
             full_data = validated_data
 
+        # Enabling a muted row can reuse a destination saved before validation.
+        if self.instance and self.instance.is_mute and data.get("is_mute") is False:
+            try:
+                validate_slack_webhook_url(full_data.get("slack_webhook_url"))
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(
+                    {"slack_webhook_url": exc.messages}
+                ) from None
+
         project = full_data.get("project")
         organization = full_data.get("organization")
         name = full_data.get("name")
@@ -386,7 +448,30 @@ class UserAlertMonitorSerializer(serializers.ModelSerializer):
         return validated_data
 
 
-class UserAlertMonitorBulkMuteRequestSerializer(StrictInputSerializer):
+class UserAlertMonitorBulkSelectionFilterSerializer(serializers.Serializer):
+    """List filters a ``select_all`` bulk action applies, as the list does."""
+
+    # Not trimmed: the list reads these query parameters as sent, so a bulk
+    # action must match the same rows the list showed.
+    search_text = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False
+    )
+    project_id = serializers.ListField(
+        child=serializers.UUIDField(), required=False, default=list
+    )
+    status = serializers.ListField(
+        child=serializers.ChoiceField(choices=["triggered", "healthy"]),
+        required=False,
+        default=list,
+    )
+    metric_type = serializers.ListField(
+        child=serializers.CharField(trim_whitespace=False), required=False, default=list
+    )
+
+
+class UserAlertMonitorBulkMuteRequestSerializer(
+    StrictInputSerializer, UserAlertMonitorBulkSelectionFilterSerializer
+):
     ids = serializers.ListField(
         child=serializers.UUIDField(),
         required=False,
@@ -618,10 +703,27 @@ class UserAlertMonitorDetailSerializer(serializers.ModelSerializer):
     metric_name = serializers.SerializerMethodField()
     created_by = UserSerializer(read_only=True)
 
+    def build_standard_field(self, field_name, model_field):
+        if field_name in ("slack_webhook_url", "webhook_url"):
+            return serializers.URLField, {
+                "required": False,
+                "allow_blank": True,
+                "allow_null": True,
+                "max_length": 200,
+            }
+        return super().build_standard_field(field_name, model_field)
+
     class Meta:
         model = UserAlertMonitor
         # fields = "__all__"
         exclude = ["deleted_at", "deleted", "organization", "logs"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        for field_name in ("slack_webhook_url", "webhook_url"):
+            if data.get(field_name):
+                data[field_name] = mask_delivery_credential(data[field_name])
+        return data
 
     def get_metric_name(self, obj):
         if obj.metric_type == MonitorMetricTypeChoices.EVALUATION_METRICS.value:
@@ -703,16 +805,19 @@ class FetchGraphSerializer(StrictInputSerializer):
     )
 
 
-_FETCH_GRAPH_POINT_SCHEMA = {
-    "type": "object",
-    "required": ["timestamp", "value"],
-    "properties": {
-        "timestamp": {"type": "string"},
-        "value": {"type": "number"},
-        "primary_traffic": {"type": "number"},
-    },
-    "additionalProperties": True,
-}
+def _fetch_graph_point_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["timestamp", "value"],
+        "properties": {
+            "timestamp": {"type": "string"},
+            "value": {"type": "number", **({"x-nullable": True} if nullable else {})},
+            "primary_traffic": {"type": "number"},
+        },
+        "additionalProperties": True,
+    }
+
+
 _FETCH_GRAPH_METADATA_PROPERTIES = {
     "query_complete": {"type": "boolean"},
     "query_status": {
@@ -731,19 +836,27 @@ _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA = {
     "type": "string",
     "enum": list(OBSERVE_GRAPH_METRIC_STATISTIC_CHOICES),
 }
-_FETCH_GRAPH_SERIES_SCHEMA = {
-    "type": "object",
-    "required": ["data", "query_complete", "query_status", "query_sampled"],
-    "properties": {
-        "metric_name": {"type": "string"},
-        "id": {"type": "string"},
-        "name": {"type": "string"},
-        # System-metric series only; latency is always "mean".
-        "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
-        "data": {"type": "array", "items": _FETCH_GRAPH_POINT_SCHEMA},
-        **_FETCH_GRAPH_METADATA_PROPERTIES,
-    },
-}
+
+
+def _fetch_graph_series_schema(*, nullable=False):
+    return {
+        "type": "object",
+        "required": ["data", "query_complete", "query_status", "query_sampled"],
+        "properties": {
+            "metric_name": {"type": "string"},
+            "id": {"type": "string"},
+            "name": {"type": "string"},
+            # System-metric series only; latency is always "mean".
+            "metric_statistic": _FETCH_GRAPH_METRIC_STATISTIC_SCHEMA,
+            "data": {
+                "type": "array",
+                "items": _fetch_graph_point_schema(nullable=nullable),
+            },
+            **_FETCH_GRAPH_METADATA_PROPERTIES,
+        },
+    }
+
+
 _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     "type": "object",
     "required": [
@@ -757,7 +870,7 @@ _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     ],
     "properties": {
         **{
-            metric: {"type": "array", "items": _FETCH_GRAPH_POINT_SCHEMA}
+            metric: {"type": "array", "items": _fetch_graph_point_schema()}
             for metric in ("latency", "tokens", "cost", "traffic")
         },
         "system_metric_statistics": {
@@ -768,9 +881,11 @@ _FETCH_ALL_SYSTEM_METRICS_SCHEMA = {
     },
     "additionalProperties": True,
 }
+# A populated evaluation bucket can have traffic but no resolved verdict.
+_FETCH_NULLABLE_SERIES_SCHEMA = _fetch_graph_series_schema(nullable=True)
 _FETCH_EVAL_GRAPH_SERIES_SCHEMA = {
     "type": "array",
-    "items": _FETCH_GRAPH_SERIES_SCHEMA,
+    "items": _FETCH_NULLABLE_SERIES_SCHEMA,
 }
 
 
@@ -779,13 +894,13 @@ class FetchGraphResultField(serializers.JSONField):
 
     class Meta:
         swagger_schema_fields = {
-            **_FETCH_GRAPH_SERIES_SCHEMA,
+            **_FETCH_NULLABLE_SERIES_SCHEMA,
             "description": (
                 "A single system-metric series, an all-system-metrics bundle, "
                 "or an array of evaluation series."
             ),
             "x-one-of": [
-                _FETCH_GRAPH_SERIES_SCHEMA,
+                _fetch_graph_series_schema(),
                 _FETCH_ALL_SYSTEM_METRICS_SCHEMA,
                 _FETCH_EVAL_GRAPH_SERIES_SCHEMA,
             ],
@@ -807,3 +922,12 @@ class FetchGraphResponseSerializer(serializers.Serializer):
 
     status = serializers.BooleanField(default=True)
     result = FetchGraphResultField()
+
+
+def threshold_words(value):
+    """Return human-readable text for non-finite threshold floats, or None."""
+    if value is None or math.isfinite(value):
+        return None
+    if math.isnan(value):
+        return "Not a number"
+    return "Infinity" if value > 0 else "-Infinity"

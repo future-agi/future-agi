@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useRef } from "react";
 import { useEffect } from "react";
 import PropTypes from "prop-types";
 
@@ -11,9 +11,9 @@ import { usePathname } from "src/routes/hooks";
 import { useResponsive } from "src/hooks/use-responsive";
 import { useAuthContext } from "src/auth/hooks";
 
-import Logo from "src/components/logo";
 import Scrollbar from "src/components/scrollbar";
 import { NavSectionVertical } from "src/components/nav-section";
+import NavBrandRow from "src/sections/omega/shell/NavBrandRow";
 
 import { NAV } from "../config-layout";
 import {
@@ -35,7 +35,7 @@ import { useNavigate } from "react-router";
 export default function NavVertical({ openNav, onCloseNav }) {
   const { user } = useAuthContext();
   const pathname = usePathname();
-  const lgUp = useResponsive("up", "xs");
+  const lgUp = useResponsive("up", "md");
   const navigate = useNavigate();
   const navData = useNavData();
   const navUpgradeData = useNavUpgradeData();
@@ -51,17 +51,15 @@ export default function NavVertical({ openNav, onCloseNav }) {
   const workspaceNav = useWorkspaceSettingsNav(activeWorkspaceId);
   const { gatewayOpen, setGatewayOpen } = useGatewayOpen();
 
+  const previousPath = useRef(pathname);
   useEffect(() => {
-    if (openNav) {
-      onCloseNav();
-    }
-  }, [onCloseNav, openNav, pathname]);
+    if (previousPath.current !== pathname) onCloseNav();
+    previousPath.current = pathname;
+  }, [onCloseNav, pathname]);
 
-  // Sync settings sidebar visibility with URL on page reload
+  // Settings sidebar follows the URL, so a redirect out of settings closes it.
   useEffect(() => {
-    if (pathname.includes("/settings/")) {
-      setSettingOpen(true);
-    }
+    setSettingOpen(pathname.includes("/settings/"));
   }, [pathname, setSettingOpen]);
 
   // Auto-open gateway panel when on gateway routes, close when leaving
@@ -97,7 +95,7 @@ export default function NavVertical({ openNav, onCloseNav }) {
           pt: "8px",
         }}
       >
-        <Logo sx={{ mb: 0 }} />
+        <NavBrandRow showCollapse={lgUp} />
         <WorkspaceSwitcher />
         <NavSectionVertical
           data={navDashboardData}
@@ -281,7 +279,7 @@ export default function NavVertical({ openNav, onCloseNav }) {
     <Box
       sx={{
         flexShrink: { xs: 0 },
-        width: { xs: NAV.W_VERTICAL - 40 },
+        width: { xs: 0, md: NAV.W_VERTICAL - 40 },
         position: "relative",
         backgroundColor: "background.default",
         height: "100vh",

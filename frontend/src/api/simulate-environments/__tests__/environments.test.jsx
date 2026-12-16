@@ -46,7 +46,6 @@ const {
   useBuildEnvironment,
   useUploadSecretFile,
   useRunSimulation,
-  useAdoptTemplate,
   useAddRunEvaluation,
   useRemoveAppliedEvaluation,
   useEnvironmentRunTest,
@@ -185,24 +184,30 @@ describe("useMyEnvironments", () => {
         },
       ],
     });
-    const { Wrapper } = makeWrapper();
-    const filters = { search: "", status: "", agentType: "", agentId: "u1" };
-    renderHook(() => useMyEnvironments({ page: 0, pageSize: 25, filters }), {
-      wrapper: Wrapper,
-    });
-    await waitFor(
-      () =>
+    // The poll waits seconds between reads: move the clock rather than wait it out.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { Wrapper } = makeWrapper();
+      const filters = { search: "", status: "", agentType: "", agentId: "u1" };
+      renderHook(() => useMyEnvironments({ page: 0, pageSize: 25, filters }), {
+        wrapper: Wrapper,
+      });
+      await waitFor(() =>
+        expect(listHarnessEnvironments).toHaveBeenCalledTimes(1),
+      );
+      await vi.advanceTimersByTimeAsync(10000);
+      await waitFor(() =>
         expect(
           listHarnessEnvironments.mock.calls.length,
         ).toBeGreaterThanOrEqual(2),
-      {
-        timeout: 5000,
-      },
-    );
-    for (const [args] of listHarnessEnvironments.mock.calls) {
-      expect(args).toEqual({ page: 1, limit: 25, agentDefinitionId: "u1" });
+      );
+      for (const [args] of listHarnessEnvironments.mock.calls) {
+        expect(args).toEqual({ page: 1, limit: 25, agentDefinitionId: "u1" });
+      }
+    } finally {
+      vi.useRealTimers();
     }
-  }, 10000);
+  });
 
   it("requests the 1-indexed page for a later table page", async () => {
     const { Wrapper } = makeWrapper();
@@ -250,19 +255,122 @@ describe("useMyEnvironments", () => {
       return { queryClient, query, unmount: view.unmount };
     };
 
-    it("polls every 3s while a row is still building", async () => {
+    it("polls every 10s while a row is still building", async () => {
       listHarnessEnvironments.mockResolvedValue({
         count: 1,
         results: [envRow("env-b", "building")],
       });
       const { query, unmount } = await renderList();
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
+    it("polls while a design is drafting or awaiting approval", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 1,
+        results: [envRow("env-d", "designing")],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      queryClient.setQueryData(query.queryKey, {
+        count: 1,
+        results: [
+          { ...envRow("env-d", "awaiting_approval"), source_kind: "design" },
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 
     it("polls while one row is running among finished ones", async () => {
       const { query, unmount } = await renderList();
-      expect(query.options.refetchInterval(query)).toBe(3000);
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
+    it("polls slowly while the only building rows wait for approval", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 2,
+        results: [
+          { ...envRow("env-w", "building"), stage: "awaiting_approval" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-w", "building"), stage: "awaiting_approval" },
+          envRow("env-b", "building"),
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
+    it("polls slowly while the only live rows wait for user input", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 2,
+        results: [
+          { ...envRow("env-i", "needs_input"), stage: "awaiting_user_input" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-i", "needs_input"), stage: "awaiting_user_input" },
+          envRow("env-b", "building"),
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
+      unmount();
+    });
+
+    it("polls slowly for parked source_read_failed and source_needs_repair rows and stays at 10s while reading or applying sources", async () => {
+      listHarnessEnvironments.mockResolvedValue({
+        count: 2,
+        results: [
+          { ...envRow("env-f", "source_failed"), stage: "source_read_failed" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      const { queryClient, query, unmount } = await renderList();
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-r", "needs_review"), stage: "source_needs_repair" },
+          envRow("env-c", "completed"),
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(30000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 2,
+        results: [
+          { ...envRow("env-rs", "reading_sources"), stage: "reading_sources" },
+          { ...envRow("env-f", "source_failed"), stage: "source_read_failed" },
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
+
+      queryClient.setQueryData(query.queryKey, {
+        count: 1,
+        results: [
+          {
+            ...envRow("env-as", "applying_sources"),
+            stage: "applying_sources",
+          },
+        ],
+      });
+      expect(query.options.refetchInterval(query)).toBe(10000);
       unmount();
     });
 
@@ -384,6 +492,97 @@ describe("useBuildEnvironment", () => {
     expect(body.agent.connector).toBe("vapi");
     expect(body.agent.config).toMatchObject({ assistant_id: "asst_1" });
     expect(body.agent.secret_refs).toEqual(secretRefs);
+  });
+
+  it("sends the names the form marked required as required_env_names", async () => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        requiredEnvNames: ["OPENAI_API_KEY", "SEARCH_TOKEN"],
+      },
+      credentialValues: { OPENAI_API_KEY: "sk-x" },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect(body.source).toEqual({
+      kind: "archive",
+      archive_artifact_id: "src-1",
+    });
+    expect(body.required_env_names).toEqual(["OPENAI_API_KEY", "SEARCH_TOKEN"]);
+    expect("requiredEnvNames" in body).toBe(false);
+  });
+
+  it.each([
+    ["an empty list", []],
+    ["no list", undefined],
+  ])("sends no required_env_names for %s", async (_label, names) => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        ...(names ? { requiredEnvNames: names } : {}),
+      },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect("required_env_names" in body).toBe(false);
+  });
+
+  it("sends the groups the form needs one of as required_env_choices", async () => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        requiredEnvChoices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+      },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect(body.required_env_choices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect("requiredEnvChoices" in body).toBe(false);
+  });
+
+  it.each([
+    ["an empty list", []],
+    ["no list", undefined],
+  ])("sends no required_env_choices for %s", async (_label, choices) => {
+    const { Wrapper } = makeWrapper();
+    const { result } = renderHook(() => useBuildEnvironment(), {
+      wrapper: Wrapper,
+    });
+    await result.current.mutateAsync({
+      draft: {
+        kind: "upload",
+        folderName: "support-agent",
+        entry: "agent.py",
+        archive_artifact_id: "src-1",
+        ...(choices ? { requiredEnvChoices: choices } : {}),
+      },
+    });
+
+    const [body] = createHarnessJob.mock.calls[0];
+    expect("required_env_choices" in body).toBe(false);
   });
 
   it("keeps the client-minted id and skips create for a non-buildable draft", async () => {
@@ -517,18 +716,6 @@ describe("useRunSimulation", () => {
   });
 });
 
-describe("useAdoptTemplate", () => {
-  it("mints an env id from a template id without echoing the template", async () => {
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useAdoptTemplate(), {
-      wrapper: Wrapper,
-    });
-    const out = await result.current.mutateAsync("env-voice-support");
-    expect(out.envId).toMatch(/^env-/);
-    expect(out.templateId).toBeUndefined();
-  });
-});
-
 describe("useAddRunEvaluation", () => {
   it("posts the name on the run and returns the five counts", async () => {
     addRunEvaluation.mockResolvedValue({
@@ -589,6 +776,10 @@ describe("useAddRunEvaluation", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(invalidate).not.toHaveBeenCalledWith({
       queryKey: ["harness-environment", "env-1"],
+    });
+    // The run page behind it does refetch, so it shows grading without a reload.
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["simulation-run-results-v3", "ex-1"],
     });
   });
 

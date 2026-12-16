@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
@@ -18,6 +18,7 @@ from simulate.models.agent_setup import (
     AgentTool,
     AgentVersionSetup,
 )
+from simulate.models.agent_version import merged_snapshot
 
 logger = structlog.get_logger(__name__)
 
@@ -29,6 +30,8 @@ _SETUP_HASH = re.compile(r"sh1:[0-9a-f]{64}")
 _ESCAPED_NUL = re.compile(r"(?<!\\)(?:\\\\)*\\u0000")
 _INT_MAX = 2**31 - 1
 _UNIT_ID = re.compile(r"[a-z0-9][a-z0-9_.:-]{0,127}")
+# The name of an environment setting, as a reading cites the one its model is read from.
+_SETTING_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,254}")
 _TYPES = ("voice", "chat", "coding", "cua", "browser", "crawler")
 _KINDS = ("hosted", "source", "endpoint")
 _SHAPES = ("single_prompt", "state", "flow_node", "external")
@@ -250,10 +253,16 @@ def stored_agent_answer(agent_version: AgentVersion) -> StoredAgentAnswer | None
     ).first()
     if setup is None:
         return None
+    rebuilt = _rebuilt_agent(setup, with_raw_setup=False)
+    stored_tool_names = frozenset(tool["name"] for tool in rebuilt["tools"])
     return StoredAgentAnswer(
         agent={
-            **_rebuilt_agent(setup, with_raw_setup=False),
-            "extension": _shown_extension(setup.raw_setup),
+            **rebuilt,
+            "extension": _shown_extension(
+                setup.raw_setup,
+                from_code=setup.agent_kind == "source",
+                stored_tool_names=stored_tool_names,
+            ),
         },
         sdk_version=setup.sdk_version,
         stored_at=setup.created_at,
@@ -262,11 +271,97 @@ def stored_agent_answer(agent_version: AgentVersion) -> StoredAgentAnswer | None
     )
 
 
-def _shown_extension(raw_setup: Any) -> dict[str, Any]:
+def _shown_extension(
+    raw_setup: Any,
+    *,
+    from_code: bool,
+    stored_tool_names: Collection[str] = (),
+) -> dict[str, Any]:
+    """The parts of the extension the page shows. Only an agent read from its
+    code has a setting its model is read from or static tool-binding verdicts,
+    so no other kind shows them."""
     raw = raw_setup if isinstance(raw_setup, dict) else {}
     return {
-        name: raw[name] if isinstance(raw.get(name), dict) else None
-        for name in ("framework", "source")
+        **{
+            name: raw[name] if isinstance(raw.get(name), dict) else None
+            for name in ("framework", "source")
+        },
+        "model_source": (
+            _shown_model_source(raw.get("model_source")) if from_code else None
+        ),
+        "tool_binding": (
+            _shown_tool_binding(raw.get("tool_binding"), stored_tool_names)
+            if from_code
+            else None
+        ),
+    }
+
+
+def _shown_tool_binding(
+    part: Any, stored_tool_names: Collection[str]
+) -> dict[str, Any] | None:
+    """Static tool-binding verdicts from the reading, filtered to stored tool
+    names and closed binding codes; malformed path/line fields are dropped to None."""
+    if not isinstance(part, dict):
+        return None
+    raw_tools = part.get("tools")
+    if not isinstance(raw_tools, list):
+        return None
+    from simulate.services.harness_failure_attribution import (
+        TOOL_BINDING_CODES,
+        _is_valid_line,
+        _is_valid_relative_path,
+    )
+
+    allowed_names = frozenset(stored_tool_names)
+    shown: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for entry in raw_tools:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        if not isinstance(name, str) or name not in allowed_names or name in seen:
+            continue
+        binding = entry.get("binding")
+        if not isinstance(binding, str) or binding not in TOOL_BINDING_CODES:
+            continue
+        path = entry.get("path")
+        line = entry.get("line")
+        valid_path = path if _is_valid_relative_path(path) else None
+        valid_line = line if valid_path is not None and _is_valid_line(line) else None
+        seen.add(name)
+        shown.append(
+            {
+                "name": name,
+                "binding": binding,
+                "path": valid_path,
+                "line": valid_line,
+            }
+        )
+    if not shown:
+        return None
+    return {"tools": shown}
+
+
+def _shown_model_source(part: Any) -> dict[str, Any] | None:
+    """The setting the code reads its model from, so the page names it rather than
+    showing the code's default as the model in use. Only these three fields, each in
+    its own type; a part without a well-formed setting is not shown."""
+    if not isinstance(part, dict):
+        return None
+    setting = part.get("setting")
+    if not isinstance(setting, str) or not _SETTING_NAME.fullmatch(setting):
+        return None
+    path = part.get("path")
+    line = part.get("line")
+    return {
+        "setting": setting,
+        "path": path if isinstance(path, str) and path else None,
+        "line": (
+            line
+            if isinstance(line, int) and not isinstance(line, bool) and line >= 1
+            else None
+        ),
     }
 
 
@@ -428,10 +523,7 @@ def _fill_version_prompt(version: AgentVersion, agent: dict) -> None:
         return
     AgentVersion.no_workspace_objects.filter(id=version.id).update(
         description=prompt,
-        configuration_snapshot={
-            **(version.configuration_snapshot or {}),
-            "description": prompt,
-        },
+        configuration_snapshot=merged_snapshot(description=prompt),
     )
     if carried and runtime is not None:
         payload = dict(runtime.agent_payload)

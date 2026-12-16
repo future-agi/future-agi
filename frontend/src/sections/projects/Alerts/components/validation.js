@@ -28,7 +28,7 @@ export const AlertConfigValidationSchema = z
     threshold_type: z.enum(
       ["static", "percentage_change", "anomaly_detection"],
       {
-        required_error: "Select an alert type",
+        error: "Select an alert type",
       },
     ),
     auto_threshold_time_window: z.union([z.string(), z.number()]).optional(),
@@ -43,8 +43,10 @@ export const AlertConfigValidationSchema = z
           : Number(val),
       z
         .number({
-          message: "Critical value is required",
-          invalid_type_error: "Critical value must be a number",
+          error: (iss) =>
+            iss.input === undefined
+              ? "Critical value is required"
+              : "Critical value must be a number",
         })
         .optional(),
     ),
@@ -55,20 +57,25 @@ export const AlertConfigValidationSchema = z
           : Number(val),
       z
         .number({
-          required_error: "Warning value is required",
-          invalid_type_error: "Warning value must be a number",
+          error: (iss) =>
+            iss.input === undefined
+              ? "Warning value is required"
+              : "Warning value must be a number",
         })
         .optional(),
     ),
     notification: z
       .object({
         method: z.enum(["email", "slack", "webhook"], {
-          required_error: "Select notification method",
+          error: "Select notification method",
         }),
         emails: z
           .array(z.string().email("Invalid email address"))
           .max(5, "To add more email id's contact sales")
           .optional(),
+        // Set by allowStoredNoEmails for an edit of an alert stored without
+        // recipients.
+        keepNoEmails: z.boolean().optional(),
         slack: z
           .object({
             webhookUrl: z.string().optional(),
@@ -82,7 +89,7 @@ export const AlertConfigValidationSchema = z
           .optional(),
       })
       .superRefine((notif, ctx) => {
-        if (notif.method === "email") {
+        if (notif.method === "email" && !notif.keepNoEmails) {
           if (!notif.emails || notif.emails.length === 0) {
             ctx.addIssue({
               path: ["emails"],
@@ -401,11 +408,7 @@ export function getDefaultAlertConfigValues(existingConfig = {}) {
       scaleDefaults.warning,
     ),
     notification: {
-      method: webhookUrl
-        ? "webhook"
-        : slackWebhookUrl
-          ? "slack"
-          : "email",
+      method: webhookUrl ? "webhook" : slackWebhookUrl ? "slack" : "email",
       emails: notificationEmails || [],
       slack: {
         webhookUrl: slackWebhookUrl || "",

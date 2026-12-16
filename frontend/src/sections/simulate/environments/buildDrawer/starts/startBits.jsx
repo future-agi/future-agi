@@ -12,7 +12,9 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { copyToClipboard } from "src/utils/utils";
 import CopyField from "../../components/CopyField";
-import { HintLine, MONO } from "../forms/formBits";
+import DisabledReason from "../../components/DisabledReason";
+import { DISABLED_FALLBACK } from "../../panels/preflightCopy";
+import { MONO } from "../forms/formBits";
 import {
   BTN_SX,
   PANEL_SX,
@@ -128,33 +130,13 @@ StartCard.propTypes = {
   sx: PropTypes.object,
 };
 
-/** An icon and a line, with the rest in a tooltip. */
-export function IconLine({ icon, text, hint }) {
-  return (
-    <Stack direction="row" spacing={1.25} alignItems="flex-start">
-      <Iconify
-        icon={icon}
-        width={16}
-        sx={{ color: "text.secondary", flexShrink: 0, mt: "2px" }}
-      />
-      <Typography component="div" sx={{ ...T13, color: "text.secondary" }}>
-        {hint ? <HintLine text={text} hint={hint} /> : text}
-      </Typography>
-    </Stack>
-  );
-}
-IconLine.propTypes = {
-  icon: PropTypes.string.isRequired,
-  text: PropTypes.node,
-  hint: PropTypes.string,
-};
-
 /**
  * The start's own bottom row: why it can't go yet, then its action. It
  * sticks to the drawer's bottom edge.
  */
 export function StartFooter({
   hint,
+  alwaysShowHint = false,
   disabled,
   onClick,
   label = "Build environment",
@@ -178,28 +160,31 @@ export function StartFooter({
         ...sx,
       }}
     >
-      {disabled && hint ? (
+      {(disabled || alwaysShowHint) && hint ? (
         <Typography sx={{ ...T12, color: "text.secondary" }}>{hint}</Typography>
       ) : (
         <Box />
       )}
-      <Button
-        size="medium"
-        variant="contained"
-        color="primary"
-        disabled={disabled}
-        onClick={onClick}
-        startIcon={<Iconify icon={icon} width={14} />}
-        endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
-        sx={BTN_SX}
-      >
-        {label}
-      </Button>
+      <DisabledReason disabled={disabled} reason={hint || DISABLED_FALLBACK}>
+        <Button
+          size="medium"
+          variant="contained"
+          color="primary"
+          disabled={disabled}
+          onClick={onClick}
+          startIcon={<Iconify icon={icon} width={14} />}
+          endIcon={<Iconify icon="solar:alt-arrow-right-linear" width={14} />}
+          sx={BTN_SX}
+        >
+          {label}
+        </Button>
+      </DisabledReason>
     </Stack>
   );
 }
 StartFooter.propTypes = {
   hint: PropTypes.node,
+  alwaysShowHint: PropTypes.bool,
   disabled: PropTypes.bool,
   onClick: PropTypes.func.isRequired,
   label: PropTypes.node,
@@ -345,10 +330,19 @@ export function LocalSteps({ steps }) {
               component="div"
               sx={{ ...T12, color: "text.secondary", mb: 1 }}
             >
-              {s.hint ? <HintLine text={s.body} hint={s.hint} /> : s.body}
+              {s.body}
             </Typography>
             {s.extra}
-            <CopyField value={s.cmd} wrap />
+            {s.cmd.includes("\n") ? (
+              <CodeBlock code={s.cmd} />
+            ) : (
+              <CopyField value={s.cmd} wrap />
+            )}
+            {s.hint && (
+              <Typography sx={{ ...T12, color: "text.secondary", mt: 0.75 }}>
+                {s.hint}
+              </Typography>
+            )}
           </Box>
         </Stack>
       ))}

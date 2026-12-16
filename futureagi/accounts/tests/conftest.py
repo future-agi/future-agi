@@ -74,3 +74,88 @@ def _bypass_plan_entitlement_check_for_accounts_tests():
         side_effect=check_feature,
     ):
         yield
+
+
+@pytest.fixture(autouse=True)
+def deliver_reset_mail_inline(monkeypatch):
+    """Exercise link issuance/confirmation without a live Temporal server."""
+    from accounts.services import password_reset
+    from tfc.temporal.drop_in import get_activity_by_name
+
+    task = password_reset.send_password_reset_email
+    deliver = get_activity_by_name(task.name)["func"]
+    # Use the registered handler on the test's open DB transaction; only a
+    # real worker owns the connection that it closes between activities.
+    monkeypatch.setattr(task, "apply_async", lambda *, args, **options: deliver(*args))
+    monkeypatch.setattr(password_reset, "track_mixpanel_event", lambda *args: None)
+
+
+# A monitor with two alert recipients, for the unsubscribe tests (TH-9836).
+@pytest.fixture
+def monitor(db, organization, workspace):
+    from model_hub.models.ai_model import AIModel
+    from tracer.models.monitor import UserAlertMonitor
+    from tracer.models.project import Project
+
+    project = Project.objects.create(
+        name="Unsub Observe",
+        organization=organization,
+        workspace=workspace,
+        model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+        trace_type="observe",
+    )
+    return UserAlertMonitor.objects.create(
+        organization=organization,
+        workspace=workspace,
+        project=project,
+        name="Errors",
+        metric_type="count_of_errors",
+        threshold_operator="greater_than",
+        threshold_type="static",
+        critical_threshold_value=0.1,
+        alert_frequency=60,
+        notification_emails=["oncall@example.com", "Lead@Example.com"],
+    )
+
+
+@pytest.fixture
+def listed_example_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    """List provider.example.invalid in the common shared-provider set."""
+    from tfc.constants import email
+
+    monkeypatch.setattr(
+        email,
+        "SHARED_MAIL_PROVIDER_DOMAINS",
+        email.SHARED_MAIL_PROVIDER_DOMAINS | {"provider.example.invalid"},
+    )
+
+
+@pytest.fixture(autouse=True)
+def _captcha_off_by_default(monkeypatch):
+    # Account-flow tests do not need a provider. Policy tests enable it explicitly.
+    monkeypatch.setattr("accounts.views.signup.RECAPTCHA_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
+def _signup_caps_off(settings):
+    """Leave the sign-up caps off unless a test turns them on.
+
+    They count in the process-wide test cache, so suites that sign up several
+    accounts from one address and domain would otherwise hit them depending on
+    test order. ``test_signup_rate_limits.py`` sets its own limits.
+    """
+    settings.SIGNUP_MAX_PER_IP_PER_DAY = 0
+    settings.SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY = 0
+    settings.SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY = 0
+
+
+@pytest.fixture
+def signed_in_client(user, workspace):
+    """API client carrying the user's own sign-in, as the web app sends it.
+
+    ``auth_client`` forces the user in with no token, the way a connected app's
+    call reaches the API, so endpoints that need the user's own sign-in refuse it.
+    """
+    from tfc.tests.sign_in import password_sign_in
+
+    return password_sign_in(user, workspace)

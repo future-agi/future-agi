@@ -7,6 +7,8 @@ import {
   completedStageCount,
   environmentName,
   errorMessage,
+  isAdaptationApproval,
+  isAdaptationYes,
   STAGE_STATE,
   stageState,
   stages,
@@ -352,5 +354,55 @@ describe("environmentName", () => {
         source: { kind: "archive", archive_artifact_id: "abc123" },
       }),
     ).toBe("\u2014");
+  });
+});
+
+describe("isAdaptationApproval", () => {
+  it("knows the workbench's approval question by how it opens", () => {
+    expect(
+      isAdaptationApproval({ prompt: "Use this binding for ShopMate on retail?" }),
+    ).toBe(true);
+    expect(isAdaptationApproval({ prompt: "Which tool cancels?" })).toBe(false);
+    expect(isAdaptationApproval(null)).toBe(false);
+  });
+
+  it("takes only the workbench's own yes answers as approval", () => {
+    for (const yes of ["yes", " Yes ", "y", "approve", "approved", "ok", "true"])
+      expect(isAdaptationYes(yes)).toBe(true);
+    for (const other of ["no", "yes, but change get_order", "", undefined])
+      expect(isAdaptationYes(other)).toBe(false);
+  });
+});
+
+describe("errorMessage public_base_url handling", () => {
+  it("maps public_base_url_missing and public_base_url_invalid to actionable copy without env-var names", () => {
+    const missing = errorMessage({
+      response: {
+        status: 500,
+        data: {
+          error: "public_base_url_missing",
+          message: "HARNESS_PUBLIC_BASE_URL is required for hosted callback URLs",
+        },
+      },
+    });
+    expect(missing).not.toContain("HARNESS_PUBLIC_BASE_URL");
+    expect(missing).toContain("HTTPS");
+
+    const invalid = errorMessage({
+      response: {
+        status: 500,
+        data: {
+          error: "public_base_url_invalid",
+          message: "HARNESS_PUBLIC_BASE_URL must be an HTTPS URL",
+        },
+      },
+    });
+    expect(invalid).not.toContain("HARNESS_PUBLIC_BASE_URL");
+    expect(invalid).toContain("HTTPS");
+
+    const rawString = errorMessage(
+      "HARNESS_PUBLIC_BASE_URL is required for hosted callback URLs",
+    );
+    expect(rawString).not.toContain("HARNESS_PUBLIC_BASE_URL");
   });
 });

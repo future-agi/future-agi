@@ -14,22 +14,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 const MARK = "SYNTHETIC_CREDENTIAL_VALUE_9f3a";
 
 const mocks = vi.hoisted(() => {
-  vi.stubEnv("VITE_MIXPANEL_TOKEN", "synthetic-project-token");
   return {
     formValues: {},
-    mixpanel: {
-      init: vi.fn(),
-      track: vi.fn(),
-      register: vi.fn(),
-      get_config: vi.fn(),
-      set_config: vi.fn(),
-      stop_session_recording: vi.fn(),
-    },
+    posthog: { capture: vi.fn() },
     post: vi.fn(),
   };
 });
 
-vi.mock("mixpanel-browser", () => ({ default: mocks.mixpanel }));
+vi.mock("src/utils/PostHog/posthog", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackPostHogEvent: mocks.posthog.capture,
+}));
 vi.mock("src/utils/axios", () => ({
   default: { post: mocks.post },
   endpoints: {
@@ -209,13 +204,13 @@ const cases = [
 ];
 
 const trackedProperties = (eventName) =>
-  mocks.mixpanel.track.mock.calls
+  mocks.posthog.capture.mock.calls
     .filter(([name]) => name === eventName)
     .map(([, properties]) => properties);
 
 describe("agent definition analytics events", () => {
   beforeEach(() => {
-    mocks.mixpanel.track.mockClear();
+    mocks.posthog.capture.mockClear();
     mocks.post.mockReset();
     mocks.post.mockResolvedValue({
       data: { agent: { id: "agent-1" }, version: { id: "v1" } },
@@ -240,10 +235,10 @@ describe("agent definition analytics events", () => {
       const tracked = trackedProperties(Events.createAgentDefClicked);
       expect(tracked).toHaveLength(1);
       expect(tracked[0]).toEqual({ form_fields: expected });
-      expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(
+      expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(
         MARK,
       );
-      expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(
+      expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(
         "Synthetic",
       );
     },
@@ -287,10 +282,10 @@ describe("agent definition analytics events", () => {
         source: "agent_def",
         form_fields: expected,
       });
-      expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(
+      expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(
         MARK,
       );
-      expect(JSON.stringify(mocks.mixpanel.track.mock.calls)).not.toContain(
+      expect(JSON.stringify(mocks.posthog.capture.mock.calls)).not.toContain(
         "Synthetic",
       );
     },

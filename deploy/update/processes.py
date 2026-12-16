@@ -25,10 +25,54 @@ _FORBIDDEN_ENV = frozenset(('DOCKER_HOST', 'DOCKER_TLS_VERIFY', 'DOCKER_CERT_PAT
                             'GIT_CONFIG_COUNT', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'))
 
 
+# Closed classes for a failed child's stderr. Only the class name is ever
+# projected; the bytes themselves stay private (see StreamResult).
+STDERR_CLASSES = ('none', 'no_space', 'permission_denied', 'unexpected_eof', 'daemon_error',
+                  'tar_error', 'other')
+# Closed Docker container states a caller may attach after inspecting a helper.
+HELPER_STATES = ('created', 'running', 'paused', 'restarting', 'removing', 'exited', 'dead', 'unknown')
+# After the child closes its stdin, keep draining its stdout/stderr for at most
+# this long so its own exit code and stderr class are observable. A child that
+# closed stdin but stays alive still fails promptly, as PROCESS_FAILED.
+_BROKEN_INPUT_DRAIN_SECONDS = 5.0
+
+
+def stderr_class(data) -> str:
+    """Map private stderr bytes to one closed class; never returns the text."""
+    if not data:
+        return 'none'
+    if isinstance(data, str):
+        data = data.encode('utf-8', 'replace')
+    text = bytes(data[:65536]).lower()
+    if b'no space left on device' in text or b'disk quota exceeded' in text:
+        return 'no_space'
+    if b'permission denied' in text or b'operation not permitted' in text:
+        return 'permission_denied'
+    if b'unexpected eof' in text or b'unexpected end of' in text:
+        return 'unexpected_eof'
+    if b'error response from daemon' in text:
+        return 'daemon_error'
+    if text.startswith(b'tar: ') or b'\ntar: ' in text or b'/bin/tar: ' in text:
+        return 'tar_error'
+    return 'other'
+
+
 class ProcessError(RuntimeError):
-    def __init__(self, reason_code: ReasonCode, *, uncertain: bool = False):
+    """Typed refusal. Optional diagnostics are closed values, never output text.
+
+    returncode is the child's own exit status when it exited before cleanup
+    (None when it was still running and had to be stopped, or never started).
+    stderr_class is one of STDERR_CLASSES; helper_state one of HELPER_STATES.
+    """
+
+    def __init__(self, reason_code: ReasonCode, *, uncertain: bool = False,
+                 returncode: Optional[int] = None, stderr_class: Optional[str] = None,
+                 helper_state: Optional[str] = None):
         self.reason_code = ReasonCode(reason_code)
         self.uncertain = uncertain
+        self.returncode = returncode if type(returncode) is int else None
+        self.stderr_class = stderr_class if stderr_class in STDERR_CLASSES else None
+        self.helper_state = helper_state if helper_state in HELPER_STATES else None
         super().__init__(self.reason_code.value)
 
 
@@ -209,7 +253,8 @@ class ProcessSupervisor:
             result = self._run(args, cwd=cwd, env=env, timeout=timeout, _input=source)
         if identity(info) != identity(os.fstat(input_fd)) or source['sent'] != info.st_size:
             self.uncertain = True
-            raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True)
+            raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=result.returncode,
+                               stderr_class=stderr_class(result.stderr))
         return result
 
     def _run(self, args, *, cwd=None, env=None, check=False, timeout=None,
@@ -234,6 +279,18 @@ class ProcessSupervisor:
             raise ProcessError(ReasonCode.PROCESS_FAILED) from None
         deadline = time.monotonic() + budget
         buffers = {child.stdout: bytearray(), child.stderr: bytearray()}
+        # broken: the child closed its stdin before taking all input.
+        # exited: its own exit status, set only when it exited before cleanup.
+        state = dict(broken=False, exited=None)
+
+        def expired():
+            self.uncertain = True
+            if state['broken']:
+                # Outliving the short post-EPIPE drain is a failed child, not
+                # an operation timeout. Its remote effect is still unknown.
+                return ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True,
+                                    stderr_class=stderr_class(buffers[child.stderr]))
+            return ProcessError(ReasonCode.OPERATION_TIMEOUT, uncertain=True)
 
         def consume(pipe, chunk):
             if _stream is not None and pipe is child.stdout:
@@ -264,8 +321,7 @@ class ProcessSupervisor:
                     selector.register(child.stdin, selectors.EVENT_WRITE)
                 while selector.get_map():
                     if time.monotonic() >= deadline:
-                        self.uncertain = True
-                        raise ProcessError(ReasonCode.OPERATION_TIMEOUT, uncertain=True)
+                        raise expired()
                     for key, _ in selector.select(min(0.05, max(0, deadline - time.monotonic()))):
                         if key.fileobj is child.stdin:
                             if not _input['pending'] and _input['sent'] < _input['size']:
@@ -282,7 +338,15 @@ class ProcessSupervisor:
                                 except BlockingIOError:
                                     continue
                                 except BrokenPipeError:
-                                    raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True) from None
+                                    # The child closed its stdin early (normally because it
+                                    # exited). Stop feeding it but keep draining, briefly, so
+                                    # its own exit status and stderr class are observable.
+                                    # The short input is still refused after cleanup below.
+                                    selector.unregister(child.stdin)
+                                    child.stdin.close()
+                                    state['broken'] = True
+                                    deadline = min(deadline, time.monotonic() + _BROKEN_INPUT_DRAIN_SECONDS)
+                                    continue
                                 if count <= 0:
                                     raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True)
                                 _input['sent'] += count
@@ -308,15 +372,15 @@ class ProcessSupervisor:
                                 if not chunk:
                                     break
                                 if time.monotonic() >= deadline:
-                                    raise ProcessError(ReasonCode.OPERATION_TIMEOUT, uncertain=True)
+                                    raise expired()
                                 consume(pipe, chunk)
                         break
                 remaining = max(0.001, deadline - time.monotonic())
                 try:
                     child.wait(timeout=remaining)
                 except subprocess.TimeoutExpired:
-                    self.uncertain = True
-                    raise ProcessError(ReasonCode.OPERATION_TIMEOUT, uncertain=True) from None
+                    raise expired() from None
+                state['exited'] = child.returncode
         except BaseException:
             self.uncertain = True
             raise
@@ -334,10 +398,12 @@ class ProcessSupervisor:
                 signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
         if _input is not None and _input['sent'] != _input['size']:
             self.uncertain = True
-            raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True)
+            raise ProcessError(ReasonCode.PROCESS_FAILED, uncertain=True, returncode=state['exited'],
+                               stderr_class=stderr_class(buffers[child.stderr]))
         stdout, stderr = (bytes(buffers[pipe]) for pipe in (child.stdout, child.stderr))
+        failure_class = stderr_class(stderr)
         if text:
             stdout, stderr = stdout.decode('utf-8', 'replace'), stderr.decode('utf-8', 'replace')
         if check and child.returncode:
-            raise ProcessError(ReasonCode.PROCESS_FAILED)
+            raise ProcessError(ReasonCode.PROCESS_FAILED, returncode=child.returncode, stderr_class=failure_class)
         return subprocess.CompletedProcess(args, child.returncode, stdout, stderr)

@@ -2,13 +2,16 @@ package gemini
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
 	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 )
 
@@ -60,11 +63,51 @@ type geminiPart struct {
 // before using the id as a Gemini functionResponse.Name (see toolCallIDName),
 // otherwise the next turn sends "call_<hex>::sig::<sig>" as the function name and
 // Gemini rejects it because it no longer matches the functionCall name.
+//
+// The id has two forms. The current one uses only letters, digits, "_" and "-"
+// ("call_<hex>-sig-<base64url signature>"), the characters an Anthropic
+// tool_use id may hold (^[a-zA-Z0-9_-]+$): a client of the Anthropic Messages
+// route may sanitize or reject an id with ":", "+", "/" or "=" in it, which
+// loses the signature. The legacy form, "call_<hex>::sig::<signature>", is still
+// read, for conversations whose earlier turns carry it, and is written only for
+// a signature that is not canonical padded base64.
 const toolCallIDDelim = "::sig::"
+
+// toolCallIDSafeDelim separates the id from a base64url signature.
+const toolCallIDSafeDelim = "-sig-"
+
+var (
+	// plainToolCallID is the id models.NewToolCallID makes.
+	plainToolCallID = regexp.MustCompile(`^call_[0-9a-f]{16}$`)
+	// safeSigToolCallID is plainToolCallID plus a base64url signature.
+	safeSigToolCallID = regexp.MustCompile(`^(call_[0-9a-f]{16})-sig-([A-Za-z0-9_-]+)$`)
+	// stdBase64 is canonical padded standard base64.
+	stdBase64 = regexp.MustCompile(`^[A-Za-z0-9+/]+={0,2}$`)
+)
+
+// packToolCallID attaches a thoughtSignature to a synthetic tool_call id. With
+// no signature the id is returned unchanged.
+func packToolCallID(id, signature string) string {
+	if signature == "" {
+		return id
+	}
+	if plainToolCallID.MatchString(id) && len(signature)%4 == 0 && stdBase64.MatchString(signature) {
+		safe := strings.NewReplacer("+", "-", "/", "_").Replace(strings.TrimRight(signature, "="))
+		return id + toolCallIDSafeDelim + safe
+	}
+	return id + toolCallIDDelim + signature
+}
 
 // toolCallIDSignature recovers the base64 thoughtSignature smuggled into a
 // synthetic tool_call id, or "" if none was packed in.
 func toolCallIDSignature(id string) string {
+	if m := safeSigToolCallID.FindStringSubmatch(id); m != nil {
+		std := strings.NewReplacer("-", "+", "_", "/").Replace(m[2])
+		if pad := (4 - len(std)%4) % 4; pad < 3 {
+			std += strings.Repeat("=", pad)
+		}
+		return std
+	}
 	if idx := strings.Index(id, toolCallIDDelim); idx != -1 {
 		return id[idx+len(toolCallIDDelim):]
 	}
@@ -75,11 +118,21 @@ func toolCallIDSignature(id string) string {
 // id, yielding the original identifier ("call_<hex>"). Safe on ids that never
 // carried a signature — they pass through unchanged.
 func toolCallIDName(id string) string {
+	if m := safeSigToolCallID.FindStringSubmatch(id); m != nil {
+		return m[1]
+	}
 	if idx := strings.Index(id, toolCallIDDelim); idx != -1 {
 		return id[:idx]
 	}
 	return id
 }
+
+// dummyThoughtSignature is Google's documented fallback sentinel for
+// functionCall parts whose original thoughtSignature is unavailable (for
+// example, when a client rewrites tool_call ids, replays synthetic history, or
+// routes a prior turn from another provider). Both the Gemini API and Vertex AI
+// recognize this literal value and skip strict signature validation.
+const dummyThoughtSignature = "skip_thought_signature_validator"
 
 type geminiFileData struct {
 	MimeType string `json:"mimeType"`
@@ -198,10 +251,10 @@ func serverTool(tool models.Tool) (key string, config json.RawMessage, ok bool) 
 // went upstream without the tool, the model answered as best it could, and the
 // caller was billed for a reply that could not use the capability it asked
 // for. A tool is a capability, not a hint.
-func UnsupportedToolError(tool models.Tool) *models.APIError {
-	return models.ErrBadRequest("unsupported_tool", fmt.Sprintf(
-		"gemini does not support %s. Supported: a function tool, google_search, "+
-			"google_search_retrieval, url_context, code_execution.", toolName(tool)))
+func UnsupportedToolError() *models.APIError {
+	return models.ErrToolRefusal("unsupported_tool",
+		"gemini does not support an entry in tools. Supported: a function tool, google_search, "+
+			"google_search_retrieval, url_context, code_execution.")
 }
 
 // toolName is what to call a tools entry in a message to its caller.
@@ -239,7 +292,10 @@ func toolName(tool models.Tool) string {
 // has one job and many callers, and a validation error does not belong in its
 // return values.
 func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
-	var unsupported []models.Tool
+	return rejectUnsupportedTools(tools, true)
+}
+
+func rejectUnsupportedTools(tools []models.Tool, warnMixed bool) *models.APIError {
 	served := 0
 	for _, tool := range tools {
 		if tool.IsFunction() {
@@ -248,21 +304,19 @@ func RejectUnsupportedTools(tools []models.Tool) *models.APIError {
 		}
 		if _, _, ok := serverTool(tool); ok {
 			served++
-			continue
 		}
-		unsupported = append(unsupported, tool)
 	}
 
 	switch {
-	case len(unsupported) == 0:
+	case served == len(tools):
 		return nil
 	case served == 0:
-		return UnsupportedToolError(unsupported[0])
-	default:
+		return UnsupportedToolError()
+	case warnMixed:
 		slog.Warn("gemini: tool entries this provider cannot serve were left out of the request",
-			"dropped", len(unsupported), "kept", served, "first", toolName(unsupported[0]))
-		return nil
+			"dropped", len(tools)-served, "kept", served)
 	}
+	return nil
 }
 
 type geminiFuncDecl struct {
@@ -272,15 +326,25 @@ type geminiFuncDecl struct {
 }
 
 type geminiResponse struct {
-	Candidates    []geminiCandidate    `json:"candidates"`
-	UsageMetadata *geminiUsageMetadata `json:"usageMetadata,omitempty"`
-	ModelVersion  string               `json:"modelVersion,omitempty"`
+	Candidates []geminiCandidate `json:"candidates"`
+	// PromptFeedback.BlockReason is set when the prompt itself was blocked:
+	// no candidate is generated and usageMetadata counts the prompt only.
+	PromptFeedback *geminiPromptFeedback `json:"promptFeedback,omitempty"`
+	UsageMetadata  *geminiUsageMetadata  `json:"usageMetadata,omitempty"`
+	ModelVersion   string                `json:"modelVersion,omitempty"`
+}
+
+type geminiPromptFeedback struct {
+	BlockReason string `json:"blockReason,omitempty"`
 }
 
 type geminiCandidate struct {
-	Content           geminiContent            `json:"content"`
-	FinishReason      string                   `json:"finishReason,omitempty"`
-	GroundingMetadata *geminiGroundingMetadata `json:"groundingMetadata,omitempty"`
+	Content      geminiContent `json:"content"`
+	FinishReason string        `json:"finishReason,omitempty"`
+	// GroundingMetadata is the candidate's grounding (Google Search or
+	// Maps), kept as sent: translateResponse meters it (groundingUsage) and
+	// hands it to the caller unmodified (groundingAnnotations).
+	GroundingMetadata json.RawMessage `json:"groundingMetadata,omitempty"`
 }
 
 // geminiGroundingMetadata is what googleSearch returns beside the text: the
@@ -315,14 +379,19 @@ type urlCitationBody struct {
 	Title      string `json:"title,omitempty"`
 }
 
-// groundingAnnotations maps the grounded sources onto the message text.
+// groundingCitations maps the grounded web sources onto the message text, as
+// OpenAI url_citation annotations.
 //
 // Gemini reports which span each source supports separately, in
 // groundingSupports. That is not mapped: a source here spans the whole answer,
 // which is true but coarser than Gemini knows. Narrowing it is worth doing
 // when a caller needs the spans.
-func groundingAnnotations(meta *geminiGroundingMetadata, textLen int) json.RawMessage {
-	if meta == nil || len(meta.GroundingChunks) == 0 {
+func groundingCitations(raw json.RawMessage, textLen int) []urlCitation {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var meta geminiGroundingMetadata
+	if err := json.Unmarshal(raw, &meta); err != nil || len(meta.GroundingChunks) == 0 {
 		return nil
 	}
 	citations := make([]urlCitation, 0, len(meta.GroundingChunks))
@@ -339,26 +408,19 @@ func groundingAnnotations(meta *geminiGroundingMetadata, textLen int) json.RawMe
 			},
 		})
 	}
-	if len(citations) == 0 {
-		return nil
-	}
-	encoded, err := json.Marshal(citations)
-	if err != nil {
-		slog.Warn("gemini: could not encode grounding sources, dropping them", "error", err)
-		return nil
-	}
-	return encoded
+	return citations
 }
 
 type geminiUsageMetadata struct {
 	CachedContentTokenCount *int `json:"cachedContentTokenCount,omitempty"`
-	PromptTokenCount        int  `json:"promptTokenCount"`
-	CandidatesTokenCount    int  `json:"candidatesTokenCount"`
+	PromptTokenCount        *int `json:"promptTokenCount"`
+	CandidatesTokenCount    *int `json:"candidatesTokenCount"`
 	// Gemini reports thinking tokens separately from candidatesTokenCount but
 	// bills them as output. Fold them into CompletionTokens so thinking-on runs
 	// aren't under-billed (OpenAI's completion_tokens includes reasoning too).
-	ThoughtsTokenCount int `json:"thoughtsTokenCount"`
-	TotalTokenCount    int `json:"totalTokenCount"`
+	ThoughtsTokenCount      int `json:"thoughtsTokenCount"`
+	TotalTokenCount         int `json:"totalTokenCount"`
+	ToolUsePromptTokenCount int `json:"toolUsePromptTokenCount"`
 }
 
 type geminiErrorResponse struct {
@@ -391,17 +453,49 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		}
 	}
 
-	// Extract system messages.
+	// Hoist only leading system messages into systemInstruction so mid-conversation
+	// system messages stay inline and preserve Gemini/Vertex implicit prompt caching
+	// on the system prefix.
 	var systemParts []geminiPart
+	leadingSystem := true
+	lastWasInlineSystem := false
 	for _, msg := range req.Messages {
 		if msg.Role == "system" {
-			text := extractTextContent(msg.Content)
-			if text != "" {
-				systemParts = append(systemParts, geminiPart{Text: text})
+			if leadingSystem {
+				text := extractTextContent(msg.Content)
+				if text != "" {
+					systemParts = append(systemParts, geminiPart{Text: text})
+				}
+				continue
 			}
+
+			var inlineParts []geminiPart
+			if parts := translateVisionContent(msg.Content); parts != nil {
+				inlineParts = parts
+			} else if text := extractTextContent(msg.Content); text != "" {
+				inlineParts = []geminiPart{{Text: text}}
+			}
+			if len(inlineParts) == 0 {
+				continue
+			}
+
+			// Merge into an immediately preceding user turn (including a
+			// functionResponse user turn) to avoid consecutive user turns,
+			// which Gemini's generateContent API rejects.
+			if len(gr.Contents) > 0 && gr.Contents[len(gr.Contents)-1].Role == "user" {
+				last := &gr.Contents[len(gr.Contents)-1]
+				last.Parts = append(last.Parts, inlineParts...)
+			} else {
+				gr.Contents = append(gr.Contents, geminiContent{
+					Role:  "user",
+					Parts: inlineParts,
+				})
+			}
+			lastWasInlineSystem = true
 			continue
 		}
 
+		leadingSystem = false
 		gc := translateMessage(msg, toolCallNames)
 
 		// Coalesce consecutive tool-result messages into a single Gemini user
@@ -411,11 +505,30 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 		// content with N functionResponse parts, not N separate contents.
 		if msg.Role == "tool" && len(gr.Contents) > 0 {
 			last := &gr.Contents[len(gr.Contents)-1]
-			if isFunctionResponseContent(last) {
-				last.Parts = append(last.Parts, gc.Parts...)
+			if hasFunctionResponsePart(last) {
+				last.Parts = insertFunctionResponseParts(last.Parts, gc.Parts)
+				lastWasInlineSystem = false
 				continue
 			}
 		}
+
+		// If a mid-conversation system message just started or extended a user
+		// turn, merge the immediately following user turn into it so role
+		// alternation stays valid. Keep functionResponse parts leading the turn
+		// ahead of inline system text.
+		if lastWasInlineSystem && gc.Role == "user" && len(gr.Contents) > 0 {
+			last := &gr.Contents[len(gr.Contents)-1]
+			if last.Role == "user" {
+				if msg.Role == "tool" {
+					last.Parts = insertFunctionResponseParts(last.Parts, gc.Parts)
+				} else {
+					last.Parts = append(last.Parts, gc.Parts...)
+				}
+				lastWasInlineSystem = false
+				continue
+			}
+		}
+		lastWasInlineSystem = false
 		gr.Contents = append(gr.Contents, gc)
 	}
 
@@ -495,15 +608,22 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 
 	// Translate tools. A tool Gemini runs itself goes in its own entry of the
 	// tools array, beside the entry holding the caller's functions.
+	var decls []geminiFuncDecl
+	strictDecls := 0
 	if len(req.Tools) > 0 {
-		var decls []geminiFuncDecl
 		var serverTools []geminiToolDeclarations
 		for _, t := range req.Tools {
 			if t.IsFunction() {
+				params := t.Function.Parameters
+				if t.Function.Strict != nil && *t.Function.Strict {
+					strictDecls++
+				} else {
+					params = normalizeToolSchema(params)
+				}
 				decls = append(decls, geminiFuncDecl{
 					Name:                 t.Function.Name,
 					Description:          t.Function.Description,
-					ParametersJSONSchema: normalizeToolSchema(t.Function.Parameters),
+					ParametersJSONSchema: params,
 				})
 				continue
 			}
@@ -527,6 +647,14 @@ func translateRequest(req *models.ChatCompletionRequest) (*geminiRequest, string
 	if len(req.ToolChoice) > 0 {
 		if tc := translateToolChoice(req.ToolChoice); tc != nil {
 			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: tc}
+		}
+	}
+
+	if len(decls) > 0 && strictDecls == len(decls) {
+		if len(req.ToolChoice) == 0 || strings.TrimSpace(string(req.ToolChoice)) == "null" {
+			gr.ToolConfig = &geminiToolConfig{FunctionCallingConfig: &geminiFunctionCallingConfig{Mode: "VALIDATED"}}
+		} else if gr.ToolConfig != nil && gr.ToolConfig.FunctionCallingConfig.Mode == "AUTO" {
+			gr.ToolConfig.FunctionCallingConfig.Mode = "VALIDATED"
 		}
 	}
 
@@ -563,20 +691,35 @@ func buildThinkingConfig(extra map[string]json.RawMessage) *geminiThinkingConfig
 	return tc
 }
 
-// isFunctionResponseContent reports whether c is a Gemini user turn whose
-// parts are all functionResponse parts (the translated form of one or more
-// OpenAI tool-result messages). Used to merge parallel tool results into one
-// turn so the functionResponse count matches the model's functionCall count.
-func isFunctionResponseContent(c *geminiContent) bool {
+// hasFunctionResponsePart reports whether c is a Gemini user turn carrying at
+// least one functionResponse part (the translated form of one or more OpenAI
+// tool-result messages, possibly with an inline system reminder appended). Used
+// to merge parallel tool results into one turn so the functionResponse count
+// matches the model's functionCall count.
+func hasFunctionResponsePart(c *geminiContent) bool {
 	if c.Role != "user" || len(c.Parts) == 0 {
 		return false
 	}
 	for _, p := range c.Parts {
-		if p.FunctionResponse == nil {
-			return false
+		if p.FunctionResponse != nil {
+			return true
 		}
 	}
-	return true
+	return false
+}
+
+// insertFunctionResponseParts places incoming functionResponse parts directly
+// after any leading functionResponse parts and ahead of trailing text parts.
+func insertFunctionResponseParts(existing []geminiPart, incoming []geminiPart) []geminiPart {
+	idx := 0
+	for idx < len(existing) && existing[idx].FunctionResponse != nil {
+		idx++
+	}
+	merged := make([]geminiPart, 0, len(existing)+len(incoming))
+	merged = append(merged, existing[:idx]...)
+	merged = append(merged, incoming...)
+	merged = append(merged, existing[idx:]...)
+	return merged
 }
 
 func translateMessage(msg models.Message, toolCallNames map[string]string) geminiContent {
@@ -621,13 +764,24 @@ func translateMessage(msg models.Message, toolCallNames map[string]string) gemin
 
 	// Handle assistant messages with tool calls.
 	if msg.Role == "assistant" && len(msg.ToolCalls) > 0 {
-		for _, tc := range msg.ToolCalls {
+		for i, tc := range msg.ToolCalls {
 			// Recover the thoughtSignature we smuggled through the id on the
-			// outbound response (see translateResponse). Without restoring
-			// this, thinking-enabled Gemini 3+ models reject the request
-			// with "Function call is missing a thought_signature".
+			// outbound response (see translateResponse). Without a signature on
+			// the first functionCall part, thinking-enabled Gemini 3+ models
+			// reject the request with
+			// "Function call is missing a thought_signature". Fall back to
+			// Google's documented sentinel on the first functionCall part when
+			// no signature is available; sibling parallel calls keep whatever
+			// signature they carried (or none, matching Gemini's wire format).
+			sig := toolCallIDSignature(tc.ID)
+			if strings.TrimSpace(sig) == "" {
+				sig = ""
+			}
+			if i == 0 && sig == "" {
+				sig = dummyThoughtSignature
+			}
 			gc.Parts = append(gc.Parts, geminiPart{
-				ThoughtSignature: toolCallIDSignature(tc.ID),
+				ThoughtSignature: sig,
 				FunctionCall: &geminiFunctionCall{
 					Name: tc.Function.Name,
 					Args: json.RawMessage(tc.Function.Arguments),
@@ -844,8 +998,15 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 		var imageParts []geminiInlineData
 		var audioParts []geminiInlineData
 		var toolCalls []models.ToolCall
+		var pendingThoughtSig string
 
 		for _, part := range candidate.Content.Parts {
+			// Retain a signature emitted on a preceding non-call part (such as
+			// a thought summary part) so a following functionCall that omits
+			// its own signature still carries it across turns.
+			if part.FunctionCall == nil && strings.TrimSpace(part.ThoughtSignature) != "" {
+				pendingThoughtSig = part.ThoughtSignature
+			}
 			// Thought summaries (returned when includeThoughts is set) surface
 			// as reasoning_content — kept out of user-visible content but no
 			// longer discarded. Signatures still ride on the functionCall part.
@@ -866,15 +1027,17 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 				}
 			}
 			if part.FunctionCall != nil {
+				sig := part.ThoughtSignature
+				if strings.TrimSpace(sig) == "" {
+					sig = pendingThoughtSig
+				}
+				pendingThoughtSig = ""
 				// Random, not the part index: clients keep ids across rounds,
 				// so a per-response "call_1" repeats in the conversation.
-				toolCallID := models.NewToolCallID()
 				// Smuggle thoughtSignature through the id so it survives the
-				// OpenAI SDK round-trip and we can restore it on the next
-				// request — Gemini rejects subsequent turns otherwise.
-				if part.ThoughtSignature != "" {
-					toolCallID = toolCallID + toolCallIDDelim + part.ThoughtSignature
-				}
+				// OpenAI and Anthropic client round-trips and we can restore it
+				// on the next request: Gemini rejects subsequent turns otherwise.
+				toolCallID := packToolCallID(models.NewToolCallID(), sig)
 				toolCalls = append(toolCalls, models.ToolCall{
 					ID:   toolCallID,
 					Type: "function",
@@ -940,7 +1103,8 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 			msg.ReasoningContent = strings.Join(reasoningParts, "")
 		}
 		// Sources for a grounded answer, measured against the text the model
-		// produced rather than any multipart wrapper around it.
+		// produced rather than any multipart wrapper around it, beside the
+		// groundingMetadata as sent.
 		msg.Annotations = groundingAnnotations(candidate.GroundingMetadata, len(strings.Join(textParts, "")))
 
 		result.Choices = []models.Choice{
@@ -950,22 +1114,120 @@ func translateResponse(resp *geminiResponse, model string) *models.ChatCompletio
 				FinishReason: mapGeminiFinishReasonWithToolCalls(candidate.FinishReason, len(toolCalls) > 0),
 			},
 		}
+	} else if resp.promptBlocked() {
+		// A blocked prompt is a finished, empty answer, as SAFETY on a
+		// candidate is, rather than a response with no choice to read.
+		result.Choices = []models.Choice{{Index: 0, Message: models.Message{Role: "assistant"}, FinishReason: promptBlockedFinish}}
 	}
 
 	if resp.UsageMetadata != nil {
-		result.Usage = &models.Usage{
-			PromptTokens:     resp.UsageMetadata.PromptTokenCount,
-			CompletionTokens: resp.UsageMetadata.CandidatesTokenCount + resp.UsageMetadata.ThoughtsTokenCount,
-			TotalTokens:      resp.UsageMetadata.TotalTokenCount,
+		// A non-streamed response is complete: it closes generation.
+		result.Usage = resp.UsageMetadata.toUsage(true)
+	}
+	if stu := groundingUsage(resp.Candidates); stu != nil {
+		if result.Usage == nil {
+			result.Usage = &models.Usage{}
 		}
-		if cached := resp.UsageMetadata.CachedContentTokenCount; cached != nil {
-			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
-			raw := json.RawMessage(details)
-			result.Usage.PromptTokensDetails = &raw
-		}
+		result.Usage.ServerToolUse = stu
 	}
 
+	attachMedia(&result.Usage, resp, false)
 	return result
+}
+
+// groundingAnnotationType is the annotation that carries a candidate's
+// groundingMetadata on the translated message.
+const groundingAnnotationType = "grounding_metadata"
+
+// groundingAnnotations is a grounded candidate's annotations: one OpenAI
+// url_citation per web source (groundingCitations), which is the shape an
+// OpenAI client already reads, and then the candidate's groundingMetadata
+// itself, unmodified, as one annotation ({"type": "grounding_metadata",
+// "grounding_metadata": {...}}). The Gemini API terms require the Search
+// Suggestion (searchEntryPoint) to be shown with the Grounded Results and
+// forbid modifying them, so the metadata is passed through as sent, and the
+// gateway never touches the text. nil when the candidate was not grounded.
+func groundingAnnotations(metadata json.RawMessage, textLen int) json.RawMessage {
+	if len(metadata) == 0 || string(metadata) == "null" {
+		return nil
+	}
+	type groundingAnnotation struct {
+		Type              string          `json:"type"`
+		GroundingMetadata json.RawMessage `json:"grounding_metadata"`
+	}
+	citations := groundingCitations(metadata, textLen)
+	list := make([]any, 0, len(citations)+1)
+	for _, c := range citations {
+		list = append(list, c)
+	}
+	list = append(list, groundingAnnotation{Type: groundingAnnotationType, GroundingMetadata: metadata})
+	b, err := json.Marshal(list)
+	if err != nil {
+		slog.Warn("gemini: could not encode grounding annotations, dropping them", "error", err)
+		return nil
+	}
+	return b
+}
+
+// geminiGrounding is the part of a candidate's groundingMetadata that is
+// billed: the search queries it ran and the kind of each source.
+type geminiGrounding struct {
+	WebSearchQueries []string `json:"webSearchQueries"`
+	GroundingChunks  []struct {
+		Web  json.RawMessage `json:"web"`
+		Maps json.RawMessage `json:"maps"`
+	} `json:"groundingChunks"`
+}
+
+// groundingUsage counts the response's grounding into server-tool usage
+// (plan V2): the search queries, summed over the candidates (Gemini 3 and
+// later bill each), and whether the prompt was grounded with Google Search
+// or Google Maps, that is whether a candidate cites a source of that kind
+// (Gemini 2.5 bills each grounded prompt; with dynamic retrieval a
+// response without a source is not charged). nil when nothing was grounded.
+func groundingUsage(candidates []geminiCandidate) *models.ServerToolUsage {
+	var u models.ServerToolUsage
+	for i := range candidates {
+		raw := candidates[i].GroundingMetadata
+		if len(raw) == 0 {
+			continue
+		}
+		var g geminiGrounding
+		if err := json.Unmarshal(raw, &g); err != nil {
+			continue
+		}
+		u.WebSearchQueries += len(g.WebSearchQueries)
+		for _, c := range g.GroundingChunks {
+			if len(c.Web) > 0 && string(c.Web) != "null" {
+				u.GroundedPrompts = 1
+			}
+			if len(c.Maps) > 0 && string(c.Maps) != "null" {
+				u.MapsGroundedPrompts = 1
+			}
+		}
+	}
+	if u.WebSearchQueries+u.GroundedPrompts+u.MapsGroundedPrompts == 0 {
+		return nil
+	}
+	return &u
+}
+
+// setTokenDetails records Gemini's cached-content and thinking tokens in u's
+// detail sidecars (cached and reasoning tokens) and writes them through to the
+// raw details, keeping every subfield already there. promptTokenCount already
+// counts the cached content, and the completion count includes the thoughts.
+// A reported cached count goes out even when it is 0, as it always has.
+func setTokenDetails(u *models.Usage, cached *int, thoughts int) {
+	if cached != nil {
+		if u.PromptTokensDetails == nil {
+			details, _ := json.Marshal(map[string]int{"cached_tokens": *cached})
+			raw := json.RawMessage(details)
+			u.PromptTokensDetails = &raw
+		}
+		u.PromptDetails.CachedTokens = *cached
+	}
+	u.CompletionDetails.ReasoningTokens = thoughts
+	u.MergeDetails()
 }
 
 func mapRoleToGemini(role string) string {
@@ -989,14 +1251,6 @@ func mapGeminiFinishReason(reason string) string {
 		return "content_filter"
 	case "RECITATION":
 		return "content_filter"
-	case "BLOCKLIST":
-		return "content_filter"
-	case "PROHIBITED_CONTENT":
-		return "content_filter"
-	case "SPII":
-		return "content_filter"
-	case "IMAGE_SAFETY":
-		return "content_filter"
 	case "OTHER":
 		return "stop"
 	default:
@@ -1011,22 +1265,30 @@ func mapGeminiFinishReasonWithToolCalls(reason string, hasToolCalls bool) string
 	return mapGeminiFinishReason(reason)
 }
 
-func parseGeminiError(status int, body []byte) *models.APIError {
+func parseGeminiError(status int, body []byte, secrets ...string) *models.APIError {
 	var errResp geminiErrorResponse
 	if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error.Message != "" {
+		// An answer with no RPC status is coded by its HTTP status:
+		// "provider_" alone names nothing.
+		code := "provider_" + privacy.RedactCredentials(errResp.Error.Status, common.ProviderRedacted)
+		if errResp.Error.Status == "" {
+			code = fmt.Sprintf("provider_%d", status)
+		}
 		return &models.APIError{
-			Status:  mapGeminiStatus(errResp.Error.Status),
-			Type:    mapGeminiErrorType(errResp.Error.Status),
-			Code:    "provider_" + errResp.Error.Status,
-			Message: errResp.Error.Message,
+			Status:         mapGeminiStatus(errResp.Error.Status),
+			Type:           mapGeminiErrorType(errResp.Error.Status),
+			Code:           code,
+			Message:        privacy.RedactCredentials(errResp.Error.Message, common.ProviderRedacted),
+			ProviderStatus: status,
 		}
 	}
 
-	msg := string(body)
-	if len(msg) > 500 {
-		msg = msg[:500] + "..."
-	}
-	return models.ErrUpstreamProvider(status, fmt.Sprintf("gemini error (HTTP %d): %s", status, msg))
+	// Redact before the cut: a cut inside a URL or token can leave part of a
+	// credential that no longer reads as one.
+	msg := common.ErrorExcerpt(body, common.DefaultErrorExcerptLength, secrets...)
+	e := models.ErrUpstreamProvider(status, fmt.Sprintf("gemini error (HTTP %d): %s", status, msg))
+	e.ProviderStatus = status // A real HTTP refusal, not a synthetic gateway failure.
+	return e
 }
 
 func mapGeminiStatus(status string) int {
@@ -1073,9 +1335,11 @@ func buildURL(baseURL, model string, stream bool) string {
 	return fmt.Sprintf("%s/v1beta/models/%s:generateContent", baseURL, model)
 }
 
-// isVertexAI detects Vertex AI base URLs.
+// isVertexAI detects Vertex AI base URLs: the global and regional
+// *aiplatform.googleapis.com hosts, and the eu/us multi-region
+// aiplatform.{eu|us}.rep.googleapis.com hosts.
 func isVertexAI(baseURL string) bool {
-	return strings.Contains(baseURL, "aiplatform.googleapis.com")
+	return strings.Contains(baseURL, "aiplatform.googleapis.com") || vertexMultiRegionURL(baseURL)
 }
 
 // buildVertexURL constructs the Vertex AI URL format.
@@ -1097,37 +1361,69 @@ func buildVertexURL(baseURL, model string, stream bool) string {
 // translateToolChoice maps OpenAI tool_choice to Gemini functionCallingConfig.
 // OpenAI: "none" / "auto" / "required" / {"type":"function","function":{"name":"X"}}
 // Gemini: mode "NONE" / "AUTO" / "ANY", with optional allowedFunctionNames.
+var errUnsupportedToolChoice = errors.New("unsupported tool_choice")
+
 func translateToolChoice(raw json.RawMessage) *geminiFunctionCallingConfig {
-	// Try as string first: "auto", "none", "required".
+	tc, _ := parseToolChoice(raw)
+	return tc
+}
+
+func parseToolChoice(raw json.RawMessage) (*geminiFunctionCallingConfig, error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, nil
+	}
 	var s string
 	if err := json.Unmarshal(raw, &s); err == nil {
 		switch s {
 		case "none":
-			return &geminiFunctionCallingConfig{Mode: "NONE"}
+			return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
 		case "auto":
-			return &geminiFunctionCallingConfig{Mode: "AUTO"}
+			return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
 		case "required":
-			return &geminiFunctionCallingConfig{Mode: "ANY"}
+			return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
 		}
-		return nil
+		return nil, errUnsupportedToolChoice
 	}
 
-	// Try as object: {"type":"function","function":{"name":"X"}}.
 	var obj struct {
-		Type     string `json:"type"`
-		Function struct {
+		Type                   string                `json:"type"`
+		Name                   string                `json:"name"`
+		DisableParallelToolUse models.ToolChoiceBool `json:"disable_parallel_tool_use"`
+		Function               struct {
 			Name string `json:"name"`
 		} `json:"function"`
 	}
-	if err := json.Unmarshal(raw, &obj); err == nil && obj.Function.Name != "" {
-		// ANY mode with allowedFunctionNames restricts to the named function.
-		return &geminiFunctionCallingConfig{
-			Mode:                 "ANY",
-			AllowedFunctionNames: []string{obj.Function.Name},
-		}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, errUnsupportedToolChoice
 	}
-
-	return nil
+	if obj.Name != "" && obj.Function.Name != "" && obj.Name != obj.Function.Name {
+		return nil, errUnsupportedToolChoice
+	}
+	named := func(name string) (*geminiFunctionCallingConfig, error) {
+		return &geminiFunctionCallingConfig{Mode: "ANY", AllowedFunctionNames: []string{name}}, nil
+	}
+	switch obj.Type {
+	case "function":
+		if obj.Function.Name != "" {
+			return named(obj.Function.Name)
+		}
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "tool":
+		if obj.Name != "" {
+			return named(obj.Name)
+		}
+	case "auto":
+		return &geminiFunctionCallingConfig{Mode: "AUTO"}, nil
+	case "none":
+		return &geminiFunctionCallingConfig{Mode: "NONE"}, nil
+	case "any":
+		return &geminiFunctionCallingConfig{Mode: "ANY"}, nil
+	case "allowed_tools":
+		return nil, nil
+	}
+	return nil, errUnsupportedToolChoice
 }
 
 // --- Helpers ---

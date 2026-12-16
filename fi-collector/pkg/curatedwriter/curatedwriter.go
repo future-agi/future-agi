@@ -20,10 +20,10 @@
 // value (the converter's normalizeUserIDType) that seeded the id's key.
 //
 // BEST-EFFORT, mirroring the Python posture. A curated-RMT write failure must
-// NEVER drop the span batch: Write swallows every error (logs, returns it for
-// the caller's awareness) and the caller ignores it. The periodic Django
-// backfill (ch25_backfill_curated_dimensions) reconciles any gap; PG / the span
-// store remain the systems of record.
+// NEVER drop the span batch: Write does not log; it returns the error and the
+// caller logs it. The writer retries and then dead-letters rows it could not
+// insert (chwriter.InsertBestEffort); the periodic Django backfill
+// (ch25_backfill_curated_dimensions) reconciles any gap left.
 //
 // VERSIONING. Both targets are ReplacingMergeTree(version) keyed on the entity
 // id, and `version` is a CH DateTime64(6,'UTC') (schema 017/018) — NOT the
@@ -36,11 +36,14 @@
 //
 // CROSS-BATCH DUPLICATES need no handling here: RMT collapses them by version on
 // the CH side. Only WITHIN-batch dedup is done (see Batch) so one insert carries
-// one row per distinct id.
+// one row per distinct key: EndUserID / TraceSessionID for the curated
+// dimensions, and (ProjectID, ID) for traces.
 package curatedwriter
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
@@ -52,7 +55,7 @@ import (
 const (
 	tableEndUsers      = "end_users"
 	tableTraceSessions = "trace_sessions"
-	tableTraces = "traces"
+	tableTraces        = "traces"
 )
 
 // COLUMN CONTRACT. JSONEachRow maps by NAME, so the row maps built in
@@ -97,22 +100,36 @@ type Session struct {
 	ExternalSessionID string
 }
 
-
 type Trace struct {
-	ID        string
-	ProjectID string
-	Name      string
-	Input     string
-	Output    string
-	SessionID string
-	CreatedAt string
-	Version uint64
+	ID               string
+	ProjectID        string
+	ProjectVersionID string // resolved at ingestion; empty means unset
+	Name             string
+	Input            string
+	Output           string
+	SessionID        string
+	Tags             string // JSON array text (e.g. `["prod"]`), empty/"[]" means unset
+	CreatedAt        string
+	Version          uint64
+}
+
+// traceKey is the traces dedup key. The `traces` RMT is ORDER BY
+// (project_id, id), so the same trace id under two projects is two rows; a
+// struct (not a joined string) keeps the two parts from colliding.
+type traceKey struct {
+	projectID string
+	id        string
 }
 
 // Batch collects the DISTINCT curated identities seen across ONE span batch,
-// deduping WITHIN the batch (one row per distinct EndUserID / TraceSessionID).
-// Cross-batch duplicates are left to the RMT's version merge — see the package
-// doc — so this only needs the within-batch set.
+// deduping WITHIN the batch: one row per distinct EndUserID, per distinct
+// TraceSessionID, and per distinct (ProjectID, ID) trace. Cross-batch
+// duplicates are left to the RMT's version merge — see the package doc — so
+// this only needs the within-batch set.
+//
+// EndUserID / TraceSessionID need no project in their key: both are
+// deterministic ids hashed over a key that starts with the project id
+// (pkg/detid), so they already differ across projects.
 //
 // Not safe for concurrent use; the converter fills one Batch per Convert call
 // on a single goroutine.
@@ -122,7 +139,7 @@ type Batch struct {
 	traces   []Trace
 	euSeen   map[string]struct{} // dedup set keyed by EndUserID
 	sessSeen map[string]struct{} // dedup set keyed by TraceSessionID
-	trcSeen  map[string]struct{} // dedup set keyed by trace ID
+	trcIdx   map[traceKey]int    // dedup index keyed by (ProjectID, trace ID)
 }
 
 // NewBatch returns an empty Batch ready to collect identities.
@@ -130,7 +147,7 @@ func NewBatch() *Batch {
 	return &Batch{
 		euSeen:   make(map[string]struct{}),
 		sessSeen: make(map[string]struct{}),
-		trcSeen:  make(map[string]struct{}),
+		trcIdx:   make(map[traceKey]int),
 	}
 }
 
@@ -163,20 +180,85 @@ func (b *Batch) AddSession(s Session) {
 }
 
 // AddTrace records a distinct trace (first-occurrence wins). One entry per
-// trace_id within a batch; cross-batch duplicates collapse on the RMT by Version.
+// (ProjectID, ID) pair within a batch, matching the `traces` RMT key
+// (project_id, id): the same trace id exported to two projects keeps one row
+// per project. Cross-batch duplicates collapse on the RMT by Version.
 func (b *Batch) AddTrace(t Trace) {
 	if t.ID == "" {
 		return
 	}
-	if _, dup := b.trcSeen[t.ID]; dup {
+	k := traceKey{projectID: t.ProjectID, id: t.ID}
+	if idx, dup := b.trcIdx[k]; dup {
+		if t.Tags != "" && t.Tags != "[]" {
+			b.traces[idx].Tags = mergeTagsJSON(b.traces[idx].Tags, t.Tags)
+		}
 		return
 	}
-	b.trcSeen[t.ID] = struct{}{}
+	b.trcIdx[k] = len(b.traces)
 	b.traces = append(b.traces, t)
 }
 
-// Merge folds another batch's distinct identities into this one (deduping
-// across both by id). Used by the server to accumulate ALL payloads received
+// AddTraceTags merges SDK tag.tags JSON onto an already-collected trace in this
+// batch (order-preserving, deduplicated). No-op when the trace is absent or
+// tagsJSON is empty/"[]".
+func (b *Batch) AddTraceTags(projectID, id, tagsJSON string) {
+	if id == "" || tagsJSON == "" || tagsJSON == "[]" {
+		return
+	}
+	k := traceKey{projectID: projectID, id: id}
+	if idx, ok := b.trcIdx[k]; ok {
+		b.traces[idx].Tags = mergeTagsJSON(b.traces[idx].Tags, tagsJSON)
+	}
+}
+
+func mergeTagsJSON(existing, incoming string) string {
+	if incoming == "" || incoming == "[]" {
+		return existing
+	}
+	if existing == "" || existing == "[]" {
+		return incoming
+	}
+	var a, b []string
+	if err := json.Unmarshal([]byte(existing), &a); err != nil {
+		return incoming
+	}
+	if err := json.Unmarshal([]byte(incoming), &b); err != nil {
+		return existing
+	}
+	seen := make(map[string]struct{}, len(a)+len(b))
+	merged := make([]string, 0, len(a)+len(b))
+	for _, tag := range a {
+		if tag == "" {
+			continue
+		}
+		if _, ok := seen[tag]; !ok {
+			seen[tag] = struct{}{}
+			merged = append(merged, tag)
+		}
+	}
+	for _, tag := range b {
+		if tag == "" {
+			continue
+		}
+		if _, ok := seen[tag]; !ok {
+			seen[tag] = struct{}{}
+			merged = append(merged, tag)
+		}
+	}
+	if len(merged) == 0 {
+		return "[]"
+	}
+	out, err := json.Marshal(merged)
+	if err != nil {
+		return existing
+	}
+	return string(out)
+}
+
+// Merge folds another batch's distinct identities into this one, deduping
+// across both with the same keys as the Add* methods (EndUserID,
+// TraceSessionID, and (ProjectID, ID) for traces); first occurrence wins and
+// insertion order is kept. Used by the server to accumulate ALL payloads received
 // between flushes into ONE drain-scoped batch, so each drain emits at most one
 // end_users + one trace_sessions + one traces insert — bounding the best-effort
 // latency and avoiding many tiny RMT parts (CH "too many parts") at 100K
@@ -213,10 +295,9 @@ func (b *Batch) Empty() bool {
 
 // Writer mirrors a Batch's curated identities into the CH `end_users` /
 // `trace_sessions` RMTs over the shared chwriter (one batched JSONEachRow insert
-// per non-empty target). It writes via chwriter.InsertBestEffort — a SINGLE POST,
-// NO retry, NO dead-letter — so a curated-RMT outage can neither stall the span
-// flush loop nor pollute the span dead-letter (see InsertBestEffort's doc). The
-// curated rows go to their OWN tables, never the pinned span table.
+// per non-empty target) via chwriter.InsertBestEffort: bounded retry, then the
+// curated dead-letter file, never the span one (see its doc). The curated rows
+// go to their OWN tables, never the pinned span table.
 type Writer struct {
 	w *chwriter.Writer
 }
@@ -229,8 +310,8 @@ func New(w *chwriter.Writer) *Writer {
 }
 
 // Write mirrors the batch's distinct curated identities into CH. BEST-EFFORT:
-// it returns the first insert error (for the caller's awareness / metrics) but
-// the CALLER MUST NOT let that error drop the span batch — the span insert is a
+// it returns every insert error, joined, for the caller's awareness, but the
+// CALLER MUST NOT let that error drop the span batch — the span insert is a
 // separate, already-completed operation. A nil batch or an empty one is a no-op.
 //
 // `now` is the version/first_seen timestamp (DateTime64(6,'UTC')); the caller
@@ -238,42 +319,37 @@ func New(w *chwriter.Writer) *Writer {
 // row's version and first_seen agree, matching the Python live path
 // (curated_writer.py _curated_*_to_row, where one `now` fills both).
 //
-// Both inserts are attempted even if the first fails, so an end_users hiccup
-// doesn't suppress the trace_sessions write (and the returned error is the
-// first one seen — enough to flag "something failed" without masking either).
+// Every insert is attempted even if an earlier one fails, so an end_users
+// hiccup doesn't suppress the later writes. Each joined error names its
+// table, and a later table's lost rows (chwriter.ErrDeadLetterWrite) are not
+// masked by an earlier table's error.
 func (cw *Writer) Write(ctx context.Context, b *Batch, now time.Time) error {
 	if b == nil || b.Empty() {
 		return nil
 	}
-	var firstErr error
+	var errs error
 	if eus := b.EndUsers(); len(eus) > 0 {
 		rows := make([]map[string]any, 0, len(eus))
 		for _, eu := range eus {
 			rows = append(rows, endUserRow(eu, now))
 		}
-		if err := cw.w.InsertBestEffort(ctx, tableEndUsers, rows); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableEndUsers, rows))
 	}
 	if ss := b.Sessions(); len(ss) > 0 {
 		rows := make([]map[string]any, 0, len(ss))
 		for _, s := range ss {
 			rows = append(rows, sessionRow(s, now))
 		}
-		if err := cw.w.InsertBestEffort(ctx, tableTraceSessions, rows); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableTraceSessions, rows))
 	}
 	if ts := b.Traces(); len(ts) > 0 {
 		rows := make([]map[string]any, 0, len(ts))
 		for _, t := range ts {
 			rows = append(rows, traceRow(t, now))
 		}
-		if err := cw.w.InsertBestEffort(ctx, tableTraces, rows); err != nil && firstErr == nil {
-			firstErr = err
-		}
+		errs = errors.Join(errs, cw.w.InsertBestEffort(ctx, tableTraces, rows))
 	}
-	return firstErr
+	return errs
 }
 
 // endUserRow maps an EndUser → a CH `end_users` JSONEachRow row, matching schema
@@ -350,6 +426,12 @@ func traceRow(t Trace, now time.Time) map[string]any {
 	}
 	if t.SessionID != "" {
 		row["session_id"] = t.SessionID
+	}
+	if t.ProjectVersionID != "" {
+		row["project_version_id"] = t.ProjectVersionID
+	}
+	if t.Tags != "" && t.Tags != "[]" {
+		row["tags"] = t.Tags
 	}
 	return row
 }

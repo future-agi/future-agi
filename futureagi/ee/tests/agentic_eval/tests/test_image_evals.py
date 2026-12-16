@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -219,7 +218,6 @@ class TestCalculateFid:
     def test_fid_compute_exception(self):
         """Returns error dict when fid.compute() raises."""
         _, calculate_fid, _ = _import_functions()
-        import torch
 
         mock_fid = MagicMock()
         mock_fid.compute.side_effect = RuntimeError("covariance singular")
@@ -271,10 +269,8 @@ class TestCalculateClipScore:
     def test_single_image_single_text(self):
         """Computes score for a single image and text string."""
         _, _, calculate_clip_score = _import_functions()
-        import numpy as np
 
-        mock_model = MagicMock()
-        mock_model.side_effect = lambda x: np.array([0.6, 0.8])
+        mock_model = MagicMock(return_value=[0.6, 0.8])
 
         mock_manager = MagicMock()
         mock_manager.image_text_model = mock_model
@@ -286,8 +282,8 @@ class TestCalculateClipScore:
         ):
             result = calculate_clip_score(images=img, text="a red square")
 
-        assert result["result"] is not None
         assert isinstance(result["result"], float)
+        assert result["result"] == 100.0
         assert "CLIP score" in result["reason"]
 
     @pytest.mark.unit
@@ -333,10 +329,8 @@ class TestCalculateClipScore:
     def test_single_text_replicated_for_multiple_images(self):
         """Single text string is replicated for all images."""
         _, _, calculate_clip_score = _import_functions()
-        import numpy as np
 
-        mock_model = MagicMock()
-        mock_model.side_effect = lambda x: np.array([0.6, 0.8])
+        mock_model = MagicMock(return_value=[0.6, 0.8])
 
         mock_manager = MagicMock()
         mock_manager.image_text_model = mock_model
@@ -348,7 +342,9 @@ class TestCalculateClipScore:
         ):
             result = calculate_clip_score(images=imgs, text="a red square")
 
-        assert result["result"] is not None
+        assert isinstance(result["result"], float)
+        assert result["result"] == 100.0
+        assert "CLIP score" in result["reason"]
 
     @pytest.mark.unit
     def test_invalid_images_input(self):
@@ -367,15 +363,13 @@ class TestCalculateClipScore:
     def test_json_url_list_input(self):
         """Accepts JSON string of URLs as images input."""
         _, _, calculate_clip_score = _import_functions()
-        import numpy as np
 
         fake_img = _make_pil_image()
         urls_json = json.dumps(
             ["https://example.com/1.png", "https://example.com/2.png"]
         )
 
-        mock_model = MagicMock()
-        mock_model.side_effect = lambda x: np.array([0.6, 0.8])
+        mock_model = MagicMock(return_value=[0.6, 0.8])
 
         mock_manager = MagicMock()
         mock_manager.image_text_model = mock_model
@@ -389,16 +383,16 @@ class TestCalculateClipScore:
         ):
             result = calculate_clip_score(images=urls_json, text="test")
 
-        assert result["result"] is not None
+        assert isinstance(result["result"], float)
+        assert result["result"] == 100.0
+        assert "CLIP score" in result["reason"]
 
     @pytest.mark.unit
     def test_json_text_list_input(self):
         """Accepts JSON string list as text input."""
         _, _, calculate_clip_score = _import_functions()
-        import numpy as np
 
-        mock_model = MagicMock()
-        mock_model.side_effect = lambda x: np.array([0.6, 0.8])
+        mock_model = MagicMock(return_value=[0.6, 0.8])
 
         mock_manager = MagicMock()
         mock_manager.image_text_model = mock_model
@@ -413,7 +407,9 @@ class TestCalculateClipScore:
                 text=json.dumps(["text one", "text two"]),
             )
 
-        assert result["result"] is not None
+        assert isinstance(result["result"], float)
+        assert result["result"] == 100.0
+        assert "CLIP score" in result["reason"]
 
     @pytest.mark.unit
     def test_empty_embeddings_skipped(self):

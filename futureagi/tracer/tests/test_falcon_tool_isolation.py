@@ -184,8 +184,16 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     ctx = ToolContext(
         project.workspace.created_by, project.organization, project.workspace
     )
-    reader = Mock(side_effect=AssertionError("Read spans without the PG trace"))
-    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", reader)
+    reader = Mock()
+    reader.__enter__ = Mock(return_value=reader)
+    reader.__exit__ = Mock(return_value=False)
+    reader.root_ids_by_trace_ids.return_value = {}
+    reader.list_by_trace.side_effect = AssertionError(
+        "Read spans for a trace not in the caller's workspace"
+    )
+    monkeypatch.setattr(
+        "tracer.services.clickhouse.v2.get_reader", Mock(return_value=reader)
+    )
     params = {"trace_id": trace_id}
     if tool_name == "read_trace_span":
         params["span_id"] = "shared-span"
@@ -195,7 +203,7 @@ def test_foreground_trace_tools_require_dev_pg_trace(
     assert result.is_error and result.error_code == "NOT_FOUND"
     assert TraceErrorAnalysis.objects.filter(pk=foreign.pk).values().get() == before
     assert not TraceErrorDetail.objects.filter(analysis=foreign).exists()
-    reader.assert_not_called()
+    reader.list_by_trace.assert_not_called()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -242,6 +250,7 @@ def test_foreground_span_uses_dev_trace_lookup(
     project, other_project, monkeypatch, missing_scope
 ):
     from ai_tools.registry import registry
+    from ai_tools.tools.tracing._scope import project_scope_q
     from tracer.models.trace import Trace
 
     tid = uuid.uuid4()
@@ -254,14 +263,28 @@ def test_foreground_span_uses_dev_trace_lookup(
         setattr(ctx, missing_scope, None)
     lookup = Mock(side_effect=Trace.DoesNotExist)
     monkeypatch.setattr(Trace.objects, "get", lookup)
-    reader = Mock(side_effect=AssertionError("Reader used for a missing trace"))
+    if missing_scope in ("workspace", "foreign_project"):
+        reader_inst = Mock()
+        reader_inst.__enter__ = Mock(return_value=reader_inst)
+        reader_inst.__exit__ = Mock(return_value=False)
+        reader_inst.root_ids_by_trace_ids.return_value = {}
+        reader_inst.list_by_trace.side_effect = AssertionError(
+            "Read spans for a missing trace"
+        )
+        reader = Mock(return_value=reader_inst)
+    else:
+        reader = Mock(side_effect=AssertionError("Reader used for a missing trace"))
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", reader)
     result = registry.get("read_trace_span").run(
         {"trace_id": str(tid), "span_id": "absent"}, ctx
     )
     assert result.is_error and result.error_code == "NOT_FOUND"
-    lookup.assert_called_once_with(id=tid, project__organization=ctx.organization)
-    reader.assert_not_called()
+    # The lookup goes through the trace's project: organization and workspace.
+    lookup.assert_called_once_with(project_scope_q(ctx), id=tid)
+    if missing_scope in ("workspace", "foreign_project"):
+        reader_inst.list_by_trace.assert_not_called()
+    else:
+        reader.assert_not_called()
 
 
 @pytest.fixture

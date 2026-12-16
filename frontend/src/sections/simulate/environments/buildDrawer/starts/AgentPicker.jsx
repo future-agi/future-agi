@@ -10,12 +10,40 @@ import { agentIconOf, agentMetaOf, uiOnlyToast } from "./startUtils";
 
 const AGENTS_LIMIT = 100;
 
-function AgentRow({ agent, divider, selected, onClick }) {
+const formatShortDate = (value) => {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+  });
+};
+
+const duplicateAgentMetaOf = (agent) => {
+  const base = agentMetaOf(agent);
+  const created = formatShortDate(agent.createdAt);
+  const shortId = agent.id ? `#${String(agent.id).slice(0, 6)}` : null;
+  return [base, created ? `added ${created}` : null, shortId]
+    .filter(Boolean)
+    .join(" · ");
+};
+
+// `meta` replaces the line under the name.
+export function AgentRow({
+  agent,
+  divider,
+  selected,
+  disabled,
+  onClick,
+  meta,
+}) {
   return (
     <ButtonBase
       role="radio"
       aria-checked={selected}
       aria-label={agent.name}
+      disabled={disabled}
       onClick={onClick}
       sx={{
         width: "100%",
@@ -52,14 +80,14 @@ function AgentRow({ agent, divider, selected, onClick }) {
             fontVariantNumeric: "tabular-nums",
           }}
         >
-          {agentMetaOf(agent)}
+          {meta ?? agentMetaOf(agent)}
         </Typography>
       </Box>
       <Iconify
         icon={selected ? "solar:check-circle-bold" : "solar:circle-linear"}
         width={16}
         sx={{
-          color: selected ? "text.primary" : "text.disabled",
+          color: selected ? "primary.main" : "text.disabled",
           flexShrink: 0,
         }}
       />
@@ -68,8 +96,10 @@ function AgentRow({ agent, divider, selected, onClick }) {
 }
 AgentRow.propTypes = {
   agent: PropTypes.object.isRequired,
+  meta: PropTypes.string,
   divider: PropTypes.bool,
   selected: PropTypes.bool,
+  disabled: PropTypes.bool,
   onClick: PropTypes.func,
 };
 
@@ -77,13 +107,20 @@ AgentRow.propTypes = {
  * The connected agents a world source can build for, by modality. In the
  * Build environment drawer the sample agents connected there come first.
  */
-export function useWorldAgents(modality = null) {
-  const { data, isLoading } = useConnectedAgents({
-    page: 0,
-    pageSize: AGENTS_LIMIT,
-  });
+export function useWorldAgents(
+  modality = null,
+  { persistedOnly = false } = {},
+) {
+  const { data, isLoading } = useConnectedAgents(
+    { page: 0, pageSize: AGENTS_LIMIT },
+    // A connection in the Agents tab doesn't invalidate this tab's cache.
+    persistedOnly ? { refetchOnWindowFocus: "always" } : undefined,
+  );
   const samples = useConnectNewAgent()?.samples;
-  const all = [...(samples || []), ...(data?.items || [])];
+  const all = [
+    ...((!persistedOnly && samples) || []),
+    ...(data?.items || []),
+  ].filter((a) => a.source !== "public_benchmark");
   return {
     agents: modality ? all.filter((a) => a.modality === modality) : all,
     isLoading,
@@ -105,7 +142,10 @@ export default function AgentPicker({
   onChange,
   title = "Agent",
   subtitle = null,
+  connectHref = null,
+  onConnect = null,
   modality = null,
+  disabled = false,
 }) {
   const typeWord = modality === "voice" ? "voice" : modality ? "chat" : null;
   const connectNew = useConnectNewAgent();
@@ -124,6 +164,10 @@ export default function AgentPicker({
       onConnected: (agent) => onChangeRef.current(agent.id),
     });
   };
+  const nameCount = new Map();
+  agents.forEach((a) => {
+    nameCount.set(a.name, (nameCount.get(a.name) || 0) + 1);
+  });
   return (
     <Box>
       <Stack
@@ -143,11 +187,18 @@ export default function AgentPicker({
         </Typography>
         <Button
           size="small"
-          onClick={connectAgent}
+          disabled={disabled}
+          {...(connectHref
+            ? {
+                href: connectHref,
+                target: "_blank",
+                rel: "noopener noreferrer",
+              }
+            : { onClick: onConnect || connectAgent })}
           startIcon={<Iconify icon="solar:add-circle-linear" width={14} />}
           sx={{ color: "text.secondary", flexShrink: 0 }}
         >
-          Connect a new agent
+          {connectHref ? "Connect in Agents (new tab)" : "Connect a new agent"}
         </Button>
       </Stack>
       {agents.length ? (
@@ -160,8 +211,12 @@ export default function AgentPicker({
             <AgentRow
               key={a.id}
               agent={a}
+              meta={
+                nameCount.get(a.name) > 1 ? duplicateAgentMetaOf(a) : undefined
+              }
               divider={i > 0}
               selected={a.id === value}
+              disabled={disabled}
               onClick={() => onChange(a.id)}
             />
           ))}
@@ -195,5 +250,8 @@ AgentPicker.propTypes = {
   onChange: PropTypes.func.isRequired,
   title: PropTypes.string,
   subtitle: PropTypes.string,
+  connectHref: PropTypes.string,
+  onConnect: PropTypes.func,
   modality: PropTypes.oneOf(["voice", "text"]),
+  disabled: PropTypes.bool,
 };

@@ -37,6 +37,10 @@ from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.audio_processor
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils.payload_builder import (
     PayloadBuilder,
 )
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -95,7 +99,14 @@ class AudioPreviewHandler(BaseModelHandler):
         Returns:
             Modified payload for audio generation
         """
+        from model_hub.utils.custom_model_credentials import (
+            check_litellm_payload_credentials,
+        )
+
         payload = copy.deepcopy(base_payload)
+        check_litellm_payload_credentials(
+            payload, self.context.provider, custom_goes_to_http=False
+        )
         config = self.context.run_prompt_config or {}
 
         if self._is_gemini_model():
@@ -313,8 +324,15 @@ class AudioPreviewHandler(BaseModelHandler):
 
             # Execute completion with drop_params=True
             completion_response = None
-            with litellm_try_except():
-                completion_response = litellm.completion(**payload, drop_params=True)
+            with (
+                litellm_try_except(),
+                guarded_litellm_client(
+                    payload, provider=self.context.provider
+                ) as client_kwargs,
+            ):
+                completion_response = litellm.completion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
             # Validate response is not None
             self._validate_response_not_empty(
@@ -361,6 +379,7 @@ class AudioPreviewHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )
 
     async def execute_async(self, streaming: bool = False) -> HandlerResponse:
@@ -396,15 +415,26 @@ class AudioPreviewHandler(BaseModelHandler):
             completion_response = None
             if self._is_gemini_model():
                 # Gemini TTS only supports sync litellm.completion (acompletion not supported)
+                def _guarded_sync_completion() -> Any:
+                    with guarded_litellm_client(
+                        payload, provider=self.context.provider
+                    ) as client_kwargs:
+                        return litellm.completion(
+                            **payload, drop_params=True, **client_kwargs
+                        )
+
                 with litellm_try_except():
                     completion_response = await sync_to_async(
-                        litellm.completion, thread_sensitive=False
-                    )(**payload, drop_params=True)
+                        _guarded_sync_completion, thread_sensitive=False
+                    )()
             else:
                 with litellm_try_except():
-                    completion_response = await litellm.acompletion(
-                        **payload, drop_params=True
-                    )
+                    async with async_guarded_litellm_client(
+                        payload, provider=self.context.provider
+                    ) as client_kwargs:
+                        completion_response = await litellm.acompletion(
+                            **payload, drop_params=True, **client_kwargs
+                        )
 
             # Validate response is not None
             self._validate_response_not_empty(
@@ -453,4 +483,5 @@ class AudioPreviewHandler(BaseModelHandler):
                 response=None,
                 start_time=start_time,
                 failure=str(e),
+                error=e,
             )

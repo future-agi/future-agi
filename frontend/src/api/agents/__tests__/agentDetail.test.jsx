@@ -10,10 +10,13 @@ import {
   pollWhileChecking,
   toRun,
   toVersion,
+  toVersionValues,
   useAgentDetail,
   useAgentEnvironments,
   useAgentRuns,
   useAgentVersion,
+  useDeleteAgent,
+  useRetryVersion,
   useSetObservability,
   useStoredAgent,
 } from "../agentDetail";
@@ -29,16 +32,19 @@ import {
 } from "../_fixtures/agentDetail";
 
 vi.mock("src/utils/axios", () => ({
-  default: { get: vi.fn(), put: vi.fn() },
+  default: { get: vi.fn(), put: vi.fn(), post: vi.fn(), delete: vi.fn() },
   endpoints: {
     agentDefinitions: {
       detail: (id) => `/simulate/agent-definitions/${id}/`,
+      deleteOne: (id) => `/simulate/agent-definitions/${id}/delete/`,
       versionDetail: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/`,
       edit: (id) => `/simulate/agent-definitions/${id}/edit/`,
       runs: (id) => `/simulate/agent-definitions/${id}/runs/`,
       storedAgent: (id, v) =>
         `/simulate/agent-definitions/${id}/versions/${v}/agent/`,
+      retryVersion: (id, v) =>
+        `/simulate/agent-definitions/${id}/versions/${v}/retry/`,
     },
   },
 }));
@@ -96,12 +102,15 @@ describe("toRun", () => {
       errored: 0,
       noScore: 0,
       skipped: 0,
-      // The trial pass the environment's runs list shows, never the older call-based rate.
-      passRate: 33.33,
+      // The run page's pass rate, as the environment's runs list now shows it: never the
+      // trial reliability (33.33) nor the receipt-based `pass_rate`.
+      passRate: 30,
+      passPassed: 3,
+      passMeasured: 10,
       trialsPassed: 3,
       trialsEvaluated: 9,
       trialsInconclusive: 1,
-      trialsExcluded: 0,
+      trialsExcluded: 1,
       scored: 10,
       startedAt: "2026-10-14T11:58:53.368130+00:00",
       completedAt: "2026-10-14T12:27:36.569945+00:00",
@@ -116,6 +125,31 @@ describe("toRun", () => {
     expect(r.partial).toBeNull();
     expect(r.passRate).toBeNull();
     expect(r.completedAt).toBeNull();
+  });
+
+  // The worked example (2 passes, 1 world error on the linked hosted run, 1
+  // unlinked error). The linked world error sits outside both bases; the
+  // unlinked error is what tells the two rates apart: counted as failed on the
+  // run page (2 of 3), left out of the trial reliability (2 of 2).
+  it("reads the run page's pass rate for the worked example, not the trial reliability", () => {
+    const r = toRun({
+      ...ENVIRONMENT_RUN,
+      outcome_passed: null,
+      outcome_failed: null,
+      pass_rate: null,
+      graded_passed: 2,
+      graded_measured: 3,
+      graded_pass_rate: 66.67,
+      trials_passed: 2,
+      trials_evaluated: 2,
+      trials_inconclusive: 2,
+      trials_excluded_not_comparable: 0,
+      trial_pass_rate: 100,
+    });
+    expect([r.passRate, r.passPassed, r.passMeasured]).toEqual([66.67, 2, 3]);
+    expect([r.trialsPassed, r.trialsEvaluated, r.trialsExcluded]).toEqual([
+      2, 2, 0,
+    ]);
   });
 });
 
@@ -137,7 +171,22 @@ describe("toVersion", () => {
       checkStartedAt: null,
       checkFailure: null,
       environmentsCount: 0,
+      noCodeChangesFrom: null,
+      readingEnvironment: null,
       source: null,
+      librarySkills: [],
+    });
+  });
+
+  it("carries the environment still reading a version", () => {
+    const raw = {
+      ...HOSTED_AGENT_DETAIL.versions[0],
+      preflight_status: "passed",
+      reading_environment: { id: "env-1", name: "Checkout read" },
+    };
+    expect(toVersion(raw).readingEnvironment).toEqual({
+      id: "env-1",
+      name: "Checkout read",
     });
   });
 
@@ -180,6 +229,17 @@ describe("mapAgentDetail", () => {
     });
   });
 
+  it("says whether anything still tests the agent, listed or not", () => {
+    expect(
+      mapAgentDetail({
+        ...HOSTED_AGENT_DETAIL,
+        environment_count: 0,
+        tested_by_environment: true,
+      }).testedByEnvironment,
+    ).toBe(true);
+    expect(mapAgentDetail(HOSTED_AGENT_DETAIL).testedByEnvironment).toBe(false);
+  });
+
   it("copes with an agent that has no versions", () => {
     const a = mapAgentDetail({
       ...HOSTED_AGENT_DETAIL,
@@ -189,6 +249,61 @@ describe("mapAgentDetail", () => {
     });
     expect(a.activeVersionId).toBeNull();
     expect(a.versionCount).toBe(0);
+  });
+
+  it("maps tracingSetup hints and defaults safely when omitted", () => {
+    expect(mapAgentDetail(CODE_AGENT_DETAIL).tracingSetup).toBeNull();
+    expect(
+      mapAgentDetail({
+        ...CODE_AGENT_DETAIL,
+        tracing_setup: {
+          entry: "src/agent.py",
+          instrumentor_packages: ["traceAI-langchain", "traceAI-anthropic"],
+          github_write_access: false,
+          github_app_configured: true,
+        },
+      }).tracingSetup,
+    ).toEqual({
+      entry: "src/agent.py",
+      instrumentorPackages: ["traceAI-langchain", "traceAI-anthropic"],
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+  });
+
+  it("reports initialCheckStep only while no ready version exists and newest is pending", () => {
+    const reading = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      active_version: null,
+      versions: [
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+      ],
+    });
+    expect(reading.initialCheckStep).toBe("reading");
+
+    const withReady = mapAgentDetail({
+      ...CODE_AGENT_DETAIL,
+      versions: [
+        {
+          id: "v2",
+          version_number: 2,
+          preflight_status: "pending",
+          check_step: "reading",
+        },
+        {
+          id: "v1",
+          version_number: 1,
+          preflight_status: "passed",
+          check_step: null,
+        },
+      ],
+    });
+    expect(withReady.initialCheckStep).toBeNull();
   });
 });
 
@@ -217,9 +332,11 @@ describe("mapVersionDetail", () => {
       preflight_status: "failed",
       check_step: null,
       check_failure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
       environments_count: 2,
     };
@@ -231,9 +348,11 @@ describe("mapVersionDetail", () => {
       isDraft: true,
       environmentsCount: 2,
       checkFailure: {
-        code: "agent_reading_unavailable",
-        message: "Reading the agent couldn't finish. Try again.",
-        retryable: true,
+        code: "agent_reading_call_limit",
+        message: "Stopped after too many steps.",
+        retryable: false,
+        calls: 61,
+        limit: 60,
       },
     });
     expect(v).toMatchObject({ ...toVersion(failed), agentKind: "source" });
@@ -309,6 +428,24 @@ describe("hooks", () => {
     ]);
   });
 
+  it("useAgentEnvironments reads every page, so no environment falls off the tab", async () => {
+    const [first, second] = AGENT_ENVIRONMENTS.results;
+    const pages = {
+      1: { ...AGENT_ENVIRONMENTS, total_pages: 2, results: [first] },
+      // A build that started meanwhile pushed the first row onto this page too.
+      2: { ...AGENT_ENVIRONMENTS, total_pages: 2, results: [first, second] },
+    };
+    listHarnessEnvironments.mockImplementation(({ page }) =>
+      Promise.resolve(pages[page]),
+    );
+    const envs = await run(() => useAgentEnvironments("a1"));
+    expect(listHarnessEnvironments.mock.calls.map(([args]) => args)).toEqual([
+      { agentDefinitionId: "a1", page: 1, limit: 100 },
+      { agentDefinitionId: "a1", page: 2, limit: 100 },
+    ]);
+    expect(envs.map((env) => env.id)).toEqual(["e5391b8a", "e9999999"]);
+  });
+
   it("useStoredAgent reads the version's stored Agent", async () => {
     axios.get.mockResolvedValue({ data: STORED_AGENT });
     const s = await run(() => useStoredAgent("a1", "v1", { enabled: true }));
@@ -370,6 +507,67 @@ describe("hooks", () => {
   });
 });
 
+describe("useDeleteAgent", () => {
+  it("drops every cache read for the deleted agent and keeps the others", async () => {
+    axios.delete.mockResolvedValue({ data: {} });
+    const { client, Wrapper } = makeWrapper();
+    const gone = [
+      ["agents", "detail", "a1"],
+      ["agents", "version", "a1", "v1"],
+      ["agents", "environments", "a1"],
+      ["agents", "runs", "a1", 15],
+      ["agents", "stored-agent", "a1", "v1"],
+      ["agents", "build-preflight", "a1", null],
+      ["agent-definition-versions", "a1"],
+      ["agents", "code", "tree", "a1", "v1"],
+      ["agents", "code", "file", "a1", "v1", "main.py"],
+    ];
+    const kept = [
+      ["agents", "runs", "a2", 15],
+      ["agents", "code", "tree", "a2", "v1"],
+    ];
+    [...gone, ...kept].forEach((queryKey) =>
+      client.setQueryData(queryKey, { cached: true }),
+    );
+    const { result } = renderHook(() => useDeleteAgent("a1"), {
+      wrapper: Wrapper,
+    });
+    await act(() => result.current.mutateAsync());
+    gone.forEach((queryKey) =>
+      expect(client.getQueryData(queryKey)).toBeUndefined(),
+    );
+    kept.forEach((queryKey) =>
+      expect(client.getQueryData(queryKey)).toEqual({ cached: true }),
+    );
+  });
+});
+
+describe("useRetryVersion", () => {
+  it("marks the agent's version logs stale and leaves another agent's alone", async () => {
+    axios.post.mockResolvedValue({ data: {} });
+    const { client, Wrapper } = makeWrapper();
+    const own = ["sandbox-logs", "agent-version", "a1", "v1", {}];
+    const ownOther = ["sandbox-logs", "agent-version", "a1", "v2", {}];
+    const other = ["sandbox-logs", "agent-version", "a2", "v1", {}];
+    [own, ownOther, other].forEach((queryKey) =>
+      client.setQueryData(queryKey, { live: false }),
+    );
+    const { result } = renderHook(() => useRetryVersion("a1"), {
+      wrapper: Wrapper,
+    });
+
+    await act(() => result.current.mutateAsync({ versionId: "v1" }));
+
+    expect(axios.post).toHaveBeenCalledWith(
+      "/simulate/agent-definitions/a1/versions/v1/retry/",
+      {},
+    );
+    expect(client.getQueryState(own).isInvalidated).toBe(true);
+    expect(client.getQueryState(ownOther).isInvalidated).toBe(true);
+    expect(client.getQueryState(other).isInvalidated).toBe(false);
+  });
+});
+
 describe("pollWhileChecking", () => {
   const query = (...pages) => ({
     state: { data: { pages: pages.map((results) => ({ results })) } },
@@ -393,5 +591,29 @@ describe("pollWhileChecking", () => {
       ),
     ).toBe(false);
     expect(pollWhileChecking({ state: {} })).toBe(false);
+  });
+});
+
+describe("toVersionValues", () => {
+  it("reads the groups a version needs one of and the ones it lacks", () => {
+    const values = toVersionValues({
+      names: [{ name: "OPENAI_API_KEY", required: false }],
+      missing_required_names: [],
+      required_choices: [["AGENTCC_API_KEY", "OPENAI_API_KEY"]],
+      missing_required_choices: [["A_KEY", "B_KEY"]],
+      made_by_environment: [],
+    });
+
+    expect(values.requiredChoices).toEqual([
+      ["AGENTCC_API_KEY", "OPENAI_API_KEY"],
+    ]);
+    expect(values.missingRequiredChoices).toEqual([["A_KEY", "B_KEY"]]);
+  });
+
+  it("reads no groups from an older backend", () => {
+    const values = toVersionValues({ names: [], missing_required_names: [] });
+
+    expect(values.requiredChoices).toEqual([]);
+    expect(values.missingRequiredChoices).toEqual([]);
   });
 });

@@ -855,8 +855,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotRegex(jobs, r"(?m)^    if:")
         self.assertRegex(jobs, r"(?m)^    name: CI ran on this base$")
         self.assertNotIn("secrets.", text)
-        self.assertIn(
-            "  pull_request:\n    types: [opened, synchronize, reopened, edited]", text
+        # ready_for_review: a draft's runs record no receipt, so the verdict
+        # judges again when it is marked ready.
+        self.assertRegex(
+            text,
+            r"(?m)^  pull_request:\n(?:    #.*\n)*"
+            r"    types: \[opened, synchronize, reopened, edited, ready_for_review\]\n",
         )
 
     def test_the_fix_asks_for_a_push_only(self):
@@ -879,6 +883,12 @@ class WorkflowTests(unittest.TestCase):
                 ("packages", "read"),
             ],
         )
+        # Only the calling jobs grant the read the called workflows' queue-pool
+        # jobs (skipped here) ask for.
+        for job in ("retarget-backend", "retarget-e2e"):
+            block = re.search(rf"(?ms)^  {job}:\n(.*?)(?=^  \S|\Z)", text)[1]
+            self.assertIn("    permissions:\n", block)
+            self.assertIn("      pull-requests: read\n", block)
         self.assertNotIn("secrets", text.split("\njobs:\n", 1)[1])
         candidate = re.search(r"(?ms)^  candidate:\n(.*?)(?=^  \S|\Z)", text)[1]
         self.assertIn("    if: ${{ github.event.changes.base }}\n", candidate)
@@ -886,13 +896,25 @@ class WorkflowTests(unittest.TestCase):
         # A fork's pull request gets no proof: the check fails, never passes.
         self.assertIn('if [[ $HEAD_REPO != "$GITHUB_REPOSITORY" ]]; then', candidate)
         self.assertIn("does not run for pull requests from forks", candidate)
-        # No path forwards a secret: the callee declares none to receive.
+        # No retarget path forwards a secret (no "secrets" under jobs, above).
+        # e2e-ci.yml declares none to receive. backend-ci.yml declares one
+        # optional secret, the EE read token, which only the release gate
+        # forwards (backend-shard-runner.test.mjs pins every caller).
         for called in ("backend-ci.yml", "e2e-ci.yml"):
             text_called = self.text(called)
             call = text_called.split("  workflow_call:\n", 1)[1].split(
                 "\n  workflow_dispatch:", 1
             )[0]
-            self.assertNotIn("secrets", call.split("\n  schedule:", 1)[0])
+            declared = call.split("\n  schedule:", 1)[0]
+            if called == "e2e-ci.yml":
+                self.assertNotIn("secrets", declared)
+                continue
+            self.assertEqual(declared.count("secrets"), 1)
+            secrets = re.search(r"(?ms)^    secrets:\n(.*?)(?=^    \S)", declared)[1]
+            self.assertEqual(
+                re.findall(r"(?m)^      (\S+):$", secrets), ["EE_REPO_READ_TOKEN"]
+            )
+            self.assertIn("        required: false\n", secrets)
         for kind, called in (("backend", "backend-ci.yml"), ("e2e", "e2e-ci.yml")):
             job = re.search(rf"(?ms)^  retarget-{kind}:\n(.*?)(?=^  \S|\Z)", text)[1]
             with self.subTest(kind=kind):
@@ -907,14 +929,18 @@ class WorkflowTests(unittest.TestCase):
                 )
 
     def test_producers_record_receipts_outside_the_required_aggregate(self):
-        for kind, name, aggregate, selected in (
+        # Both receipts run on !cancelled(): with the implicit success() a
+        # skipped upstream job skipped it (run 45819635797), and queue-pool
+        # is skipped on every pull request.
+        for kind, name, aggregate, selected, guard in (
             (
                 "backend",
                 "backend-ci.yml",
                 "backend-tests",
                 "needs.changes.outputs.backend == 'true'",
+                "!cancelled() && ",
             ),
-            ("e2e", "e2e-ci.yml", "e2e-tests", "needs.changes.outputs.any == 'true'"),
+            ("e2e", "e2e-ci.yml", "e2e-tests", "needs.changes.outputs.any == 'true'", "!cancelled() && "),
         ):
             text = self.text(name)
             job = re.search(r"(?ms)^  candidate-receipt:\n(.*?)(?=^  \S|\Z)", text)[1]
@@ -922,7 +948,7 @@ class WorkflowTests(unittest.TestCase):
                 self.assertIn(f"    name: {gate.RECEIPT_JOB}\n", job)
                 self.assertIn(f"    needs: [changes, {aggregate}]\n", job)
                 self.assertIn(
-                    f"    if: ${{{{ github.event_name == 'pull_request' && needs.{aggregate}.result == 'success' && {selected} }}}}\n",
+                    f"    if: ${{{{ {guard}github.event_name == 'pull_request' && needs.{aggregate}.result == 'success' && {selected} }}}}\n",
                     job,
                 )
                 self.assertIn(

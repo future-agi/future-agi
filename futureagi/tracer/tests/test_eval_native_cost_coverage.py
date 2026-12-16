@@ -88,6 +88,9 @@ class _TraceQuery:
     def count(self):
         return len(self.traces)
 
+    def values_list(self, *_args, **_kwargs):
+        return [t.id for t in self.traces]
+
 
 def _context(monkeypatch, spans):
     trace_ids = list(dict.fromkeys(span.trace_id for span in spans))
@@ -539,6 +542,7 @@ def eval_cost_client():
             client.command(_REMAP_DDL)
             # The existing reduced DDL lacks fields projected by list_by_session.
             # Add actual column types, not a patched SELECT/row decoder.
+            # resource_attrs is not listed: the shared reduced DDL already has it.
             columns = {
                 "created_at": "DateTime64(6, 'UTC') DEFAULT now64(6, 'UTC')",
                 "operation_name": "String",
@@ -549,7 +553,6 @@ def eval_cost_client():
                 "custom_eval_config_id": "Nullable(UUID)",
                 "tags": "String",
                 "span_events": "String",
-                "resource_attrs": "JSON",
                 "llm_request_model": "String",
                 "llm_response_model": "String",
                 "embedding_model": "String",
@@ -635,3 +638,81 @@ def test_real_session_reader_remap_scope_and_latest_cost_coverage(
     context = build_session_context(session)
     _assert_coverage(context, "complete", 1.25, 1, 0)
     assert context["total_spans"] == 1
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+def test_real_capped_session_read_keeps_tool_spans_and_counts_the_rest(
+    monkeypatch,
+    eval_cost_client,
+    observe_project,
+):
+    """``list_by_session_bounded`` against a real table: same remap, tenant
+    and deletion rules as ``list_by_session``, tool spans kept first under
+    the cap, input/output cut in ClickHouse, and the uncapped count."""
+    from tracer.models.trace_session import TraceSession
+    from tracer.utils import eval as eval_module
+
+    client = eval_cost_client
+    old, new = uuid4(), uuid4()
+    trace = Trace.objects.create(project=observe_project, name="capped")
+    session = TraceSession(id=old, project=observe_project, name="synthetic session")
+    client.insert(
+        "trace_session_id_remap",
+        [[old, new, START]],
+        column_names=["old_id", "new_id", "version"],
+    )
+
+    def insert(span_id, *, kind, day, session_id=old, deleted=0, project=None):
+        row = {
+            "project_id": project or observe_project.id,
+            "trace_session_id": session_id,
+            "trace_id": str(trace.id),
+            "id": span_id,
+            "observation_type": kind,
+            "name": span_id,
+            "start_time": START + timedelta(days=day),
+            "end_time": START + timedelta(days=day, seconds=1),
+            "input": f"{span_id} input that is long",
+            "output": f"{span_id} output that is long",
+            "attrs_string": {},
+            "_version": 1,
+            "is_deleted": deleted,
+        }
+        client.insert("spans", [list(row.values())], column_names=list(row))
+
+    @contextmanager
+    def owned_reader():
+        reader = CHSpanReader.__new__(CHSpanReader)
+        reader._client = client
+        yield reader
+
+    monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", owned_reader)
+    insert("tool-old", kind="tool", day=0)
+    insert("chat-1", kind="llm", day=1, session_id=new)  # remapped to old
+    insert("chat-2", kind="llm", day=2)
+    insert("chat-3", kind="llm", day=3, deleted=1)
+    insert("chat-4", kind="llm", day=4, project=uuid4())  # another tenant
+
+    with owned_reader() as reader:
+        page = reader.list_by_session_bounded(
+            str(old), limit=2, io_max_chars=8, project_id=str(observe_project.id)
+        )
+        uncapped = reader.list_by_session_bounded(
+            str(old), limit=10, project_id=str(observe_project.id)
+        )
+    # The oldest span is the tool span; it survives the cap anyway, next to
+    # the newest LLM span, and both come back in time order.
+    assert [s.id for s in page.spans] == ["tool-old", "chat-2"]
+    assert page.total == 3
+    assert page.truncated is True
+    assert page.spans[0].input == "tool-old"
+    assert [s.id for s in uncapped.spans] == ["tool-old", "chat-1", "chat-2"]
+    assert uncapped.total == 3
+    assert uncapped.spans[0].input == "tool-old input that is long"
+
+    monkeypatch.setattr(eval_module, "SESSION_CONTEXT_SPAN_READ_CAP", 2)
+    context = build_session_context(session, digest=True)
+    assert context["span_read_truncated"].startswith("truncated: 2 of 3 spans")
+    assert context["span_io"]["read_note"] == context["span_read_truncated"]
+    assert context["total_spans"] == 2

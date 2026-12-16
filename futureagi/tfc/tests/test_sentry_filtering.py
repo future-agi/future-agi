@@ -333,6 +333,26 @@ def test_expected_outcome_loggers_are_dropped_by_before_send_alone():
     assert before_send({"logger": name}, _log_hint(name)) is None
 
 
+def test_drops_only_the_posthog_sdk_dropped_batch_record():
+    """The SDK's dropped-batch record is reported by our on_error warning; any
+    other PostHog record, and our own wrapper's errors, stay issues."""
+    error = ConnectionError("synthetic upload failure")
+    upload = "error uploading: %s"
+    for exc in (None, error):
+        event = {"logger": "posthog", "message": "x"}
+        assert before_send(event, _log_hint("posthog", exc, upload)) is None
+    for name, msg in (
+        ("posthog", "on_error handler failed: %s"),
+        ("posthog", "[FEATURE FLAGS] Error loading feature flags: synthetic"),
+        ("posthog", None),
+        ("posthog.child", upload),
+        ("posthogx", upload),
+        ("analytics.posthog_util", upload),
+    ):
+        event = {"logger": name, "message": "x"}
+        assert before_send(event, _log_hint(name, error, msg)) is not None
+
+
 # Real errors: kept
 
 
@@ -357,6 +377,92 @@ def test_sensitive_key_detection():
     # Loops over submitted values name their local for this rule.
     assert _is_sensitive_key("secret_value")
     assert not _is_sensitive_key("user_id")
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["env", "ENV", "Environment", "env_values", "Secret-Values", "variable_values"],
+)
+def test_value_map_keys_follow_the_usage_record_rule(key):
+    from mcp_server.usage_helpers import is_redacted_param
+
+    assert _is_sensitive_key(key)
+    assert is_redacted_param(key)
+
+
+def test_event_scrubber_names_the_value_map_keys():
+    denylist = _event_scrubber().denylist
+    for name in ("env", "environment", "env_values", "secret_values"):
+        assert name in denylist
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "upstream rejected Bearer qa-opaque-value",
+        "retry with BEARER eyJhbGciOiJIUzI1NiJ9.e30.c2ln",
+        "upstream rejected Bearer abcdefghijklmnopqrstuvwxyz",
+        'upstream rejected Bearer "a b"',
+        "upstream rejected Bearer %r",
+        "upstream rejected `Bearer qa-opaque-value`",
+        "upstream rejected Bearer\tqa-opaque-value",
+        "upstream rejected Bearer\nqa-opaque-value",
+        "upstream rejected Bearer   qa-opaque-value",
+        "bearer:qa-opaque-value",
+        "bearer=abc",
+        "bearer => abc",
+        '{"bearer": "qa-opaque-value"}',
+        "bearer='qa-opaque-value'",
+        "\u201cbearer\u201d: qa-opaque-value",
+        "[('Bearer', 'qa-opaque-value')]",
+        '["Bearer", "qa-opaque-value"]',
+        "first the bearer of the news, then Bearer qa-opaque-value",
+        # URL- or form-encoded, or glued by a non-word separator.
+        "callback rejected Bearer%20eyJ0eXAi1",
+        "callback rejected Bearer%3Dabc",
+        "callback rejected Bearer+tok-123",
+        "callback rejected Bearer+abc",
+        "upstream rejected Bearer;abc",
+        "upstream rejected Bearer(abc)",
+        "upstream rejected Bearer|abc",
+        "upstream rejected Bearer/abc",
+        "upstream rejected Bearer%r",
+        # A percent-escape next to the scheme, or a label in front of it.
+        "callback rejected x%20Bearer%20qa-opaque-value",
+        "callback rejected %2520Bearer%2520qa-opaque-value",
+        "callback rejected B%65arer%20qa-opaque-value",
+        "callback rejected x%25252520Bearer%25252520qa-opaque-value",
+        "flag bearer: Bearer qa-opaque-value",
+        "retry as bearer, bearer qa-opaque-value",
+    ],
+)
+def test_scrub_text_redacts_a_bearer_value(text):
+    assert sentry._scrub_text(text) == _REDACTED
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "standard-bearer of the release",
+        "the bearer bonds matured",
+        "flag bearer: the team lead",
+        "bearer, the person",
+        "who is the bearer?",
+        "the bearer is.",
+        "bearers 12 left",
+        "Bearer scheme rejected",
+        "unsupported auth scheme bearer",
+        # Source excerpts that only name the scheme's prefix literal.
+        '        if not auth_header.startswith("Bearer "):',
+        "    expected 'Bearer ' prefix",
+        "standard%20bearer of the release",
+        "flag bearer: bearer of the news",
+        "100% of jobs finished",
+        "route /jobs%2Fdaily finished",
+    ],
+)
+def test_scrub_text_keeps_ordinary_uses_of_bearer(text):
+    assert sentry._scrub_text(text) == text
 
 
 def test_scrub_redacts_an_agent_check_payloads_values():

@@ -1,0 +1,711 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://turbopuffer.com/docs",
+    "sha256": "ae1fcdc82cb72fbb654ec4a65d6cd783cc0dc7b6662cbb19c8c58d8e00ae14ad"
+  },
+  "tools": [
+    {
+      "name": "list_tpuf_namespaces",
+      "title": "List turbopuffer tpuf namespaces",
+      "description": "Retrieve a paginated list of tpuf namespaces from turbopuffer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tpuf namespaces per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tpuf_namespace",
+      "title": "Get turbopuffer tpuf namespace",
+      "description": "Fetch full details for one turbopuffer tpuf namespace by tpuf_namespace_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{tpuf_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tpuf_namespace_id": {
+            "type": "string",
+            "description": "turbopuffer tpuf namespace identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "tpuf_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tpuf_namespace",
+      "title": "Create turbopuffer tpuf namespace",
+      "description": "Create a new tpuf namespace record in turbopuffer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/namespaces"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Namespace identifier"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Attribute index schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tpuf_namespace",
+      "title": "Update turbopuffer tpuf namespace",
+      "description": "Update fields on an existing turbopuffer tpuf namespace.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/namespaces/{tpuf_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tpuf_namespace_id": {
+            "type": "string",
+            "description": "turbopuffer tpuf namespace identifier"
+          },
+          "id": {
+            "type": "string",
+            "description": "Namespace identifier"
+          },
+          "schema": {
+            "type": "object",
+            "description": "Attribute index schema"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "tpuf_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tpuf_namespace",
+      "title": "Delete turbopuffer tpuf namespace",
+      "description": "Permanently delete a tpuf namespace from turbopuffer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/namespaces/{tpuf_namespace_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tpuf_namespace_id": {
+            "type": "string",
+            "description": "turbopuffer tpuf namespace identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "tpuf_namespace_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tpuf_vectors",
+      "title": "List turbopuffer tpuf vectors",
+      "description": "Retrieve a paginated list of tpuf vectors from turbopuffer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{namespace}/vectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tpuf vectors per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tpuf_vector",
+      "title": "Get turbopuffer tpuf vector",
+      "description": "Fetch full details for one turbopuffer tpuf vector by tpuf_vector_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{namespace}/vectors/{tpuf_vector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "tpuf_vector_id": {
+            "type": "string",
+            "description": "turbopuffer tpuf vector identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace",
+          "tpuf_vector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tpuf_vector",
+      "title": "Create turbopuffer tpuf vector",
+      "description": "Create a new tpuf vector record in turbopuffer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/namespaces/{namespace}/vectors"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "ids": {
+            "type": "array",
+            "description": "Vector IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "vectors": {
+            "type": "array",
+            "description": "Float embeddings",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Filterable metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace",
+          "ids",
+          "vectors"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tpuf_vector",
+      "title": "Update turbopuffer tpuf vector",
+      "description": "Update fields on an existing turbopuffer tpuf vector.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/namespaces/{namespace}/vectors/{tpuf_vector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "tpuf_vector_id": {
+            "type": "string",
+            "description": "turbopuffer tpuf vector identifier"
+          },
+          "ids": {
+            "type": "array",
+            "description": "Vector IDs",
+            "items": {
+              "type": "string"
+            }
+          },
+          "vectors": {
+            "type": "array",
+            "description": "Float embeddings",
+            "items": {
+              "type": "string"
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "description": "Filterable metadata"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace",
+          "tpuf_vector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tpuf_vector",
+      "title": "Delete turbopuffer tpuf vector",
+      "description": "Permanently delete a tpuf vector from turbopuffer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/namespaces/{namespace}/vectors/{tpuf_vector_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "tpuf_vector_id": {
+            "type": "string",
+            "description": "turbopuffer tpuf vector identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace",
+          "tpuf_vector_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_namespace_snapshots",
+      "title": "List turbopuffer namespace snapshots",
+      "description": "Retrieve a paginated list of namespace snapshots from turbopuffer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{namespace}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum namespace snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_namespace_snapshot",
+      "title": "Get turbopuffer namespace snapshot",
+      "description": "Fetch full details for one turbopuffer namespace snapshot by namespace_snapshot_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{namespace}/snapshots/{namespace_snapshot_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "namespace_snapshot_id": {
+            "type": "string",
+            "description": "turbopuffer namespace snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace",
+          "namespace_snapshot_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_namespace_snapshot",
+      "title": "Create turbopuffer namespace snapshot",
+      "description": "Create a new namespace snapshot record in turbopuffer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/namespaces/{namespace}/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "label": {
+            "type": "string",
+            "description": "Snapshot label"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace",
+          "label"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tpuf_usage_stats",
+      "title": "List turbopuffer tpuf usage stats",
+      "description": "Retrieve a paginated list of tpuf usage stats from turbopuffer.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tpuf usage stats per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tpuf_usage_stat",
+      "title": "Get turbopuffer tpuf usage stat",
+      "description": "Fetch full details for one turbopuffer tpuf usage stat by tpuf_usage_stat_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage/{tpuf_usage_stat_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tpuf_usage_stat_id": {
+            "type": "string",
+            "description": "turbopuffer tpuf usage stat identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "tpuf_usage_stat_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tpuf_usage_stats",
+      "title": "Search turbopuffer tpuf usage stats",
+      "description": "Search and filter turbopuffer tpuf usage stats by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/usage/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for tpuf usage stats"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_tpuf_namespace",
+      "title": "Query turbopuffer namespace",
+      "description": "Execute ANN vector, BM25 full-text, or filtered hybrid search.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/namespaces/{namespace}/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "vector": {
+            "type": "array",
+            "description": "Query vector",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rank_by": {
+            "type": "array",
+            "description": "BM25 or vector ranking spec",
+            "items": {
+              "type": "string"
+            }
+          },
+          "top_k": {
+            "type": "integer",
+            "description": "Top results count"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace",
+          "top_k"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "export_tpuf_documents",
+      "title": "Export turbopuffer documents",
+      "description": "Paginate raw vectors and attributes from a turbopuffer namespace.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/namespaces/{namespace}/export"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string",
+            "description": "Namespace ID"
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Pagination cursor"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.turbopuffer.com",
+        "required": [
+          "namespace"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

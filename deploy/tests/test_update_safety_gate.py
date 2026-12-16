@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -672,6 +673,14 @@ class ClickHouseRegistryTests(unittest.TestCase):
         with self.assertRaises(gate.GateError):
             gate.source_registry({**self.sources, 'unknown': True})
 
+    def test_placeholder_reviewer_in_review_row_refuses(self):
+        self.write('DROP TABLE spans')
+        self.review()
+        gate.review_rows(self.reviews, registry(), 'reviews.json')
+        self.reviews['changes'][0]['declaration']['reviewer'] = 'PENDING-OWNER'
+        with self.assertRaisesRegex(gate.GateError, 'placeholder'):
+            gate.review_rows(self.reviews, registry(), 'reviews.json')
+
     def test_repository_inventory_covers_literal_statements_not_readonly_client_sources(self):
         sources = gate.document(ROOT / 'deploy/update/clickhouse-sources.json')
         covered = gate.check_source_coverage(ROOT, sources)
@@ -703,14 +712,16 @@ class InspectedNonClickHousePinsTests(unittest.TestCase):
     """
 
     pins = {
+        'fi-collector/pkg/auth/billingmode_pg_test.go':
+            ('9c2fbfde35ad9b35ff4db59c2cdd62e94726d2a1e6f8665e09dfe53c7eddfda1', 'CREATE VIEW', 14),
         'fi-collector/pkg/ingestbench/bench_test.go':
             ('2863c35e9934d5fe3cf3f0403fff2fac077a821ca5f94ad40fc43cc63bb445b0', 'DROP TABLE', 51),
         'fi-collector/pkg/ingestbench/integration_test.go':
-            ('3cbb292f8fdadcd6fa35039c97953ebe204a40d1035a642c95405f1438058ae9', 'CREATE TABLE', 159),
+            ('ebaaed359ec1b6cfddf6a95f8ae6d243c041549ae56bccfac11247e408d3b90d', 'CREATE TABLE', 159),
         'futureagi/tfc/utils/error_codes.py':
-            ('115ee3962bcb85f75f547a521f939737c41713be26d25820077b3d49d631faf0', 'CREATE USER', 357),
+            ('f51f0495308be7fc4ac3a1445d91dd128c61a7a214a06c3ecaf209c6160e8735', 'CREATE USER', 367),
         'futureagi/tracer/services/instant_eval_answers.py':
-            ('2bc88346e3d762a1f6fb9fdf3d8de38f81e820bb049300c5f4b242faa9caf80c', 'DELETE FROM', 173),
+            ('043da8d09743ad2a44be4c1538c2ada5423cd9d1f307f0fd8e6ea983050906a7', 'DELETE FROM', 184),
     }
 
     def setUp(self):
@@ -1029,7 +1040,11 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/backend-ci.yml").read_text()
         self.assertIn('git show "$policy:$file"', text)
         self.assertIn('update_safety: ${{ steps.filter.outputs.update_safety }}', text)
-        self.assertIn("if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true'", text)
+        self.assertIn(
+            "if: ${{ !cancelled() && needs.changes.result == 'success' && "
+            "(needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true') }}",
+            text,
+        )
         # Shebang, not suffix, makes this a scanned input. The planner's complete
         # diff fixtures exercise this source outside the old backend roots.
         content = b'#!/usr/bin/env bash\nclickhouse-client --query "DROP TABLE spans"\n'
@@ -1056,11 +1071,17 @@ class WorkflowWiringTests(unittest.TestCase):
         text = (ROOT / ".github/workflows/update-ci.yml").read_text()
         triggers = text.split("permissions:", 1)[0]
         # Both triggers list each path (pull requests on dev's list, pushes on
-        # the push list), and the same list in ci_scope.py selects the jobs.
-        policy = (ROOT / ".github/scripts/ci_scope.py").read_text()
-        for path in ('"futureagi/**"', '"bin/lib/**"', '"scripts/check_update_safety.py"'):
-            self.assertEqual(triggers.count(path), 2)
-            self.assertEqual(policy.count("\n    " + path + ",\n"), 1)
+        # the push list), and a merge group selects the jobs on the push list
+        # in ci_scope.py. A pull request that changes only backend source
+        # leaves this gate to Backend CI's update-safety job (above).
+        policy = runpy.run_path(str(ROOT / ".github/scripts/ci_scope.py"))
+        for path in ("futureagi/**", "bin/lib/**", "scripts/check_update_safety.py"):
+            self.assertEqual(triggers.count('"' + path + '"'), 2)
+            self.assertIn(path, policy["UPDATE_CI_PATHS"])
+        for path, relevant in ((b"scripts/check_update_safety.py", True), (b"bin/lib/env.sh", True),
+                               (b"futureagi/tracer/views/x.py", False)):
+            self.assertIs(policy["update_ci_relevant"]({path}), relevant, path)
+            self.assertTrue(policy["update_ci_group_relevant"]({path}), path)
         job = text.split("  safety:\n", 1)[1].split("\n  unit:", 1)[0]
         self.assertIn("--static --base", job)
         self.assertNotIn("up -d", job)
@@ -1204,6 +1225,21 @@ class DeclarationTests(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(gate.GateError):
                 gate.validate_declaration({**self.value, key: value}, self.risks, registry(), 'migration.py')
 
+    def test_placeholder_reviewer_fails(self):
+        for name in ("PENDING-OWNER", "Pending", "pending-review", "tbd", "TODO",
+                     "Owner", "REVIEWER", "none", "NA", "n-a", "Unknown",
+                     "placeholder", "xxx", "someone", "reviewer-login"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name), self.assertRaisesRegex(gate.GateError, "placeholder"):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+
+    def test_real_looking_reviewer_passes(self):
+        for name in ("nik13", "NVJKKartik", "reviewer-ops", "owner-ops", "nathan",
+                     "tbd-team"):
+            value = {**self.value, "reviewer": name}
+            with self.subTest(name=name):
+                gate.validate_declaration(value, self.risks, registry(), "migration.py")
+
     def test_duplicate_and_unknown_registry_fail(self):
         duplicate = registry()
         duplicate["tables"].append(copy.deepcopy(duplicate["tables"][0]))
@@ -1237,5 +1273,495 @@ class DeclarationTests(unittest.TestCase):
         self.assertFalse(gate.migration_path("futureagi/new/migrations/__init__.py"))
 
 
+class LoaderChildTests(unittest.TestCase):
+    """The EE loader pass's env and launcher. This job has no Django: subprocess.run is patched."""
+
+    PATH = "futureagi/ee_only/migrations/0001_initial.py"
+    PLACEHOLDER = "update-safety-gate-not-a-license"
+    # One name from each license/cloud family the backend reads, plus an unrelated one.
+    PARENT = {"CLOUD_DEPLOYMENT": "US", "CLOUD_DEPLOYMENT_SECRET": "parent-cloud-secret",
+              "EE_LICENSE_KEY": "parent-license", "EE_LICENSE_PUBLIC_KEYS": "parent-public-keys",
+              "EE_LICENSE_PRIVATE_KEY": "parent-private-key", "FUTUREAGI_CLOUD_API_KEY": "parent-cloud-key",
+              "ACTIVATION_PRIVATE_KEY": "parent-activation-key", "ACTIVATION_SIGNING_SERVICE_URL": "https://signer.example",
+              "FUTURE_AGI_LICENSE_URL": "https://license.example", "FUTURE_AGI_TELEMETRY_URL": "https://telemetry.example",
+              "FUTUREAGI_CLOUD_GATEWAY_URL": "https://gateway.example", "AGENTCC_INTERNAL_URL": "http://gateway.internal",
+              "AGENTCC_INTERNAL_API_KEY": "parent-internal-key", "AGENTCC_GATEWAY_INTERNAL_URL": "http://gw.internal",
+              "AGENTCC_GATEWAY_URL": "https://gw.example", "AGENTCC_API_KEY": "parent-gateway-key",
+              "AGENTCC_HARNESS_API_KEY": "parent-harness-key", "UNRELATED_SETTING": "kept"}
+    OK = {"real_django_loader": True, "installed": ["falcon_ai"], "linted": [PATH], "migrations": [],
+          "requirements": [], "deferred_ee": []}
+
+    def env(self, inventory):
+        from unittest.mock import patch
+        with patch.dict(os.environ, self.PARENT):
+            return gate.gate_env(inventory)
+
+    def test_child_env_drops_every_parent_license_and_cloud_setting(self):
+        import re
+        ee, oss = self.env("ee"), self.env("oss")
+        self.assertEqual(ee["EE_LICENSE_KEY"], self.PLACEHOLDER)
+        self.assertEqual(oss["EE_LICENSE_KEY"], "")
+        for env in (ee, oss):
+            with self.subTest(key=env["EE_LICENSE_KEY"]):
+                # Only the gate's own fixed values remain; no parent value survives.
+                self.assertEqual(sorted(k for k in env if re.search("LICEN[CS]E|CLOUD|ACTIVATION|AGENTCC_", k, re.I)),
+                                 ["AGENTCC_GATEWAY_INTERNAL_URL", "AGENTCC_GATEWAY_URL", "AGENTCC_INTERNAL_URL",
+                                  "EE_LICENSE_KEY", "FUTUREAGI_CLOUD_GATEWAY_URL", "FUTURE_AGI_LICENSE_URL"])
+                self.assertEqual([k for k, v in self.PARENT.items() if env.get(k) == v], ["UNRELATED_SETTING"])
+                self.assertEqual(env["UNRELATED_SETTING"], "kept")
+                self.assertEqual(env["DJANGO_SETTINGS_MODULE"], "tfc.settings.settings")
+                self.assertEqual(env["FUTURE_AGI_TELEMETRY_DISABLED"], "true")
+        # A source literal, never read from the environment or a secret.
+        self.assertIn(f'EE_GATE_LICENSE = "{self.PLACEHOLDER}"', (ROOT / "scripts/check_update_safety.py").read_text())
+
+    def test_child_license_and_telemetry_urls_are_a_refused_loopback_port(self):
+        import socket
+        from urllib.parse import urlsplit
+        for inventory in ("ee", "oss"):
+            env = self.env(inventory)
+            for name in ("FUTURE_AGI_LICENSE_URL", "FUTURE_AGI_TELEMETRY_URL", "FUTUREAGI_CLOUD_GATEWAY_URL",
+                         "AGENTCC_GATEWAY_INTERNAL_URL", "AGENTCC_INTERNAL_URL", "AGENTCC_GATEWAY_URL"):
+                parts = urlsplit(env[name])
+                with self.subTest(inventory=inventory, name=name):
+                    self.assertEqual((parts.scheme, parts.hostname, parts.port), ("http", "127.0.0.1", 9))
+                    # Loopback only: the configured endpoint refuses, so the child has no egress.
+                    with self.assertRaises(OSError):
+                        socket.create_connection((parts.hostname, parts.port), timeout=5).close()
+
+    def launch(self, outcome, strict):
+        from unittest.mock import patch
+        effect = {"side_effect": outcome} if isinstance(outcome, BaseException) else {"return_value": outcome}
+        with patch.dict(os.environ, self.PARENT), patch.object(gate.subprocess, "run", **effect) as run:
+            try:
+                return gate.loader_child(ROOT, "ee", [self.PATH], {"apps": []}, registry(), strict=strict, timeout=7)
+            finally:
+                command = run.call_args.args[0]
+                self.assertEqual(command[:4], [sys.executable, "-I", "-B", "-c"])
+                self.assertEqual(command[-2:], ["ee", "strict" if strict else "report"])
+                self.assertEqual(run.call_args.kwargs["env"]["EE_LICENSE_KEY"], self.PLACEHOLDER)
+                self.assertNotIn("CLOUD_DEPLOYMENT", run.call_args.kwargs["env"])
+                self.assertEqual(run.call_args.kwargs["timeout"], 7)
+
+    def test_loaded_result_is_returned_in_both_modes(self):
+        for strict in (True, False):
+            with self.subTest(strict=strict):
+                self.assertEqual(self.launch(subprocess.CompletedProcess([], 0, json.dumps(self.OK), ""), strict), self.OK)
+
+    def test_crash_exit_timeout_and_unreadable_output_fail_closed_when_strict(self):
+        failures = (
+            (subprocess.CompletedProcess([], 1, "", "Traceback\nImportError: no falcon"), "ImportError: no falcon"),
+            (subprocess.CompletedProcess([], 1, json.dumps({"error": "x.py: reviewed declaration required"}), ""),
+             "reviewed declaration required"),
+            (subprocess.CompletedProcess([], -9, "", ""), "exit -9 without a result"),
+            (subprocess.TimeoutExpired(["python"], 7), "timed out after 7 s"),
+            (subprocess.CompletedProcess([], 0, "not json", ""), "JSONDecodeError"),
+            (subprocess.CompletedProcess([], 0, "", ""), "exit 0 without a result"),
+            (subprocess.CompletedProcess([], 0, json.dumps({"real_django_loader": True}), ""), "exit 0 without a result"),
+            (subprocess.CompletedProcess([], 0, json.dumps({**self.OK, "real_django_loader": False}), ""), "exit 0"),
+            (OSError("no interpreter"), "no interpreter"),
+        )
+        for outcome, message in failures:
+            with self.subTest(outcome=outcome):
+                with self.assertRaisesRegex(gate.GateError, "(?s)EE loader child: .*" + message):
+                    self.launch(outcome, strict=True)
+                result = self.launch(outcome, strict=False)
+                self.assertIs(result["real_django_loader"], False)
+                self.assertIn(message, result["loader_error"])
+
+    def test_calibration_ee_pass_is_report_only_within_its_budget(self):
+        import io
+        import itertools
+        import tarfile
+        from unittest.mock import patch
+
+        def archive(command, **kwargs):
+            data = b"from django.db import migrations\n"
+            member = tarfile.TarInfo(self.PATH)
+            member.size = len(data)
+            with tarfile.open(command[command.index("--output") + 1], "w") as stream:
+                stream.addfile(member, io.BytesIO(data))
+            return subprocess.CompletedProcess(command, 0)
+
+        calls = []
+
+        def child(source, inventory, paths, mapping, registry, *, strict, timeout):
+            calls.append((inventory, paths, strict, timeout))
+            if inventory == "oss":
+                return {**self.OK, "installed": [], "linted": [], "deferred_ee": list(paths),
+                        "migrations": [{"path": p, "status": "deferred_ee", "requirements": []} for p in paths]}
+            return {"real_django_loader": False, "loader_error": "EE loader child: timed out"}
+
+        clock = itertools.count(0, 100)  # each EE child "takes" 100 s
+        with patch.object(gate, "changed_paths", return_value=[("A", self.PATH)]), \
+                patch.object(gate, "clickhouse_review_candidates", return_value=[]), \
+                patch.object(gate.subprocess, "run", side_effect=archive), \
+                patch.object(gate.time, "monotonic", side_effect=lambda: next(clock)), \
+                patch.object(gate, "loader_child", side_effect=child):
+            result = gate.calibrate_releases(ROOT)
+        # A failed EE child never turns calibration red; deferred paths are not "passed".
+        self.assertEqual(result["status"], "calibrated")
+        releases = result["releases"]
+        self.assertEqual([r["migrations"][0]["status"] for r in releases], ["deferred_ee"] * len(releases))
+        self.assertTrue(all(r["developer_cost"]["exact_migration_cost_verified"] for r in releases))
+        self.assertEqual([c for c in calls if c[0] == "oss"], [("oss", [self.PATH], False, 180)] * len(releases))
+        # 180 s in total: 90 s, then the 80 s left, then no more children.
+        self.assertEqual([c for c in calls if c[0] == "ee"], [("ee", [self.PATH], False, 90), ("ee", [self.PATH], False, 80)])
+        self.assertEqual(releases[0]["ee"]["loader_error"], "EE loader child: timed out")
+        self.assertEqual([r["ee"] for r in releases[2:]], [{"skipped": "budget"}] * (len(releases) - 2))
+
+    def test_calibration_timeout_reports_timeout_status_and_records_timing(self):
+        import io
+        import tarfile
+        from unittest.mock import patch
+
+        def archive(command, **kwargs):
+            data = b"from django.db import migrations\n"
+            member = tarfile.TarInfo(self.PATH)
+            member.size = len(data)
+            with tarfile.open(command[command.index("--output") + 1], "w") as stream:
+                stream.addfile(member, io.BytesIO(data))
+            return subprocess.CompletedProcess(command, 0)
+
+        ticks = iter([10.0, 11.25] * 16)
+        with patch.object(gate, "changed_paths", return_value=[("A", self.PATH)]), \
+                patch.object(gate, "clickhouse_review_candidates", return_value=[]), \
+                patch.object(gate.subprocess, "run", side_effect=archive), \
+                patch.object(gate.time, "perf_counter", side_effect=lambda: next(ticks)), \
+                patch.object(gate, "loader_child", return_value={
+                    "real_django_loader": False,
+                    "loader_error": "OSS loader child: timed out after 180 s",
+                    "timed_out": True,
+                }):
+            result = gate.calibrate_releases(ROOT)
+        self.assertEqual(result["status"], "timeout")
+        self.assertTrue(all(r.get("timed_out") is True for r in result["releases"]))
+        self.assertTrue(all(r["calibration_seconds"] == 1.25 for r in result["releases"]))
+        self.assertTrue(all(r["calibration_timeout_seconds"] == 180 for r in result["releases"]))
+        self.assertTrue(all(r["calibration_margin_seconds"] == 178.75 for r in result["releases"]))
+
+    def test_loader_child_timeout_sets_timed_out_flag(self):
+        result = self.launch(subprocess.TimeoutExpired(["python"], 7), strict=False)
+        self.assertIs(result["real_django_loader"], False)
+        self.assertIs(result["timed_out"], True)
+        self.assertIn("timed out after 7 s", result["loader_error"])
+
+    def run_chain(self, drive, fail_on=None):
+        """Lint a fake 0002 -> 0003 -> 0004 chain with `drive(loader, files, root)`.
+
+        Returns (project_state replay calls, states seen by operation_risks).
+        `fail_on` makes operation_risks raise GateError for that migration.
+        """
+        import inspect
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeState:
+            def __init__(self, applied=None):
+                self.applied = list(applied or [])
+
+            def clone(self):
+                return FakeState(self.applied)
+
+        class FakeOp:
+            def __init__(self, label):
+                self.label = label
+
+            def state_forwards(self, app, state):
+                state.applied.append((app, self.label))
+
+        class FakeNode:
+            def __init__(self, key, parents):
+                self.key = key
+                self.parents = parents
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mig_dir = root / "futureagi" / "demo" / "migrations"
+            mig_dir.mkdir(parents=True)
+            files = []
+            migrations_by_key = {}
+            for idx, name in enumerate(["0002_first", "0003_second", "0004_third"], start=2):
+                f = mig_dir / f"{name}.py"
+                f.write_text("# empty migration\n")
+                files.append(f"futureagi/demo/migrations/{name}.py")
+                cls = type(f"Migration_{idx}", (), {"operations": [FakeOp(name)]})
+                migrations_by_key[("demo", name)] = (cls(), f)
+
+            n1 = FakeNode(("demo", "0001_initial"), [])
+            n2 = FakeNode(("demo", "0002_first"), [n1])
+            n3 = FakeNode(("demo", "0003_second"), [n2])
+            n4 = FakeNode(("demo", "0004_third"), [n3])
+
+            replay_calls = []
+
+            class FakeLoader:
+                disk_migrations = {k: v[0] for k, v in migrations_by_key.items()}
+                graph = SimpleNamespace(node_map={n.key: n for n in (n1, n2, n3, n4)})
+
+                def project_state(self, parents):
+                    replay_calls.append(tuple(parents))
+                    chain = [n.key for n in (n1, n2, n3)]
+                    return FakeState(chain[:chain.index(parents[-1]) + 1])
+
+            file_map = {type(v[0]): str(v[1]) for v in migrations_by_key.values()}
+            seen_states = []
+
+            def fake_risks(op, app, state, registry, fresh):
+                seen_states.append((op.label, list(state.applied)))
+                if op.label == fail_on:
+                    raise gate.GateError(f"{op.label}: fixture failure")
+                return []
+
+            with patch.object(inspect, "getfile", side_effect=lambda cls: file_map[cls]), \
+                    patch.object(gate, "operation_risks", side_effect=fake_risks):
+                drive(FakeLoader(), files, root)
+        return replay_calls, seen_states
+
+    CHAIN_STATES = [
+        ("0002_first", [("demo", "0001_initial")]),
+        ("0003_second", [("demo", "0001_initial"), ("demo", "0002_first")]),
+        ("0004_third", [("demo", "0001_initial"), ("demo", "0002_first"), ("demo", "0003_second")]),
+    ]
+
+    def test_lint_migrations_bounds_project_state_replay_across_chained_migrations(self):
+        replay_calls, seen_states = self.run_chain(
+            lambda loader, files, root: gate.lint_migrations(loader, files, root, {"databases": {}}))
+        # Only the first migration in the chain replays from 0001_initial; 0003 and 0004 reuse advanced states.
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_lint_migrations_shared_replay_cache_bounds_per_path_calls(self):
+        # The loader child lints one path per call; a shared cache must still replay once.
+        def per_path(loader, files, root):
+            replay_cache = {}
+            for path in files:
+                gate.lint_migrations(loader, [path], root, {"databases": {}}, replay_cache=replay_cache)
+
+        replay_calls, seen_states = self.run_chain(per_path)
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_lint_migrations_does_not_store_post_state_of_failed_path(self):
+        def per_path(loader, files, root):
+            replay_cache = {}
+            for path in files:
+                try:
+                    gate.lint_migrations(loader, [path], root, {"databases": {}}, replay_cache=replay_cache)
+                except gate.GateError:
+                    pass
+            self.assertNotIn(("demo", "0003_second"), replay_cache["post_states"])
+
+        replay_calls, seen_states = self.run_chain(per_path, fail_on="0003_second")
+        # 0004 cannot reuse the failed 0003 post-state, so it replays from its parent.
+        self.assertEqual(replay_calls, [(("demo", "0001_initial"),), (("demo", "0003_second"),)])
+        self.assertEqual(seen_states, self.CHAIN_STATES)
+
+    def test_parentless_post_state_keeps_loader_real_apps_for_its_child(self):
+        # A cached root post-state must carry real_apps like loader.project_state does.
+        import inspect
+        import types
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        class FakeProjectState:
+            def __init__(self, real_apps=None):
+                self.real_apps = set(real_apps or ())
+
+            def clone(self):
+                return FakeProjectState(self.real_apps)
+
+        class FakeOp:
+            label = "op"
+
+            def state_forwards(self, app, state):
+                pass
+
+        state_module = types.ModuleType("django.db.migrations.state")
+        state_module.ProjectState = FakeProjectState
+        package = types.ModuleType("django")
+        fake_django = {"django": package, "django.db": package, "django.db.migrations": package,
+                       "django.db.migrations.state": state_module}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            mig_dir = root / "futureagi" / "telemetry" / "migrations"
+            mig_dir.mkdir(parents=True)
+            files, file_map, disk = [], {}, {}
+            for name in ("0001_initial", "0002_child"):
+                f = mig_dir / f"{name}.py"
+                f.write_text("# empty migration\n")
+                files.append(f"futureagi/telemetry/migrations/{name}.py")
+                cls = type(f"Migration_{name}", (), {"operations": [FakeOp()]})
+                file_map[cls] = str(f)
+                disk[("telemetry", name)] = cls()
+            root_node = SimpleNamespace(key=("telemetry", "0001_initial"), parents=[])
+            child_node = SimpleNamespace(key=("telemetry", "0002_child"), parents=[root_node])
+            replay_calls, seen = [], []
+
+            class FakeLoader:
+                disk_migrations = disk
+                unmigrated_apps = {"licensing", "tfc"}
+                graph = SimpleNamespace(node_map={n.key: n for n in (root_node, child_node)})
+
+                def project_state(self, parents):
+                    replay_calls.append(tuple(parents))
+                    return FakeProjectState(self.unmigrated_apps)
+
+            def fake_risks(op, app, state, registry, fresh):
+                seen.append(set(state.real_apps))
+                return []
+
+            replay_cache = {}
+            with patch.dict(sys.modules, fake_django), \
+                    patch.object(inspect, "getfile", side_effect=lambda cls: file_map[cls]), \
+                    patch.object(gate, "operation_risks", side_effect=fake_risks):
+                for path in files:
+                    gate.lint_migrations(FakeLoader(), [path], root, {"databases": {}}, replay_cache=replay_cache)
+        # The child reused the root post-state (no replay) and still sees the unmigrated apps.
+        self.assertEqual(replay_calls, [])
+        self.assertEqual(seen, [{"licensing", "tfc"}, {"licensing", "tfc"}])
+        self.assertEqual(replay_cache["post_states"][("telemetry", "0002_child")].real_apps, {"licensing", "tfc"})
+
+    def test_loader_child_shares_one_replay_cache_across_paths(self):
+        loop = gate.LOADER_CHILD[gate.LOADER_CHILD.index("replay_cache = {}"):gate.LOADER_CHILD.index("deferred += skipped")]
+        self.assertIn('for path in data["paths"]:', loop)
+        self.assertIn("replay_cache=replay_cache", loop)
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowVolumeNotNullDefaultGateTests(unittest.TestCase):
+    def test_add_field_not_null_without_db_default_flagged_on_low_volume_table(self):
+        import types
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        not_provided = object()
+
+        class FakeValue:
+            pass
+
+        class FakeAddField:
+            def __init__(self, model_name, name, field):
+                self.model_name = model_name
+                self.name = name
+                self.field = field
+
+            def state_forwards(self, app_label, state):
+                state.models[(app_label, self.model_name.lower())].fields[
+                    self.name
+                ] = self.field
+
+        class FakeField:
+            def __init__(self, *, null=False, db_default=not_provided):
+                self.null = null
+                self.default = not_provided
+                self.db_default = db_default
+                self.db_index = False
+                self.unique = False
+                self.primary_key = False
+                self.remote_field = None
+
+            def db_parameters(self, connection):
+                return {"type": "varchar(32)", "check": None}
+
+        class FakeModelState:
+            def __init__(self, db_table):
+                self.options = {"db_table": db_table}
+                self.fields = {}
+
+        class FakeState:
+            def __init__(self, models_map):
+                self.models = models_map
+
+            def clone(self):
+                cloned = {}
+                for key, ms in self.models.items():
+                    copy = FakeModelState(ms.options["db_table"])
+                    copy.fields = dict(ms.fields)
+                    cloned[key] = copy
+                return FakeState(cloned)
+
+            @property
+            def apps(self):
+                models_map = self.models
+
+                class _Apps:
+                    def get_model(self, app_label, model_name):
+                        ms = models_map[(app_label, model_name.lower())]
+
+                        class _Meta:
+                            def get_field(self, field_name):
+                                return ms.fields[field_name]
+
+                        return SimpleNamespace(_meta=_Meta())
+
+                return _Apps()
+
+        fake_migrations = types.ModuleType("django.db.migrations")
+        for cls_name in (
+            "SeparateDatabaseAndState",
+            "CreateModel",
+            "RunPython",
+            "RunSQL",
+            "AlterField",
+            "AddConstraint",
+            "RemoveConstraint",
+            "RenameField",
+            "RemoveField",
+            "DeleteModel",
+            "RenameModel",
+        ):
+            setattr(fake_migrations, cls_name, type(cls_name, (), {}))
+        FakeAddField.__module__ = "django.db.migrations.operations.fields"
+        fake_migrations.AddField = FakeAddField
+
+        fake_models = types.ModuleType("django.db.models")
+        fake_models.Value = FakeValue
+        fake_models.NOT_PROVIDED = not_provided
+        fake_models.fields = types.ModuleType("django.db.models.fields")
+        fake_models.fields.NOT_PROVIDED = not_provided
+
+        fake_db = types.ModuleType("django.db")
+        fake_db.migrations = fake_migrations
+        fake_db.models = fake_models
+        fake_db.connection = object()
+
+        fake_django = {
+            "django": types.ModuleType("django"),
+            "django.db": fake_db,
+            "django.db.migrations": fake_migrations,
+            "django.db.models": fake_models,
+            "django.db.models.fields": fake_models.fields,
+        }
+
+        state = FakeState(
+            {("accounts", "smallsetting"): FakeModelState("accounts_small_setting")}
+        )
+        registry = {"schema_version": 1, "tables": []}
+
+        with patch.dict(sys.modules, fake_django), patch.object(gate, "fk_parents", return_value=[]):
+            op_missing = FakeAddField("smallsetting", "label", FakeField(null=False))
+            risks_missing = gate.operation_risks(
+                op_missing, "accounts", state, registry, set()
+            )
+            self.assertTrue(
+                any(
+                    r["table"] == "postgres:accounts_small_setting"
+                    and r["risk_class"] == "not_null"
+                    for r in risks_missing
+                ),
+                f"Expected not_null risk on low-volume table, got {risks_missing}",
+            )
+
+            op_with_default = FakeAddField(
+                "smallsetting", "label", FakeField(null=False, db_default="")
+            )
+            risks_ok = gate.operation_risks(
+                op_with_default, "accounts", state, registry, set()
+            )
+            self.assertFalse(
+                any(r["risk_class"] == "not_null" for r in risks_ok),
+                f"Unexpected not_null risk when db_default is set: {risks_ok}",
+            )

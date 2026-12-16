@@ -20,13 +20,16 @@ except ImportError:
 from ..base.base_optimizer import BaseOptimizer
 from ..datamappers.basic_mapper import BasicDataMapper
 from ..base.evaluator import Evaluator
-from ..types import OptimizationResult, IterationHistory
+from ..types import OptimizationResult, IterationHistory, average_score
 from ..utils.template_variables import (
     extract_template_variables,
     validate_template_variables,
     repair_template_variables,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
+from simulate.utils.llm import litellm_credential_kwargs
+from tfc.utils.optimiser_errors import error_log_fields
 
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
 
@@ -48,7 +51,11 @@ class GEPAOptimizer(BaseOptimizer):
     def __init__(self, reflection_model: str, generator_model: str = "gpt-4o-mini"):
         self.reflection_model = reflection_model
         self.generator_model = generator_model
-        self.api_key = None
+        self.api_key: str | dict[str, Any] | None = None
+        # Provider the saved credentials belong to; needed to map a JSON or
+        # custom model credential into litellm kwargs.
+        self.api_key_provider: str | None = None
+        self._llm_kwargs: dict[str, Any] = {}
         logger.info(
             f"GEPAOptimizer initialized: reflection={reflection_model}, generator={generator_model}"
         )
@@ -57,20 +64,27 @@ class GEPAOptimizer(BaseOptimizer):
         """Fail fast on a rejected key: gepa swallows reflection errors mid-run,
         which would burn the metric budget and return the seed prompt as success."""
         try:
-            litellm.completion(
-                model=self.reflection_model,
-                messages=[{"role": "user", "content": "ping"}],
-                max_tokens=1,
-                api_key=self.api_key,
-                drop_params=True,
-            )
+            with guarded_litellm_client(
+                self._llm_kwargs, provider=self.api_key_provider
+            ) as client_kwargs:
+                litellm.completion(
+                    messages=[{"role": "user", "content": "ping"}],
+                    max_tokens=1,
+                    drop_params=True,
+                    **self._llm_kwargs,
+                    **client_kwargs,
+                )
         except (litellm.AuthenticationError, litellm.PermissionDeniedError) as e:
+            logger.error(
+                "Reflection model rejected credentials", extra=error_log_fields(e)
+            )
             raise RuntimeError(
-                f"Reflection model rejected the configured API key: {e}"
+                "Reflection model rejected the configured API key"
             ) from e
-        except Exception:
+        except Exception as e:  # noqa: BLE001 - best-effort external provider probe
             logger.warning(
-                "Reflection auth pre-flight inconclusive; continuing", exc_info=True
+                "Reflection auth pre-flight inconclusive; continuing",
+                extra=error_log_fields(e),
             )
 
     def _build_reflection_lm(
@@ -83,6 +97,13 @@ class GEPAOptimizer(BaseOptimizer):
                 "GEPA on environment credentials."
             )
 
+        # Saved credentials are mapped by the provider they were saved for (a
+        # dict never reaches litellm) and pinned to it, or refused before any
+        # call.
+        self._llm_kwargs = litellm_credential_kwargs(
+            self.reflection_model, self.api_key, self.api_key_provider
+        )
+
         self._verify_reflection_auth()
 
         def _reflection_lm(prompt: Union[str, List[Dict[str, Any]]]) -> str:
@@ -91,12 +112,15 @@ class GEPAOptimizer(BaseOptimizer):
                 if isinstance(prompt, list)
                 else [{"role": "user", "content": prompt}]
             )
-            response = litellm.completion(
-                model=self.reflection_model,
-                messages=messages,
-                api_key=self.api_key,
-                drop_params=True,
-            )
+            with guarded_litellm_client(
+                self._llm_kwargs, provider=self.api_key_provider
+            ) as client_kwargs:
+                response = litellm.completion(
+                    messages=messages,
+                    drop_params=True,
+                    **self._llm_kwargs,
+                    **client_kwargs,
+                )
             return response.choices[0].message.content or ""
 
         return _reflection_lm
@@ -122,6 +146,8 @@ class GEPAOptimizer(BaseOptimizer):
 
         if "api_key" in kwargs:
             self.api_key = kwargs["api_key"]
+        if "api_key_provider" in kwargs:
+            self.api_key_provider = kwargs["api_key_provider"]
 
         initial_prompt = initial_prompts[0]
         required_vars = extract_template_variables(initial_prompt)
@@ -172,7 +198,12 @@ class GEPAOptimizer(BaseOptimizer):
             repaired_prompt = eval_inputs[0].get("agent_prompt", prompt_text)
 
             result = results[0] if results else None
-            score = result.score if result else 0.0
+            # The engine needs a number for every example. A row whose every
+            # eval was refused unsent gets 0.0 here. When the refusal comes
+            # from the row's own columns, every prompt tried on it gets the
+            # same 0.0, so it moves no prompt ahead of another. The stored
+            # averages leave the row out.
+            score = result.score if result and result.measured else 0.0
             reason = result.reason if result else "No result."
 
             oa.log(f"Score: {score}")
@@ -190,9 +221,9 @@ class GEPAOptimizer(BaseOptimizer):
             existing = next((h for h in history if h.prompt == repaired_prompt), None)
             if existing:
                 existing.individual_results[str(item_id)] = result
-                existing.average_score = sum(
-                    r.score for r in existing.individual_results.values()
-                ) / len(existing.individual_results)
+                existing.average_score = average_score(
+                    list(existing.individual_results.values())
+                )
 
                 if on_trial_callback:
                     on_trial_callback(
@@ -209,7 +240,7 @@ class GEPAOptimizer(BaseOptimizer):
             else:
                 iteration_history = IterationHistory(
                     prompt=repaired_prompt,
-                    average_score=score,
+                    average_score=average_score([result]) if result else 0.0,
                     individual_results={str(item_id): result} if result else {},
                 )
                 history.append(iteration_history)

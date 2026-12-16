@@ -9,6 +9,8 @@ import { SplashScreen } from "src/components/loading-screen";
 import { useAuthContext } from "../hooks";
 import { useSearchParams } from "react-router-dom";
 import { useRouter } from "src/routes/hooks";
+import { useDeploymentMode } from "src/hooks/useDeploymentMode";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 
 // ----------------------------------------------------------------------
 
@@ -28,8 +30,11 @@ function Container({ children }) {
   const router = useRouter();
 
   const [searchParams] = useSearchParams();
+  const { isOSS } = useDeploymentMode();
 
-  const returnTo = searchParams.get("returnTo") || paths.dashboard.root;
+  const returnTo =
+    resolvePostLoginTarget(searchParams.get("returnTo"), { isOSS }) ||
+    paths.dashboard.root;
 
   const { authenticated } = useAuthContext();
 

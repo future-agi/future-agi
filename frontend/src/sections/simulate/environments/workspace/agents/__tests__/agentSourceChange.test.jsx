@@ -259,7 +259,10 @@ describe("AgentSourceChange", () => {
 
   it("names too many files when the runner refuses the upload", async () => {
     prepareSourceFolder.mockReturnValue({ files: [], paths: [], name: "a" });
-    uploadHarnessSource.mockRejectedValue({ statusCode: 400 });
+    uploadHarnessSource.mockRejectedValue({
+      statusCode: 400,
+      code: "source_file_limit_exceeded",
+    });
     const { container } = renderFor({ source: { kind: "archive" } });
 
     fireEvent.change(container.querySelector("input[type=file]"), {

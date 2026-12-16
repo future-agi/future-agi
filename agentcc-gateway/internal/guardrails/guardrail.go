@@ -28,6 +28,13 @@ const (
 	ActionWarn
 	// ActionLog records the result without affecting the request.
 	ActionLog
+	// ActionRedact replaces matched spans in the request before continuing.
+	ActionRedact
+	// ActionMask is an organization's check that rewrote the request it read
+	// (its type's Masked variant) and lets it through, as ActionLog does.
+	// Only the action "mask" on a check whose type can rewrite (Masker)
+	// takes it; parseAction never returns it.
+	ActionMask
 )
 
 // TrajectoryContext is the request-scoped correlation snapshot available to
@@ -106,14 +113,35 @@ func firstNonEmpty(values ...string) string {
 
 // CheckInput is the input to a guardrail check.
 type CheckInput struct {
-	Request  *models.ChatCompletionRequest
-	Response *models.ChatCompletionResponse // nil for pre-stage
-	Metadata map[string]string
+	Request *models.ChatCompletionRequest
+	// InspectionRequest, when set, holds a complete read-only inspection
+	// projection of a native pass-through request (such as Gemini structured
+	// parts, generationConfig, safetySettings, and non-standard roles) scanned
+	// alongside Request by secret detection without replacing pass-through
+	// remediation or tool views.
+	InspectionRequest *models.ChatCompletionRequest `json:"inspection_request,omitempty"`
+	Response          *models.ChatCompletionResponse // nil for pre-stage
+	Metadata          map[string]string
 
-	// InspectionOnly marks a projection of bytes forwarded unchanged by the
-	// handler. Remediation may be observed, but must never alter the content
-	// seen by subsequent checks: only a wire-backed request can be rewritten.
-	InspectionOnly bool `json:"-"`
+	// Action is the effective rule action for this invocation. Remediating
+	// guardrails (InputRemediator) redact matched request spans when Action is
+	// ActionRedact, leaving Block/Warn/Log behavior unchanged.
+	Action Action `json:"-"`
+
+	// CallerMetadataKeys names the Metadata entries the caller sent as its own
+	// dimensions (models.RequestContext.CustomMetadataKeys). Every other entry
+	// was written by the gateway. A check that sends metadata out of the
+	// gateway, such as a webhook, sends only these and a few named identifiers.
+	CallerMetadataKeys []string
+
+	// Refusals are the model's refusals left out of Response for a shape
+	// check (answerInputFor), as text: a shape check's rules that judge
+	// what the text says (input-validation's deny_patterns) read them as
+	// content. Empty for every other check.
+	Refusals []string
+
+	// InspectionOnly marks a projection that must not be mutated for wire remediation.
+	InspectionOnly bool
 }
 
 // CheckResult is the output of a guardrail check.
@@ -146,6 +174,36 @@ type Guardrail interface {
 	Check(ctx context.Context, input *CheckInput) *CheckResult
 }
 
+// RequestRewriter is a check that can rewrite the request it reads, as
+// pii-detection does with a remediation other than block (mask, redact or
+// hash). RewritesRequest says whether this one does.
+type RequestRewriter interface {
+	RewritesRequest() bool
+}
+
+// rewritesRequest says whether g can rewrite the request it reads.
+func rewritesRequest(g Guardrail) bool {
+	r, ok := g.(RequestRewriter)
+	return ok && r.RewritesRequest()
+}
+
+// Masker is a check type that can rewrite the request it reads, whatever one
+// check of it is configured to do (pii-detection). Masked is the check that
+// rewrites it: itself when it already does (a remediation of mask, redact
+// or hash), else a copy that masks each match as "***". An organization's
+// check of such a type may take the action "mask" (actionMask); a check of
+// any other type cannot.
+type Masker interface {
+	Masked() Guardrail
+}
+
+// CanMask says whether g's type can rewrite the request it reads (Masker),
+// so that an organization's check of it may take the action "mask".
+func CanMask(g Guardrail) bool {
+	_, ok := g.(Masker)
+	return ok
+}
+
 // TriggeredGuardrail records a guardrail that was triggered during execution.
 type TriggeredGuardrail struct {
 	Name        string  `json:"name"`
@@ -164,10 +222,15 @@ type TriggeredGuardrail struct {
 // PipelineResult is the aggregate result of running all guardrails in a stage.
 type PipelineResult struct {
 	// Unavailable marks a blocking execution failure, never a content verdict.
-	Unavailable bool
-	Blocked     bool
-	Warnings    []string
-	Triggered   []TriggeredGuardrail
+	Unavailable    bool
+	UnavailableErr error
+	Blocked        bool
+	Warnings       []string
+	Triggered      []TriggeredGuardrail
+	// Unapplied names the rule that rewrites the request and did not
+	// finish, so its rewrite was not applied: the block is its refusal
+	// (remediation_unavailable), and its Triggered entry says why.
+	Unapplied string
 }
 
 // shouldTrigger applies the configured threshold to score-based guardrails.

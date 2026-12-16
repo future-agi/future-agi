@@ -146,9 +146,68 @@ NO_PART_METADATA = sorted(
 )
 
 
+# The checker's first statement on each new connection, as that user.
+FIRST_HEALTH_STATEMENT = (
+    "SELECT if(database = 'system', 'system.parts', table), name "
+    "FROM system.columns "
+    "WHERE (database = currentDatabase() AND table IN %(tables)s) "
+    "OR (database = 'system' AND table = 'parts' "
+    "AND name IN %(part_columns)s)"
+)
+# One deadline for every probing user, so later freshness checks keep margin.
+USERS_READY_SECONDS = 20
+
+
+def _wait_until_user_answers(admin, database, user, parts, deadline):
+    """A new user completes the native handshake and the checker's first read.
+
+    The checker reports a failed connect or handshake, a refused login
+    included, as disconnected. Settle both here, before any check runs.
+    """
+    from clickhouse_driver import Client
+
+    connection = admin.connection
+    wanted = set(CDC_TABLES) | ({"system.parts"} if parts else set())
+    last = None
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            pytest.fail(
+                f"precondition: user {user} did not connect and read its "
+                f"metadata within {USERS_READY_SECONDS}s ({last!r})"
+            )
+        timeout = min(remaining, 5)
+        client = Client(
+            host=connection.host,
+            port=connection.port,
+            user=user,
+            database=database,
+            connect_timeout=timeout,
+            send_receive_timeout=timeout,
+        )
+        try:
+            rows = client.execute(
+                FIRST_HEALTH_STATEMENT,
+                {
+                    "tables": CDC_TABLES,
+                    "part_columns": tuple(PART_COLUMNS.split(", ")),
+                },
+            )
+            listed = {table for table, _ in rows}
+            if wanted <= listed:
+                return
+            last = f"listed {sorted(listed)}"
+        except Exception as exc:
+            last = exc
+        finally:
+            client.disconnect()
+        time.sleep(min(0.2, max(deadline - time.monotonic(), 0)))
+
+
 def _probe_users(stack, admin, database):
     """Probing users per profile; the server refuses their whole-table scans."""
     users = {}
+    deadline = time.monotonic() + USERS_READY_SECONDS
     for profile, (suffix, server_readonly, parts) in PROFILES.items():
         user = users[profile] = f"{database}_{suffix}"
         readonly = "readonly = 1, " if server_readonly else ""
@@ -162,6 +221,7 @@ def _probe_users(stack, admin, database):
             admin.execute(f"GRANT SELECT({PART_COLUMNS}) ON system.parts TO {user}")
         elif parts == "show_columns":
             admin.execute(f"GRANT SHOW COLUMNS ON system.parts TO {user}")
+        _wait_until_user_answers(admin, database, user, parts, deadline)
     return users
 
 
@@ -239,6 +299,28 @@ def small_budget(monkeypatch):
         raising=False,
     )
     return SAMPLE_BUDGET
+
+
+# Tests whose claims include the production diagnostic wall keep it.
+PRODUCTION_WALL_TESTS = frozenset(
+    {"test_production_budget_growth_readonly1_bounds_all_physical_lag_reads"}
+)
+
+
+@pytest.fixture(autouse=True)
+def login_tolerant_timeouts(request, monkeypatch):
+    """Row bounds, not timing, are what these checks prove.
+
+    The server's row limit refuses a whole scan at any timeout. With the
+    production query timeout, a slow login of a newly created probing user on
+    a loaded runner reads as disconnected before any statement runs.
+    """
+    if request.node.originalname in PRODUCTION_WALL_TESTS:
+        return
+    from tracer.services.clickhouse import consistency
+
+    monkeypatch.setattr(consistency.ConsistencyChecker, "QUERY_TIMEOUT_MS", 20_000)
+    monkeypatch.setattr(consistency.ConsistencyChecker, "CHECK_TIMEOUT_SECONDS", 30)
 
 
 def _trace_lag_reads(recorded):
@@ -349,7 +431,9 @@ def test_role_without_part_metadata_never_scans_a_large_mirror(
     with capture_logs() as events:
         health = checker.get_health_status()
         result = health_tests.response()
-    detail = {"health": health, "statements": statements}
+    # A connect or handshake failure happens before any recorded statement.
+    failures = [e for e in events if e["event"] == "ClickHouse schema check failed"]
+    detail = {"health": health, "statements": statements, "failures": failures}
 
     assert health.clickhouse_connected is True, detail
     assert health.status == "degraded", detail
@@ -560,16 +644,43 @@ def oversized_batch(request):
         yield request.param, admin, database, _probe_users(stack, admin, database)
 
 
+@pytest.fixture
+def trace_mirror_only(monkeypatch):
+    """Check only tracer_trace, the mirror whose read plan is under test.
+
+    With trace_session and tracer_eval_logger monitored, the checker's only
+    statements after tracer_trace is marked unverified are their sample read
+    and its coverage re-inventory. On a loaded runner those ran out of the
+    shared wall and read ``timeout``. They say nothing about this plan, so
+    they are not issued. The production budgets and clock are unchanged.
+    """
+    from tracer.services.clickhouse import consistency
+
+    monkeypatch.setattr(
+        consistency.ConsistencyChecker,
+        "MONITORED_TABLES",
+        [("tracer_trace", "tracer_trace")],
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("profile", ["readonly2", "server_readonly1"])
 def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
-    configure, oversized_batch, statements, small_budget, profile
+    configure,
+    oversized_batch,
+    statements,
+    small_budget,
+    trace_mirror_only,
+    profile,
 ):
     """The newest part alone is larger than the budget; CDC is current.
 
     Reading only the small stale parts would falsely report lag. Reading a
     fresh prefix would not establish the exact maximum. Skip the data read and
-    explicitly report unverified without degrading health.
+    explicitly report unverified without degrading health. Only tracer_trace
+    is checked (``trace_mirror_only``): the plan ends after one schema read
+    and one part inventory, both still under the production wall, with no
+    sample read or coverage re-inventory left for that wall to cut short.
     """
     layout, admin, database, users = oversized_batch
     parts = _active_parts(admin)
@@ -594,7 +705,24 @@ def test_current_mirror_whose_newest_part_exceeds_the_budget_is_healthy(
         )
     )
     with capture_logs() as events:
-        _assert_large_unverified_and_healthy(checker, statements, events)
+        health = checker.get_health_status()
+        plan = list(statements)
+        result = health_tests.response()
+    detail = {"health": health, "statements": plan}
+    assert health.clickhouse_connected is True, detail
+    assert health.details["checks"] == {"legacy.tracer_trace": "unverified"}, detail
+    assert health.status == "healthy", detail
+    assert health.cdc_lag == {"tracer_trace": -1}, detail
+    assert health.cdc_lag_verified == {"tracer_trace": False}, detail
+    # The read plan: no lag read, and one part inventory with no coverage
+    # re-inventory, so no statement follows the plan for the wall to cut.
+    assert not _trace_lag_reads(plan), detail
+    assert len([s for s in plan if "FROM system.parts" in s["sql"]]) == 1, detail
+    assert not [e for e in events if e["event"] == "ClickHouse read query failed"]
+    assert result.status_code == 200
+    assert result.data["status"] == "healthy", result.data
+    assert result.data["cdc_lag"] == {"tracer_trace": -1}, result.data
+    assert result.data["cdc_lag_verified"] == {"tracer_trace": False}, result.data
 
 
 @pytest.fixture

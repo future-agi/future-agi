@@ -16,6 +16,7 @@ from simulate.models import (
 )
 from simulate.services.harness_versioning import nudges
 from simulate.tasks import harness_nudges as nudge_tasks
+from simulate.tests.harness_validation import settle_validations
 from simulate.tests.test_harness_agent_versions import (
     _a1,
     _create,
@@ -93,6 +94,7 @@ def _activated(user, workspace, storage, key, django_capture_on_commit_callbacks
     a2 = _create(a1, environment, secret_values={"OPENAI_API_KEY": NEW_VALUE})
     with django_capture_on_commit_callbacks(execute=True):
         assert _preflight(a2).status == "passed"
+        settle_validations(environment)
     environment.refresh_from_db()
     assert environment.agent_version_id == a2.id
     return environment, a1, a2
@@ -320,6 +322,7 @@ class TestRaise:
         a1 = _a1(environment)
         a2 = _create(a1, environment, secret_values={"OPENAI_API_KEY": "val-a2-value"})
         assert _preflight(a2).status == "passed"
+        settle_validations()
         a3 = _create(a2, environment, secret_values={"OPENAI_API_KEY": "val-a3-value"})
         move_default(environment, "agent", a1.id, expected_default_id=a2.id)
 
@@ -1088,6 +1091,7 @@ class TestRaise:
             django_capture_on_commit_callbacks(execute=True),
         ):
             assert _preflight(a2).status == "passed"
+            settle_validations()
             move_default(environment, "agent", a1.id, expected_default_id=a2.id)
 
         assert "harness_nudge_schedule_failed" in caplog.text
@@ -1609,10 +1613,13 @@ class TestFacts:
         monkeypatch.setattr(
             "integrations.services.github_app.fallback_read_token", lambda: None
         )
-        with patch.object(harness_github.requests, "get") as get:
+        ok_anon = response(200, _compare_body("ahead", [_gh_file("b.py")]))
+        with patch.object(harness_github.requests, "get", side_effect=[ok_anon]) as get:
             facts = _facts(_runtime(), _github(new_sha="c" * 40))
-        assert get.call_count == 0
-        assert facts["files_unavailable"] == "github_error"
+        assert get.call_count == 1
+        assert "Authorization" not in (get.call_args.kwargs.get("headers") or {})
+        assert facts["files_unavailable"] is None
+        assert [f["path"] for f in facts["changed_files"]] == ["b.py"]
 
     def test_an_upload_is_compared_by_member(self, storage):
         import io

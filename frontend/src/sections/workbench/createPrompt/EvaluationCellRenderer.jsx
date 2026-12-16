@@ -2,7 +2,7 @@ import { Box, Button, IconButton, Typography } from "@mui/material";
 import _ from "lodash";
 import PropTypes from "prop-types";
 import React, { useEffect, useRef, useState } from "react";
-import Markdown from "react-markdown";
+import Markdown from "src/utils/safe-markdown";
 import CellRunButton from "src/components/CellActionButton/CellRunButton";
 import {
   OriginTypes,
@@ -218,6 +218,14 @@ const EvaluationCellRenderer = (params) => {
                   cellValue: shouldBeStringified
                     ? JSON.stringify(cellValue)
                     : cellValue,
+                  metadata: meta
+                    ? {
+                        ...meta,
+                        responseTimeMs:
+                          meta.responseTimeMs ?? meta.response_time_ms,
+                        tokenCount: meta.tokenCount ?? meta.token_count,
+                      }
+                    : undefined,
                 }}
                 originType={OriginTypes.EVALUATION}
                 choicesMap={choicesMap}

@@ -45,6 +45,9 @@ class TestFetcherSurface:
             # v1.15.2 F8: every drop with the list index it happened at, so the
             # orchestrator counts each one exactly once across resumes.
             "drops",
+            # The Retell agent the page was listed for, so a window's cursor or
+            # offset is never applied to another agent's listing.
+            "listing_id",
         ]
         assert m.RetellPage.__dataclass_params__.frozen
         assert (m._DROP_SLOT_NO_END, m._DROP_SLOT_MISSING, m._DROP_SLOT_FAILED) == (
@@ -95,6 +98,7 @@ class TestFetcherSurface:
             "resume_from",
             "resume_digest",
             "deadline",
+            "expected_listing_id",
         ]
         for p in params[3:]:
             assert p.kind is inspect.Parameter.KEYWORD_ONLY
@@ -105,6 +109,7 @@ class TestFetcherSurface:
             "resume_from": 0,
             "resume_digest": None,
             "deadline": None,
+            "expected_listing_id": None,
         }
 
     def test_constants(self):
@@ -134,7 +139,7 @@ class TestFetcherSurface:
             patch.object(
                 m.ObservabilityService,
                 "_resolve_retell_key",
-                return_value=("k", "agent_x"),
+                return_value=("k", "agent_x", "fixture-listing"),
             ),
             patch(
                 "tracer.services.observability_providers.requests.post",

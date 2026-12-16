@@ -98,7 +98,7 @@ def test_python_child_does_not_inherit_retired_link_setting(setting):
     assert "LINK_EVAL_ALLOWED_HOSTS" not in executor.FALLBACK_ENV
 
 
-def test_nsjail_does_not_forward_retired_link_setting_or_other_environment():
+def test_nsjail_does_not_forward_retired_link_setting_or_other_environment(tmp_path):
     with mock.patch.dict(
         os.environ,
         {
@@ -108,14 +108,10 @@ def test_nsjail_does_not_forward_retired_link_setting_or_other_environment():
     ):
         executor = load_executor()
         with (
-            mock.patch.object(executor.os, "makedirs"),
-            mock.patch("builtins.open", mock.mock_open()),
-            mock.patch.object(executor.os, "remove"),
-            mock.patch.object(executor.subprocess, "run") as run,
+            mock.patch.object(executor, "RUN_BASE_DIR", str(tmp_path)),
+            mock.patch.object(executor, "_run_nsjail_bounded") as run,
         ):
-            run.return_value = types.SimpleNamespace(
-                stdout='{"status":"success","data":1}', stderr="", returncode=0
-            )
+            run.return_value = ('{"status":"success","data":1}', "", 0, False)
             executor._execute_python_nsjail(
                 "def evaluate(**kw): return 1", {"allowed_hosts": ["other.example"]}, 10
             )

@@ -5,6 +5,7 @@ Tests for Phase 5: Eval Template Versioning.
 import pytest
 
 from model_hub.models.choices import OwnerChoices
+from model_hub.models.develop_dataset import KnowledgeBaseFile
 from model_hub.models.evals_metric import EvalTemplate, EvalTemplateVersion
 
 
@@ -504,7 +505,7 @@ class TestDraftPublishLifecycle:
     - /update/ keystrokes mutate live row only (no versions)
     - /update/ with publish=true creates V1 lazily
     - Re-publish is idempotent
-    - Post-publish updates do not create new versions
+    - Post-publish draft keystroke updates (is_draft=true) do not create new versions
     For each eval_type the FE supports.
     """
 
@@ -618,12 +619,12 @@ class TestDraftPublishLifecycle:
         auth_client.put(_update_url(template_id), {"publish": True}, format="json")
         auth_client.put(
             _update_url(template_id),
-            {"instructions": "Evaluate {{x}} carefully"},
+            {"instructions": "Evaluate {{x}} carefully", "is_draft": True},
             format="json",
         )
         auth_client.put(
             _update_url(template_id),
-            {"instructions": "Evaluate {{x}} carefully and twice"},
+            {"instructions": "Evaluate {{x}} carefully and twice", "is_draft": True},
             format="json",
         )
         assert (
@@ -1236,9 +1237,19 @@ class TestAgentFieldsRoundTrip:
     """Agent evals: agent_mode, tools (internet, connectors), knowledge_bases,
     data_injection, summary."""
 
-    def _publish_agent(self, auth_client):
+    def _publish_agent(self, auth_client, organization, workspace):
         tools_v1 = {"internet": True, "connectors": ["slack", "github"]}
-        kbs_v1 = ["kb-id-1", "kb-id-2"]
+        kb_1 = KnowledgeBaseFile.objects.create(
+            name="Agent roundtrip KB 1",
+            organization=organization,
+            workspace=workspace,
+        )
+        kb_2 = KnowledgeBaseFile.objects.create(
+            name="Agent roundtrip KB 2",
+            organization=organization,
+            workspace=workspace,
+        )
+        kbs_v1 = [str(kb_1.id), str(kb_2.id)]
         data_injection_v1 = {"variables_only": False, "full_row": True}
         summary_v1 = {"type": "long"}
         response = auth_client.post(
@@ -1263,14 +1274,16 @@ class TestAgentFieldsRoundTrip:
             summary_v1,
         )
 
-    def test_v1_snapshot_captures_agent_fields(self, auth_client):
+    def test_v1_snapshot_captures_agent_fields(
+        self, auth_client, organization, workspace
+    ):
         (
             template_id,
             tools_v1,
             kbs_v1,
             data_injection_v1,
             summary_v1,
-        ) = self._publish_agent(auth_client)
+        ) = self._publish_agent(auth_client, organization, workspace)
         v1 = EvalTemplateVersion.objects.get(eval_template_id=template_id)
         snap = v1.config_snapshot
         assert snap["agent_mode"] == "agent"
@@ -1281,14 +1294,14 @@ class TestAgentFieldsRoundTrip:
         assert snap["summary"] == summary_v1
         assert snap["eval_type_id"] == "AgentEvaluator"
 
-    def test_restore_recovers_agent_fields(self, auth_client):
+    def test_restore_recovers_agent_fields(self, auth_client, organization, workspace):
         (
             template_id,
             tools_v1,
             kbs_v1,
             data_injection_v1,
             summary_v1,
-        ) = self._publish_agent(auth_client)
+        ) = self._publish_agent(auth_client, organization, workspace)
         # Mutate every agent-specific field
         auth_client.put(
             _update_url(template_id),
@@ -1889,6 +1902,13 @@ class TestMaybePinNewVersion:
         )
         uem.save()
         assert uem.pinned_version_id != v1.id
+        # On a versionless template, the first column edit seeds the row's
+        # default version (version 1) before pinning the two column edits as
+        # versions 2 (local `v1`) and 3.
+        count_before_switch = EvalTemplateVersion.objects.filter(
+            eval_template=user_template
+        ).count()
+        assert count_before_switch == 3
 
         # Simulate "switch back to v1 with no changes": set v1 as baseline, send v1's config
         uem.pinned_version = v1
@@ -1903,7 +1923,7 @@ class TestMaybePinNewVersion:
         version_count = EvalTemplateVersion.objects.filter(
             eval_template=user_template
         ).count()
-        assert version_count == 2, (
+        assert version_count == count_before_switch, (
             f"No new version should be created, found {version_count}"
         )
 
@@ -1973,3 +1993,76 @@ class TestMaybePinNewVersion:
         assert mapped["order_json"] == '{"order_id": 10}'
         assert mapped["required_keys"] == ["json", "order_json"]
         assert mapped["optional_keys"] == ["json", "order_json"]
+
+
+@pytest.mark.integration
+@pytest.mark.django_db
+class TestVersionListSnapshotNullability:
+    def test_list_preserves_null_error_localizer_enabled(
+        self, auth_client, user_template, user, organization
+    ):
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V1 legacy",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=None,
+        )
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V2 enabled",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=True,
+        )
+        v3 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V3 disabled",
+            user=user,
+            organization=organization,
+            error_localizer_enabled=False,
+        )
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{user_template.id}/versions/"
+        )
+        assert response.status_code == 200
+        by_id = {v["id"]: v for v in response.data["result"]["versions"]}
+        assert by_id[str(v1.id)]["error_localizer_enabled"] is None
+        assert by_id[str(v2.id)]["error_localizer_enabled"] is True
+        assert by_id[str(v3.id)]["error_localizer_enabled"] is False
+
+    def test_list_preserves_null_multi_choice(
+        self, auth_client, user_template, user, organization
+    ):
+        v1 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V1 legacy",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=None,
+        )
+        v2 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V2 multi",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=True,
+        )
+        v3 = EvalTemplateVersion.objects.create_version(
+            eval_template=user_template,
+            criteria="V3 single",
+            user=user,
+            organization=organization,
+            config_snapshot={},
+            multi_choice=False,
+        )
+        response = auth_client.get(
+            f"/model-hub/eval-templates/{user_template.id}/versions/"
+        )
+        assert response.status_code == 200
+        by_id = {v["id"]: v for v in response.data["result"]["versions"]}
+        assert by_id[str(v1.id)]["multi_choice"] is None
+        assert by_id[str(v2.id)]["multi_choice"] is True
+        assert by_id[str(v3.id)]["multi_choice"] is False

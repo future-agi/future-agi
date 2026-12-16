@@ -92,19 +92,30 @@ cd future-agi
 ./bin/install          # Windows (PowerShell): .\bin\install.ps1
 ```
 
-The installer writes this install's secrets to `.env`, pulls the images (about 800 MB) and waits until everything is up; the first boot takes a few minutes. Then open <http://localhost:3000> and create your account.
+The installer writes this install's secrets to `.env`, prompts for your initial admin account, pulls the images (about 800 MB) and runs first-boot database migrations (typically 10–15 minutes, up to 20 minutes on minimum hardware). When the installer finishes, sign in at <http://localhost:3000>.
 
 In either case, open **Keys** in the sidebar, select **Add API Key**, and copy the API key and secret key before you close the dialog.
 
 **2. Install the SDK and set your keys.**
 
+Future AGI Cloud (default endpoint `https://api.futureagi.com`):
+
 ```bash
-pip install -U fi-instrumentation-otel traceai-openai openai
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
 export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
 export OPENAI_API_KEY="<your OpenAI key>"
-# Self-hosted only: send traces to your install's collector
-export FI_BASE_URL="http://localhost:4318"
 ```
+
+Self-hosted (also point the SDK at your install's API and trace collector):
+
+```bash
+pip install -U "fi-instrumentation-otel>=1.5.0" traceai-openai openai
+export FI_API_KEY="<your API key>" FI_SECRET_KEY="<your secret key>" FI_PROJECT_NAME="my-agent"
+export OPENAI_API_KEY="<your OpenAI key>"
+export FI_BASE_URL="http://localhost:8000" FI_TRACES_URL="http://localhost:4318"
+```
+
+Self-hosted, the SDK snippets in the app show your install's exact `FI_BASE_URL` and `FI_TRACES_URL`; use those if the installer moved a port or you set public URLs.
 
 **3. Run your app with auto-tracing.** Your code needs no tracing imports. Start it through `fi-instrument`, and the libraries it uses are traced when their traceAI package is installed:
 
@@ -363,7 +374,7 @@ Finding an answer:
 
 Support channels:
 
-- **Ask a question** in [GitHub Discussions](https://github.com/orgs/future-agi/discussions) or on [Discord](https://discord.com/invite/cBnWkd7T9v). Include code, screenshots and versions so we can help faster.
+- **Ask a question** in [GitHub Discussions](https://github.com/future-agi/future-agi/discussions) or on [Discord](https://discord.com/invite/cBnWkd7T9v). Include code, screenshots and versions so we can help faster.
 - **Report a bug** or **request a feature** with the [issue templates](https://github.com/future-agi/future-agi/issues/new/choose).
 - **Cloud account or billing:** email [support@futureagi.com](mailto:support@futureagi.com).
 - **Security:** report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
@@ -373,8 +384,8 @@ Support channels:
 
 Contributions are welcome:
 
-- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
-- Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/orgs/future-agi/discussions).
+- Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up a development environment, then pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr).
+- Comment on [issues](https://github.com/future-agi/future-agi/issues), and share ideas in [Discussions](https://github.com/future-agi/future-agi/discussions).
 - See what's next on the [public roadmap](https://futureagi.com/roadmap?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=roadmap), in [releases](https://github.com/future-agi/future-agi/releases) and in the [changelog](CHANGELOG.md).
 
 Follow along on [X](https://x.com/FutureAGI_), [LinkedIn](https://www.linkedin.com/company/futureagi/), [YouTube](https://www.youtube.com/@Future_AGI) and the [blog](https://futureagi.com/blog?utm_source=github&utm_medium=readme&utm_campaign=oss_repo&utm_content=community).

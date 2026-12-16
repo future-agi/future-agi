@@ -114,9 +114,21 @@ Good feature requests:
 - List alternatives you considered
 - Call out anything you're unsure about
 
+### Which issues are open for pickup
+
+An issue is open for you to pick up when it is labelled `good first issue` or `accepted` **and** it has no assignee, no `in-flight` label and no linked open PR. This search lists exactly those:
+
+[`is:issue is:open label:accepted no:assignee -label:in-flight -linked:pr`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3Aaccepted+no%3Aassignee+-label%3Ain-flight+-linked%3Apr)
+
+- `in-flight` marks an issue a maintainer or internal automation is already working on. It is not open for pickup, even when it is also labelled `accepted`.
+- Maintainers' draft PRs link their issue (in the PR's **Development** sidebar, or with `Closes #N` in a PR into the default branch), so the issue drops out of the search above. A draft that cannot link its issue puts `in-flight` on it instead.
+- Maintainers close draft PRs that have had no activity for 30 days, and take `in-flight` off their issues, so the work opens up again.
+
+If you are unsure whether something is taken, ask on the issue before you start.
+
 ### 🔧 Your first PR
 
-1. Pick a [`good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) or an issue labelled `accepted` (or open one and wait for the label)
+1. Pick an [unclaimed `good first issue`](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22+no%3Aassignee+-label%3Ain-flight+-linked%3Apr) or an [unclaimed `accepted` issue](https://github.com/future-agi/future-agi/issues?q=is%3Aissue+is%3Aopen+label%3Aaccepted+no%3Aassignee+-label%3Ain-flight+-linked%3Apr) (or open one and wait for the label). See [Which issues are open for pickup](#which-issues-are-open-for-pickup)
 2. Comment that you're working on it so we don't double-up
 3. Branch from `dev`: `git checkout -b fix/short-description`
 4. Make your change — keep the diff small and focused
@@ -154,6 +166,15 @@ Run the affected tests with their normal CI prerequisites as well; a clean prefl
 - **Admission is outside CI.** The trusted controller throttles both launches and queue entries to available, authorized capacity. It reads the [factory policy](.github/merge-queue/admission-policy.json) from the protected base, never the PR. Neither this file, a green preflight, nor the `admitted` label from `admission.yml` grants permission to spend, merge or waive a check. Public workflows do not receive a controller write token.
 - **Enqueue once.** Serialize by repository and PR, and deduplicate by PR and head OID. Re-read the live PR before enqueue: it must be open, non-draft, target `dev`, and still have the explicitly authorized head, required approvals and successful required checks. Hold on any missing or stale signal. If already queued for that head, do nothing; otherwise use `enqueuePullRequest` with `expectedHeadOid` set to that exact OID and `jump: false`. Reconcile an uncertain API result with the live queue before resubmitting. A removed entry needs a new decision, not an automatic re-enqueue. The merge group still needs its own required checks.
 - **Keep failures visible.** Quarantine only specific test IDs under the existing [backend](futureagi/.test_quarantine.json) and [E2E](e2e/.quarantine.json) policies, with an owner, issue, reason and expiry. Independent full controls must execute those IDs and report their outcomes. Track first-attempt green rate, actual runner time spent before cancellation, remaining time avoided against comparable completed runs, and off-Actions preflight cost separately.
+
+### Landing on `dev`: the merge queue
+
+`dev` uses a GitHub merge queue (ruleset `dev-merge-queue`, merge method `MERGE`, grouping strategy `HEADGREEN`). A pull request lands only after `Backend Tests Pass`, `E2E Tests Pass`, `Python Lint Pass` and `Python Types Pass` are green on the queue's merge group, which is the exact tree that will land. There is no bypass.
+
+- **Enqueue:** `gh pr merge <number> --merge --auto --match-head-commit <sha>`. With `--auto`, the PR joins the queue once its own checks are green and it is approved.
+- **Approval:** each new head needs one approval. Automated approvals come from the devflow approver GitHub App. In every `APPROVAL_MODE`, the App approves eligible PRs when both the author and the person pushing are repository admins. In `admin` (the default), that is the only automatic approval. In `observe`, the workflow also reports what devflow would decide. In `devflow`, the App can also approve based on the assigned reviewer’s verdict and tier. See [the approval workflow](.github/workflows/admin-pr-approval.yml).
+- **Settings and rollback:** see [.github/merge-queue/README.md](.github/merge-queue/README.md).
+- **Backend suite on pull requests:** a pull request into `dev` that changes only `frontend/**`, `docs/**`, `e2e/**` or root `*.md` files skips the backend shards, unless it changes a file the backend tests read (`BACKEND_READS` in `.github/scripts/ci_scope.py`). `Backend Tests Pass` still reports, and the merge group runs the full suite. To run the full suite on the pull request, add the `ci:full` label: `backend-ci-full-label.yml` then re-runs Backend CI once its current run ends (on a fork pull request, re-run all jobs by hand). The repository variable `BACKEND_FULL_ON_PULL_REQUESTS=on` turns the skip off for every pull request.
 
 ### 🧪 Adding a new evaluator
 
@@ -236,6 +257,8 @@ future-agi/
 We release a new version of the Docker images roughly every two weeks, and SDK minor versions as features land. We follow [SemVer](https://semver.org/).
 
 Release notes live at [futureagi.com/changelog](https://futureagi.com/changelog).
+
+Each release tag also publishes a package report for the images it builds in this repository; see [Release image reports](SECURITY.md#release-image-reports) for the exact list of scanned images, the report, the statements lock file and the patching targets.
 
 ---
 

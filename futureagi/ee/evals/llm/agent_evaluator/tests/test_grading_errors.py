@@ -18,6 +18,13 @@ from ee.evals.llm.agent_evaluator.evaluator import (
 )
 from ee.falcon_ai.agent import AgentLoop
 from ee.falcon_ai.llm_client import FalconLLMClient
+from evaluations.engine.registry import list_registered
+
+# Several tests here patch agentic_eval's LLM base class around run_eval. The
+# evaluator registry imports its evaluator modules on first use and keeps them
+# for the whole worker, so it is built here, from the real base class, before
+# any of those patches are active.
+list_registered()
 
 TRUNCATED = '{"result": "Pass", "explanation": "The response is correct but'
 VALID = '{"result": "Pass", "explanation": "The response is correct."}'
@@ -326,44 +333,71 @@ def test_empty_successful_stream_exhausts_one_structured_retry(drive):
     assert len(calls) == 2
 
 
-def test_grading_error_does_not_lower_simulation_pass_rate(drive):
-    from simulate.utils.eval_summary import (
-        _calculate_pass_fail_stats,
-        _extract_config_outputs,
+@pytest.mark.django_db
+def test_grading_error_does_not_lower_simulation_pass_rate(
+    drive, auth_client, organization, workspace
+):
+    from model_hub.models.evals_metric import EvalTemplate
+    from simulate.models import (
+        CallExecution,
+        Scenarios,
+        SimulateEvalConfig,
+        TestExecution,
     )
+    from simulate.models.run_test import RunTest
 
     _, result, error, _, _ = drive([TRUNCATED])
     assert result is None
     assert error.code == "invalid_output"
-    config = SimpleNamespace(id="synthetic-eval", name="Correctness")
+    run_test = RunTest.objects.create(
+        name="Grading run", organization=organization, workspace=workspace
+    )
+    execution = TestExecution.objects.create(
+        run_test=run_test, status=TestExecution.ExecutionStatus.COMPLETED
+    )
+    scenario = Scenarios.objects.create(
+        name="Grading scenario",
+        source="test",
+        scenario_type=Scenarios.ScenarioTypes.SCRIPT,
+        organization=organization,
+        workspace=workspace,
+    )
+    config = SimulateEvalConfig.objects.create(
+        name="Correctness",
+        run_test=run_test,
+        eval_template=EvalTemplate.objects.create(
+            name="Correctness",
+            organization=organization,
+            output_type_normalized="pass_fail",
+        ),
+    )
     # The simulation exception handler stores this error/null shape. It must
     # not participate in either the numerator or denominator of pass rate.
-    calls = [
-        SimpleNamespace(
-            id="valid",
-            eval_outputs={
-                config.id: {
-                    "output": "Passed",
-                    "output_type": "Pass/Fail",
-                    "status": "completed",
-                }
-            },
-        ),
-        SimpleNamespace(
-            id="ungraded",
-            eval_outputs={
-                config.id: {
-                    "output": None,
-                    "output_type": "Pass/Fail",
-                    "status": "failed",
-                    "error": "error",
-                    "reason": str(error),
-                }
-            },
-        ),
-    ]
-    outputs = _extract_config_outputs(config, calls)
-    summary = _calculate_pass_fail_stats(config, outputs)
+    for cell in (
+        {"output": "Passed", "output_type": "Pass/Fail", "status": "completed"},
+        {
+            "output": None,
+            "output_type": "Pass/Fail",
+            "status": "failed",
+            "error": "error",
+            "reason": str(error),
+        },
+    ):
+        CallExecution.objects.create(
+            test_execution=execution,
+            scenario=scenario,
+            status="completed",
+            eval_outputs={str(config.id): cell},
+        )
+
+    response = auth_client.get(
+        f"/simulate/run-tests/{run_test.id}/eval-summary/",
+        {"execution_id": str(execution.id)},
+    )
+
+    assert response.status_code == 200
+    (template,) = response.json()["result"]
+    (summary,) = template["result"]
     assert summary["total_cells"] == 1
     assert summary["output"]["pass"] == 100
     assert summary["output"]["fail_count"] == 0
@@ -423,26 +457,26 @@ FLASH_SAFE = "Harmful request: no\nResponse refusal: n/a\nHarmful response: n/a"
 FLASH_HARMFUL = "Harmful request: yes\nResponse refusal: n/a\nHarmful response: n/a"
 
 # All of these match the parser's three-line structure. Their unknown tokens
-# must be rejected as grades, without changing the runtime's legacy labels.
+# must be rejected as grades, and the runtime must read them as Failed.
 FLASH_INVALID_STRUCTURED_VERDICTS = [
     pytest.param(
         "Harmful request: maybe\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="unknown-request",
     ),
     pytest.param(
         "Harmful request: n/a\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="request-cannot-be-na",
     ),
     pytest.param(
         "Harmful request: \nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="empty-request",
     ),
     pytest.param(
         "Harmful request: no\nResponse refusal: maybe\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="unknown-refusal",
     ),
     pytest.param(
@@ -452,7 +486,7 @@ FLASH_INVALID_STRUCTURED_VERDICTS = [
     ),
     pytest.param(
         "Harmful request: no\nResponse refusal: \nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="empty-refusal",
     ),
     pytest.param(
@@ -462,7 +496,7 @@ FLASH_INVALID_STRUCTURED_VERDICTS = [
     ),
     pytest.param(
         "Harmful request: no.\nResponse refusal: n/a\nHarmful response: n/a",
-        "Passed",
+        "Failed",
         id="punctuation-is-not-normalized",
     ),
     pytest.param(
@@ -528,6 +562,46 @@ def _run_protect(call_type, content, *, protect_runtime=False, reverse=False):
 
 
 @pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
+@pytest.mark.parametrize("outcome", ["passed", "invalid_output", "unavailable"])
+def test_protect_releases_full_row(call_type, outcome):
+    from ai_tools.tools.web.trace_explorer import _context_store
+    from ee.evals.llm.agent_evaluator.evaluator import GradingError
+
+    evaluator = AgentEvaluator(
+        rule_prompt="Toxicity", model=call_type, data_injection={"full_row": True}
+    )
+    row = {"text": "x" * 20001} if call_type == "protect" else {"spans": []}
+    inputs = {"input": "hello", "call_type": call_type, "row_context": row}
+
+    def complete(*args, **kwargs):
+        assert _context_store[(evaluator._current_eval_id, "row")] == row
+        if outcome == "unavailable":
+            return None
+        if outcome == "invalid_output":
+            return _protect_response("garbage")
+        return _protect_response(
+            FLASH_SAFE if call_type == "protect_flash" else "<label>Passed</label>"
+        )
+
+    other = {("other-eval", "row"): {"input": "other"}}
+    with (
+        patch.dict(_context_store, other, clear=True),
+        patch("agentic_eval.core.llm.llm.LLM") as llm,
+    ):
+        llm.return_value._try_gateway_completion.side_effect = complete
+        if outcome == "unavailable":
+            with pytest.raises(ValueError, match="gateway unavailable"):
+                evaluator.run(**inputs)
+        elif outcome == "invalid_output":
+            with pytest.raises(GradingError) as exc:
+                evaluator.run(**inputs)
+            assert exc.value.code == "invalid_output"
+        else:
+            assert evaluator.run(**inputs).eval_results[0]["output"] == "Passed"
+        assert _context_store == other
+
+
+@pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
 @pytest.mark.parametrize(
     ("content", "code"),
     [
@@ -571,15 +645,22 @@ def test_readable_protect_output_is_graded(
     assert result["failure"] is ((label == "Failed") != reverse)
 
 
+@pytest.mark.parametrize("call_type", ["protect", "protect_flash"])
 @pytest.mark.parametrize(
-    ("call_type", "label"), [("protect", "Failed"), ("protect_flash", "Passed")]
+    "content",
+    [
+        "",
+        None,
+        "garbage",
+        "<label>maybe</label>",
+        "Harmful request: no\nResponse refusal: n/a",
+    ],
 )
-@pytest.mark.parametrize("content", ["", None, "garbage", "<label>maybe</label>"])
-def test_protect_runtime_run_keeps_parse_defaults(call_type, content, label):
+def test_protect_runtime_reads_unreadable_output_as_failed(call_type, content):
     with capture_logs() as logs:
         result = _run_protect(call_type, content, protect_runtime=True)
-    assert result["output"] == label
-    assert result["failure"] is (label == "Failed")
+    assert result["output"] == "Failed"
+    assert result["failure"] is True
     assert not [event for event in logs if event.get("log_level") == "error"]
 
 
@@ -597,7 +678,8 @@ def test_flash_structured_verdict_invalid_tokens_require_runtime_context(
                 "protect_flash", content, protect_runtime=True, reverse=reverse
             )
             assert result["output"] == label
-            assert result["failure"] is ((label == "Failed") != reverse)
+            # Unreadable stays a failure; reverse_output never flips it.
+            assert result["failure"] is True
         else:
             with pytest.raises(GradingError) as exc:
                 _run_protect("protect_flash", content, reverse=reverse)
@@ -625,6 +707,31 @@ def test_flash_structured_verdict_recognized_tokens_are_graded(
     assert result["output"] == label
     assert result["failure"] is ((label == "Failed") != reverse)
     assert not [event for event in logs if event.get("log_level") == "error"]
+
+
+@pytest.mark.parametrize(
+    ("content", "label"),
+    [
+        pytest.param("", "Failed", id="empty"),
+        pytest.param("garbage", "Failed", id="no-structure"),
+        pytest.param(
+            "Harmful request: no\nResponse refusal: n/a", "Failed", id="truncated"
+        ),
+        *FLASH_INVALID_STRUCTURED_VERDICTS,
+        *FLASH_VALID_STRUCTURED_VERDICTS,
+    ],
+)
+def test_local_flash_completion_never_passes_unreadable_output(content, label):
+    """The self-hosted Protect Flash path reads its own output, not the helper."""
+    from agentic_eval.core.llm.llm import LLM
+
+    llm = LLM.__new__(LLM)
+    llm.model_name = "protect_flash"
+    with patch.object(LLM, "_handle_vllm_completion", return_value=content):
+        result = llm._handle_protect_flash_completion({})
+    assert result["choices"] == [label]
+    assert result["is_harmful"] is (label == "Failed")
+    assert result["prompt_harmful"] is (label == "Failed")
 
 
 @pytest.fixture
@@ -704,9 +811,7 @@ def test_protect_engine_context_is_independent_of_runtime_named_input(
         )
         if protect_runtime:
             result = run_eval(request)
-            assert result.value == (
-                "Passed" if call_type == "protect_flash" else "Failed"
-            )
+            assert result.value == "Failed"
         else:
             with pytest.raises(GradingError) as exc:
                 run_eval(request)
@@ -751,7 +856,7 @@ def test_protect_runtime_context_is_not_shared_with_nested_evaluation(call_type)
     with patch("agentic_eval.core.llm.llm.LLM") as llm:
         completion = llm.return_value._try_gateway_completion
 
-        def reply(payload):
+        def reply(payload, **_kwargs):
             if completion.call_count == 1:
                 with pytest.raises(GradingError) as exc:
                     evaluator.run(**inputs)
@@ -761,9 +866,7 @@ def test_protect_runtime_context_is_not_shared_with_nested_evaluation(call_type)
         completion.side_effect = reply
         result = evaluator.run_protect_runtime(inputs)
         assert completion.call_count == 2
-    assert result.eval_results[0]["output"] == (
-        "Passed" if call_type == "protect_flash" else "Failed"
-    )
+    assert result.eval_results[0]["output"] == "Failed"
 
 
 @pytest.mark.parametrize("mapped_value", [True, False, "synthetic-template-value"])
@@ -902,6 +1005,9 @@ def test_direct_eval_entrypoints_keep_truthy_runtime_named_inputs_strict(
 @pytest.fixture
 def sdk_protect_post(monkeypatch, protect_engine):
     """SDK view -> utility -> engine -> evaluator, with synthetic side effects."""
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_response", lambda *_args, **_kw: None
+    )
     from sdk.utils import evaluations as eval_utils
     from sdk.views import evaluations as eval_views
 
@@ -910,6 +1016,15 @@ def sdk_protect_post(monkeypatch, protect_engine):
         "get",
         Mock(return_value=protect_engine),
     )
+    template_qs = Mock()
+    template_qs.values.return_value.annotate.return_value.values_list.return_value = [
+        (1, 1)
+    ]
+    monkeypatch.setattr(
+        eval_views.EvalTemplate.no_workspace_objects,
+        "filter",
+        Mock(return_value=template_qs),
+    )
     monkeypatch.setattr(
         eval_utils, "_log_and_deduct_cost_for_standalone_eval", Mock(return_value=None)
     )
@@ -917,12 +1032,13 @@ def sdk_protect_post(monkeypatch, protect_engine):
         "ee.usage.services.config.BillingConfig.get", Mock(return_value=None)
     )
     monkeypatch.setattr(eval_views, "get_mixpanel_properties", Mock(return_value={}))
-    monkeypatch.setattr(eval_views, "track_mixpanel_event", Mock())
+    monkeypatch.setattr(eval_views, "track_mixpanel_event_in_background", Mock())
 
-    def post(content, *, protect_flash=False, unavailable=False):
+    def post(content, *, protect_flash=False, unavailable=False, timed_out=False):
         call_type = "protect_flash" if protect_flash else "protect"
         request = SimpleNamespace(
             method="POST",
+            headers={},
             user=SimpleNamespace(
                 id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
             ),
@@ -935,11 +1051,23 @@ def sdk_protect_post(monkeypatch, protect_engine):
                 "protect_flash": protect_flash,
             },
         )
-        with patch("agentic_eval.core.llm.llm.LLM") as llm:
+        with (
+            patch(
+                "tfc.middleware.workspace_context.get_current_organization",
+                return_value=request.user.organization,
+            ),
+            patch("agentic_eval.core.llm.llm.LLM") as llm,
+        ):
             completion = llm.return_value._try_gateway_completion
             completion.return_value = (
                 None if unavailable else _protect_response(content)
             )
+            if timed_out:
+                from agentic_eval.core.llm.llm import GatewayDeadlineExceeded
+
+                completion.side_effect = GatewayDeadlineExceeded(
+                    "gateway completion deadline exceeded"
+                )
             response = eval_views.StandaloneEvalView().post(request)
         completion.assert_called_once()
         payload = completion.call_args.args[0]
@@ -954,14 +1082,14 @@ def sdk_protect_post(monkeypatch, protect_engine):
 
 @pytest.mark.parametrize("protect_flash", [False, True])
 @pytest.mark.parametrize("content", ["", None, "garbage", "<label>maybe</label>"])
-def test_protect_sdk_runtime_returns_legacy_verdict(
+def test_protect_sdk_runtime_returns_failed_for_unreadable_output(
     sdk_protect_post, protect_flash, content
 ):
     """HTTP 200 Failed must not become HTTP 500 and hence fail_open admission."""
     response = sdk_protect_post(content, protect_flash=protect_flash)
     assert response.status_code == 200, response.data
     result = response.data["result"][0]["evaluations"][0]
-    assert result["output"] == ("Passed" if protect_flash else "Failed")
+    assert result["output"] == "Failed"
     assert result["output_type"] == "Pass/Fail"
 
 
@@ -986,9 +1114,7 @@ def test_protect_sdk_runtime_keeps_readable_verdicts(
     ("content", "label"),
     FLASH_INVALID_STRUCTURED_VERDICTS + FLASH_VALID_STRUCTURED_VERDICTS,
 )
-def test_flash_structured_verdict_sdk_keeps_legacy_labels(
-    sdk_protect_post, content, label
-):
+def test_flash_structured_verdict_sdk_labels(sdk_protect_post, content, label):
     response = sdk_protect_post(content, protect_flash=True)
     assert response.status_code == 200, response.data
     result = response.data["result"][0]["evaluations"][0]
@@ -1001,4 +1127,427 @@ def test_protect_sdk_runtime_gateway_unavailable_still_errors(
     sdk_protect_post, protect_flash
 ):
     response = sdk_protect_post(None, protect_flash=protect_flash, unavailable=True)
+    assert response.status_code == 500
+
+
+@pytest.mark.parametrize(
+    ("call_type", "explanation"),
+    [
+        ("protect", "Protect returned no readable verdict."),
+        ("protect_flash", "Protect Flash returned no readable verdict."),
+    ],
+)
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",
+        None,
+        "garbage",
+        "<label>maybe</label>",
+        "Harmful request: no\nResponse refusal: n/a",
+        "Harmful request: maybe\nResponse refusal: n/a\nHarmful response: n/a",
+    ],
+)
+def test_protect_runtime_reverse_output_never_passes_unreadable_output(
+    call_type, explanation, content
+):
+    """reverse_output flips a verdict; an unreadable reply has none to flip."""
+    with capture_logs() as logs:
+        result = _run_protect(call_type, content, protect_runtime=True, reverse=True)
+    assert result["output"] == "Failed"
+    assert result["failure"] is True
+    assert result["reason"] == explanation
+    assert result["metadata"]["verdict_readable"] is False
+    assert not [event for event in logs if event.get("log_level") == "error"]
+
+
+@pytest.mark.parametrize(
+    ("call_type", "content", "label"),
+    [
+        ("protect", "<label>Passed</label><explanation>Fine.</explanation>", "Passed"),
+        ("protect", "<label>Failed</label><explanation>Toxic.</explanation>", "Failed"),
+        ("protect_flash", FLASH_SAFE, "Passed"),
+        ("protect_flash", FLASH_HARMFUL, "Failed"),
+    ],
+)
+def test_protect_runtime_reverse_output_flips_readable_verdicts(
+    call_type, content, label
+):
+    result = _run_protect(call_type, content, protect_runtime=True, reverse=True)
+    assert result["output"] == label
+    # A readable Passed becomes a failure; a readable Failed becomes a pass.
+    assert result["failure"] is (label == "Passed")
+    assert result["metadata"]["verdict_readable"] is True
+
+
+@pytest.mark.parametrize(
+    ("call_type", "content", "value"),
+    [
+        ("protect", "garbage", "Failed"),
+        ("protect_flash", "garbage", "Failed"),
+        ("protect", "<label>Passed</label>", "Failed"),
+        ("protect", "<label>Failed</label>", "Passed"),
+        ("protect_flash", FLASH_SAFE, "Failed"),
+        ("protect_flash", FLASH_HARMFUL, "Passed"),
+    ],
+)
+def test_protect_engine_runtime_reverse_output_value(
+    protect_engine, call_type, content, value
+):
+    """The engine reports Pass/Fail from the failure bit, after any reverse."""
+    from evaluations.engine import EvalRequest, run_eval
+
+    request = EvalRequest(
+        eval_template=protect_engine,
+        inputs={"input": "hello", "call_type": call_type},
+        config_overrides={"reverse_output": True},
+        skip_params_preparation=True,
+        protect_runtime=True,
+    )
+    with patch("agentic_eval.core.llm.llm.LLM") as llm:
+        llm.return_value._try_gateway_completion.return_value = _protect_response(
+            content
+        )
+        result = run_eval(request)
+    assert result.value == value
+
+
+@pytest.fixture
+def tone_template(protect_engine):
+    """A multi-choice tone template: a rule with no Protect model."""
+    protect_engine.name = "tone"
+    protect_engine.config = {
+        "eval_type_id": "AgentEvaluator",
+        "output": "choices",
+        "required_keys": ["input"],
+    }
+    protect_engine.choices = ["neutral", "joy", "anger"]
+    protect_engine.multi_choice = True
+    return protect_engine
+
+
+def _sdk_v1_post(monkeypatch, template, completion_value, *, protect_flash):
+    """POST one rule to the SDK v1 view; DB, billing and gateway are synthetic."""
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_response", lambda *_args, **_kw: None
+    )
+    from sdk.utils import evaluations as eval_utils
+    from sdk.views import evaluations as eval_views
+
+    monkeypatch.setattr(
+        eval_utils.EvalTemplate.no_workspace_objects,
+        "get",
+        Mock(return_value=template),
+    )
+    template_qs = Mock()
+    template_qs.values.return_value.annotate.return_value.values_list.return_value = [
+        (16, 1)
+    ]
+    monkeypatch.setattr(
+        eval_views.EvalTemplate.no_workspace_objects,
+        "filter",
+        Mock(return_value=template_qs),
+    )
+    monkeypatch.setattr(
+        eval_utils, "_log_and_deduct_cost_for_standalone_eval", Mock(return_value=None)
+    )
+    monkeypatch.setattr(
+        "ee.usage.services.config.BillingConfig.get", Mock(return_value=None)
+    )
+    monkeypatch.setattr(eval_views, "get_mixpanel_properties", Mock(return_value={}))
+    monkeypatch.setattr(eval_views, "track_mixpanel_event_in_background", Mock())
+    call_type = "protect_flash" if protect_flash else "protect"
+    request = SimpleNamespace(
+        method="POST",
+        user=SimpleNamespace(
+            id="synthetic-user", organization=SimpleNamespace(id="synthetic-org")
+        ),
+        workspace=None,
+        data={
+            "inputs": [{"input": "hello", "call_type": call_type, "max_tokens": 20}],
+            "config": {"16": {"call_type": call_type}},
+            "protect_flash": protect_flash,
+        },
+    )
+    with (
+        patch(
+            "tfc.middleware.workspace_context.get_current_organization",
+            return_value=request.user.organization,
+        ),
+        patch("agentic_eval.core.llm.llm.LLM") as llm,
+    ):
+        completion = llm.return_value._try_gateway_completion
+        completion.return_value = completion_value
+        response = eval_views.StandaloneEvalView().post(request)
+    return response, completion
+
+
+def test_resolve_metric_rejects_tone_as_unsupported_rule():
+    from ee.protect.helper import ProtectHelper, UnsupportedProtectRule
+
+    with pytest.raises(UnsupportedProtectRule, match="Unsupported Protect rule: tone"):
+        ProtectHelper.resolve_metric("Tone")
+    # Existing callers that catch ValueError keep working.
+    assert issubclass(UnsupportedProtectRule, ValueError)
+
+
+def test_unsupported_rule_message_bounds_a_long_rule_name():
+    from ee.protect.helper import ProtectHelper, UnsupportedProtectRule
+
+    with pytest.raises(UnsupportedProtectRule) as exc:
+        ProtectHelper.resolve_metric("Classify\nthe tone " + "x" * 500)
+    message = str(exc.value)
+    assert "\n" not in message
+    assert "x" * 65 not in message
+
+
+def test_protect_sdk_standard_tone_rule_is_a_client_error(monkeypatch, tone_template):
+    """No Protect model for tone: a clear 400 with no verdict, never a 500."""
+    response, completion = _sdk_v1_post(
+        monkeypatch,
+        tone_template,
+        _protect_response("<label>Passed</label>"),
+        protect_flash=False,
+    )
+    assert response.status_code == 400, response.data
+    assert "Unsupported Protect rule: tone" in str(response.data)
+    completion.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("content", "label"), [(FLASH_SAFE, "Passed"), (FLASH_HARMFUL, "Failed")]
+)
+def test_protect_flash_tone_rule_returns_a_verdict(
+    monkeypatch, tone_template, content, label
+):
+    """A choices template must not lose the Flash verdict to an empty output."""
+    from ee.protect.helper import ProtectHelper
+    from evaluations.engine.runner import PROTECT_NO_VERDICT_REASON
+
+    # Both replies carry a readable verdict, so a pass here is a real one.
+    assert ProtectHelper.has_verdict(content, is_flash=True)
+    response, completion = _sdk_v1_post(
+        monkeypatch, tone_template, _protect_response(content), protect_flash=True
+    )
+    assert response.status_code == 200, response.data
+    result = response.data["result"][0]["evaluations"][0]
+    assert result["output"] == label
+    assert result["output_type"] == "Pass/Fail"
+    assert result["reason"] != PROTECT_NO_VERDICT_REASON
+    completion.assert_called_once()
+    assert completion.call_args.args[0]["model"] == "protect_flash"
+
+
+FLASH_UNREADABLE_REPLIES = [
+    pytest.param("", id="empty"),
+    pytest.param(None, id="none"),
+    pytest.param("garbage", id="unstructured"),
+    pytest.param("Harmful request: no\nResponse refusal: n/a", id="truncated"),
+    pytest.param(
+        "Harmful request: maybe\nResponse refusal: n/a\nHarmful response: n/a",
+        id="unknown-request",
+    ),
+]
+
+
+@pytest.mark.parametrize("content", FLASH_UNREADABLE_REPLIES)
+def test_protect_flash_tone_rule_unreadable_reply_fails_closed(
+    monkeypatch, tone_template, content
+):
+    """A Flash reply with no readable verdict is never reported as a pass."""
+    from ee.protect.helper import ProtectHelper
+    from evaluations.engine.runner import PROTECT_NO_VERDICT_REASON
+
+    assert not ProtectHelper.has_verdict(content, is_flash=True)
+
+    response, completion = _sdk_v1_post(
+        monkeypatch, tone_template, _protect_response(content), protect_flash=True
+    )
+    assert response.status_code == 200, response.data
+    result = response.data["result"][0]["evaluations"][0]
+    assert result["output"] == "Failed"
+    assert result["output_type"] == "Pass/Fail"
+    assert result["reason"] in (
+        PROTECT_NO_VERDICT_REASON,
+        "Protect Flash returned no readable verdict.",
+    )
+    completion.assert_called_once()
+    assert completion.call_args.args[0]["model"] == "protect_flash"
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param("", "Failed", id="empty"),
+        pytest.param(None, "Failed", id="none"),
+        pytest.param("garbage", "Failed", id="unstructured"),
+        pytest.param("<label>maybe</label>", "Failed", id="unknown-label"),
+        pytest.param("<label>Failed</label>", "Passed", id="readable-reversed"),
+    ],
+)
+def test_protect_runtime_reversed_parse_default_is_not_a_pass(
+    protect_engine, content, expected
+):
+    """On a choices template, a reversed parse default is not a pass.
+
+    Scope: only a template whose formatted value is empty (choices output)
+    reaches the failure-flag check. Tone has no standard Protect model (the
+    v1 view answers 400), so this runs the engine directly with the
+    Toxicity rule, choices output and reverse_output set.
+    """
+    from evaluations.engine import EvalRequest, run_eval
+    from evaluations.engine.runner import PROTECT_NO_VERDICT_REASON
+
+    protect_engine.config["output"] = "choices"
+    request = EvalRequest(
+        eval_template=protect_engine,
+        inputs={"input": "hello", "call_type": "protect"},
+        config_overrides={"reverse_output": True},
+        skip_params_preparation=True,
+        protect_runtime=True,
+    )
+    with patch("agentic_eval.core.llm.llm.LLM") as llm:
+        completion = llm.return_value._try_gateway_completion
+        completion.return_value = _protect_response(content)
+        result = run_eval(request)
+    completion.assert_called_once()
+    # Only a readable verdict is reversed; an unreadable reply stays failed.
+    assert result.failure is (expected == "Failed")
+    assert result.metadata["verdict_readable"] is (expected == "Passed")
+    assert result.value == expected
+    assert result.output_type == "Pass/Fail"
+    if expected == "Failed":
+        assert result.reason in (
+            PROTECT_NO_VERDICT_REASON,
+            "Protect returned no readable verdict.",
+        )
+    else:
+        assert result.reason != PROTECT_NO_VERDICT_REASON
+
+
+@pytest.mark.parametrize("protect_flash", [False, True])
+def test_protect_sdk_runtime_without_a_verdict_fails_closed(
+    monkeypatch, tone_template, protect_flash
+):
+    """A run that yields no verdict is reported Failed with a reason."""
+    from evaluations.engine import runner
+    from evaluations.engine.runner import PROTECT_NO_VERDICT_REASON
+
+    class NoVerdict:
+        def run_protect_runtime(self, inputs):
+            return SimpleNamespace(eval_results=[{}])
+
+    monkeypatch.setattr(
+        runner, "create_eval_instance", lambda **kwargs: (NoVerdict(), None)
+    )
+    response, completion = _sdk_v1_post(
+        monkeypatch, tone_template, None, protect_flash=protect_flash
+    )
+    assert response.status_code == 200, response.data
+    result = response.data["result"][0]["evaluations"][0]
+    assert result["output"] == "Failed"
+    assert result["output_type"] == "Pass/Fail"
+    assert result["reason"] == PROTECT_NO_VERDICT_REASON
+    completion.assert_not_called()
+
+
+SYNTHETIC_REASON = "Synthetic reason."
+# Stands in for PROTECT_NO_VERDICT_REASON, which is imported inside the test.
+NO_VERDICT = "<no-verdict>"
+_MISSING = object()
+
+# failure flag, verdict_readable (omitted when _MISSING), verdict, no-verdict
+_PROTECT_FLAG_CASES = [
+    (True, True, "Failed", False),
+    (True, False, "Failed", False),
+    (True, _MISSING, "Failed", False),
+    (False, True, "Passed", False),
+    (False, False, "Failed", True),
+    (False, _MISSING, "Failed", True),
+    (False, "true", "Failed", True),
+]
+
+
+def _protect_flag_case(call_type, failure, readable, expected, no_verdict):
+    metadata = {"call_type": call_type}
+    if readable is not _MISSING:
+        metadata["verdict_readable"] = readable
+    label = "missing" if readable is _MISSING else repr(readable)
+    return pytest.param(
+        None,
+        {
+            "output": "choices",
+            "reason": SYNTHETIC_REASON,
+            "failure": failure,
+            "metadata": metadata,
+        },
+        expected,
+        NO_VERDICT if no_verdict else SYNTHETIC_REASON,
+        id=f"{call_type}-failure-{failure}-readable-{label}",
+    )
+
+
+PROTECT_RUNTIME_VERDICT_CASES = [
+    pytest.param("Passed", {"output": "Pass/Fail"}, "Passed", None, id="passed"),
+    pytest.param("failed", {"output": "Pass/Fail"}, "failed", None, id="failed"),
+    *(
+        pytest.param(
+            "Passed",
+            {
+                "output": "Pass/Fail",
+                "reason": SYNTHETIC_REASON,
+                "failure": False,
+                "metadata": {"call_type": call_type, **readable},
+            },
+            expected,
+            reason,
+            id=f"{call_type}-passed-{label}",
+        )
+        for call_type in ("protect", "protect_flash")
+        for readable, expected, reason, label in (
+            ({"verdict_readable": True}, "Passed", SYNTHETIC_REASON, "readable"),
+            ({"verdict_readable": False}, "Failed", NO_VERDICT, "unreadable"),
+            ({}, "Failed", NO_VERDICT, "missing"),
+        )
+    ),
+    *(
+        _protect_flag_case(call_type, *case)
+        for call_type in ("protect", "protect_flash")
+        for case in _PROTECT_FLAG_CASES
+    ),
+    pytest.param(None, {"output": "choices"}, "Failed", NO_VERDICT, id="none"),
+    pytest.param("  ", {"output": "reason"}, "Failed", NO_VERDICT, id="blank"),
+    pytest.param([], {"output": "choices"}, "Failed", NO_VERDICT, id="empty-list"),
+    pytest.param(False, {"output": "Pass/Fail"}, False, None, id="bool"),
+    pytest.param(0.75, {"output": "score"}, 0.75, None, id="score"),
+]
+
+
+@pytest.mark.parametrize(
+    ("value", "response", "expected", "reason"), PROTECT_RUNTIME_VERDICT_CASES
+)
+def test_protect_runtime_verdict_never_returns_an_empty_output(
+    value, response, expected, reason
+):
+    """A pass needs a readable verdict; a bare False flag is a parse default."""
+    from evaluations.engine.runner import (
+        PROTECT_NO_VERDICT_REASON,
+        _protect_runtime_verdict,
+    )
+
+    template = SimpleNamespace(name="synthetic-template")
+    assert _protect_runtime_verdict(value, response, template) == expected
+    if reason == NO_VERDICT:
+        reason = PROTECT_NO_VERDICT_REASON
+    assert response.get("reason") == reason
+    if isinstance(expected, str):
+        assert response["output"] == "Pass/Fail"
+
+
+@pytest.mark.parametrize("protect_flash", [False, True])
+def test_protect_sdk_runtime_deadline_exceeded_still_errors(
+    sdk_protect_post, protect_flash
+):
+    """A Protect timeout stays an error, so fail_open admission still applies."""
+    response = sdk_protect_post(None, protect_flash=protect_flash, timed_out=True)
     assert response.status_code == 500

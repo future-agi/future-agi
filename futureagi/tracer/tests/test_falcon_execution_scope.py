@@ -381,7 +381,7 @@ def test_interactive_tools_keep_creation_and_latest_selection(
         {"trace_id": tid, "span_id": "shared-span"}, ctx
     )
     assert not read.is_error and "Own evidence" in read.content
-    reader.list_by_trace.assert_called_once_with(tid)
+    reader.list_by_trace.assert_called_once_with(tid, project_id=str(project.pk))
     finding = registry.get("submit_trace_finding").run(finding_params(tid), ctx)
     assert not finding.is_error and finding.data["analysis_id"] != str(first.pk)
     scores = registry.get("submit_trace_scores").run(score_params(tid), ctx)
@@ -390,9 +390,12 @@ def test_interactive_tools_keep_creation_and_latest_selection(
         and scores.data["analysis_id"] == finding.data["analysis_id"]
     )
     assert scores.data["clustering_triggered"] is True
-    reader.root_ids_by_trace_ids.assert_called_once_with([tid])
-    for call in scoring_followups[:2]:
-        call.assert_called_once_with(tid)
+    reader.root_ids_by_trace_ids.assert_called_once()
+    root_args, root_kwargs = reader.root_ids_by_trace_ids.call_args
+    assert root_args == ([tid],)
+    assert str(project.pk) in root_kwargs["project_ids"]
+    scoring_followups[0].assert_called_once_with(tid)
+    scoring_followups[1].assert_called_once_with(tid, project_id=str(project.pk))
     scoring_followups[2].assert_called_once_with(str(project.pk))
     first.refresh_from_db()
     assert first.total_errors == 0 and first.overall_score is None
@@ -441,7 +444,7 @@ def test_socket_constructs_unassigned_foreground_context(
     assignment, monkeypatch, settings, saml
 ):
     from types import SimpleNamespace
-    from urllib.parse import urlencode
+    from urllib.parse import quote, urlencode
 
     from asgiref.sync import async_to_sync
 
@@ -461,7 +464,8 @@ def test_socket_constructs_unassigned_foreground_context(
     token = generate_encrypted_message(
         {"user_id": str(ctx.user_id), "id": str(token_id)}
     )
-    query = urlencode({"token": token, "workspace_id": str(ctx.workspace_id)})
+    query = urlencode({"workspace_id": str(ctx.workspace_id)})
+    subprotocols = ["fi.auth.v1", f"bearer.{quote(token, safe='')}"]
     conversation = Conversation.objects.create(
         organization=ctx.organization, workspace=ctx.workspace, user=ctx.user
     )
@@ -487,7 +491,9 @@ def test_socket_constructs_unassigned_foreground_context(
 
     async def chat():
         socket = WebsocketCommunicator(
-            JWTAuthMiddleware(observe_authenticated_socket), f"/ws/falcon-ai/?{query}"
+            JWTAuthMiddleware(observe_authenticated_socket),
+            f"/ws/falcon-ai/?{query}",
+            subprotocols=subprotocols,
         )
         try:
             connected, _ = await socket.connect(timeout=5)
@@ -523,6 +529,11 @@ def test_socket_constructs_unassigned_foreground_context(
     )
     assert delivered.auth_scope is None and delivered.background_execution_scope is None
     assert delivered.assigned_trace_id is None
+    # Only the bound organization's id reaches the tools, as a plain value.
+    if saml:
+        assert str(delivered.scoped_organization_id) == str(ctx.organization_id)
+    else:
+        assert delivered.scoped_organization_id is None
 
 
 @pytest.mark.requires_ee

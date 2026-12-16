@@ -40,14 +40,15 @@ def normalize_retell_data(log: dict, *, project_id: str | None = None) -> dict:
     rehost_uploads = _rehost_recording_urls_sync(
         log, eval_attributes, project_id=project_id
     )
-    if project_id:
-        _attach_provider_log_issues(log, eval_attributes)
+    issue_messages = (
+        _attach_provider_log_issues(log, eval_attributes) if project_id else None
+    )
 
     prompt_tokens = eval_attributes.get(SpanAttributes.USAGE_INPUT_TOKENS)
     completion_tokens = eval_attributes.get(SpanAttributes.USAGE_OUTPUT_TOKENS)
     total_tokens = eval_attributes.get(SpanAttributes.USAGE_TOTAL_TOKENS)
 
-    return {
+    normalized = {
         "id": log.get("call_id"),
         "start_time": start_time,
         "end_time": end_time,
@@ -61,6 +62,9 @@ def normalize_retell_data(log: dict, *, project_id: str | None = None) -> dict:
         "rehost_bytes_uploaded": sum(rehost_uploads.values()),
         "rehost_uploads": rehost_uploads,
     }
+    if issue_messages is not None:
+        normalized[PROVIDER_LOG_ISSUE_MESSAGES] = issue_messages
+    return normalized
 
 
 def _rehost_recording_urls_sync(
@@ -123,9 +127,17 @@ _PROVIDER_LOG_MAX_ISSUES = 50
 _PROVIDER_LOG_MAX_MESSAGE = 200
 
 
-def provider_log_issues(text: str) -> list[dict[str, object]]:
-    """Warning and error lines of a provider call log, timed from its first line."""
-    issues: list[dict[str, object]] = []
+# The whole message of each provider-log issue, in the order of the issues, as a
+# top-level key of the normalised call. The export never reads it; redaction
+# cuts each scrubbed message again from it, since a value the 200-character cut
+# splits is too short to be recognised.
+PROVIDER_LOG_ISSUE_MESSAGES = "provider_log_issue_messages"
+
+
+def _provider_log_events(text: str) -> list[tuple[float, str, str]]:
+    """``(at, level, whole message)`` of the warning and error lines of a
+    provider call log, timed from its first line."""
+    events: list[tuple[float, str, str]] = []
     started = None
     for line in text.splitlines():
         match = _PROVIDER_LOG_LINE.match(line)
@@ -136,40 +148,54 @@ def provider_log_issues(text: str) -> list[dict[str, object]]:
         )
         started = started or moment
         level = "warn" if match[3].startswith("warn") else match[3]
-        if level in ("warn", "error") and len(issues) < _PROVIDER_LOG_MAX_ISSUES:
-            issues.append(
-                {
-                    "at": round((moment - started).total_seconds(), 2),
-                    "level": level,
-                    "message": match[4][:_PROVIDER_LOG_MAX_MESSAGE],
-                }
+        if level in ("warn", "error") and len(events) < _PROVIDER_LOG_MAX_ISSUES:
+            events.append(
+                (round((moment - started).total_seconds(), 2), level, match[4])
             )
-    return issues
+    return events
 
 
-def _attach_provider_log_issues(log: dict, eval_attributes: dict) -> None:
+def _issues(events: list[tuple[float, str, str]]) -> list[dict[str, object]]:
+    return [
+        {"at": at, "level": level, "message": message[:_PROVIDER_LOG_MAX_MESSAGE]}
+        for at, level, message in events
+    ]
+
+
+def provider_log_issues(text: str) -> list[dict[str, object]]:
+    """Warning and error lines of a provider call log, timed from its first line."""
+    return _issues(_provider_log_events(text))
+
+
+def _attach_provider_log_issues(log: dict, eval_attributes: dict) -> list[str] | None:
     """Best-effort read of the provider's own call log.
 
     The log records what the call payload does not: a model response that timed
     out, a transfer or a custom function that failed. Only its warning and error
     lines are kept. A log that cannot be read leaves the attribute absent, so a
     reader can tell "no issues" from "not looked at".
+
+    Returns the whole message of each stored issue, or ``None`` when no log was
+    read.
     """
     url = log.get("public_log_url") if isinstance(log, dict) else None
     if not isinstance(url, str) or not url.startswith("https://"):
-        return
+        return None
     try:
         response = safe_fetch(
             url, method="GET", timeout=5, max_bytes=_PROVIDER_LOG_MAX_BYTES
         )
         response.raise_for_status()
-        issues = provider_log_issues(response.content.decode("utf-8", "replace"))
+        events = _provider_log_events(response.content.decode("utf-8", "replace"))
     except Exception as exc:
         # Same rule as the recording rehost: ingest never fails on an extra.
         logger.warning("retell_provider_log_read_failed", error_type=type(exc).__name__)
-        return
+        return None
     # A JSON string, so an empty list survives the span export.
-    eval_attributes[ConversationAttributes.PROVIDER_LOG_ISSUES] = json.dumps(issues)
+    eval_attributes[ConversationAttributes.PROVIDER_LOG_ISSUES] = json.dumps(
+        _issues(events)
+    )
+    return [message for _at, _level, message in events]
 
 
 def _map_status(call_status: str) -> str:

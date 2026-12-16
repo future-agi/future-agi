@@ -678,6 +678,14 @@ def unreachable_closed_attempts(project_id, *, now, grace, limit=100):
         )
 
 
+def _parent_delete_payload(org, project, using):
+    # The collector removes refresh state even when it has no definitions or
+    # runs. Preserve this observation while the graph is still locked and live.
+    from tracer.services.derived_metrics.erasure_install import has_control_markers
+
+    return {"metric_state_present": has_control_markers(org, project, using=using)}
+
+
 def _before_delete(sender, instance, using, **kwargs):
     """Collector-safe signal; model instances may already have deferred fields."""
     if sender is DerivedMetricRun:
@@ -721,7 +729,11 @@ def _before_delete(sender, instance, using, **kwargs):
     elif sender._meta.label_lower == "tracer.project":
         metric = instance
         scope = "project"
-        payload = {}
+        payload = {
+            "store_payload": _parent_delete_payload(
+                instance.organization_id, instance.id, using
+            )
+        }
     else:
         # Project cascades supply the per-project locks and durable jobs; this
         # extra org intent also covers an organization with no remaining project.
@@ -730,6 +742,7 @@ def _before_delete(sender, instance, using, **kwargs):
             scope="organization",
             using=using,
             deletion_key=f"organization:{instance.id}",
+            store_payload=_parent_delete_payload(instance.id, None, using),
         )
         return
     project_id = metric.id if scope == "project" else metric.project_id

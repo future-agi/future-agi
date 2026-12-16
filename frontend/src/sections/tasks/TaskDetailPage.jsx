@@ -36,6 +36,7 @@ import {
   NewTaskValidationSchema,
   getDefaultTaskValues,
   getNewTaskFilters,
+  samplingRequestFilterFields,
 } from "./schema";
 import TaskConfirmDialog from "src/sections/common/EvalsTasks/EditTaskDrawer/TaskConfirmBox";
 import DuplicateTaskDialog from "./components/DuplicateTaskDialog";
@@ -135,9 +136,12 @@ const TaskDetailPage = () => {
   // Populate form once task is loaded
   useEffect(() => {
     if (taskDetails) {
-      reset(getDefaultTaskValues(taskDetails, null));
+      reset({
+        ...getDefaultTaskValues(taskDetails, null),
+        samplingTaskId: taskId,
+      });
     }
-  }, [taskDetails, reset]);
+  }, [taskDetails, taskId, reset]);
 
   // ── Mutations ──
   const { mutate: updateTask, isPending: isUpdating } = useMutation({
@@ -361,19 +365,19 @@ const TaskDetailPage = () => {
         setConfirmMode(null);
         return;
       }
-      const { filters, attributeFilters } = getNewTaskFilters(
-        data,
-        data.project,
-      );
+      let filterFields;
+      try {
+        filterFields = samplingRequestFilterFields(data, data.project);
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        enqueueSnackbar(error.message, { variant: "error" });
+        setConfirmMode(null);
+        return;
+      }
 
       const transformedData = {
         evals: data.evalsDetails?.map((item) => item.id || item) || [],
-        filters: {
-          ...filters,
-          ...(attributeFilters?.length > 0
-            ? { filters: attributeFilters }
-            : {}),
-        },
+        ...filterFields,
         project_id: data.project,
         name: data.name,
         project: data.project,
@@ -486,24 +490,44 @@ const TaskDetailPage = () => {
         </Button>
       )}
       {canPause && (
-        <Button
-          variant="outlined"
+        <CustomTooltip
+          show={!canEditTask}
+          title="You don't have permission to manage tasks."
           size="small"
-          onClick={() => pauseTask()}
-          startIcon={<Iconify icon="solar:pause-circle-linear" width={14} />}
         >
-          Pause
-        </Button>
+          <span>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!canEditTask}
+              onClick={() => pauseTask()}
+              startIcon={
+                <Iconify icon="solar:pause-circle-linear" width={14} />
+              }
+            >
+              Pause
+            </Button>
+          </span>
+        </CustomTooltip>
       )}
       {canResume && (
-        <Button
-          variant="outlined"
+        <CustomTooltip
+          show={!canEditTask}
+          title="You don't have permission to manage tasks."
           size="small"
-          onClick={() => resumeTask()}
-          startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
         >
-          Resume
-        </Button>
+          <span>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!canEditTask}
+              onClick={() => resumeTask()}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+            >
+              Resume
+            </Button>
+          </span>
+        </CustomTooltip>
       )}
       <CustomTooltip
         show={!!rerunBlockedReason}
@@ -530,9 +554,6 @@ const TaskDetailPage = () => {
         onClick={popover.onOpen}
         loading={isDuplicating}
         endIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
-        sx={{
-          textTransform: "none",
-        }}
       >
         Actions
       </LoadingButton>

@@ -1,16 +1,16 @@
 import base64
 import io
 import os
+import re
 import threading
 import time
 from typing import Any
 
 import numpy as np
 import requests
+import structlog
 from PIL import Image
 from requests.adapters import HTTPAdapter
-
-import structlog
 
 logger = structlog.get_logger(__name__)
 
@@ -37,6 +37,26 @@ SERVING_UNAVAILABLE_MESSAGE = (
 # is picked up quickly, long enough that a missing host costs one DNS lookup
 # per process every half minute instead of one per embedding call.
 SERVING_PROBE_TTL_SECONDS = 30
+
+# Providers whose model is a Hugging Face Hub id: `name` or `owner/name`,
+# never a path or a URL.
+HUB_MODEL_PROVIDERS = frozenset({"huggingface", "sentence_transformers"})
+_HUB_MODEL_ID = re.compile(
+    r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95})(?:/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,95}))?"
+)
+HUB_MODEL_ID_MESSAGE = (
+    "The embedding model must be a Hugging Face model id, like owner/name."
+)
+
+
+def is_hub_model_id(value: Any) -> bool:
+    return (
+        isinstance(value, str)
+        and _HUB_MODEL_ID.fullmatch(value) is not None
+        and ".." not in value
+    )
+
+
 SERVING_PROBE_TIMEOUT_SECONDS = 2
 
 
@@ -136,7 +156,9 @@ class ModelServingClient:
             raise TimeoutError(f"Request timed out after {request_timeout}s")
         except requests.exceptions.ConnectionError as e:
             logger.error(f"Connection error to serving service: {e}")
-            mark_serving_unavailable(self.base_url)
+            # A fresh probe decides the shared verdict: one reset on a healthy
+            # service must not fail every other call until the TTL expires.
+            serving_available(self.base_url, use_cache=False)
             raise ConnectionError(f"Failed to connect to serving service: {e}")
         except requests.exceptions.RequestException as e:
             logger.error(f"Request to serving service failed: {e}")
@@ -311,9 +333,39 @@ class ModelServingClient:
     def _process_image_input(self, image: str | Image.Image | bytes) -> str:
         """
         ✅ NEW: Process different image input formats into base64.
+
+        External http(s):// URLs are pre-fetched through the SSRF guard here
+        and encoded as data URIs so model serving never fetches untrusted
+        URLs directly.
         """
         if isinstance(image, str):
-            # Already a string (URL or base64)
+            stripped = image.strip()
+            if stripped.lower().startswith(("http://", "https://")):
+                from tfc.utils.ssrf_guard import safe_fetch
+
+                resp = safe_fetch(
+                    stripped,
+                    method="GET",
+                    timeout=10,
+                    total_timeout=15,
+                    max_bytes=20 * 1024 * 1024,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(
+                        f"Failed to fetch image URL (HTTP {resp.status_code})"
+                    )
+                content_type = (
+                    (resp.headers.get("content-type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+                mime = (
+                    content_type if content_type.startswith("image/") else "image/jpeg"
+                )
+                encoded = base64.b64encode(resp.content).decode("utf-8")
+                return f"data:{mime};base64,{encoded}"
+            # Already a data URI or base64 string
             return image
         elif isinstance(image, Image.Image):
             # Convert PIL Image to base64
@@ -333,11 +385,38 @@ class ModelServingClient:
     def _process_audio_input(self, audio_data) -> str:
         """
         ✅ NEW: Process different audio input formats.
+
+        External http(s):// URLs are pre-fetched through the SSRF guard with
+        a strict size cap so model serving never performs unguarded or
+        unbounded outbound audio downloads.
         """
         if isinstance(audio_data, str):
-            # If it's already a string, check it it is a link else assume it's base64 encoded
-            if audio_data.startswith("http://") or audio_data.startswith("https://"):
-                return audio_data
+            stripped = audio_data.strip()
+            if stripped.lower().startswith(("http://", "https://")):
+                from tfc.utils.ssrf_guard import safe_fetch
+
+                resp = safe_fetch(
+                    stripped,
+                    method="GET",
+                    timeout=15,
+                    total_timeout=30,
+                    max_bytes=25 * 1024 * 1024,
+                )
+                if not (200 <= resp.status_code < 300):
+                    raise ValueError(
+                        f"Failed to fetch audio URL (HTTP {resp.status_code})"
+                    )
+                content_type = (
+                    (resp.headers.get("content-type") or "")
+                    .split(";")[0]
+                    .strip()
+                    .lower()
+                )
+                mime = (
+                    content_type if content_type.startswith("audio/") else "audio/mpeg"
+                )
+                encoded = base64.b64encode(resp.content).decode("utf-8")
+                return f"data:{mime};base64,{encoded}"
             elif not audio_data.startswith("data:"):
                 return f"data:audio/wav;base64,{audio_data}"
             return audio_data
@@ -419,6 +498,8 @@ class ModelServingClient:
         Returns:
             A list of embeddings.
         """
+        if model_provider in HUB_MODEL_PROVIDERS and not is_hub_model_id(model_name):
+            raise ValueError(HUB_MODEL_ID_MESSAGE)
         self._require_serving()
         endpoint = f"{self.base_url}/model/v1/infer/{model_provider}"
 
@@ -446,6 +527,18 @@ class ModelServingClient:
 
                 logger.info("Successfully received embeddings.")
                 return response_json["embeddings"]
+            elif response.status_code == 422:
+                # The model server refused the request's model or parameters;
+                # pass its reason on (for example a size limit) instead of a
+                # bare status line.
+                try:
+                    detail = response.json().get("detail")
+                except ValueError:
+                    detail = None
+                raise ValueError(
+                    f"The model server refused model '{model_name}': "
+                    f"{detail or response.reason}"
+                )
             else:
                 response.raise_for_status()  # Raise an exception for bad status codes
 

@@ -19,6 +19,7 @@ window.DS = {
     "400": "#A1A1AA",
     "450": "#8B8B94",
     "500": "#71717A",
+    "550": "#6D6D76",
     "600": "#52525B",
     "700": "#3F3F46",
     "750": "#303036",
@@ -203,9 +204,9 @@ window.DS = {
      "use": "Supporting text, cell values, descriptions in body."
     },
     "tertiary": {
-     "light": "{gray.500}",
+     "light": "{gray.550}",
      "dark": "{gray.450}",
-     "use": "Meta, timestamps, column headers, helper text. AA on surface."
+     "use": "Meta, timestamps, column headers, helper text. AA on surface and muted surfaces."
     },
     "disabled": {
      "light": "{gray.400}",
@@ -225,7 +226,7 @@ window.DS = {
    },
    "icon": {
     "default": {
-     "light": "{gray.500}",
+     "light": "{gray.550}",
      "dark": "{gray.450}",
      "use": "Icons next to text."
     },
@@ -533,7 +534,7 @@ window.DS = {
     "1": {
      "light": "{purple.500}",
      "dark": "{purple.400}",
-     "use": "The brand colours as a chart palette: purple, then the green, red and amber steps the org design guide names (#22C55E, #EF4444, #F59E0B), the same in both modes. For category and answer charts that should read in the product's own colours, such as Insights categories and Instant eval answers. Status marks still use status.*."
+     "use": "The brand colours as a chart palette: purple, then the green, red and amber steps the org design guide names (#22C55E, #EF4444, #F59E0B), the same in both modes. For two-answer charts in the product's own colours, such as Instant eval's Yes (purple) and No (amber). Not for categories: its green, red and amber read as status, so categories take data slots 2, 3, 5 and 7 (blue, teal, pink, lime). Status marks still use status.*."
     },
     "2": {
      "light": "{green.500}",
@@ -855,11 +856,11 @@ window.DS = {
   "border.selected": "#7857FC",
   "fg.default": "#18181B",
   "fg.secondary": "#52525B",
-  "fg.tertiary": "#71717A",
+  "fg.tertiary": "#6D6D76",
   "fg.disabled": "#A1A1AA",
   "fg.inverse": "#FAFAFA",
   "fg.link": "#573FCC",
-  "icon.default": "#71717A",
+  "icon.default": "#6D6D76",
   "icon.strong": "#3F3F46",
   "icon.muted": "#A1A1AA",
   "accent.solid": "#7857FC",
@@ -1063,7 +1064,7 @@ window.DS = {
    "bg": "bg.surface",
    "min": 4.5,
    "what": "Meta text on panels",
-   "light": 4.83,
+   "light": 5.12,
    "dark": 5.86
   },
   {
@@ -1071,7 +1072,7 @@ window.DS = {
    "bg": "bg.canvas",
    "min": 4.5,
    "what": "Meta text on the frame",
-   "light": 4.63,
+   "light": 4.91,
    "dark": 5.86
   },
   {
@@ -1079,8 +1080,24 @@ window.DS = {
    "bg": "bg.subtle",
    "min": 4.5,
    "what": "Column headers",
-   "light": 4.63,
+   "light": 4.91,
    "dark": 5.59
+  },
+  {
+   "fg": "fg.tertiary",
+   "bg": "bg.muted",
+   "min": 4.5,
+   "what": "Meta text on muted fills",
+   "light": 4.66,
+   "dark": 5.19
+  },
+  {
+   "fg": "fg.tertiary",
+   "bg": "bg.selected",
+   "min": 4.5,
+   "what": "Meta text on selected rows",
+   "light": 4.54,
+   "dark": 4.93
   },
   {
    "fg": "fg.link",
@@ -1143,7 +1160,7 @@ window.DS = {
    "bg": "bg.surface",
    "min": 3.0,
    "what": "Icons (non-text, 3:1)",
-   "light": 4.83,
+   "light": 5.12,
    "dark": 5.86
   },
   {

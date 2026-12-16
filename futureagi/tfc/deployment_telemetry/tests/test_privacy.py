@@ -319,6 +319,75 @@ def test_sentry_scrubs_outbound_telemetry_request_breadcrumb_body():
     assert telemetry_crumb["data"] == other_crumb["data"] == {"method": "POST"}
 
 
+# The router serves every harness route with an optional format suffix too, so a sensitive
+# endpoint is reachable as `secret-values/`, `secret-values.json` and `secret-values.json/`.
+_SENSITIVE_HARNESS_PATHS = [
+    f"{route}{suffix}"
+    for route in (
+        "/simulate/api/harness-jobs/sources",
+        "/simulate/api/harness-jobs/secret-files",
+        "/simulate/api/harness-jobs/secret-values",
+        "/simulate/api/harness-environment-designs/documents",
+        "/simulate/api/harness-environments/example-environment/sources/uploads/prepare",
+        "/simulate/api/harness-source-reviews/example-review/accept",
+        # A coding agent's attempt: its tree is refused by size before the view reads it.
+        "/simulate/api/agent-fix-runs/coding-agent-attempts",
+    )
+    for suffix in ("/", ".json", ".json/")
+]
+
+
+@pytest.mark.parametrize("path", _SENSITIVE_HARNESS_PATHS)
+def test_otel_never_reads_a_sensitive_harness_body(path):
+    request = RequestFactory().post(
+        path,
+        data='{"environment_values": {"DATABASE_URL": "postgres://u:hunter2@db/x"}}',
+        content_type="application/json",
+    )
+    span = MagicMock()
+
+    OTelContextMiddleware(lambda request: None)._capture_request(span, request)
+
+    captured_attributes = [call.args[0] for call in span.set_attribute.call_args_list]
+    assert "http.request.body" not in captured_attributes
+    # Not even read: a source upload is refused by its declared size before it is buffered.
+    assert not hasattr(request, "_body")
+
+
+@pytest.mark.parametrize("path", _SENSITIVE_HARNESS_PATHS)
+def test_sentry_scrubs_a_sensitive_harness_request(path):
+    event = {
+        "request": {
+            "url": f"https://api.futureagi.com{path}",
+            "data": {
+                "environment_values": {"DATABASE_URL": "postgres://u:hunter2@db/x"}
+            },
+        },
+        "exception": {
+            "values": [{"stacktrace": {"frames": [{"vars": {"value": "hunter2"}}]}}]
+        },
+    }
+
+    scrubbed = _scrub_event(event)
+
+    assert "data" not in scrubbed["request"]
+    assert "vars" not in scrubbed["exception"]["values"][0]["stacktrace"]["frames"][0]
+
+
+def test_otel_still_captures_an_ordinary_harness_body():
+    request = RequestFactory().post(
+        "/simulate/api/harness-jobs/preflight.json",
+        data='{"scenario_count": 3}',
+        content_type="application/json",
+    )
+    span = MagicMock()
+
+    OTelContextMiddleware(lambda request: None)._capture_request(span, request)
+
+    captured_attributes = [call.args[0] for call in span.set_attribute.call_args_list]
+    assert "http.request.body" in captured_attributes
+
+
 def test_minimal_disabled_registration_payload_drops_user_data():
     """The opt-out path must carry only the four documented fields plus
     ``telemetry_disabled=true``. ``users`` is the field most often added by a
@@ -355,9 +424,7 @@ def test_heartbeat_payload_shape_matches_contract(counts):
     assert not extras, f"heartbeat payload added off-contract fields: {extras}"
 
 
-def test_opt_out_disclosure_names_every_field_the_minimal_ping_sends(monkeypatch):
-    """The log line an operator reads after opting out must not understate
-    what still leaves the install."""
+def test_opt_out_disclosure_says_nothing_is_sent(monkeypatch):
     from structlog.testing import capture_logs
 
     from tfc.deployment_telemetry import sender
@@ -368,7 +435,5 @@ def test_opt_out_disclosure_names_every_field_the_minimal_ping_sends(monkeypatch
         sender._log_disclosure()
 
     (record,) = [r for r in records if r["event"] == "deployment_telemetry_disclosure"]
-    sent = set(build_minimal_registration_payload(uuid4()))
-    # schema_version and telemetry_disabled describe the ping, not the install.
-    for field in sent - {"schema_version", "telemetry_disabled"}:
-        assert field.replace("_", " ") in record["sends"], field
+    assert record["mode"] == "opt_out"
+    assert record["sends"] == "nothing"

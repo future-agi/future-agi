@@ -6,6 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.permissions import RefusesSupportSession, RefusesWorkspaceBoundKey
 from mcp_server.models.session import MCPSession
 from mcp_server.serializers.contracts import (
     MCPErrorResponseSerializer,
@@ -13,13 +14,22 @@ from mcp_server.serializers.contracts import (
     MCPSessionRevokeResponseSerializer,
 )
 from mcp_server.serializers.session import MCPSessionSerializer
+from mcp_server.session_manager import active_session_filter
+from tfc.permissions.rbac import IsOrganizationAdmin
 from tfc.utils.api_errors import build_error_envelope
 
 
 class MCPSessionListView(APIView):
     """List active and recent MCP sessions."""
 
-    permission_classes = [IsAuthenticated]
+    # Sessions are listed across the whole organization, so only organization
+    # Owners and Admins may read them, matching the dashboard page.
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={
@@ -44,7 +54,9 @@ class MCPSessionListView(APIView):
             organization=organization,
         )
 
-        if status_filter:
+        if status_filter == "active":
+            qs = qs.filter(active_session_filter(timezone.now()))
+        elif status_filter:
             qs = qs.filter(status=status_filter)
 
         qs = qs.order_by("-started_at")[:50]
@@ -56,7 +68,14 @@ class MCPSessionListView(APIView):
 class MCPSessionDetailView(APIView):
     """Revoke a specific MCP session."""
 
-    permission_classes = [IsAuthenticated]
+    # Any session in the organization can be revoked here, so only organization
+    # Owners and Admins may call it.
+    permission_classes = [
+        IsAuthenticated,
+        IsOrganizationAdmin,
+        RefusesWorkspaceBoundKey,
+        RefusesSupportSession,
+    ]
 
     @swagger_auto_schema(
         responses={
@@ -88,6 +107,10 @@ class MCPSessionDetailView(APIView):
                 status=404,
             )
 
+        # Revoking a session invalidates this session ID (and stops reuse of a
+        # revoked Streamable HTTP session inside its reuse window), not the
+        # underlying MCP connection or credentials. A stdio caller that omits
+        # session_id can still start a new session under normal authorization.
         session.status = "revoked"
         session.ended_at = timezone.now()
         session.save(update_fields=["status", "ended_at"])
