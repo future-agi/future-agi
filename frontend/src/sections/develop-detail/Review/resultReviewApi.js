@@ -1,8 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
+import { uncontractedApiPath } from "src/api/contracts/api-surface";
 import axios from "src/utils/axios";
 
 const reviewEndpoint = (datasetId) =>
-  `/model-hub/datasets/${encodeURIComponent(datasetId)}/result-reviews/`;
+  uncontractedApiPath("/model-hub/datasets/{dataset_id}/result-reviews/", {
+    dataset_id: datasetId,
+  });
 
 export function useResultReviewCapabilities(datasetId, enabled) {
   return useQuery({

@@ -18,6 +18,7 @@ x-production-backend-env: &production-backend-env
   PG_PASSWORD: ${PG_PASSWORD:?must be set for production}
   MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?must be set for production}
   PROPERTY_CATALOG_CH_PASSWORD: ${PROPERTY_CATALOG_API_PASSWORD:?must be set for production}
+  OSS_RETURN_PASSWORD_RESET_LINK: ${OSS_RETURN_PASSWORD_RESET_LINK:-false}
 
 services:
   # Production uses the reviewed published image, never a source build or :local.
@@ -79,12 +80,14 @@ services:
   # deploy/README.md step 6 ran. Advisory, so it never blocks the backend.
   metrics-schema-bootstrap:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    env_file: !reset []
     environment:
       <<: *production-backend-env
     command: ["--check", "--advisory"]
 
   backend:
     image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+    env_file: !reset []
     environment:
       <<: *production-backend-env
       FRONTEND_URL: ${FRONTEND_URL:?must be set for production}
@@ -93,6 +96,7 @@ services:
   worker:
     <<: &production-worker
       image: futureagi/future-agi:${FUTURE_AGI_VERSION:?must be set for production}
+      env_file: !reset []
       environment:
         <<: *production-backend-env
       restart: always

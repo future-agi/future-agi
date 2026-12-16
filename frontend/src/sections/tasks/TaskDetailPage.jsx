@@ -490,24 +490,44 @@ const TaskDetailPage = () => {
         </Button>
       )}
       {canPause && (
-        <Button
-          variant="outlined"
+        <CustomTooltip
+          show={!canEditTask}
+          title="You don't have permission to manage tasks."
           size="small"
-          onClick={() => pauseTask()}
-          startIcon={<Iconify icon="solar:pause-circle-linear" width={14} />}
         >
-          Pause
-        </Button>
+          <span>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!canEditTask}
+              onClick={() => pauseTask()}
+              startIcon={
+                <Iconify icon="solar:pause-circle-linear" width={14} />
+              }
+            >
+              Pause
+            </Button>
+          </span>
+        </CustomTooltip>
       )}
       {canResume && (
-        <Button
-          variant="outlined"
+        <CustomTooltip
+          show={!canEditTask}
+          title="You don't have permission to manage tasks."
           size="small"
-          onClick={() => resumeTask()}
-          startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
         >
-          Resume
-        </Button>
+          <span>
+            <Button
+              variant="outlined"
+              size="small"
+              disabled={!canEditTask}
+              onClick={() => resumeTask()}
+              startIcon={<Iconify icon="solar:play-circle-linear" width={14} />}
+            >
+              Resume
+            </Button>
+          </span>
+        </CustomTooltip>
       )}
       <CustomTooltip
         show={!!rerunBlockedReason}

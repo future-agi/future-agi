@@ -698,7 +698,13 @@ describe("Prebuild source review", () => {
     await vi.waitFor(() => expect(api.post).toHaveBeenCalled());
     try {
       act(() => focusManager.setFocused(false));
-      serverReview = { ...repair, state: "reading", revision: 4 };
+      serverReview = {
+        ...repair,
+        state: "reading",
+        revision: 4,
+        draft_digest: null,
+        preview: {},
+      };
       // Coming back to the tab refetches; the review is now being read for another reason.
       act(() => focusManager.setFocused(true));
       expect(await screen.findByText("Reading sources…")).toBeInTheDocument();
@@ -1159,5 +1165,190 @@ describe("Prebuild source review", () => {
       screen.getByRole("button", { name: "Prepare for this table" }),
     ).toHaveClass("MuiButton-contained");
     expect(approve).toHaveClass("MuiButton-outlined");
+  });
+
+  it("prefers the server diagnostic reason and never falls back to only 'Review the file and prepare it again.'", async () => {
+    serverReview = {
+      ...repair,
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        sources: [],
+        diagnostics: [
+          {
+            code: "source_parse_failed",
+            severity: "blocking",
+            span: {},
+            message: "Password-protected PDFs can't be read.",
+          },
+          {
+            code: "source_processor_unavailable",
+            severity: "blocking",
+            span: {},
+          },
+        ],
+      },
+    };
+    mount();
+    expect(
+      await screen.findByText("Password-protected PDFs can't be read."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/The document reader is unavailable right now/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Review the file and prepare it again."),
+    ).toBeNull();
+  });
+
+  it("reports standalone approve readiness via onApprovalStateChange without hiding its own buttons", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onApprovalStateChange = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+          onApprovalStateChange={onApprovalStateChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Approve sources and start build",
+      }),
+    ).toBeEnabled();
+    expect(onApprovalStateChange.mock.calls.at(-1)[0]).toMatchObject({
+      reviewId: "review-1",
+      state: "ready",
+      canAccept: true,
+    });
+  });
+
+  it("suppresses only failure diagnostics already shown on rows and keeps unmatched batch, extra, and KB failures visible", async () => {
+    const shownDiag = {
+      code: "source_parse_failed",
+      severity: "blocking",
+      span: { source_id: "src_doc1" },
+      message: "Password-protected PDFs can't be read.",
+    };
+    const secondSameSourceDiag = {
+      code: "source_size_exceeded",
+      severity: "blocking",
+      span: { source_id: "src_doc1" },
+      message: "This file exceeds the 25 MB upload limit.",
+    };
+    const batchDiag = {
+      code: "source_limit_exceeded",
+      severity: "blocking",
+      span: {},
+      message: "Too many sources were attached to this build.",
+    };
+    const unmatchedKbDiag = {
+      code: "source_no_extractable_text",
+      severity: "blocking",
+      span: { source_id: "src_kb_1" },
+      message: "Knowledge base document has no readable text.",
+    };
+    serverReview = {
+      ...repair,
+      state: "needs_repair",
+      draft_digest: null,
+      preview: {
+        sources: [],
+        diagnostics: [
+          shownDiag,
+          secondSameSourceDiag,
+          batchDiag,
+          unmatchedKbDiag,
+        ],
+      },
+    };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          inlineActions
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve and build"
+          suppressedFailureDiagnostics={[shownDiag]}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText("Too many sources were attached to this build."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("This file exceeds the 25 MB upload limit."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("Knowledge base document has no readable text."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Password-protected PDFs can't be read."),
+    ).toBeNull();
+  });
+
+  it("shows Applying changes… instead of Reading sources… on reload when serverApplying or prior preview/digest is present", async () => {
+    serverReview = { ...repair, state: "reading", revision: 3 };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Applying changes…")).toBeInTheDocument();
+    expect(screen.queryByText("Reading sources…")).toBeNull();
+  });
+
+  it("reports applying: false when state is ready even if serverApplying is still stale true", async () => {
+    serverReview = { ...repair, state: "ready", preview: policyPreview };
+    const onApprovalStateChange = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SourceReviewPanel
+          compact
+          serverApplying
+          reviewId="review-1"
+          ownerId="job-1"
+          canEdit
+          acceptLabel="Approve sources and start build"
+          onApprovalStateChange={onApprovalStateChange}
+        />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByRole("button", {
+        name: "Approve sources and start build",
+      }),
+    ).toBeEnabled();
+    expect(onApprovalStateChange.mock.calls.at(-1)[0]).toMatchObject({
+      reviewId: "review-1",
+      state: "ready",
+      canAccept: true,
+      applying: false,
+    });
   });
 });

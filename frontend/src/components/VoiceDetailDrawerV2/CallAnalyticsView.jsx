@@ -147,7 +147,7 @@ const KpiStrip = ({ metrics, apiMetrics, columns = null }) => {
   const talkRatioValue =
     userTalkPct != null && assistantTalkPct != null ? (
       <>
-        <Box component="span" sx={{ color: "status.warning.fg" }}>
+        <Box component="span" sx={{ color: "status.info.fg" }}>
           {userTalkPct}
         </Box>
         <Box component="span" sx={{ color: "text.disabled" }}>

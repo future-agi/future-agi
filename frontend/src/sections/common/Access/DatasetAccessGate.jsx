@@ -67,7 +67,7 @@ export function DatasetDeniedPage({ denial }) {
             component={RouterLink}
             href="/dashboard/develop"
             size="small"
-            startIcon={<Iconify icon="eva:arrow-ios-back-fill" width={14} />}
+            startIcon={<Iconify icon="solar:alt-arrow-left-linear" width={14} />}
           >
             Back to datasets
           </Button>

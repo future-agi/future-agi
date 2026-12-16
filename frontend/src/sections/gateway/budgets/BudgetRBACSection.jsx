@@ -654,6 +654,7 @@ export default function BudgetRBACSection() {
             getInlineActionErrorMessage(
               failure,
               `Couldn't remove the ${row.label} budget. Try again.`,
+              { allowPermissionDenied: true },
             ),
           );
           enqueueSnackbar("Failed to remove the budget", {

@@ -2,6 +2,7 @@
 Django signals for membership lifecycle events.
 
 - OrganizationMembership deletion: clears Redis cache, logs audit.
+- User deletion: publishes collector revocations for the account's API keys.
 - WorkspaceMembership deletion: logs audit.
 
 Registered in accounts/apps.py ready().
@@ -43,6 +44,21 @@ def cancel_recipient_offers(
     ).update(status=InviteStatus.CANCELLED)
 
 
+@receiver(pre_delete, sender="accounts.User")
+def revoke_deleted_user_keys(
+    sender: type[Model], instance: Model, using: str, **kwargs: Any
+) -> None:
+    """Evict a hard-deleted account's API keys from collector caches.
+
+    The keys cascade away with the account, so the membership signals that
+    run during the delete find nothing left to revoke. Snapshot the pairs
+    now and publish them once the delete commits.
+    """
+    from accounts.key_cache import schedule_deleted_user_key_revocations
+
+    schedule_deleted_user_key_revocations(instance.pk, using=using)
+
+
 @receiver(pre_delete, sender="accounts.OrganizationMembership")
 def org_membership_pre_delete(sender, instance, **kwargs):
     """
@@ -80,6 +96,9 @@ def org_membership_post_delete(sender, instance, **kwargs):
     # 2. Audit log
     if not is_audit_muted():
         try:
+            actor = get_current_actor()
+            if actor is not None and getattr(actor, "pk", None) == instance.user_id:
+                actor = None
             log_audit(
                 organization=instance.organization,
                 action="member.removed",
@@ -89,7 +108,7 @@ def org_membership_post_delete(sender, instance, **kwargs):
                     "role": instance.role,
                     "level": instance.level,
                 },
-                actor=get_current_actor(),
+                actor=actor,
             )
         except Exception:
             logger.exception("Error creating audit log in org_membership_post_delete")
@@ -104,6 +123,9 @@ def ws_membership_post_delete(sender, instance, **kwargs):
     """
     if not is_audit_muted():
         try:
+            actor = get_current_actor()
+            if actor is not None and getattr(actor, "pk", None) == instance.user_id:
+                actor = None
             log_audit(
                 organization=instance.workspace.organization,
                 action="member.removed",
@@ -114,7 +136,7 @@ def ws_membership_post_delete(sender, instance, **kwargs):
                     "role": instance.role,
                     "level": instance.level,
                 },
-                actor=get_current_actor(),
+                actor=actor,
             )
         except Exception:
             logger.exception("Error creating audit log in ws_membership_post_delete")

@@ -32,18 +32,36 @@ const GATEWAY_CONNECTORS = gatewayException(
 const GATEWAY_MODELS_LOGS = gatewayException(
   "AI Gateway managed models, playground stream, account pools analytics, and request-log volume API; backend Swagger regeneration pending.",
 );
+const GATEWAY_ACCOUNT_POOLS = gatewayException(
+  "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
+);
+
+const modelHubException = (reason) =>
+  Object.freeze({
+    group: "model-hub",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason,
+    next: NEXT_WORKSPACE_API_STEP,
+  });
+
+const MODEL_HUB_EXPERIMENTS = modelHubException(
+  "Experiment run-control, frozen results, and pairwise judge routes not yet in backend Swagger.",
+);
+const MODEL_HUB_DATASETS = modelHubException(
+  "Dataset classification, schema, transfer, folders, trace-runs, and result-review routes not yet in backend Swagger.",
+);
+const MODEL_HUB_EVALS = modelHubException(
+  "Eval mapping preview, DAG inputs, and composite jury config/report routes not yet in backend Swagger.",
+);
+const MODEL_HUB_ENDPOINTS = modelHubException(
+  "Run source endpoint test route not yet in backend Swagger.",
+);
 
 export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/accounts/omega/session-exchange/": Object.freeze({
     group: "accounts",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
     reason: "Agent workspace session-exchange endpoint; backend PR pending.",
-    next: NEXT_WORKSPACE_API_STEP,
-  }),
-  "/tracer/omega/deployments/{deployment_id}/observe/": Object.freeze({
-    group: "tracer",
-    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
-    reason: "Deployment observe-project ensure endpoint; backend PR pending.",
     next: NEXT_WORKSPACE_API_STEP,
   }),
   "/omega-rollout/early-access/": Object.freeze({
@@ -68,8 +86,6 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/mcp/credentials/{credential_id}/": GATEWAY_MCP,
   "/agentcc/mcp/credentials/{credential_id}/rotate/": GATEWAY_MCP,
   "/agentcc/mcp/probe/": GATEWAY_MCP,
-  "/agentcc/mcp-registry/": GATEWAY_MCP,
-  "/agentcc/mcp-registry/{entry_id}/": GATEWAY_MCP,
   "/agentcc/gateways/{gateway_id}/mcp-analytics/": GATEWAY_MCP,
   "/agentcc/mcp/analytics/": GATEWAY_MCP,
   "/agentcc/siem/destinations/": GATEWAY_SIEM,
@@ -78,11 +94,45 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/siem/deliveries/": GATEWAY_SIEM,
   "/agentcc/siem/deliveries/{id}/retry/": GATEWAY_SIEM,
   "/agentcc/siem/deliveries/{id}/discard/": GATEWAY_SIEM,
-  "/agentcc/connectors/catalog/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/oauth-clients/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/oauth-clients/{credential_id}/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/add/": GATEWAY_CONNECTORS,
   "/agentcc/connectors/apps/{app_id}/connection/": GATEWAY_CONNECTORS,
-  "/agentcc/account-pools/analytics": GATEWAY_MODELS_LOGS,
   "/agentcc/request-logs/volume/": GATEWAY_MODELS_LOGS,
+  "/agentcc/mcp/runs/{run_id}/guard/": GATEWAY_MCP,
+  "/agentcc/mcp/runs/{run_id}/stop/": GATEWAY_MCP,
+  "/agentcc/mcp/runs/{run_id}/resume/": GATEWAY_MCP,
+  "/agentcc/mcp-oauth/consent/{request_id}/": GATEWAY_MCP,
+  "/agentcc/mcp-oauth/consents/": GATEWAY_MCP,
+  "/agentcc/mcp-oauth/consents/{id}/": GATEWAY_MCP,
+  "/agentcc/mcp/revisions/": GATEWAY_MCP,
+  "/agentcc/mcp/revisions/{id}/{action}/": GATEWAY_MCP,
+  "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
+  "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
+  "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
+  "/tracer/dataset/preview_sources/": Object.freeze({
+    group: "tracer",
+    status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
+    reason: "Dataset source preview route not yet in backend Swagger.",
+    next: NEXT_WORKSPACE_API_STEP,
+  }),
+  "/model-hub/experiments/v2/{experiment_id}/run-control/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/frozen-results/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/frozen-results/{snapshot_id}/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/summary/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/experiments/v2/{experiment_id}/pairwise/judges/{job_id}/cancel/": MODEL_HUB_EXPERIMENTS,
+  "/model-hub/datasets/{dataset_id}/trace-runs/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/classification/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/schema/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/transfer/": MODEL_HUB_DATASETS,
+  "/model-hub/datasets/{dataset_id}/result-reviews/": MODEL_HUB_DATASETS,
+  "/model-hub/dataset-folders/": MODEL_HUB_DATASETS,
+  "/model-hub/dataset-folders/move-datasets/": MODEL_HUB_DATASETS,
+  "/model-hub/eval-mapping-preview/": MODEL_HUB_EVALS,
+  "/model-hub/eval-templates/dag/inputs/": MODEL_HUB_EVALS,
+  "/model-hub/eval-templates/{template_id}/composite/jury/config/": MODEL_HUB_EVALS,
+  "/model-hub/eval-templates/{template_id}/composite/jury/": MODEL_HUB_EVALS,
+  "/model-hub/r4/endpoints/test/": MODEL_HUB_ENDPOINTS,
 });

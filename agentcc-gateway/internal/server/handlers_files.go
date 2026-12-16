@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
@@ -84,12 +86,45 @@ func errFileNotFound() *models.APIError {
 	return models.ErrNotFound("file_not_found", "File not found")
 }
 
+// errFileTooLarge answers a file over limit bytes.
+func errFileTooLarge(limit int64) *models.APIError {
+	return &models.APIError{
+		Status:  http.StatusRequestEntityTooLarge,
+		Type:    models.ErrTypeInvalidRequest,
+		Code:    "file_too_large",
+		Message: "File exceeds maximum size of " + megabytes(limit),
+	}
+}
+
+// megabytes formats n bytes as whole megabytes ("512MB").
+func megabytes(n int64) string {
+	return strconv.FormatInt(n>>20, 10) + "MB"
+}
+
+// Upload form bounds: the form around the file (its other fields and part
+// headers) may add at most uploadFormOverhead bytes to the body, and the
+// purpose and filename kept with the file are at most maxUploadPurposeBytes
+// and maxUploadFilenameBytes long.
+const (
+	uploadFormOverhead     = 1 << 20
+	maxUploadPurposeBytes  = 64
+	maxUploadFilenameBytes = 1024
+)
+
 // UploadFile handles POST /v1/files.
 func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 	h.serveFiles(w, r, "files.upload", func(orgID string) (any, error) {
-		// Parse multipart form (max 512MB).
-		const maxFileSize = 512 << 20
+		// Parse multipart form (max 512MB, or the shared store's lower per-file limit).
+		maxFileSize := int64(512 << 20)
+		if limit := h.fileStore.Limits().MaxFileBytes; limit > 0 && limit < maxFileSize {
+			maxFileSize = limit
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxFileSize+uploadFormOverhead)
 		if err := r.ParseMultipartForm(maxFileSize); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				return nil, errFileTooLarge(maxFileSize)
+			}
 			return nil, models.ErrBadRequest("invalid_form", "Failed to parse multipart form: "+err.Error())
 		}
 
@@ -103,21 +138,32 @@ func (h *Handlers) UploadFile(w http.ResponseWriter, r *http.Request) {
 		if purpose == "" {
 			return nil, models.ErrBadRequest("missing_purpose", "purpose is required")
 		}
+		if len(purpose) > maxUploadPurposeBytes {
+			return nil, models.ErrBadRequest("invalid_purpose", "purpose must be at most "+strconv.Itoa(maxUploadPurposeBytes)+" bytes")
+		}
+		if len(header.Filename) > maxUploadFilenameBytes {
+			return nil, models.ErrBadRequest("invalid_filename", "the file name must be at most "+strconv.Itoa(maxUploadFilenameBytes)+" bytes")
+		}
 
 		fileData, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
 		if err != nil {
 			return nil, models.ErrBadRequest("read_error", "Failed to read file")
 		}
 		if int64(len(fileData)) > maxFileSize {
+			return nil, errFileTooLarge(maxFileSize)
+		}
+		meta, err := h.fileStore.UploadErr(orgID, header.Filename, purpose, fileData)
+		switch {
+		case errors.Is(err, files.ErrFileTooLarge):
+			return nil, errFileTooLarge(h.fileStore.Limits().MaxFileBytes)
+		case errors.Is(err, files.ErrOrgStorageFull):
 			return nil, &models.APIError{
 				Status:  http.StatusRequestEntityTooLarge,
 				Type:    models.ErrTypeInvalidRequest,
-				Code:    "file_too_large",
-				Message: "File exceeds maximum size of 512MB",
+				Code:    "file_storage_full",
+				Message: "Your organization's stored files would exceed " + megabytes(h.fileStore.Limits().MaxOrgBytes) + "; delete files or wait for them to expire",
 			}
-		}
-		meta, err := h.fileStore.UploadErr(orgID, header.Filename, purpose, fileData)
-		if err != nil {
+		case err != nil:
 			return nil, storeUnavailableAPIError("file", err)
 		}
 		return meta, nil

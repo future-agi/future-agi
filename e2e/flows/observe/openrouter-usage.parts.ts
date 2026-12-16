@@ -77,7 +77,7 @@ export const runOpenRouterScenario = async ({ page, actor, probe }: OpenRouterFi
       { key: 'root-content', shape: 'independent-root', total: 36, cost: 1.17e-5 },
       { key: 'nested', shape: 'nested', total: 18, cost: 5.85e-6 },
       { key: 'parent-only', shape: 'parent-only', total: 18, cost: 5.85e-6 },
-      { key: 'tiny', shape: 'or', total: 18, cost: 3e-8, display: '< $0.0000001' },
+      { key: 'tiny', shape: 'or', total: 18, cost: 3e-8, display: '$0.00000003' },
       { key: 'small', shape: 'or', total: 18, cost: 2.37e-5, display: '$0.0000237' },
       { key: 'zero', shape: 'or', total: 18, cost: 0, display: '$0.00' },
       { key: 'explicit', shape: 'explicit', total: 0, cost: 0 },

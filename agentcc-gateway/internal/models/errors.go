@@ -97,6 +97,12 @@ type APIError struct {
 	// ProviderRejected is set only by an adapter reading a real provider error
 	// response/envelope. UpstreamStatus alone also includes synthesized errors.
 	ProviderRejected bool `json:"-"`
+	// SynthesizedType and SynthesizedCode record that Type or Code was filled
+	// in by an adapter as a default when the upstream error body omitted it,
+	// so attributeProviderFailure does not emit them as metadata.provider_type
+	// or metadata.provider_code.
+	SynthesizedType bool `json:"-"`
+	SynthesizedCode bool `json:"-"`
 	// BillingEvidence is internal upstream evidence, not client error metadata.
 	BillingEvidence *ProviderBillingEvidence `json:"-"`
 
@@ -331,7 +337,7 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 	}
 	resp := ErrorResponse{
 		Error: ErrorDetail{
-			Message:  RedactCredentials(err.Message),
+			Message:  RedactForCaller(err.Message),
 			Type:     RedactCredentials(err.Type),
 			Code:     RedactCredentials(err.Code),
 			Param:    RedactParam(err.Param),
@@ -357,14 +363,14 @@ func WriteError(w http.ResponseWriter, err *APIError) {
 }
 
 // RedactParam is an error's param as a client may see it, with its URL
-// credentials removed: a provider's param is relayed as the provider wrote
-// it, next to its metadata. A param with no credential, or none, is returned
-// itself; the caller's string is never modified.
+// credentials and registered secrets removed: a provider's param is relayed
+// as the provider wrote it, next to its metadata. A param with no credential,
+// or none, is returned itself; the caller's string is never modified.
 func RedactParam(param *string) *string {
 	if param == nil {
 		return nil
 	}
-	if r := RedactCredentials(*param); r != *param {
+	if r := RedactForCaller(*param); r != *param {
 		return &r
 	}
 	return param

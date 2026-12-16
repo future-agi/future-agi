@@ -452,6 +452,7 @@ class TestIntegrationsReencryptLifecycle:
         from simulate.models.rl_session import RlSession
         from tracer.models.bulk_export import BulkExportJob
         from tracer.models.export_schedule import ExportSchedule
+        from tracer.models.otlp_forwarding import ProjectOtlpForwarding
 
         assert reencrypt.COLUMNS == (
             (IntegrationConnection, ("encrypted_credentials",)),
@@ -468,6 +469,7 @@ class TestIntegrationsReencryptLifecycle:
             (RlSession, ("sandbox_token",)),
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
+            (ProjectOtlpForwarding, ("headers_encrypted",)),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}

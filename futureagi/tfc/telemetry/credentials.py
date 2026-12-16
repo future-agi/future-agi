@@ -246,7 +246,7 @@ class CredentialMaskingSpanProcessor(SpanProcessor):
                 from .checkout_output import remember_scope, scope_values
 
                 remember_scope(masked, scope_values(span))
-        except Exception:
+        except Exception:  # noqa: BLE001 - telemetry safety boundary; drop span rather than export unmasked
             # Fail closed: drop the span rather than export it unmasked.
             logger.warning("credential_span_masking_failed")
             return

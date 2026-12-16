@@ -3,13 +3,12 @@ import PropTypes from "prop-types";
 import {
   Box,
   Button,
-  Dialog,
-  IconButton,
   Stack,
   ToggleButton,
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import { ClosableDialog } from "src/components/custom-dialog";
 import { formatDistanceToNowStrict } from "date-fns";
 import { parse as parseYaml } from "yaml";
 import CellMarkdown from "src/sections/common/CellMarkdown";
@@ -64,7 +63,7 @@ function structured(value, sniffed) {
 
 const MismatchNote = ({ text }) => (
   <Stack direction="row" alignItems="center" gap={0.5} sx={{ mt: 0.75 }}>
-    <Iconify icon="mdi:alert-outline" width={14} sx={{ color: "amber.500" }} />
+    <Iconify icon="solar:danger-triangle-linear" width={14} sx={{ color: "amber.500" }} />
     <Typography typography="s3" color="text.secondary">
       {text}
     </Typography>
@@ -108,7 +107,7 @@ const ChatSwitch = ({ messages, normalizedFrom }) => {
         onChange={(_, v) => v && setChatMode(v)}
         sx={{
           alignSelf: "flex-start",
-          "& .MuiToggleButton-root": { py: 0.25, px: 1, typography: "s2" },
+          "& .MuiToggleButton-root": { typography: "s2" },
         }}
       >
         <ToggleButton value="chat">Chat</ToggleButton>
@@ -457,7 +456,7 @@ const ValueViewer = ({
       </Stack>
       {body()}
       {sniffed.meta?.mismatch && <MismatchNote text={sniffed.meta.mismatch} />}
-      <Dialog
+      <ClosableDialog
         open={full}
         onClose={() => setFull(false)}
         fullWidth
@@ -469,6 +468,7 @@ const ValueViewer = ({
           gap={1}
           sx={{
             px: 2,
+            pr: 6,
             py: 1.25,
             borderBottom: "1px solid",
             borderColor: "divider",
@@ -482,18 +482,11 @@ const ValueViewer = ({
             {basePath || fieldKey || "Value"}
           </Typography>
           {toolbarEl(false)}
-          <IconButton
-            size="small"
-            aria-label="Close"
-            onClick={() => setFull(false)}
-          >
-            <Iconify icon="mdi:close" width={18} />
-          </IconButton>
         </Stack>
         <Box sx={{ p: 2, maxHeight: "80vh", overflow: "auto" }}>
           {body({ maxHeight: 0 })}
         </Box>
-      </Dialog>
+      </ClosableDialog>
     </Box>
   );
 };

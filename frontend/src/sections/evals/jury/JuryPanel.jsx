@@ -15,11 +15,10 @@ import {
 } from "@mui/material";
 import { useQuery } from "@tanstack/react-query";
 import axios from "src/utils/axios";
+import { apiPath, uncontractedApiPath } from "src/api/contracts/api-surface";
 import JurySeatEditor from "./JurySeatEditor";
 import JuryDatasetReport from "./JuryDatasetReport";
 
-const basePath = (id) =>
-  `/model-hub/eval-templates/${encodeURIComponent(id)}/composite/`;
 const detailError = (
   error,
   fallback = "The jury could not be saved or run. Check the seat settings and mapped inputs, then try again.",
@@ -44,15 +43,28 @@ export default function JuryPanel({
   const definition = useQuery({
     queryKey: ["composite-jury-definition", templateId],
     queryFn: async () =>
-      (await axios.get(`${basePath(templateId)}jury/config/`)).data.result,
+      (
+        await axios.get(
+          uncontractedApiPath(
+            "/model-hub/eval-templates/{template_id}/composite/jury/config/",
+            { template_id: templateId },
+          ),
+        )
+      ).data.result,
   });
   const report = useQuery({
     queryKey: ["composite-jury-report", templateId, runId],
     queryFn: async () =>
       (
-        await axios.get(`${basePath(templateId)}jury/`, {
-          params: runId ? { run_id: runId } : {},
-        })
+        await axios.get(
+          uncontractedApiPath(
+            "/model-hub/eval-templates/{template_id}/composite/jury/",
+            { template_id: templateId },
+          ),
+          {
+            params: runId ? { run_id: runId } : {},
+          },
+        )
       ).data.result,
   });
   useEffect(() => {
@@ -83,9 +95,15 @@ export default function JuryPanel({
     setError("");
     setMessage("");
     try {
-      const { data } = await axios.put(`${basePath(templateId)}jury/config/`, {
-        seats,
-      });
+      const { data } = await axios.put(
+        uncontractedApiPath(
+          "/model-hub/eval-templates/{template_id}/composite/jury/config/",
+          { template_id: templateId },
+        ),
+        {
+          seats,
+        },
+      );
       setSeats(data.result.seats);
       await definition.refetch();
       setDirty(false);
@@ -104,9 +122,14 @@ export default function JuryPanel({
       const values = JSON.parse(mapping);
       if (!values || Array.isArray(values) || typeof values !== "object")
         throw new Error("Use a JSON object for mapped inputs.");
-      const { data } = await axios.post(`${basePath(templateId)}execute/`, {
-        mapping: values,
-      });
+      const { data } = await axios.post(
+        apiPath("/model-hub/eval-templates/{template_id}/composite/execute/", {
+          template_id: templateId,
+        }),
+        {
+          mapping: values,
+        },
+      );
       if (!data.result.evaluation_id)
         throw new Error(
           "The execution result was not saved. Try again before relying on this report.",

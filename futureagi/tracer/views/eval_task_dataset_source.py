@@ -15,6 +15,7 @@ except ImportError:
     from tracer._compat.tenant_scope import caller_organization
 
 from tfc.routers import primary_required
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
 from tracer.models.custom_eval_config import CustomEvalConfig
 from tracer.models.eval_task import EvalTask, EvalTaskStatus, RowType, RunType
@@ -76,14 +77,20 @@ def _caller_scope(request):
 
 
 def _resolve_task_in_scope(request, task_id):
+    from tfc.utils.base_viewset import reads_every_workspace_of
+
     organization, _, workspace, _, _ = _caller_scope(request)
     if organization is None:
         return None
+    reads_all = (
+        reads_every_workspace_of(request, organization) if workspace is None else False
+    )
     return (
         eval_tasks_in_scope(
             EvalTask.no_workspace_objects.all(),
             organization=organization,
             workspace=workspace,
+            reads_every_workspace=reads_all,
         )
         .select_related("project")
         .filter(id=task_id)
@@ -97,12 +104,12 @@ class EvalTaskDatasetSourceCreateView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    # The request serializer documents the body and validates it before the
+    # view runs; invalid input is a 400 with the serializer's errors.
+    @validated_request(request_serializer=DatasetSourceTaskRequestSerializer)
     @primary_required
     def post(self, request, *args, **kwargs):
-        serializer = DatasetSourceTaskRequestSerializer(data=request.data)
-        if not serializer.is_valid():
-            return self._gm.bad_request(serializer.errors)
-        data = serializer.validated_data
+        data = request.validated_data
 
         organization, org_id, workspace, ws_id, ws_is_default = _caller_scope(request)
         if organization is None:
@@ -249,12 +256,10 @@ class EvalTaskDatasetRunView(APIView):
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
 
+    @validated_request(request_serializer=DatasetRunRequestSerializer)
     @primary_required
     def post(self, request, task_id, *args, **kwargs):
-        serializer = DatasetRunRequestSerializer(data=request.data or {})
-        if not serializer.is_valid():
-            return self._gm.bad_request(serializer.errors)
-        data = serializer.validated_data
+        data = request.validated_data
 
         task = _resolve_task_in_scope(request, task_id)
         if task is None:

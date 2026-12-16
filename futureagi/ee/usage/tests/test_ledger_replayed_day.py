@@ -49,10 +49,6 @@ from ee.usage.tests.ledger_support import (
     with_catalog,
 )
 
-AUTO_RELOAD_CONSENT_VERSION = pytest.importorskip(
-    "agentcc.auto_reload_terms"
-).AUTO_RELOAD_CONSENT_VERSION
-
 Kind = ManagedCreditEntry.Kind
 EXPECTED_ERRORS = (mc.RefundExceedsSpend, mc.DoubleMeteredCall)
 
@@ -270,6 +266,10 @@ def _counts(org):
 
 @pytest.mark.django_db(transaction=True)
 def test_replayed_day(schema_current):
+    consent_version = pytest.importorskip(
+        "agentcc.auto_reload_terms"
+    ).AUTO_RELOAD_CONSENT_VERSION
+    pytest.importorskip("agentcc.services.auto_reload_consent")
     org = Organization.objects.create(name="Replayed day org")
     from tfc.constants.roles import OrganizationRoles
 
@@ -297,7 +297,7 @@ def test_replayed_day(schema_current):
         daily_count_cap=1,
         daily_amount_cap_micros=5_000_000,
         payment_method_id="pm_card_visa",
-        consent_text_version=AUTO_RELOAD_CONSENT_VERSION,
+        consent_text_version=consent_version,
         actor=creator,
     )
     assert mc.claim_auto_topup(org).seq == 1

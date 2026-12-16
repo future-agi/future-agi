@@ -20,6 +20,7 @@ const { getHarnessEnvironment } = await import(
 );
 const {
   useEnvironment,
+  isVersioningPending,
   harnessJobToEnvironment,
   stageOutputsToWorld,
   harnessEnvState,
@@ -1076,6 +1077,59 @@ describe("jobRefetchInterval", () => {
     );
   });
 
+  it("polls fast while sources are reading or accepting, and parks when source read fails", () => {
+    expect(
+      jobRefetchInterval({ status: { stage: "reading_sources" } }, 0),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval({ status: { stage: "applying_sources" } }, 0),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "awaiting_approval" },
+          job: { metadata: { source_review: { state: "reading" } } },
+        },
+        0,
+      ),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "awaiting_source_review" },
+          job: { metadata: { source_review: { state: "accepting" } } },
+        },
+        0,
+      ),
+    ).toBe(2000);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "source_read_failed" },
+          job: {
+            metadata: {
+              source_review: { state: "needs_repair", failed: true },
+            },
+          },
+        },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
+    expect(
+      jobRefetchInterval(
+        {
+          status: { stage: "source_needs_repair" },
+          job: {
+            metadata: {
+              source_review: { state: "needs_repair", failed: false },
+            },
+          },
+        },
+        0,
+      ),
+    ).toBe(PARKED_REFETCH_MS);
+  });
+
   it("polls slowly at PARKED_REFETCH_MS while parked for user input", () => {
     expect(
       jobRefetchInterval(
@@ -1228,5 +1282,51 @@ describe("building environment scenario counts", () => {
     expect(harnessJobToEnvironment(stoppedWithZeroTarget).env.counts).toEqual({
       scenarios: 12,
     });
+  });
+});
+
+describe("isVersioningPending and canRunHeader gating", () => {
+  const readyEnv = (versioning) => ({
+    status: ENV_STATUS.READY,
+    platform: { runTestId: "rt-1" },
+    versioning,
+  });
+
+  it("blocks running while the harness job detail read is still pending and versioning is unknown", () => {
+    const env = readyEnv(null);
+    const pending = isVersioningPending("harness", env, true);
+    expect(pending).toBe(true);
+    expect(canRunHeader("harness", env, true, { versioningPending: pending })).toBe(
+      false,
+    );
+  });
+
+  it("allows running once versioning resolves on or off", () => {
+    const versionedEnv = readyEnv({ enabled: true });
+    const unversionedEnv = readyEnv({ enabled: false });
+    const settledNullEnv = readyEnv(null);
+
+    expect(isVersioningPending("harness", versionedEnv, true)).toBe(false);
+    expect(isVersioningPending("harness", versionedEnv, false)).toBe(false);
+    expect(
+      canRunHeader("harness", versionedEnv, true, { versioningPending: false }),
+    ).toBe(true);
+
+    expect(isVersioningPending("harness", unversionedEnv, false)).toBe(false);
+    expect(
+      canRunHeader("harness", unversionedEnv, true, { versioningPending: false }),
+    ).toBe(true);
+
+    expect(isVersioningPending("harness", settledNullEnv, false)).toBe(false);
+    expect(
+      canRunHeader("harness", settledNullEnv, true, { versioningPending: false }),
+    ).toBe(true);
+  });
+
+  it("never blocks non-harness environments on job detail pending state", () => {
+    expect(isVersioningPending("local", readyEnv(null), true)).toBe(false);
+    expect(canRunHeader("local", readyEnv(null), true, { versioningPending: true })).toBe(
+      true,
+    );
   });
 });

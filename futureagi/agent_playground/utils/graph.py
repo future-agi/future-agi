@@ -7,6 +7,7 @@ from agent_playground.models.graph import Graph
 from agent_playground.models.graph_version import GraphVersion
 from agent_playground.models.port import Port
 from agent_playground.utils.reference_locks import port_reference_unusable
+from tfc.utils.base_viewset import reads_every_workspace_of
 
 
 def _exposed_ports(version_ids: list) -> list[Port]:
@@ -174,12 +175,21 @@ def annotate_graph_list_fields(queryset):
 
 def get_graph_and_version(request, pk, version_id):
     """Look up graph + version, raising DoesNotExist on miss."""
-    organization = request.organization
-    workspace = request.workspace
+    organization = getattr(request, "organization", None)
+    workspace = getattr(request, "workspace", None)
+
+    if organization is None:
+        raise Graph.DoesNotExist
 
     qs = Graph.no_workspace_objects.filter(organization=organization)
-    if workspace:
+    if workspace is not None:
+        if getattr(workspace, "organization_id", None) != getattr(
+            organization, "pk", None
+        ):
+            raise Graph.DoesNotExist
         qs = qs.filter(workspace=workspace)
+    elif not reads_every_workspace_of(request, organization):
+        raise Graph.DoesNotExist
     graph = qs.get(id=pk)
 
     version = GraphVersion.no_workspace_objects.get(id=version_id, graph=graph)

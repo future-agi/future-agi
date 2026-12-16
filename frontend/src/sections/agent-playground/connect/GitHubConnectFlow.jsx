@@ -1300,6 +1300,7 @@ export default function GitHubConnectFlow({
         <ConnectTracingProjectLine
           agentName={name}
           agentKind="code"
+          instrumentation={manual ? "none" : picked?.instrumentation || "none"}
           value={tracingProject}
           onChange={(next) => {
             setTracingProject(next);

@@ -111,11 +111,41 @@ func (s *Store) GetWithHash(orgID string) (*OrgConfig, [32]byte, bool) {
 
 // Set upserts the org config for the given org ID.
 // Updates the config hash so MergeBulk detects no false change on next sync.
+// isStaleConfigPush reports whether incoming is strictly older than existing
+// according to ConfigMeta.Version (and ConfigMeta.PushedAt as tie-breaker on
+// equal versions). Unversioned configs (Version <= 0 or missing Meta on either
+// side) are never treated as stale so mixed-version deploys stay compatible.
+func isStaleConfigPush(existing, incoming *OrgConfig) bool {
+	if existing == nil || existing.Meta == nil || existing.Meta.Version <= 0 {
+		return false
+	}
+	if incoming == nil || incoming.Meta == nil || incoming.Meta.Version <= 0 {
+		return false
+	}
+	if incoming.Meta.Version < existing.Meta.Version {
+		return true
+	}
+	if incoming.Meta.Version == existing.Meta.Version &&
+		existing.Meta.PushedAt != "" && incoming.Meta.PushedAt != "" {
+		existingAt, errA := time.Parse(time.RFC3339Nano, existing.Meta.PushedAt)
+		incomingAt, errB := time.Parse(time.RFC3339Nano, incoming.Meta.PushedAt)
+		if errA == nil && errB == nil && incomingAt.Before(existingAt) {
+			return true
+		}
+	}
+	return false
+}
+
+// Set updates the config for a single org, ignoring stale versioned pushes.
 func (s *Store) Set(orgID string, cfg *OrgConfig) error {
 	if life := s.mutationLifecycle(); life != nil {
 		return s.setNative(life, orgID, cfg)
 	}
 	s.mu.Lock()
+	if cur, ok := s.configs[orgID]; ok && cur.present && isStaleConfigPush(cur.ordinary, cfg) {
+		s.mu.Unlock()
+		return nil
+	}
 	clear(s.metadataWarnings)
 	s.configs[orgID] = &storedConfig{present: true, ordinary: cfg}
 	s.configHash[orgID] = hashConfig(cfg)

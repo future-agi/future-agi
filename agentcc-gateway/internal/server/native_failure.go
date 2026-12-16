@@ -32,6 +32,27 @@ func nativeProviderFailure(rc *models.RequestContext, status int, body []byte) *
 	if status < 400 {
 		return nil
 	}
+	return nativeStatusFailure(rc, status, body)
+}
+
+// nativeStreamOpenFailure is the provider's failure for a native stream whose
+// upstream answered its open with status, 300 or above, and body: the one
+// withheldNativeFailure gives, with the fixed message in place of a body that
+// quotes a credential, and for a redirect whose body quotes none, the one
+// nativeStatusFailure gives, with that status and the code made from it. It is
+// never nil, so a handler answers with it rather than starting a stream.
+func nativeStreamOpenFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
+	if failure := withheldNativeFailure(rc, status, body); failure != nil {
+		return failure
+	}
+	return nativeStatusFailure(rc, status, body)
+}
+
+// nativeStatusFailure is the provider's failure for an upstream answer with
+// status and body, whatever status is: nativeProviderFailure for an error
+// status, and the same status, type and code for any other a caller does not
+// pass on as it came.
+func nativeStatusFailure(rc *models.RequestContext, status int, body []byte) *models.APIError {
 	e := &models.APIError{Status: status, ProviderStatus: status, Message: nativeErrorMessage(body)}
 	var envelope struct {
 		Error struct {

@@ -94,6 +94,7 @@ def _stub_job(
         organization=SimpleNamespace(id=org_id),
         workspace_id=uuid.uuid4(),
         environment_id=environment_id,
+        fix_run_id=None,
         agent_version_id=None,
         assembled_bundle_id=None,
         run_test_id=None,
@@ -177,7 +178,16 @@ def _mock_job_manager(locked_job: SimpleNamespace) -> MagicMock:
     mgr = MagicMock()
     mgr.get.return_value = locked_job
     mgr.select_for_update.return_value.get.return_value = locked_job
+    mgr.select_for_update.return_value.filter.return_value.first.return_value = (
+        locked_job
+    )
+    mgr.filter.return_value.first.return_value = locked_job
     mgr.filter.return_value.update.return_value = 1
+    mgr.filter.return_value.values.return_value.first.return_value = {
+        "deleted": locked_job.deleted,
+        "cancel_requested_at": locked_job.cancel_requested_at,
+        "state": locked_job.state,
+    }
     return mgr
 
 
@@ -409,7 +419,8 @@ class TestStopCheckpointOrderAndStage:
         gateway = object.__new__(HostedHarnessGateway)
         gateway._provider_error = None
         gateway.client = SimpleNamespace(name="e2b", get=lambda _ref: sandbox)
-        gateway._await_guest_seal = lambda _a: order.append("seal")
+        gateway._await_guest_seal = lambda _a, **_kw: order.append("seal")
+        gateway._await_guest_exit = lambda _a, _sbx, _deadline: order.append("exit")
         gateway._delete_and_record = lambda _a, **_kw: order.append("delete") or job
 
         attempt_mgr = MagicMock()
@@ -453,6 +464,7 @@ class TestStopCheckpointOrderAndStage:
             "upload_cancel",
             "signal_guest",
             "seal",
+            "exit",
             "pack_tar",
             "download_tar",
             "save_checkpoint",
@@ -913,7 +925,8 @@ class TestRecordCleanupParkedExemption:
             job, attempt_number=1, provider_ref="sbx-park", terminal_stage="failed"
         )
         attempt_mgr = MagicMock()
-        attempt_mgr.select_for_update.return_value.select_related.return_value.get.return_value = attempt
+        attempt_mgr.values_list.return_value.get.return_value = job.id
+        attempt_mgr.select_for_update.return_value.get.return_value = attempt
         job_mgr = _mock_job_manager(job)
 
         with (
@@ -927,6 +940,7 @@ class TestRecordCleanupParkedExemption:
             patch(
                 "simulate.services.hosted_harness.HostedHarnessCleanupReceipt.no_workspace_objects.get_or_create"
             ),
+            patch("simulate.services.sandbox_admission.release_slot_by_provider_ref"),
             patch("simulate.services.harness_usage.record_sandbox_runtime"),
             patch(
                 "simulate.services.harness_releases.adaptation_settled",
@@ -1186,6 +1200,15 @@ class TestCheckpointCleanupOnTerminalAndDelete:
         with (
             patch.object(gateway_activities, "_run_db", side_effect=_direct_run_db),
             patch.object(HostedHarnessJob, "no_workspace_objects", mgr),
+            patch.object(
+                HostedHarnessJob._base_manager,
+                "select_for_update",
+                mgr.select_for_update,
+            ),
+            patch("simulate.services.sandbox_admission.release_slot"),
+            patch(
+                "simulate.services.hosted_harness_gateway._release_remote_browser_semaphore_best_effort"
+            ),
             patch(
                 "django.db.transaction.atomic",
                 return_value=nullcontext(),
@@ -1297,6 +1320,8 @@ class TestPerStageLaunchCommands:
             renew_ttl=lambda *_a, **_kw: None,
         )
         gateway._delete_superseded_sandboxes = MagicMock()
+        gateway._delete_superseded_attempts_by_ids = MagicMock()
+        gateway._acquire_slot_inline_for_launch = MagicMock(return_value="slot-1")
 
         capability = SimpleNamespace(
             attempt=attempt,
@@ -1314,6 +1339,27 @@ class TestPerStageLaunchCommands:
 
         patches = [
             patch.object(HostedHarnessJob, "no_workspace_objects", job_mgr),
+            patch.object(HostedHarnessJob._base_manager, "filter", job_mgr.filter),
+            patch(
+                "simulate.services.hosted_harness_gateway.slot_lease_heartbeat",
+                side_effect=lambda *_a, **_kw: nullcontext(),
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.prepare_launch_before_sandbox",
+                return_value=(job, 1, []),
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.refresh_acquiring_lease",
+                return_value=True,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.activate_slot",
+                return_value=True,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.renew_slot_lease",
+                return_value=True,
+            ),
             patch(
                 "simulate.services.hosted_harness_gateway.launched_attempt",
                 return_value=None,
@@ -1473,6 +1519,10 @@ class TestPerStageLaunchCommands:
             patch(
                 "simulate.services.hosted_harness_gateway.scope_dispatch_to_registered",
                 side_effect=lambda p, _j: p,
+            ),
+            patch(
+                "simulate.services.hosted_harness_gateway.HostedHarnessGateway._finish_refused_cleanup",
+                return_value=None,
             ),
             patch(
                 "simulate.services.hosted_harness_gateway.HostedHarnessGateway._record_created_sandbox",

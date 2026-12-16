@@ -653,6 +653,11 @@ class CallExecutionDetailSerializer(serializers.ModelSerializer):
         # field, its rerun snapshots included.
         if not self._recordings_kept(instance):
             withhold_call_recordings(data, call_recording_source(instance))
+        meta = data.get("call_metadata")
+        if isinstance(meta, dict) and "user_api_key" in meta:
+            data["call_metadata"] = {
+                k: v for k, v in meta.items() if k != "user_api_key"
+            }
         return data
 
     def get_source_scenario_key(self, obj):
@@ -1886,6 +1891,11 @@ class CallExecutionSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        meta = data.get("call_metadata")
+        if isinstance(meta, dict) and "user_api_key" in meta:
+            data["call_metadata"] = {
+                k: v for k, v in meta.items() if k != "user_api_key"
+            }
         # Where the call's run is not known to keep recordings, its recording
         # fields read empty, its provider data and metadata hold no URL, and
         # its error-localizer tasks are served without their sources. Only
@@ -2107,6 +2117,8 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_attempted(self, obj):
         """Count calls that are not pending or queued for this test execution."""
+        if hasattr(obj, "_calls_total"):
+            return obj._calls_total - obj._calls_pending - obj._calls_queued
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)
@@ -2140,6 +2152,11 @@ class TestExecutionSerializer(serializers.ModelSerializer):
 
     def get_calls_connected_percentage(self, obj):
         """Calculate percentage of calls connected (duration > 0 seconds) for this test execution."""
+        if hasattr(obj, "_calls_total") and hasattr(obj, "_calls_connected"):
+            calls_attempted = obj._calls_total - obj._calls_pending - obj._calls_queued
+            if calls_attempted == 0:
+                return 0.0
+            return round((obj._calls_connected / calls_attempted) * 100, 2)
         if "calls" in getattr(obj, "_prefetched_objects_cache", {}):
             calls = obj.calls.all()
             total_calls = len(calls)

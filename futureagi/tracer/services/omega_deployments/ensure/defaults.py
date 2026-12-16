@@ -147,26 +147,26 @@ AGENT_DEFAULT_MONITORS = (
 )
 
 # The link field that remembers each default.
-LINK_FIELD_BY_KIND = {
+LINK_FIELD_BY_KIND: dict[str, str] = {
     ERRORS_SPIKE: "errors_monitor",
     DAILY_TOKENS: "daily_tokens_monitor",
 }
 
 # Per link kind: the pair, the messages a deferral reads (``err_dict`` prefix) and the
 # log event prefix.
-DEFAULTS_BY_LINK_KIND = {
+DEFAULTS_BY_LINK_KIND: dict[str, tuple[MonitorSpec, ...]] = {
     ObserveLinkKind.DEPLOYMENT: DEFAULT_MONITORS,
     ObserveLinkKind.AGENT: AGENT_DEFAULT_MONITORS,
 }
-MESSAGE_PREFIX_BY_LINK_KIND = {
+MESSAGE_PREFIX_BY_LINK_KIND: dict[str, str] = {
     ObserveLinkKind.DEPLOYMENT: "OMEGA_DEPLOYMENT_OBSERVE",
     ObserveLinkKind.AGENT: "OMEGA_AGENT_OBSERVE",
 }
-LOG_PREFIX_BY_LINK_KIND = {
+LOG_PREFIX_BY_LINK_KIND: dict[str, str] = {
     ObserveLinkKind.DEPLOYMENT: "omega_deployment_observe",
     ObserveLinkKind.AGENT: "omega_agent_observe",
 }
-EE_ID_LOG_FIELD_BY_LINK_KIND = {
+EE_ID_LOG_FIELD_BY_LINK_KIND: dict[str, str] = {
     ObserveLinkKind.DEPLOYMENT: "ee_deployment_id",
     ObserveLinkKind.AGENT: "ee_agent_id",
 }

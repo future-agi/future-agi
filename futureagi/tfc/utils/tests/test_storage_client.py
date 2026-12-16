@@ -564,12 +564,19 @@ ADDED_PRIVATE_PREFIXES = (
     "harness-bundles/",
     "harness-bundle-uploads/",
     "harness-releases/",
+    "harness-customizations/",
     "harness-suites/",
     "harness-diagnostics/",
     "environment-source-imports/",
     "environment-source-snapshots/",
     "harness-design-documents/",
     "harness-trial-media/",
+    "rl-logs/",
+    "environment-contracts/",
+    # Knowledge base files, read through short-lived signed URLs.
+    "knowledge-base/",
+    "rl-logs/",
+    "environment-contracts/",
 )
 # Everything the app reads only with its own keys, which nobody may read by URL.
 PRIVATE_RESOURCES = {

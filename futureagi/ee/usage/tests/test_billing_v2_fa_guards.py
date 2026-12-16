@@ -206,7 +206,9 @@ def test_workspace_plan_limit_denies_over_limit_and_names_upgrade_url(monkeypatc
     )
 
     dep_mod = types.ModuleType("ee.usage.deployment")
-    dep_mod.DeploymentMode = SimpleNamespace(is_oss=lambda: False)
+    dep_mod.DeploymentMode = SimpleNamespace(
+        is_oss=lambda: False, is_cloud=lambda: True
+    )
     monkeypatch.setitem(sys.modules, "ee.usage.deployment", dep_mod)
 
     seen_calls: list[dict] = []
@@ -581,6 +583,13 @@ def test_text_call_unit_aligned_to_tokens_across_voice_large_and_test_executor(
 
     emitted = []
     monkeypatch.setattr("ee.usage.services.emitter.emit", lambda ev: emitted.append(ev))
+    # The watermark claim is a conditional UPDATE on the call row, covered by
+    # the simulate billing tests; here it is granted so only the unit is read.
+    monkeypatch.setattr(
+        test_executor,
+        "advance_text_call_billed_watermark",
+        lambda call_execution, total_tokens: (0, int(total_tokens)),
+    )
     ok = test_executor.emit_text_call_usage(
         SimpleNamespace(id=uuid4()),
         org_id=uuid4(),
@@ -605,7 +614,7 @@ def test_checkout_ee_callers_unpinned_from_stale_sha_and_release_images_sends_ee
             f"Stale checkout-ee pin still present in {wf.name}"
         )
         caller_count += text.count("future-agi/future-agi/.github/actions/checkout-ee@")
-    assert caller_count == 7
+    assert caller_count == 8
 
     release_wf = (workflows_dir / "release-images.yml").read_text()
     assert "client_payload[ee_sha]" in release_wf

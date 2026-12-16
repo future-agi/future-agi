@@ -99,11 +99,11 @@ class Command(BaseCommand):
                     stripe = "absent"
                 try:
                     importlib.import_module("ee.cloud")
-                except Exception:
+                except ImportError:
                     ee_cloud = "no"
                 else:
                     ee_cloud = "yes"
-        except BaseException:
+        except BaseException:  # noqa: BLE001 - CLI security boundary must suppress all exception details
             # Assemble every field before writing anything; do not expose the
             # exception (even with Django's usual --traceback option).
             self.stderr.write("deployment-status-failed\n")

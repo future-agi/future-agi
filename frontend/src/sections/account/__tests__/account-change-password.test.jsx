@@ -1,11 +1,12 @@
 import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "src/utils/test-utils";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
 
 const mockPost = vi.fn();
 const mockEnqueueSnackbar = vi.fn();
 const mockSetSession = vi.fn();
-const mockSetRefreshToken = vi.fn();
+const mockAdoptRefreshCookie = vi.fn();
 const mockLoggerError = vi.fn();
 const mockLoggerDebug = vi.fn();
 
@@ -28,7 +29,7 @@ vi.mock("src/components/snackbar", () => ({
 
 vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: (...args) => mockSetSession(...args),
-  setRefreshToken: (...args) => mockSetRefreshToken(...args),
+  adoptRefreshCookie: (...args) => mockAdoptRefreshCookie(...args),
 }));
 
 vi.mock("src/utils/logger", () => ({
@@ -45,12 +46,12 @@ describe("AccountChangePassword", () => {
     mockPost.mockReset();
     mockEnqueueSnackbar.mockReset();
     mockSetSession.mockReset();
-    mockSetRefreshToken.mockReset();
+    mockAdoptRefreshCookie.mockReset();
     mockLoggerError.mockReset();
     mockLoggerDebug.mockReset();
   });
 
-  it("calls the change-password API, rotates tokens, and never logs passwords", async () => {
+  it("calls the change-password API, rotates access session, adopts refresh cookie, and never logs passwords", async () => {
     const onSuccess = vi.fn();
     mockPost.mockResolvedValue({
       status: 200,
@@ -59,12 +60,11 @@ describe("AccountChangePassword", () => {
         result: {
           message: "Password changed successfully.",
           access: "fresh-access-token",
-          refresh: "fresh-refresh-token",
         },
       },
     });
 
-    render(<AccountChangePassword onSuccess={onSuccess} />);
+    render(<AccountChangePassword embedded onSuccess={onSuccess} />);
 
     fireEvent.change(screen.getByPlaceholderText("Enter current password"), {
       target: { value: "CurrentPass1!" },
@@ -87,13 +87,46 @@ describe("AccountChangePassword", () => {
     });
 
     expect(mockSetSession).toHaveBeenCalledWith("fresh-access-token");
-    expect(mockSetRefreshToken).toHaveBeenCalledWith("fresh-refresh-token");
+    expect(mockAdoptRefreshCookie).toHaveBeenCalledTimes(1);
     expect(mockEnqueueSnackbar).toHaveBeenCalledWith(
       "Password changed successfully.",
       { variant: "success" },
     );
     expect(onSuccess).toHaveBeenCalledTimes(1);
     expect(mockLoggerDebug).not.toHaveBeenCalled();
+  });
+
+  it("does not adopt the refresh cookie when a response returns refresh in its body", async () => {
+    mockPost.mockResolvedValue({
+      status: 200,
+      data: {
+        status: true,
+        result: {
+          message: "Password changed successfully.",
+          access: "fresh-access-token",
+          refresh: "legacy-refresh-token",
+        },
+      },
+    });
+
+    render(<AccountChangePassword />);
+
+    fireEvent.change(screen.getByPlaceholderText("Enter current password"), {
+      target: { value: "CurrentPass1!" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("New password"), {
+      target: { value: "UpdatedPass9!" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Confirm new password"), {
+      target: { value: "UpdatedPass9!" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /change password/i }));
+
+    await waitFor(() => {
+      expect(mockSetSession).toHaveBeenCalledWith("fresh-access-token");
+    });
+    expect(mockAdoptRefreshCookie).not.toHaveBeenCalled();
   });
 
   it("surfaces real API errors instead of faking success", async () => {
@@ -127,7 +160,7 @@ describe("AccountChangePassword", () => {
     });
 
     expect(mockSetSession).not.toHaveBeenCalled();
-    expect(mockSetRefreshToken).not.toHaveBeenCalled();
+    expect(mockAdoptRefreshCookie).not.toHaveBeenCalled();
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
@@ -152,5 +185,18 @@ describe("AccountChangePassword", () => {
       ),
     ).toBeInTheDocument();
     expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("disables password changes for SSO users", () => {
+    render(
+      <AuthContext.Provider value={{ user: { signs_in_with_sso: true } }}>
+        <AccountChangePassword />
+      </AuthContext.Provider>,
+    );
+
+    expect(
+      screen.getByRole("button", { name: /change password/i }),
+    ).toBeDisabled();
+    expect(screen.getByText(/single sign-on/i)).toBeInTheDocument();
   });
 });

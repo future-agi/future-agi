@@ -3,15 +3,24 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"time"
 
 	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/providers"
 )
 
+const (
+	responseStoreRetryBudget    = 250 * time.Millisecond
+	responseStoreMaxAttempts    = 3
+	responseStoreInitialBackoff = 25 * time.Millisecond
+)
+
 type responseContinuation struct {
-	binding   string
-	store     bool
-	retriever providers.ResponsesRetriever
+	binding         string
+	store           bool
+	retriever       providers.ResponsesRetriever
+	providerSecrets []string
 }
 
 // prepareResponseContinuation runs after pre-plugins and native admission, on
@@ -56,8 +65,15 @@ func (h *Handlers) prepareResponseContinuation(ctx context.Context, rp providers
 // ID, but not a retrievable body: GET must not bypass output checks. The final
 // body is published only after those checks pass, as for non-streamed answers.
 func (h *Handlers) rememberResponse(body []byte, ownerOrgID string, c responseContinuation, readable bool, honorResponseOptOut bool) {
+	_ = h.rememberResponseErr(context.Background(), body, ownerOrgID, c, readable, honorResponseOptOut)
+}
+
+// rememberResponseErr persists a response and retries only the store write
+// within a bounded deadline. Callers surface persistent write failures so
+// clients know the response was not stored for later GET retrieval.
+func (h *Handlers) rememberResponseErr(ctx context.Context, body []byte, ownerOrgID string, c responseContinuation, readable bool, honorResponseOptOut bool) error {
 	if h.responsesStore == nil || !c.store {
-		return
+		return nil
 	}
 	var parsed struct {
 		ID     string `json:"id"`
@@ -65,19 +81,71 @@ func (h *Handlers) rememberResponse(body []byte, ownerOrgID string, c responseCo
 		Status string `json:"status"`
 	}
 	if json.Unmarshal(body, &parsed) != nil || parsed.ID == "" || (honorResponseOptOut && parsed.Store != nil && !*parsed.Store) {
-		return
+		return nil
 	}
 	var refresh func(context.Context) ([]byte, error)
 	if !readable {
 		body = nil
 	} else if c.retriever != nil && (parsed.Status == "queued" || parsed.Status == "in_progress") {
-		// Retain only the originating provider and ID, never a request context
-		// or routing state that may change before a later GET.
+		// Retain only the originating provider, ID, and request provider secrets,
+		// never a request context or routing state that may change before a later GET.
 		retriever, id := c.retriever, parsed.ID
+		secrets := append([]string(nil), c.providerSecrets...)
 		refresh = func(ctx context.Context) ([]byte, error) {
 			body, _, err := retriever.GetResponse(ctx, id)
-			return body, err
+			if err != nil {
+				return nil, err
+			}
+			return redactResponsesBodyWithSecrets(body, secrets...), nil
 		}
 	}
-	h.responsesStore.PutWithRefresh(parsed.ID, ownerOrgID, c.binding, body, refresh)
+
+	deadline := time.Now().Add(responseStoreRetryBudget)
+	backoff := responseStoreInitialBackoff
+	var lastErr error
+	for attempt := 1; attempt <= responseStoreMaxAttempts; attempt++ {
+		_, err := h.responsesStore.PutWithRefreshErr(parsed.ID, ownerOrgID, c.binding, body, refresh)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if attempt == responseStoreMaxAttempts {
+			break
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		wait := backoff
+		if wait > remaining {
+			wait = remaining
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			slog.Warn("responses: failed to persist response in store", "response_id", parsed.ID, "error", lastErr)
+			return lastErr
+		case <-timer.C:
+		}
+		backoff *= 2
+	}
+	slog.Warn("responses: failed to persist response in store", "response_id", parsed.ID, "error", lastErr)
+	return lastErr
+}
+
+// markResponseNotStored sets top-level "store": false in a JSON response body
+// so callers can observe that persistence failed even when the upstream reply
+// succeeded.
+func markResponseNotStored(body []byte) []byte {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
+		return body
+	}
+	fields["store"] = json.RawMessage("false")
+	rewritten, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return rewritten
 }

@@ -42,7 +42,7 @@ function loadSearchItems() {
 }
 
 describe("searchbar command index for RL Environments", () => {
-  it("finds Environment and Epochs when searching RL environments and never labels them Simulate", () => {
+  it("finds Environments and Epochs when searching RL environments and never labels them Simulate", () => {
     const items = loadSearchItems();
 
     const rlMatches = applyFilter({
@@ -51,10 +51,10 @@ describe("searchbar command index for RL Environments", () => {
     });
 
     expect(rlMatches.map((item) => item.title)).toEqual(
-      expect.arrayContaining(["Environment", "Epochs"]),
+      expect.arrayContaining(["Environments", "Epochs"]),
     );
     for (const item of rlMatches) {
-      expect(item.group).toBe("RL Environments");
+      expect(item.group).toBe("Environments");
       expect(item.group).not.toMatch(/simulate/i);
     }
 
@@ -63,9 +63,24 @@ describe("searchbar command index for RL Environments", () => {
       query: "reinforcement learning",
     });
     expect(reinforcementMatches.map((item) => item.title)).toEqual(
-      expect.arrayContaining(["Environment", "Epochs"]),
+      expect.arrayContaining(["Environments", "Epochs"]),
     );
   });
+
+  it.each(["RL", "RL environment", "environment", "simulation", "Simulate"])(
+    "finds the Environments page for %s",
+    (query) => {
+      const matches = applyFilter({ inputData: loadSearchItems(), query });
+      expect(matches).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            title: "Environments",
+            path: "/dashboard/simulate/environments",
+          }),
+        ]),
+      );
+    },
+  );
 
   it("preserves standard title and path searches and returns empty for unmatched queries", () => {
     const items = loadSearchItems();
@@ -75,7 +90,7 @@ describe("searchbar command index for RL Environments", () => {
       expect.arrayContaining([
         expect.objectContaining({
           title: "Epochs",
-          group: "RL Environments",
+          group: "Environments",
           path: "/dashboard/simulate/improvements",
         }),
       ]),

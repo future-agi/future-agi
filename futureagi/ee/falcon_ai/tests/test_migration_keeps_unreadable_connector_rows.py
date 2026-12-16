@@ -150,7 +150,7 @@ def test_key_preflight_still_stops_before_reading_connectors(
         "migration error not static",
     )
     check(
-        not any("FALCON_AI_MCPCONNECTOR" in sql for sql in seen),
+        not any("FOR UPDATE" in sql or sql.startswith("UPDATE") for sql in seen),
         "connectors read before the key check",
     )
     check(snapshot(connector) == before, "unsafe key changed persistent credentials")

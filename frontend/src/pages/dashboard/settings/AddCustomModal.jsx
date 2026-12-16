@@ -76,6 +76,7 @@ const SecretKeyField = ({ label, ...props }) => {
     <APIKeyForm
       {...props}
       label={label}
+      fieldType={shown ? "text" : "password"}
       type={shown ? "text" : "password"}
       autoComplete="new-password"
       InputProps={{
@@ -99,8 +100,12 @@ SecretKeyField.propTypes = {
   label: PropTypes.string,
 };
 
+const ReadableCredentialField = (props) => (
+  <APIKeyForm fieldType="text" {...props} />
+);
+
 const credentialFieldFor = (fieldName) =>
-  SECRET_FIELD_NAMES.has(fieldName) ? SecretKeyField : APIKeyForm;
+  SECRET_FIELD_NAMES.has(fieldName) ? SecretKeyField : ReadableCredentialField;
 
 // Credentials pasted as JSON (a Vertex service-account key, private_key
 // included) go in a code editor, which has no password mode, so its text is
@@ -661,7 +666,7 @@ const AddCustomModalForm = ({
                       onSubmit={() => {}}
                       handleSubmit={() => {}}
                       required={field.required}
-                      fieldType={field?.fieldType}
+                      fieldType={field?.fieldType || field?.type || "text"}
                       {...commonAttribute}
                     />
                   ))}
@@ -733,7 +738,7 @@ const AddCustomModalForm = ({
                       {vertexKeyFields.map((field) => {
                         const CredentialField = field.isJsonKey
                           ? SecretJsonField
-                          : APIKeyForm;
+                          : ReadableCredentialField;
                         return (
                           <CredentialField
                             key={field.fieldName}
@@ -857,7 +862,7 @@ const AddCustomModalForm = ({
                 onChange={field.onChange}
                 onFocusInput={clearOnFocus}
                 required={field.required}
-                fieldType={field?.fieldType}
+                fieldType={field?.fieldType || field?.type || "text"}
                 {...commonAttribute}
               />
             ))}
