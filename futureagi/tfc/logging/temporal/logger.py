@@ -29,7 +29,12 @@ import structlog
 import temporalio.activity
 import temporalio.workflow
 
-from ..processors import add_otel_context, add_pid_and_tid, drop_user_email
+from ..processors import (
+    add_otel_context,
+    add_pid_and_tid,
+    drop_user_email,
+    redact_clickhouse_query_sql,
+)
 from ..sentry import with_sentry_log_fields
 from ..ws_privacy import (
     install_websocket_redaction,
@@ -104,6 +109,7 @@ def configure_temporal_logging():
         scrub_ws_arguments,
         scrub_ws_event,
         drop_user_email,
+        redact_clickhouse_query_sql,
     ]
 
     renderer = (
