@@ -139,7 +139,7 @@ class TestServingClientAndClipCaptionGuards:
         audio_resp = SimpleNamespace(
             status_code=200,
             content=b"RIFF",
-            headers={"Content-Type": "audio/wav"},
+            headers={"content-type": "audio/wav"},
         )
         with patch(
             "tfc.utils.ssrf_guard.safe_fetch", return_value=audio_resp
