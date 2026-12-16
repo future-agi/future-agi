@@ -177,6 +177,12 @@ def consume_oauth_login(request, provider, state):
     """
     if not isinstance(state, str) or not state or len(state) > _MAX_STATE_LENGTH:
         _refuse(provider, "state_missing")
+    # Require the browser cookie before reading the cache, so a requester
+    # without the session cookie gets the same refusal for unknown, expired,
+    # and live sign-in states.
+    browser_value = request.COOKIES.get(browser_cookie_name(), "")
+    if not browser_value:
+        _refuse(provider, "browser_mismatch")
     digest = _digest(state)
     entry = cache.get(_STATE_KEY_PREFIX + digest)
     if not isinstance(entry, dict):
@@ -185,10 +191,7 @@ def consume_oauth_login(request, provider, state):
         _refuse(provider, "provider_mismatch")
     # The browser is checked before the state's age, so a browser without this
     # sign-in's cookie gets the same refusal whether or not the state expired.
-    browser_value = request.COOKIES.get(browser_cookie_name(), "")
-    if not browser_value or not hmac.compare_digest(
-        _digest(browser_value), entry.get("browser_hash", "")
-    ):
+    if not hmac.compare_digest(_digest(browser_value), entry.get("browser_hash", "")):
         _refuse(provider, "browser_mismatch")
     if not _now() < entry.get("expires_at", 0):
         _refuse(provider, "state_expired")

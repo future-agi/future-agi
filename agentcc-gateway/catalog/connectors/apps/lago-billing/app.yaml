@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "lago-billing"
-version: "1.0.0"
+version: "1.0.1"
 name: "Lago"
 description: "Open-source metering and usage-based billing API with prepaid wallets, coupons, and add-ons."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://doc.getlago.com/api-reference/intro"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://doc.getlago.com/api-reference/intro"

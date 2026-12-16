@@ -48,7 +48,7 @@ func failAssistantsStream(w http.ResponseWriter, flusher http.Flusher, ctx conte
 		return
 	}
 	rc.AddError(apiErr)
-	if _, writeErr := w.Write(assistantsStreamErrorEvent(apiErr)); writeErr != nil {
+	if _, writeErr := w.Write(assistantsStreamErrorEvent(rc.RedactAPIErrorForCaller(apiErr))); writeErr != nil {
 		return
 	}
 	flusher.Flush()
