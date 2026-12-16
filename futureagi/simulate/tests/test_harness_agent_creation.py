@@ -550,8 +550,18 @@ class TestRequestedAgent:
             provider="vapi",
             assistant_id="asst-1",
         )
-        customer.create_version(
+        theirs = customer.create_version(
             description="theirs", commit_message="theirs", status="active"
+        )
+        # Connected on the Agents page, which gives its version this side row.
+        HarnessAgentVersionRuntime.no_workspace_objects.create(
+            organization=user.organization,
+            agent_definition=customer,
+            agent_version=theirs,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.PROVIDER,
+            source={"kind": "provider"},
+            preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED,
+            agent_payload={"connector": "vapi", "definition_owner": "connected"},
         )
         before = list(
             AgentVersion.objects.filter(agent_definition=customer).values_list(
@@ -575,6 +585,58 @@ class TestRequestedAgent:
             AgentVersion.objects.filter(agent_definition=customer).values_list(
                 "id", "status"
             )
+        )
+
+    def test_an_agent_never_connected_is_left_as_it_is_beside_the_environments(
+        self, client, user, workspace, gates
+    ):
+        # Made before agents were connected, so it has no side row.
+        older = AgentDefinition.no_workspace_objects.create(
+            organization=user.organization,
+            workspace=workspace,
+            agent_name="Older",
+            agent_type="voice",
+            inbound=True,
+            description="theirs",
+            provider="vapi",
+            assistant_id="asst-1",
+        )
+        older.create_version(
+            description="theirs", commit_message="theirs", status="active"
+        )
+        before = list(
+            AgentVersion.objects.filter(agent_definition=older).values_list(
+                "id", "status"
+            )
+        )
+        body = _vapi()
+        body["metadata"] = {"agent_definition_id": str(older.id)}
+
+        job = _job(_post(client, workspace, body))
+
+        assert job.agent_version.agent_definition_id != older.id
+        assert job.payload["metadata"]["agent_definition_owner"] == "environment"
+        # The key the build was given is kept, not dropped for the older agent's.
+        assert "VAPI_API_KEY" in job.payload["agent"]["secret_refs"]
+        assert json.loads(_side(job.agent_version_id).get_credentials())["env"] == {
+            "VAPI_API_KEY": "val-vapi-1"
+        }
+        older.refresh_from_db()
+        assert (older.description, older.assistant_id) == ("theirs", "asst-1")
+        assert before == list(
+            AgentVersion.objects.filter(agent_definition=older).values_list(
+                "id", "status"
+            )
+        )
+        assert not HarnessAgentVersionRuntime.no_workspace_objects.filter(
+            agent_definition=older
+        ).exists()
+
+        # The next build on the assistant finds the environment's agent.
+        again = _job(_post(client, workspace, _vapi()))
+        assert (
+            again.agent_version.agent_definition_id
+            == job.agent_version.agent_definition_id
         )
 
     @pytest.mark.parametrize("case", ["other_workspace", "not_uuid", "modality"])
