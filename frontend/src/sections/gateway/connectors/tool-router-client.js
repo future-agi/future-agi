@@ -377,6 +377,7 @@ export function buildVirtualMcpBundlePlan({
   allowDynamicConnectors = false,
   connectorToolCounts = null,
   virtualServersEnabled = true,
+  fullCatalogTokens: fullCatalogTokensOverride = null,
 }) {
   const index = buildIndex();
   const uniqueConnectors = Array.from(
@@ -419,7 +420,13 @@ export function buildVirtualMcpBundlePlan({
     }
   }
   const hasDynamicTools = dynamicConnectorCount > 0;
-  const fullCatalogTokens = index.totalCatalogTokens;
+  const liveDiscoveredTokens = !hasDynamicTools
+    ? totalTools * APPROX_TOKENS_PER_TOOL
+    : 0;
+  const fullCatalogTokens =
+    Number.isFinite(fullCatalogTokensOverride) && fullCatalogTokensOverride > 0
+      ? Number(fullCatalogTokensOverride)
+      : Math.max(index.totalCatalogTokens, liveDiscoveredTokens);
   const exposedTools = mode === "router" ? 3 : totalTools;
   const exposedToolsKnown = mode === "router" || !hasDynamicTools;
   const directToolsLabel =
@@ -436,15 +443,23 @@ export function buildVirtualMcpBundlePlan({
         : hasDynamicTools
           ? "Discovered at runtime"
           : `${totalTools} ${totalTools === 1 ? "schema" : "schemas"}`;
+  const tokenSavingsKnown =
+    (mode === "router" || !hasDynamicTools) && fullCatalogTokens > 0;
   const exposedTokens =
     mode === "router"
       ? ROUTER_META_TOOLS_TOKENS
-      : totalTools * APPROX_TOKENS_PER_TOOL;
-  const tokenSavingsKnown = mode === "router" || !hasDynamicTools;
-  const tokenSavingsPct =
-    fullCatalogTokens > 0
-      ? Number(((1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2))
-      : 0;
+      : !hasDynamicTools
+        ? exposedTools * APPROX_TOKENS_PER_TOOL
+        : null;
+  const tokenSavingsPct = !tokenSavingsKnown
+    ? null
+    : Number(
+        Math.max(0, (1 - exposedTokens / fullCatalogTokens) * 100).toFixed(2),
+      );
+  const tokenSavingsLabel =
+    tokenSavingsPct === null
+      ? "Unknown until discovery"
+      : `${tokenSavingsPct}%`;
 
   const rawBase =
     typeof baseUrl === "string"
@@ -517,6 +532,7 @@ export function buildVirtualMcpBundlePlan({
     tokenSavingsKnown,
     fullCatalogTokens,
     tokenSavingsPct,
+    tokenSavingsLabel,
     endpoint,
     savePayload,
     mcpConfigJson: JSON.stringify(mcpConfig, null, 2),

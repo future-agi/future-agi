@@ -138895,6 +138895,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           enum: ["off", "log_only", "reject"],
           default: "off",
         },
+        created_at: {
+          title: "Created at",
+          type: "string",
+          format: "date-time",
+          "x-nullable": true,
+        },
         expires_at: {
           title: "Expires at",
           type: "string",
@@ -168365,6 +168371,15 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Name",
           type: "string",
           minLength: 1,
+        },
+        metadata: {
+          title: "Metadata",
+          type: "object",
+          additionalProperties: {
+            type: "string",
+            "x-nullable": true,
+          },
+          default: {},
         },
       },
     },

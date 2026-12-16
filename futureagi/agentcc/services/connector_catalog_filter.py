@@ -19,12 +19,16 @@ from typing import Any
 ENDPOINT_UNREACHABLE_REASON = "endpoint_unreachable"
 OAUTH_NOT_BUILT_REASON = "oauth_not_built"
 OAUTH_OWN_APP_REQUIRED_REASON = "registration_required"
+REST_RUNTIME_NOT_CONFIGURED_REASON = "rest_runtime_not_configured"
 
 _URL_HOST_RE = re.compile(r"^https?://([^/?#]+)", re.IGNORECASE)
 _VERIFIED_TIERS = frozenset({"verified", "optimized"})
 _OAUTH_AUTH_KINDS = frozenset({"oauth", "oauth2", "mcp_oauth"})
 _MANAGED_AUTH_KINDS = frozenset({"managed", "none", "instant"})
 _REST_PROVIDER_KINDS = frozenset({"rest", "rest_mcp", "openapi_rest"})
+_LOCAL_STDIO_PROVIDER_KINDS = frozenset(
+    {"vendor_local", "local_stdio", "stdio", "local"}
+)
 _OAUTH_NOT_BUILT_STATES = frozenset({"oauth_not_built", "not_built", "unsupported"})
 _OWN_APP_REQUIRED_STATES = frozenset(
     {"registration_required", "own_app_required", "client_required"}
@@ -215,6 +219,26 @@ def _provider_transport_kind(provider: Mapping[str, Any] | None) -> str:
     return str(raw).strip().lower()
 
 
+def is_rest_provider(provider: Mapping[str, Any] | None) -> bool:
+    """Return True when ``provider`` requires the Future AGI REST connectors runtime."""
+    return _provider_transport_kind(provider) in _REST_PROVIDER_KINDS
+
+
+def is_local_stdio_provider(provider: Mapping[str, Any] | None) -> bool:
+    """Return True when ``provider`` runs only as a local stdio process."""
+    if not isinstance(provider, Mapping):
+        return False
+    kind = (
+        str(provider.get("kind") or provider.get("provider_kind") or "").strip().lower()
+    )
+    if kind in _LOCAL_STDIO_PROVIDER_KINDS:
+        return True
+    transport = provider.get("transport")
+    if isinstance(transport, Mapping):
+        return str(transport.get("kind") or "").strip().lower() == "stdio"
+    return str(transport or "").strip().lower() == "stdio"
+
+
 def is_rest_oauth_unsupported(provider: Mapping[str, Any] | None) -> bool:
     """Return True when a provider declares OAuth but has no runnable OAuth flow.
 
@@ -338,6 +362,7 @@ def filter_app_providers(
     app: Mapping[str, Any],
     *,
     extra_unreachable_hosts: frozenset[str] = frozenset(),
+    rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
     """Return a normalized app record with dead hosts removed and OAuth ranked first."""
     raw_providers = [p for p in (app.get("providers") or []) if isinstance(p, Mapping)]
@@ -349,6 +374,9 @@ def filter_app_providers(
     ranked = rank_providers_oauth_first(reachable)
     result = dict(app)
     result["providers"] = ranked
+    if ranked and all(is_local_stdio_provider(p) for p in ranked):
+        result["local_only"] = True
+        result["transport"] = "stdio"
     if raw_providers and not ranked:
         result["status"] = "coming_soon"
         result["default_provider"] = None
@@ -360,6 +388,16 @@ def filter_app_providers(
             result["unavailable_reason"] = OAUTH_NOT_BUILT_REASON
             result["auth_mode"] = "oauth"
             result["oauth_readiness"] = "oauth_not_built"
+        elif rest_runtime_configured is False and all(
+            is_rest_provider(p) for p in ranked
+        ):
+            result["status"] = "coming_soon"
+            result["default_provider"] = None
+            result["unavailable_reason"] = REST_RUNTIME_NOT_CONFIGURED_REASON
+            result["rest_runtime_required"] = True
+            primary = ranked[0]
+            result["auth_mode"] = classify_auth_mode(primary)
+            result["oauth_readiness"] = classify_oauth_readiness(primary)
         else:
             primary = ranked[0]
             result["default_provider"] = primary.get("id")
@@ -491,6 +529,7 @@ def search_and_paginate_catalog(
     page: int = 1,
     limit: int = 48,
     include_unreachable: bool = False,
+    rest_runtime_configured: bool | None = None,
 ) -> dict[str, Any]:
     """Filter, rank, search, and paginate catalog records in a single linear pass."""
     q = (query or "").strip().lower()
@@ -505,7 +544,7 @@ def search_and_paginate_catalog(
         # by grafana): the product's own card lists its auth methods.
         if not isinstance(raw, Mapping) or is_sunset_app(raw):
             continue
-        app = filter_app_providers(raw)
+        app = filter_app_providers(raw, rest_runtime_configured=rest_runtime_configured)
         if not include_unreachable and (
             app.get("unavailable_reason") == ENDPOINT_UNREACHABLE_REASON
         ):
