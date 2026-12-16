@@ -1255,7 +1255,9 @@ function designHeadline(result, text, bucket) {
   const kind = result?.verdict?.kind;
   if (kind === "noise" && text === NOISE_HEADLINE) return INSIDE_RANGE;
   if ((kind === "unknown" || kind === "timing") && text === NOT_SURE) {
-    const n = timingFits(result, bucket).length;
+    // Changes that fit by timing only: no same-days comparison read them.
+    const unread = (event) => !comparisonFor(result, event?.id);
+    const n = timingFits(result, bucket).filter(unread).length;
     if (!n) return null;
     return `${NOT_SURE} · ${n} change${n === 1 ? " fits" : "s fit"} by timing`;
   }
@@ -1384,12 +1386,12 @@ export function oddsTiles(result) {
   if (!odds || typeof odds !== "object") return [];
   const unit = unitOf(result);
   const band = isNumber(odds.lo) && isNumber(odds.hi);
-  const paired = isNumber(odds.range) || Boolean(odds.half_widths);
   const tiles = [];
   if (isText(odds.bucket)) {
-    let tooltip = STEP_TIP;
+    // Changes that landed together have no pair: the step itself is tested.
+    let tooltip = PAIR_TIP;
     if (band) tooltip = BAND_ODDS_TIP;
-    else if (paired) tooltip = PAIR_TIP;
+    else if (result?.verdict?.kind === "overlap") tooltip = STEP_TIP;
     tiles.push({
       key: "noise",
       value: odds.bucket,

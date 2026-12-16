@@ -553,9 +553,7 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
         # Across the time asked for (Compare's "Previous 7 days"): the days
         # after it against the days before it, with no break searched for.
         timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
-        change = change_points.split_at(
-            timed, _at(split_at), same_weekday=same_weekday
-        )
+        change = change_points.split_at(timed, _at(split_at), same_weekday=same_weekday)
     else:
         change = change_points.detect(closed, same_weekday=same_weekday)
     kept = {**found, "points": closed, "as_of": _bucket_start(now, bucket)}

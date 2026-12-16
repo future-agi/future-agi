@@ -2902,6 +2902,49 @@ describe("A strip chip's way to its change", () => {
     expect(within(row).getByTestId("why-cause-name")).toHaveFocus();
   });
 
+  it("jumps there when the double click's second click lands on the open popover's backdrop", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    fireEvent.click(chipOf("prompt"));
+    expect(screen.getByTestId("why-chip-popover")).toBeInTheDocument();
+    // In a browser the popover's backdrop covers the chip, so the second
+    // click of a double click is the backdrop's (a click with detail 2).
+    const backdrop = document.querySelector(".MuiModal-backdrop");
+    fireEvent.click(backdrop, { detail: 2, clientX: 0, clientY: 0 });
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).toHaveAttribute("data-open", "true");
+  });
+
+  it("gives the keyboard the same jump from the popover", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    fireEvent.click(chipOf("prompt"));
+    fireEvent.click(screen.getByRole("button", { name: "Show its row" }));
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).toHaveAttribute("data-open", "true");
+    expect(within(row).getByTestId("why-cause-name")).toHaveFocus();
+  });
+
+  it("closes on a single click outside, jumping nowhere", () => {
+    state.query = loaded(breakdownExplanation());
+    renderPage();
+    const row = screen
+      .getAllByTestId("why-cause-row")
+      .find((item) => item.getAttribute("data-event") === PROMPT_EVENT);
+    fireEvent.click(chipOf("prompt"));
+    fireEvent.click(document.querySelector(".MuiModal-backdrop"), {
+      detail: 1,
+    });
+    expect(screen.queryByTestId("why-chip-popover")).toBeNull();
+    expect(row).not.toHaveAttribute("data-open");
+  });
+
   it("opens the prompt version in Prompts from its popover", () => {
     state.promptVersion = {
       data: {

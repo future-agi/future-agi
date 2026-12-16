@@ -1029,6 +1029,18 @@ const hasContent = (result) =>
         result.verdict?.headline),
   );
 
+// Whether a pointer event landed on `element`'s box.
+function pointIsOn(element, event) {
+  const box = element?.getBoundingClientRect?.();
+  if (!box || typeof event?.clientX !== "number") return false;
+  return (
+    event.clientX >= box.left &&
+    event.clientX <= box.right &&
+    event.clientY >= box.top &&
+    event.clientY <= box.bottom
+  );
+}
+
 // The explanation's own project, when it names one.
 const projectOf = (explanation) => {
   const id = explanation?.project_id;
@@ -1152,6 +1164,7 @@ export default function WhyPage() {
     setOpenAlert(null);
     setOpenRestore(null);
     setOpenRevert(null);
+    setLeadFocus(null);
   }, [shown]);
 
   // One view per explanation, once its answer shows. Ids and fixed words
@@ -1473,7 +1486,21 @@ export default function WhyPage() {
         anchorEl={selectedSource ? chip.anchorEl : null}
         source={selectedSource}
         explanation={explanation}
-        onClose={() => setChip(null)}
+        onClose={(event, reason) => {
+          // A double click on the chip: the popover its first click opened
+          // takes the second, on its backdrop over the chip.
+          if (
+            reason === "backdropClick" &&
+            event?.detail >= 2 &&
+            selectedSource?.eventId &&
+            pointIsOn(chip?.anchorEl, event)
+          ) {
+            focusLead(selectedSource);
+            return;
+          }
+          setChip(null);
+        }}
+        onShowRow={focusLead}
       />
       <CausedSection
         result={result}

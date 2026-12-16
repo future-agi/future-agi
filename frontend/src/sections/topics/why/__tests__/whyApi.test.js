@@ -1526,11 +1526,13 @@ describe("the headline", () => {
 
   it("counts the changes that fit by timing when it is not sure yet", () => {
     const base = explanation().result;
-    const unsure = (events, bucket = null) =>
+    // No same-days comparison read any of them, so they fit by timing only.
+    const unsure = (events, bucket = null, comparisons = {}) =>
       headlineOf(
         {
           ...base,
           events,
+          comparisons,
           verdict: { kind: "unknown", headline: "Not sure yet" },
         },
         bucket,
@@ -1551,6 +1553,9 @@ describe("the headline", () => {
     expect(unsure([sameDay], "day")).toBe(
       "Not sure yet · 1 change fits by timing",
     );
+    // A change a same-days comparison read is not one that fits by timing
+    // only.
+    expect(unsure(base.events, null, base.comparisons)).toBe("Not sure yet");
   });
 
   it("names changes that landed together with the change they made together", () => {
@@ -1780,8 +1785,17 @@ describe("oddsTiles", () => {
       "Day-to-day wobble: the same weekday and hour over the 4 weeks before, ± 2 standard deviations.",
     );
     // Changes that landed together: only the step's own p.
-    const [step] = oddsTiles({ odds: { p: 0.0004, bucket: "1 in 1,000" } });
+    const [step] = oddsTiles({
+      verdict: { kind: "overlap" },
+      odds: { p: 0.0004, bucket: "1 in 1,000" },
+    });
     expect(step.tooltip).toMatch(/^Step test: /);
+    // A pair whose ranges were dropped is still the pair test.
+    const [bare] = oddsTiles({
+      verdict: { kind: "cause" },
+      odds: { p: 0.001, bucket: "1 in 1,000" },
+    });
+    expect(bare.tooltip).toMatch(/^Pair test: /);
   });
 
   it.each([null, undefined, "1 in 20", {}])("shows nothing for %j", (odds) => {

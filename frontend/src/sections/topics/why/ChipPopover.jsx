@@ -493,11 +493,16 @@ OpenIn.propTypes = {
   onClose: PropTypes.func,
 };
 
+// Chip states whose change has a row under the waterfall: a cause or part
+// cause, or one checked and ruled out.
+const ROW_STATES = [STATE.CAUSE, STATE.PARTLY, STATE.NOT_IT, STATE.AFTER];
+
 export default function ChipPopover({
   anchorEl,
   source,
   explanation,
   onClose,
+  onShowRow,
 }) {
   const titleId = useId();
   const result = explanation?.result;
@@ -594,6 +599,20 @@ export default function ChipPopover({
               : [source.word, origin].filter(Boolean).join(" · ")}
           </Typography>
           <OpenIn event={event} onClose={onClose} />
+          {/* The keyboard's way to what a double click on the chip does. */}
+          {onShowRow &&
+            source.eventId &&
+            ROW_STATES.includes(source.state) && (
+              <Button
+                size="small"
+                color="inherit"
+                data-testid="why-chip-show-row"
+                sx={{ alignSelf: "flex-start" }}
+                onClick={() => onShowRow(source)}
+              >
+                Show its row
+              </Button>
+            )}
           {source.state === STATE.NOT_TESTED && (
             <Box>
               {/* Focusable, so the reason shows from the keyboard too. */}
@@ -626,4 +645,6 @@ ChipPopover.propTypes = {
   /** The explanation: `{ request, result }`. */
   explanation: PropTypes.object,
   onClose: PropTypes.func.isRequired,
+  /** (source): jump to the change's row under the waterfall. */
+  onShowRow: PropTypes.func,
 };
