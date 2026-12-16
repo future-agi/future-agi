@@ -174431,13 +174431,6 @@ export const OPENAPI_CONTRACT = Object.freeze({
           minLength: 1,
           "x-nullable": true,
         },
-        weighted_rewards: {
-          type: "array",
-          items: {
-            type: "string",
-            minLength: 1,
-          },
-        },
       },
       "x-nullable": true,
     },
