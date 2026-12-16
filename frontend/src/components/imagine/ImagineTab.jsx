@@ -18,8 +18,8 @@ import {
 import Iconify from "src/components/iconify";
 import { enqueueSnackbar } from "notistack";
 import { useCreateSavedView } from "src/api/project/saved-views";
-import useImagineStore from "./useImagineStore";
-import useFalconStore from "src/sections/falcon-ai/store/useFalconStore";
+import useImagineStore, { mergeWidgetUpdate } from "./useImagineStore";
+import { createFalconStore } from "src/sections/falcon-ai/store/useFalconStore";
 import WidgetCanvas from "./WidgetCanvas";
 import ImagineChatPanel from "./ImagineChatPanel";
 import SuggestedPrompts from "./SuggestedPrompts";
@@ -47,7 +47,7 @@ function applyWidgetEvent(widgets, data, source) {
   if (action === "update") {
     return widgets.map((w) => {
       if (w.id !== incoming.id) return w;
-      const updated = { ...w, ...incoming };
+      const updated = mergeWidgetUpdate(w, incoming);
       return "config" in incoming
         ? stamp(updated)
         : { ...updated, _source: w._source };
@@ -60,13 +60,7 @@ function applyWidgetEvent(widgets, data, source) {
     : [...widgets, next];
 }
 
-// Falcon's messages for this tab's own conversation, or none while Falcon
-// holds another, so a save never folds another view's chat into its prompts.
-function getOwnMessages() {
-  const { currentConversationId, messages } = useFalconStore.getState();
-  const own = useImagineStore.getState().conversationId;
-  return own && own === currentConversationId ? messages : [];
-}
+// Falcon's messages are read per panel via chatRef.current.getMessages().
 
 /**
  * Imagine with AI — horizontal split tab inside the trace detail drawer.
@@ -109,6 +103,9 @@ export default function ImagineTab({
   const [showChat, setShowChat] = useState(!readOnly);
 
   const chatRef = useRef(null);
+  // Each ImagineTab owns an isolated Falcon store so opening or toggling chat
+  // preserves its own thread and never mutates the global Falcon sidebar.
+  const panelStore = useMemo(() => createFalconStore(), []);
   const { mutate: createSavedView, isPending: isSaving } =
     useCreateSavedView(projectId);
 
@@ -206,6 +203,14 @@ export default function ImagineTab({
   const [saveAnchorEl, setSaveAnchorEl] = useState(null);
   const [saveName, setSaveName] = useState("");
 
+  // Messages from this tab's own chat store, or none while it holds another
+  // conversation, so a save never folds another view's chat into its prompts.
+  const getOwnMessages = useCallback(() => {
+    const { currentConversationId, messages } = panelStore.getState();
+    const own = useImagineStore.getState().conversationId;
+    return own && own === currentConversationId ? messages : [];
+  }, [panelStore]);
+
   // Auto-generate a name from widget titles + first user message
   const suggestedName = useMemo(() => {
     const titles = shownWidgets.map((w) => w.title).filter(Boolean);
@@ -216,7 +221,7 @@ export default function ImagineTab({
     const firstUserMsg = messages.find((m) => m.role === "user")?.content;
     if (firstUserMsg) return firstUserMsg;
     return `Imagine View — ${new Date().toLocaleDateString()}`;
-  }, [shownWidgets]);
+  }, [shownWidgets, getOwnMessages]);
 
   const handleSaveClick = useCallback(
     (e) => {
@@ -432,6 +437,7 @@ export default function ImagineTab({
             traceId={traceId}
             projectId={projectId}
             savedViewId={savedViewId}
+            onSaveView={!savedViewId ? handleSaveClick : undefined}
           />
         </Box>
 
@@ -484,6 +490,7 @@ export default function ImagineTab({
                 viewKey={viewKey}
                 requestOwner={requestOwner}
                 ref={chatRef}
+                store={panelStore}
                 traceId={traceId}
                 projectId={projectId}
                 entityType={entityType}

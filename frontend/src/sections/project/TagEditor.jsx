@@ -81,6 +81,7 @@ const TagEditor = ({
   variant,
   listRefreshFailed = false,
   onRetryList,
+  readOnly = false,
 }) => {
   const [opened, setOpened] = useState(false);
   const queryClient = useQueryClient();
@@ -312,7 +313,7 @@ const TagEditor = ({
     // A picker left open while the header switched to a project whose tags
     // have not loaded must not save either, nor a list row whose list
     // refresh failed.
-    if (status !== "ready") return;
+    if (readOnly || status !== "ready") return;
     mutation.mutate({
       projectId,
       tags: next,
@@ -333,9 +334,13 @@ const TagEditor = ({
       knownError={isKnownTagsError}
       knownFetching={isKnownTagsFetching}
       onRetryKnown={() => refetchKnownTags()}
-      disabled={headerNotLoaded && variant !== "list"}
+      disabled={readOnly || (headerNotLoaded && variant !== "list")}
       disabledReason={
-        isDetailError ? "Tags could not be loaded" : "Loading tags"
+        readOnly
+          ? "Viewers can't edit project tags. Ask a workspace admin for Member access."
+          : isDetailError
+            ? "Tags could not be loaded"
+            : "Loading tags"
       }
       variant={variant}
       projectName={projectName}
@@ -355,6 +360,7 @@ TagEditor.propTypes = {
   // The list read behind `tags` failed to refresh; its last rows are shown.
   listRefreshFailed: PropTypes.bool,
   onRetryList: PropTypes.func,
+  readOnly: PropTypes.bool,
 };
 
 export default TagEditor;

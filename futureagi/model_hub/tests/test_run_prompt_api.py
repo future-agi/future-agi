@@ -43,7 +43,6 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 
-
 API_KEYS_URL = "/model-hub/api-keys/"
 
 
@@ -87,9 +86,14 @@ def workspace(db, organization, user):
 
 @pytest.fixture
 def auth_client(user, workspace):
-    client = APIClient()
+    from conftest import WorkspaceAwareAPIClient
+
+    client = WorkspaceAwareAPIClient()
     client.force_authenticate(user=user)
-    set_workspace_context(workspace=workspace, organization=user.organization)
+    client.set_workspace(workspace)
+    set_workspace_context(
+        workspace=workspace, organization=user.organization, user=user
+    )
     return client
 
 

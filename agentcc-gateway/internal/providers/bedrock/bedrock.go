@@ -182,7 +182,7 @@ func (p *Provider) ChatCompletion(ctx context.Context, req *models.ChatCompletio
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, parseBedrockError(resp.StatusCode, respBody)
+		return nil, parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 	}
 
 	var br2 bedrockResponse
@@ -295,7 +295,7 @@ func (p *Provider) StreamChatCompletion(ctx context.Context, req *models.ChatCom
 					fmt.Sprintf("bedrock: error (HTTP %d), failed to read body: %v", resp.StatusCode, readErr))
 				return
 			}
-			errs <- parseBedrockError(resp.StatusCode, respBody)
+			errs <- parseBedrockError(resp.StatusCode, respBody, p.errorSecrets()...)
 			return
 		}
 
@@ -361,4 +361,15 @@ func (p *Provider) Close() error {
 	p.slots.Close()
 	p.httpClient.CloseIdleConnections()
 	return nil
+}
+
+func (p *Provider) errorSecrets() []string {
+	if p == nil || p.credentials == nil {
+		return nil
+	}
+	return []string{
+		p.credentials.AccessKeyID,
+		p.credentials.SecretAccessKey,
+		p.credentials.SessionToken,
+	}
 }

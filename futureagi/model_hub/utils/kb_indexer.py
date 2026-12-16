@@ -290,26 +290,31 @@ class KBIndexer:
         # Update the chunks list with all processed chunks
         self.chunks.extend(all_chunks)
 
-    def get_subset_kb_id(self, query: str, kb_id: str) -> str:
-        """Get a new kb_id for the relevant chunks
+    def get_subset_kb_id(
+        self, query: str, kb_id: str, organization_id: str | None = None
+    ) -> list[str]:
+        """Get matching chunk document IDs for the given query and knowledge base.
 
-        Args:
-            query: Query to find relevant chunks
-            kb_id: Original document ID
-
-        Returns:
-            str: New document ID for the subset of chunks
+        Returns an empty list when no chunks match or when the underlying vector
+        search returns a non-list sentinel (e.g. ``False`` or an error string).
         """
-        # Call get_relevant_chunks, which returns only the new doc_id.
+        filter_by = (
+            {"organization_id": str(organization_id)}
+            if organization_id is not None
+            else None
+        )
         new_kb_id = self.embedding_manager.get_relevant_chunks(
             query=query,
             table_name=KB_TABLE_NAME,
             eval_id=kb_id,
             index_col_type=[KB_INDEX_COL_TYPE],
             input_cols=KB_INDEX_COL_NAME,
+            filter_by=filter_by,
         )
 
-        return new_kb_id
+        if not isinstance(new_kb_id, list):
+            return []
+        return [str(doc_id) for doc_id in new_kb_id]
 
     def get_data_subset_kb_id(
         self, query: list[str], kb_id: str, top_k: int = 4
@@ -381,18 +386,23 @@ class KBIndexer:
         self, file_path: str, file_id: str, kb_id: str, organization_id: str
     ) -> None:
         """Process a single file from a temporary directory."""
-        # Get the file extension
-        file_extension = os.path.splitext(file_path)[1]
+        # Get the file extension (case-insensitive)
+        file_extension = os.path.splitext(file_path)[1].lower()
 
         # Process the file based on its extension
         if file_extension == ".pdf":
             text = self.process_pdf(file_path)
-        elif file_extension == ".txt":
+        elif file_extension in (".txt", ".md"):
             text = self.process_text(file_path)
         elif file_extension == ".docx":
             text = self.process_docx(file_path)
         elif file_extension == ".rtf":
             text = self.process_rtf(file_path)
+        else:
+            raise ValueError(
+                f"Unsupported file format '{file_extension or '(none)'}' for file ID: {file_id}. "
+                "Supported formats: PDF, DOCX, TXT, MD, RTF."
+            )
         if text:
             self.process_content(text, file_id, kb_id, organization_id)
         else:

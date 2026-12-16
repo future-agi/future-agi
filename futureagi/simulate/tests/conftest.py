@@ -32,6 +32,13 @@ def temporal_test_server_options():
 
 
 @pytest.fixture(autouse=True)
+def _no_github_code_digest(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.agent_versions._code_digest", lambda *args, **kwargs: None
+    )
+
+
+@pytest.fixture(autouse=True)
 def _allow_fix_my_agent_in_simulate_tests(monkeypatch):
     """Allow FIX_MY_AGENT through tfc.ee_gating for simulate unit tests.
 

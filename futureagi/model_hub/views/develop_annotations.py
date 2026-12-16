@@ -488,10 +488,30 @@ class AnnotationsLabelsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelV
         return self._gm.success_response(serializer.data)
 
 
+def _is_uuid(value):
+    try:
+        uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return True
+
+
 class AnnotationsViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
     serializer_class = AnnotationsSerializer
     permission_classes = [IsAuthenticated]
     _gm = GeneralMethods()
+
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        # Annotation and dataset ids are UUIDs. Check them here, before any
+        # handler runs, so a malformed id is answered as not found (path) or
+        # as a bad request (query) by every action alike.
+        lookup = self.lookup_url_kwarg or self.lookup_field
+        if lookup in kwargs and not _is_uuid(kwargs[lookup]):
+            raise NotFound(get_error_message("ANNOTATION_ID_NOT_EXIST"))
+        dataset_id = request.query_params.get("dataset")
+        if dataset_id and not _is_uuid(dataset_id):
+            raise serializers.ValidationError({"dataset": ["Must be a valid UUID."]})
 
     def _request_organization(self):
         return (
@@ -1883,6 +1903,10 @@ class UserViewSet(viewsets.ModelViewSet):
             from accounts.models.workspace import WorkspaceMembership
 
             organization_id = self.kwargs["organization_id"]
+            # Organization ids are UUIDs: any other value names no
+            # organization, so it is answered like an unknown one.
+            if not _is_uuid(organization_id):
+                raise NotFound(detail="No users found for the specified organization.")
             self._resolve_org_access(organization_id)
             is_active_param = self.request.query_params.get("is_active")
             active_org_member_ids = OrganizationMembership.no_workspace_objects.filter(
