@@ -145,7 +145,7 @@ describe("RlTrainingGuide", () => {
     expect(onGo).toHaveBeenCalledWith("overview");
   });
 
-  it("still offers Lock when trainer sessions can't run, and says why under your agent outside", async () => {
+  it("still offers Lock when trainer sessions can't run, and leaves the unlocked outside cell to support/", async () => {
     const { supportFromApi } = await vi.importActual(
       "src/api/rl-training/support",
     );
@@ -170,17 +170,31 @@ describe("RlTrainingGuide", () => {
       screen.getByRole("button", { name: "Lock versions" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
+      screen.queryByText(
         "Not supported. Voice environments can't run trainer sessions.",
       ),
-    ).toBeInTheDocument();
+    ).toBeNull();
   });
 
-  it("keeps Unlock and no reason in the lock box when trainer sessions can't run", () => {
+  it("keeps Unlock in the lock box and says why under your agent outside when a locked env can't run trainers", async () => {
+    const { supportFromApi } = await vi.importActual(
+      "src/api/rl-training/support",
+    );
+    const { supportFixture } = await import(
+      "src/sections/simulate/environments/workspace/rl/__tests__/fixtures/support"
+    );
+    support.current = {
+      isPending: false,
+      data: supportFromApi(supportFixture.unknown),
+    };
     renderGuide({ ...ACCESS, rlAvailable: false, unavailableReason: null });
 
     expect(screen.getByRole("button", { name: "Unlock" })).toBeInTheDocument();
-    expect(screen.queryByText(/RL training isn't available/)).toBeNull();
+    expect(
+      screen.getByText(
+        "Not supported. RL training isn't available for this environment.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("says the outside agent's unplayable list isn't known until its first session", async () => {

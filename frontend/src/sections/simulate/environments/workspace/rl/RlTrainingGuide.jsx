@@ -119,10 +119,12 @@ export default function RlTrainingGuide({
   const locked = Boolean(access?.locked);
   const lock = access?.lock ?? null;
   // rl_available covers trainer sessions only (your agent outside); null is an older backend.
-  const outsideOff = access?.rlAvailable === false && {
-    supported: false,
-    reason: access.unavailableReason || RL_ROW_COPY.unavailable,
-  };
+  // Unlocked, support/ already says why the outside agent can't train yet.
+  const outsideOff = locked &&
+    access?.rlAvailable === false && {
+      supported: false,
+      reason: access.unavailableReason || RL_ROW_COPY.unavailable,
+    };
   // The unlock dialog names the lock's environment and scenario versions, from the versions read.
   const active = locked
     ? (versions?.lockedVersions || []).find((one) => one.id === lock?.id) ??

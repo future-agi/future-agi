@@ -58,12 +58,14 @@ describe("RlTrainingRow", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
-  it("says why rl-access refuses and still offers the drawer", () => {
+  it("asks to lock first over rl-access's reason until there's a lock", () => {
     reads.access = {
       data: { locked: false, lock: null, sessions: [], ...refused },
     };
     renderRow();
-    expect(screen.getByText(VOICE_REASON)).toBeInTheDocument();
+    expect(
+      screen.getByText("Lock versions first, so rewards stay comparable."),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Open RL training" }),
     ).toBeInTheDocument();

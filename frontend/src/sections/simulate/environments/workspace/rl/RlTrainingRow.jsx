@@ -18,9 +18,11 @@ export default function RlTrainingRow({ envId }) {
   // Held until the count lands too, so it doesn't pop in after the label.
   const loading = access.isPending || (lock && runs.isPending);
   const count = runs.data?.namedCount;
-  const reason = unavailable
-    ? access.data.unavailableReason || RL_ROW_COPY.unavailable
-    : null;
+  // Without a lock the reason is only "lock it", which may not be possible yet; say lock first instead.
+  const reason =
+    lock && unavailable
+      ? access.data.unavailableReason || RL_ROW_COPY.unavailable
+      : null;
   // A lock is real even when trainers can't connect, so its label and runs still show.
   const text = lock
     ? [
@@ -31,7 +33,7 @@ export default function RlTrainingRow({ envId }) {
       ]
         .filter(Boolean)
         .join(" · ")
-    : reason || RL_ROW_COPY.notLocked;
+    : RL_ROW_COPY.notLocked;
 
   return (
     <Stack
