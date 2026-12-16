@@ -9,7 +9,7 @@ Usage:
     python manage.py sync_billing_config --dry-run
 """
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from ee.usage.models.usage import PlanChoices, PlanEntitlement
 from ee.usage.services.config import BillingConfig
@@ -62,19 +62,20 @@ class Command(BaseCommand):
                     continue
 
                 if dry_run:
-                    # Check if row exists
-                    existing = PlanEntitlement.objects.filter(
+                    # Inspect base manager so soft-deleted default rows are also surfaced.
+                    existing = PlanEntitlement._base_manager.filter(
                         feature=feature,
                         plan=plan_key,
                         organization__isnull=True,
-                        deleted=False,
                     ).first()
 
                     if existing is None:
                         self.stdout.write(f"  CREATE: {feature}/{plan_key} = {value}")
                         created += 1
-                    elif (existing.value_int != defaults.get("value_int")) or (
-                        existing.value_bool != defaults.get("value_bool")
+                    elif (
+                        existing.deleted
+                        or (existing.value_int != defaults.get("value_int"))
+                        or (existing.value_bool != defaults.get("value_bool"))
                     ):
                         old_val = (
                             existing.value_int
@@ -88,11 +89,11 @@ class Command(BaseCommand):
                     else:
                         unchanged += 1
                 else:
-                    _, was_created = PlanEntitlement.objects.update_or_create(
+                    _, was_created = PlanEntitlement._base_manager.update_or_create(
                         feature=feature,
                         plan=plan_key,
                         organization=None,
-                        defaults=defaults,
+                        defaults={**defaults, "deleted": False, "deleted_at": None},
                     )
                     if was_created:
                         created += 1
@@ -130,4 +131,9 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  SAML SSO: {verb} {saml_summary['grandfathered']} org(s) "
                 f"({saml_summary['skipped_existing']} already had explicit overrides)"
+            )
+
+        if errors > 0:
+            raise CommandError(
+                f"sync_billing_config failed with {errors} invalid billing.yaml entry error(s)."
             )

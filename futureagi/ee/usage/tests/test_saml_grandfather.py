@@ -110,3 +110,53 @@ def test_sync_billing_config_and_usage_post_migrate_wire_saml_grandfather():
         value_bool=True,
         deleted=False,
     ).exists()
+
+
+@pytest.mark.django_db
+def test_sync_billing_config_restores_soft_deleted_default_and_raises_on_errors(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from django.core.management.base import CommandError
+    from django.utils import timezone
+
+    from ee.usage.services.config import BillingConfig
+
+    # Create or reuse a default PlanEntitlement row, soft-delete it, and mock billing.yaml.
+    target, _ = PlanEntitlement._base_manager.update_or_create(
+        feature="monitors",
+        plan=PlanChoices.FREE,
+        organization=None,
+        defaults={
+            "value_int": 3,
+            "value_bool": None,
+            "deleted": False,
+            "deleted_at": None,
+        },
+    )
+    PlanEntitlement._base_manager.filter(pk=target.pk).update(
+        deleted=True, deleted_at=timezone.now()
+    )
+    restore_config = SimpleNamespace(
+        _schema=SimpleNamespace(entitlements={"monitors": {PlanChoices.FREE: 5}})
+    )
+    monkeypatch.setattr(
+        BillingConfig, "reload", classmethod(lambda cls: restore_config)
+    )
+
+    # Dry-run sees it without IntegrityError; apply revives deleted=False, deleted_at=None.
+    call_command("sync_billing_config", "--dry-run")
+    call_command("sync_billing_config")
+    restored = PlanEntitlement._base_manager.get(pk=target.pk)
+    assert restored.deleted is False
+    assert restored.deleted_at is None
+    assert restored.value_int == 5
+
+    # Invalid billing config entry must fail with CommandError instead of exiting 0.
+    bad_config = SimpleNamespace(
+        _schema=SimpleNamespace(entitlements={"monitors": {"nonexistent_plan": 5}})
+    )
+    monkeypatch.setattr(BillingConfig, "reload", classmethod(lambda cls: bad_config))
+    with pytest.raises(CommandError, match="invalid billing.yaml entry error"):
+        call_command("sync_billing_config")
