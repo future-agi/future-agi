@@ -467,6 +467,7 @@ def sealed_retry_outcome(call_execution: CallExecution) -> IngestionResult:
 
 _ALK_RECORDING_PREFIX = "alk-sim/recordings"
 _RECORDING_CHUNK_BYTES = 1024 * 1024
+# The audio extensions a recording's key and URL may end in.
 _CONTENT_TYPE_BY_EXT = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -474,6 +475,8 @@ _CONTENT_TYPE_BY_EXT = {
     "opus": "audio/opus",
     "webm": "audio/webm",
     "m4a": "audio/mp4",
+    "flac": "audio/flac",
+    "aac": "audio/aac",
 }
 
 
@@ -667,11 +670,13 @@ def _emit_sim_recording_bytes(
 
 
 def _extension_from_filename(filename: str | None, *, header: bytes = b"") -> str:
+    """The audio extension of an uploaded recording's name when it is one of
+    ``_CONTENT_TYPE_BY_EXT``, falling back to Opus header detection then ``wav``."""
     if filename:
         _, sep, tail = filename.rpartition(".")
         if sep:
             tail = tail.lower().strip()
-            if tail and 1 <= len(tail) <= 5:
+            if tail in _CONTENT_TYPE_BY_EXT:
                 return tail
     if header.startswith(b"OggS") and b"OpusHead" in header[:64]:
         return "opus"
