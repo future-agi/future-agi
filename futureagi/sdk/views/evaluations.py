@@ -93,6 +93,9 @@ logger = structlog.get_logger(__name__)
 # (and is billed) sequentially inside the request.
 MAX_STANDALONE_EVALS_PER_REQUEST = 20
 
+# The 400 code when a Protect model is asked for a rule it has no model for.
+PROTECT_RULE_UNSUPPORTED = "protect_rule_unsupported"
+
 
 # Define a Choices class
 class RequiredKeys:
@@ -409,9 +412,17 @@ def _standalone_error_response(gm, error):
     from model_hub.views.utils.evals import failed_evaluation_reason
 
     refusal = input_too_large_refusal(error)
+    unsupported = _unsupported_protect_rule(error)
     if refusal is not None:
         response = Response(
             build_error_envelope(str(refusal), code=INPUT_TOO_LARGE_NOT_SENT),
+            status=400,
+        )
+    elif unsupported is not None:
+        # A Protect model ("protect") asked for a rule it has no model for:
+        # say which rules it supports instead of "please retry".
+        response = Response(
+            build_error_envelope(str(unsupported), code=PROTECT_RULE_UNSUPPORTED),
             status=400,
         )
     else:

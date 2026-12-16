@@ -73,6 +73,11 @@ try:
 except ImportError:
     ManagedGatewayRequiredError = None  # type: ignore[assignment,misc]
 
+try:
+    from ee.protect.helper import UnsupportedProtectRule
+except ImportError:
+    UnsupportedProtectRule = None  # type: ignore[assignment,misc]
+
 # Setup errors whose text is always the backend's own and says what to change
 # (the views show it as it is), so a failed run records that text.
 _SETUP_ERRORS: tuple[type[BaseException], ...] = (
@@ -88,6 +93,9 @@ _SETUP_ERRORS: tuple[type[BaseException], ...] = (
         if ManagedGatewayRequiredError is not None
         else ()
     ),
+    # A Protect model asked for a rule it has no model for; names the rules
+    # it supports.
+    *((UnsupportedProtectRule,) if UnsupportedProtectRule is not None else ()),
 )
 
 # The agent evaluator refuses a mapping that lacks a required input with a
