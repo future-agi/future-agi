@@ -186,7 +186,7 @@ function walkFiles(dir, out = []) {
 function extractStaticSpecifiers(strippedSource) {
   const specs = [];
   const staticRe =
-    /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[^"';\n]*?\s+from\s+)?["'](\.{1,2}\/[^"']+|src\/[^"']+)["']/g;
+    /(?:^|[;\n])\s*(?:import|export)\s+(?:type\s+)?(?:[^"';]*?\s+from\s+)?["'](\.{1,2}\/[^"']+|src\/[^"']+)["']/g;
   for (const m of strippedSource.matchAll(staticRe)) {
     specs.push(m[1]);
   }

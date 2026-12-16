@@ -85,6 +85,28 @@ describe("frontend import and export integrity (OME-2019)", () => {
     }
   });
 
+  it("flags multi-line static test-fixture imports in production modules", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fe-fixture-multiline-"));
+    try {
+      fs.mkdirSync(path.join(tmp, "test-fixtures"), { recursive: true });
+      fs.writeFileSync(
+        path.join(tmp, "test-fixtures", "preset.js"),
+        "export const PREVIEW = {};\nexport const OTHER = {};\n",
+      );
+      fs.writeFileSync(
+        path.join(tmp, "multiLineProd.js"),
+        "import {\n  PREVIEW,\n  OTHER,\n} from \"./test-fixtures/preset\";\nexport default { PREVIEW, OTHER };\n",
+      );
+
+      const result = checkFrontendImports(tmp);
+      expect(result.staticTestFixtureImports).toEqual([
+        "multiLineProd.js statically imports test-fixtures module \"./test-fixtures/preset\"",
+      ]);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("flags unresolved static imports and vi.mock targets in test files unless baselined", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "fe-test-mock-check-"));
     try {
