@@ -486,7 +486,11 @@ class DjangoAPIExecutor:
         arguments: dict[str, Any],
         context: MCPRequestContext,
     ) -> Any:
-        if context.support_session and not tool.annotations.get("readOnlyHint"):
+        if (
+            context is not None
+            and context.support_session
+            and not tool.annotations.get("readOnlyHint")
+        ):
             raise APIExecutionError(
                 RefusesSupportSession.message,
                 status_code=403,
