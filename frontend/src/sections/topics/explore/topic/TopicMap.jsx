@@ -9,6 +9,7 @@ import { semanticCloud } from "../conversationLayout";
 import { panel, titleStyle } from "../TopicAttention";
 
 const DAY = 86400000;
+const BUILT_IN = ["want", "short", "feel"];
 
 /**
  * "Map of this topic", after the topic's conversations: the topic's dots by
@@ -32,6 +33,8 @@ export default function TopicMap({
     const page = paths.dashboard.insightsHub.topic(projectId, lens, id);
     navigate(`${page}${search}`);
   };
+  // The map draws the built-in groupings only.
+  const builtIn = BUILT_IN.includes(lens);
   const end = range.end;
   const start = new Date(Date.parse(end) - 14 * DAY).toISOString();
   const read = useLiveRead(
@@ -45,11 +48,11 @@ export default function TopicMap({
       filters: range.filters,
       max_points: 3000,
     },
-    lens !== "did",
+    builtIn,
   );
   const payload = read.data;
   const model = useMemo(() => semanticCloud(payload, 7), [payload]);
-  if (lens === "did" || read.isError) return null;
+  if (!builtIn || read.isError) return null;
   const meta = payload?.meta ?? {};
   // A project with no map (nothing laid out) leaves the section out, and so
   // does a topic the map has no dots for unless it is still being sorted.

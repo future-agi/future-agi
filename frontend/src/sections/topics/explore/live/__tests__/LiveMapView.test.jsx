@@ -315,6 +315,24 @@ describe("live conversation map", () => {
     expect(screen.queryByText("Map of this topic")).toBeNull();
   });
 
+  it("leaves the topic's map out for a grouping of the project's own", () => {
+    reads.map = { meta: { state: "ok" }, clusters: [], points: [] };
+    render(
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicMap
+            projectId="p1"
+            lens="lens-9"
+            topicId="t1"
+            range={{ end: "2026-12-14T00:00:00Z" }}
+            sorting
+          />
+        </ThemeProvider>
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText(/Map appears/)).toBeNull();
+  });
+
   it("opens a suggestion with the Review queue's decisions", async () => {
     decide.mockResolvedValue({ topic_id: "t-new" });
     view();
