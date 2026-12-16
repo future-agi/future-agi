@@ -23,7 +23,7 @@ import (
 func TestOrgGuardrailConfigErrorNeverFailsOpen(t *testing.T) {
 	yes := true
 
-	runOrgCheck := func(t *testing.T, name string, check g.Guardrail, timeoutMs int) pipeline.Result {
+	runOrgCheck := func(t *testing.T, name string, check g.Guardrail, timeoutMs int) pipeline.PluginResult {
 		t.Helper()
 		registry := map[string]g.Guardrail{name: check}
 		store := tenant.NewStore()
