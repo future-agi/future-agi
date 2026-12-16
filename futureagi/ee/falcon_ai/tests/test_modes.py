@@ -203,8 +203,14 @@ def test_epoch_tools_follow_the_plan_entitlement(monkeypatch, entitled):
         "list_skills",
         "list_datasets",
     } <= names
-    # One check per load, for the caller's organization.
-    assert checked == [("fix_my_agent", str(organization.id))]
+    # One check per relevant feature per load, for the caller's organization.
+    org_id = str(organization.id)
+    assert set(checked) == {
+        ("error_feed", org_id),
+        ("fix_my_agent", org_id),
+        ("optimization", org_id),
+    }
+    assert len(checked) == len(set(checked))
 
 
 def test_entitled_tools_are_hidden_without_an_organization(monkeypatch):

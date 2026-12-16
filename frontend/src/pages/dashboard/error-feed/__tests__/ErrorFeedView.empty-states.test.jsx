@@ -63,7 +63,7 @@ import ErrorFeedView from "../ErrorFeedView";
 import { useErrorFeedStore } from "../store";
 
 const NO_PROJECTS_TITLE = "No Observe projects in this workspace.";
-const NO_ERRORS_TITLE = "No errors — everything looks good!";
+const NO_ERRORS_TITLE = "No errors found in the last 30 days";
 const NO_MATCH_TITLE = "No errors match your filters";
 const FEED_FAILED_TITLE = "Couldn't load the Error Feed";
 
@@ -123,7 +123,7 @@ describe("ErrorFeedView empty and failure states", () => {
       selectedSeverity: "",
       selectedFixLayer: "",
       selectedSource: "",
-      timeRange: "7",
+      timeRange: "30",
       page: 0,
     });
   });
@@ -160,7 +160,7 @@ describe("ErrorFeedView empty and failure states", () => {
     expect(screen.queryByText(NO_PROJECTS_TITLE)).not.toBeInTheDocument();
   });
 
-  it.each(["1", "30"])(
+  it.each(["1", "7"])(
     "says nothing matches instead of all clear when only the time range is set to %s days",
     async (timeRange) => {
       useErrorFeedStore.setState({ timeRange });

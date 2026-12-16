@@ -6,6 +6,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios, { endpoints } from "src/utils/axios";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
+import { useDebounce } from "src/hooks/use-debounce";
 import { useDatasetRuns } from "src/api/develop/runs";
 import { paths } from "src/routes/paths";
 import { taskCompareHref } from "src/sections/common/Analysis/analysisLinks";
@@ -16,6 +17,9 @@ import { isSurfaceShown } from "src/launch/launchSwitch";
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const DATASET_RE = new RegExp(`^/dashboard/develop/(${UUID})(?:/|$)`, "i");
+
+/** Pause after the last keystroke before the server-side dataset lookup. */
+export const DATASET_LOOKUP_DEBOUNCE_MS = 250;
 
 /** The dataset id in a pathname (`/dashboard/develop/<id>/…`), or null. */
 export const datasetIdOfPath = (pathname) =>
@@ -151,7 +155,9 @@ export function useGlobalCommands(ctx) {
 
 /** Datasets from the existing list hook (searched server-side). */
 export function useDatasetCommands(query, { enabled = true } = {}) {
-  const q = (query ?? "").trim();
+  // Debounced: every keystroke used to send its own dataset-name lookup.
+  // Local page, command and glossary results do not wait for this.
+  const q = useDebounce((query ?? "").trim(), DATASET_LOOKUP_DEBOUNCE_MS);
   const { data } = useDevelopDatasetList(q.length >= 2 ? q : undefined, [], {
     enabled,
   });
