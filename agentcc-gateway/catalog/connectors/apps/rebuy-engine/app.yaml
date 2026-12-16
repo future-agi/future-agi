@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rebuy-engine"
-version: "1.0.0"
+version: "1.0.1"
 name: "Rebuy"
 description: "AI ecommerce personalization platform powering Smart Cart, post-purchase upsells, and rules."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.rebuyengine.com/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.rebuyengine.com/reference"

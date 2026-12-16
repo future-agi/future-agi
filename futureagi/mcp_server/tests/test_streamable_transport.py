@@ -857,15 +857,24 @@ async def test_protocol_builds_and_reads_a_dashboard(protocol_client, user, work
 async def test_protocol_daily_limit_uses_enterprise_plan(
     protocol_client, subscription_plan, seed_call_counts, user
 ):
-    _, day = seed_call_counts(5000)
-    async with protocol_client() as client:
-        result = await client.call_tool("whoami", {})
-
     if subscription_plan == "enterprise":
-        assert not result.isError, result
-        assert result.structuredContent["id"] == str(user.id)
-        assert cache.get(day) == 5001
+        _, day = seed_call_counts(99_999)
+        async with protocol_client() as client:
+            admitted = await client.call_tool("whoami", {})
+            assert not admitted.isError, admitted
+            assert admitted.structuredContent["id"] == str(user.id)
+            assert cache.get(day) == 100_000
+
+            limited = await client.call_tool("whoami", {})
+            assert limited.isError
+            assert limited.structuredContent["error"]["code"] == "RATE_LIMITED"
+            assert "100000 calls/day" in limited.structuredContent["error"]["message"]
+            assert cache.get(day) == 100_000
     else:
+        _, day = seed_call_counts(5000)
+        async with protocol_client() as client:
+            result = await client.call_tool("whoami", {})
+
         assert result.isError
         assert result.structuredContent["error"]["code"] == "RATE_LIMITED"
         assert cache.get(day) == 5000
