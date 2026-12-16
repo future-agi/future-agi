@@ -106,7 +106,12 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
                 }
             ],
         )
-    if "SELECT uniqExact(id)" in query:
+    if "SELECT uniqExact(id)" in query and "uniqExact(trace_id)" in query:
+        return _query_result(
+            ["span_total", "trace_total"],
+            [{"span_total": 1, "trace_total": 1}],
+        )
+    if "SELECT uniqExact(id)" in query or "SELECT uniqExact(trace_id)" in query:
         return _query_result(["total"], [{"total": 1}])
     if "SELECT status_message AS k" in query:
         return _query_result(["k", "c"], [{"k": "boom", "c": 2}])
@@ -238,8 +243,8 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
     [
         (lambda: list_spans_in_traces(PROJECT_ID, [TRACE_ID]), False, 2),
         (lambda: list_spans_in_traces(PROJECT_ID, [TRACE_ID]), True, 3),
-        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), False, 1),
-        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), True, 2),
+        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), False, 2),
+        (lambda: search_spans_in_traces(PROJECT_ID, [TRACE_ID], "preview"), True, 3),
         (
             lambda: aggregate_span_field(PROJECT_ID, [TRACE_ID], "span_tool_name"),
             False,
@@ -253,7 +258,7 @@ def _fake_result_for_query(query: str, *, include_trajectory: bool) -> SimpleNam
             False,
             1,
         ),
-        (lambda: search_trace_ids(PROJECT_ID, [TRACE_ID], "preview"), False, 1),
+        (lambda: search_trace_ids(PROJECT_ID, [TRACE_ID], "preview"), False, 2),
         (lambda: distinct_sessions(PROJECT_ID, [TRACE_ID]), False, 1),
         (lambda: traces_in_session(PROJECT_ID, SESSION_ID), False, 1),
         (lambda: traces_in_session(PROJECT_ID, SESSION_ID), True, 2),

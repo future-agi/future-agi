@@ -136,6 +136,24 @@ func TestResponsesStoreFalseIsDeliveredNotKept(t *testing.T) {
 	}
 }
 
+// A client that did not opt out keeps its response even when the upstream
+// echoes store: false. Whether a response is kept follows the client's
+// request, never the upstream's echo: some upstreams (OpenRouter) echo
+// store: false on every response.
+func TestResponsesUpstreamStoreFalseEchoAloneIsKept(t *testing.T) {
+	store := responses.NewStore(time.Minute)
+	provider := &responsesCommitProvider{body: committedResponseBody("false")}
+	h := &Handlers{engine: pipeline.NewEngine(), responsesStore: store}
+
+	w := createCommittedResponse(t, h, provider)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "synthetic answer") {
+		t.Fatalf("status = %d: %s", w.Code, w.Body.String())
+	}
+	if store.Get(commitResponseID, commitResponseOrg) == nil {
+		t.Error("a response the client asked to keep was dropped on the upstream's store false echo")
+	}
+}
+
 // A response an output check refuses is neither delivered nor stored, and the
 // provider is called once.
 func TestRefusedResponsesAreNeitherDeliveredNorStored(t *testing.T) {

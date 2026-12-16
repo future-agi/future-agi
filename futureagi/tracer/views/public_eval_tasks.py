@@ -231,13 +231,22 @@ class _PublicEvalTaskView(_PublicQueryView):
     resource = "eval_tasks"
 
     def _tasks(self, request, project):
+        from tfc.utils.base_viewset import reads_every_workspace_of
+
         queryset = EvalTask.objects.filter(project=project).exclude(
             status=EvalTaskStatus.DELETED
+        )
+        workspace = getattr(request, "workspace", None)
+        reads_all = (
+            reads_every_workspace_of(request, project.organization)
+            if workspace is None
+            else False
         )
         return eval_tasks_in_scope(
             queryset,
             organization=project.organization,
-            workspace=getattr(request, "workspace", None),
+            workspace=workspace,
+            reads_every_workspace=reads_all,
         )
 
     def _task(self, request, project, task_id):

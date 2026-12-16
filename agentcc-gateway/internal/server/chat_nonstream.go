@@ -106,6 +106,12 @@ func (h *Handlers) runNonStream(ctx context.Context, rc *models.RequestContext, 
 		if len(modelChain) == 0 || !shouldTryModelFallback(effectiveFailover, rc, orgCfg, err) {
 			return err
 		}
+		// Record the pooled account's own failure (e.g. 401/500/502) before model
+		// fallback runs, so a succeeding fallback hop does not overwrite or hide
+		// the pooled account's outcome.
+		if rc.Metadata != nil && rc.Metadata["account_pool_id"] != "" {
+			h.recordAccountPoolOutcome(rc, err)
+		}
 		if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
 			return refusal
 		}

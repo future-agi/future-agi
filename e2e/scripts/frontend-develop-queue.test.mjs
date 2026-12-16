@@ -536,7 +536,7 @@ test("the suite runs once, in shards, with coverage only off pull requests and m
     (step) => step.name === "Upload the shard's test inventory",
   );
   assert.equal(upload.if, "${{ !cancelled() }}");
-  assert.equal(upload.with.name, "vitest-inventory-${{ matrix.shard }}");
+  assert.equal(upload.with.name, "vitest-inventory-${{ matrix.shard }}-a${{ github.run_attempt }}");
   assert.equal(upload.with.overwrite, true);
   const count = jobs["vitest-count"];
   assert.equal(count.name, "Vitest shard count");

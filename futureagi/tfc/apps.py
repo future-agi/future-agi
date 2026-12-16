@@ -32,6 +32,27 @@ class TfcConfig(AppConfig):
         install_fast_migrate()
         self._check_trusted_proxy_setting()
         self._check_admin_second_factor_setting()
+        self._tighten_bundled_storage_policy()
+
+    @staticmethod
+    def _tighten_bundled_storage_policy():
+        import sys
+
+        if any(
+            arg in sys.argv
+            for arg in (
+                "pytest",
+                "test",
+                "migrate",
+                "makemigrations",
+                "collectstatic",
+                "check",
+            )
+        ):
+            return
+        from tfc.utils.storage_client import tighten_bundled_bucket_policy_on_startup
+
+        tighten_bundled_bucket_policy_on_startup()
 
     @staticmethod
     def _check_trusted_proxy_setting():
