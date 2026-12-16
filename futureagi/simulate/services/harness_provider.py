@@ -2178,7 +2178,7 @@ def _analyze_source_archive(
         archive, subfolder=subfolder
     )
     api_keys, optional_api_keys, nullable_api_keys = detect_source_api_key_reads(
-        archive, subfolder=subfolder
+        archive, subfolder=subfolder, entry=_picked_entry_text(payload)
     )
     if payload["agent"]["connector"] != "auto":
         detected = []
@@ -3551,7 +3551,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
     from simulate.models import AgentDefinition
     from simulate.services.harness_agent_versions import (
         _connector_agent_type,
-        environment_owned,
+        connected_agent,
     )
     from simulate.services.voice_binding import workspace_scope_q
 
@@ -3570,7 +3570,7 @@ def _builds_connected_agent(organization, workspace, payload) -> bool:
         .only("id", "agent_type")
         .first()
     )
-    if definition is None or environment_owned(definition_id):
+    if definition is None or not connected_agent(definition_id):
         return False
     connector = str((payload.get("agent") or {}).get("connector") or "auto").lower()
     return connector == "auto" or definition.agent_type == _connector_agent_type(
@@ -4815,7 +4815,6 @@ class HostedHarnessProvider:
             and replay is None
             and admitted is not None
             and admitted.kind == MATCH_NAMED
-            and not review_pending
             and selection is None
             and not configured_runtime(connected_runtime)
             and waits_for_check(connected_runtime, payload.get("metadata") or {})
@@ -5054,7 +5053,7 @@ class HostedHarnessProvider:
                 payload, source_analysis[0] if source_analysis else ()
             )
         design_runtime = connected_runtime
-        if review_pending and replayed is None:
+        if review_pending and replayed is None and not held:
             from simulate.services.harness_design_review import refreshed_agent
 
             design_runtime = refreshed_agent(connected_runtime)
@@ -5136,7 +5135,7 @@ class HostedHarnessProvider:
                     )
                 elif replayed is None and secret_values:
                     on_create = _secret_ref_minter(secret_values)
-                if review_pending:
+                if review_pending and not held:
                     on_create = _with_design_review(
                         on_create,
                         design_runtime,
@@ -5871,7 +5870,7 @@ class HostedHarnessProvider:
                         "readiness_selection"
                     )
                 ),
-                **created_run(environment, child),
+                **created_run(environment, child, hidden=hidden),
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -7471,6 +7470,7 @@ class HostedHarnessProvider:
         unsaved changes."""
         from uuid import uuid4
 
+        from simulate.services.harness_environment import scenario_count
         from simulate.services.harness_versioning import drafts
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_conversation import (
@@ -7500,12 +7500,12 @@ class HostedHarnessProvider:
             )
         drafts.require_no_rebuild(job, piece="suite")
         suite_draft = drafts.fresh_draft(job, "suite")
-        held = (
-            suite_draft.scenario_count
-            if suite_draft is not None
-            else HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
-            or job.scenario_count
-        )
+        if suite_draft is not None:
+            held = suite_draft.scenario_count
+        else:
+            # A suite an edit has emptied holds none, whatever count it was built with.
+            live = HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
+            held = scenario_count(job, registered=live)
         # The builder's save has to hold them all, so a larger total would be refused later.
         if held + count > CHAT_CHECKPOINT_MAX_SCENARIOS:
             raise HostedHarnessError(
@@ -7562,10 +7562,28 @@ class HostedHarnessProvider:
             HostedHarnessJob.State.CANCELED,
         }
         try:
+            try:
+                job_id = uuid.UUID(str(pk))
+            except (TypeError, ValueError) as exc:
+                raise HostedHarnessError(
+                    "job_not_found",
+                    "saved hosted harness job was not found",
+                    status_code=404,
+                ) from exc
             with transaction.atomic():
+                from simulate.services.harness_usage import (
+                    admit_harness_call_run,
+                    lock_org_usage_admission,
+                    require_harness_authoring,
+                )
+
+                lock_org_usage_admission(str(organization.id))
                 job = (
-                    HostedHarnessJob.no_workspace_objects.select_for_update()
-                    .filter(id=str(pk), organization=organization, workspace=workspace)
+                    HostedHarnessJob.no_workspace_objects.select_for_update(
+                        of=("self",)
+                    )
+                    .select_related("environment")
+                    .filter(id=job_id, organization=organization, workspace=workspace)
                     .first()
                 )
                 if job is None:
@@ -7589,7 +7607,7 @@ class HostedHarnessProvider:
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
                     )
-                from simulate.services.harness_usage import require_harness_authoring
+                from simulate.services.harness_environment import scenario_count
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
                 require_harness_authoring(str(organization.id))
@@ -7598,6 +7616,12 @@ class HostedHarnessProvider:
                         request, job, count, guidance, client_request_id
                     )
                 # The rerun below would be refused; refuse before the request is saved.
+                admit_harness_call_run(
+                    job.environment or job,
+                    as_harness_error=False,
+                    exclude_job_id=job.id,
+                    lock_already_held=True,
+                )
                 _refuse_paused_run(
                     job.environment or job,
                     rerun_of=job if job.environment_id is not None else None,
@@ -7605,11 +7629,12 @@ class HostedHarnessProvider:
                 # Add relative to what the environment actually holds: the scenarios
                 # registered by the last successful run are exactly what the saved authoring
                 # archive contains (it is only re-frozen on success). ``job.scenario_count``
-                # may still carry a target an earlier failed add never reached.
+                # may still carry a target an earlier failed add never reached, or the
+                # count of a suite an edit has since emptied: that suite holds none.
                 existing = HostedHarnessScenario.no_workspace_objects.filter(
                     job=job
                 ).count()
-                new_count = (existing or job.scenario_count) + count
+                new_count = scenario_count(job, registered=existing) + count
                 if new_count > 200:
                     raise HostedHarnessError(
                         "scenario_limit_exceeded",

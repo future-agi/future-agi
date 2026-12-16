@@ -1411,6 +1411,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "ClickHouseFilterBuilder._scope_span_attr_inner": _FILTER_LEAF,
         "ClickHouseFilterBuilder._scoped_spans_subquery": _FILTER_LEAF,
         "ClickHouseFilterBuilder._score_side_candidate_filter": _FILTER_LEAF,
+        "ClickHouseFilterBuilder._version_scoped_latest_span_subquery": _FILTER_LEAF,
     },
     "tracer.services.clickhouse.query_builders.hourly_aggregate_states": {
         "hourly_aggregate_state_source": filed(
@@ -1742,6 +1743,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
     },
     "tracer.services.clickhouse.v2.id_remap_sql": {
         "bounded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
+        "seeded_survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
         "survivor_map_subquery": _SESSION_USER_SURVIVOR_MAP,
     },
     "tracer.services.clickhouse.v2.physical_span_detail_reads": {
@@ -3194,8 +3196,10 @@ TOKEN_FILES = {
     "tracer/tasks/dataset.py": "org-wide export scopes its span reads to every project of the org",
     "tracer/services/skill_load_via_projects.py": "the skill-load via kill switch places every requested project, hidden ones included, so a denied source is denied everywhere",
     "tracer/queries/error_analysis.py": "scopes error analysis to the request's projects, simulation ones included, as the project join it replaced did",
+    "tracer/utils/eval.py": "verifies span trace project org parity across simulation projects as well",
     "tracer/views/observe_media.py": "collector media offload endpoint checks settings for any live project, simulation ones included",
     "ee/agenthub/insights/evidence.py": "Resolves simulation project ownership for legacy call recording keys.",
+    "tracer/utils/pii_settings.py": "resolves name-wide PII redaction across all live projects including hidden simulation projects",
 }
 
 _DETAIL = "tracer.services.clickhouse.v2.trace_detail_reads"

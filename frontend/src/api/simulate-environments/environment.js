@@ -391,11 +391,24 @@ export function harnessJobToEnvironment(item) {
   return { env, world };
 }
 
+// Versioning flags come from the harness job detail read; while that read is
+// still pending and `env.versioning` is not yet populated, the workspace must
+// not treat "versioning unknown" as "versioning off".
+export const isVersioningPending = (source, env, jobPending) =>
+  source === "harness" && env?.versioning == null && Boolean(jobPending);
+
 // Header Run-simulation gating: a built harness job can run through the product
-// bridge as soon as it has a run-test id, even before the client canRun is met.
-export const canRunHeader = (source, env, canRun) =>
+// bridge as soon as it has a run-test id, even before the client canRun is met,
+// once its versioning state is known.
+export const canRunHeader = (
+  source,
+  env,
+  canRun,
+  { versioningPending = false } = {},
+) =>
   source === "harness"
-    ? env?.status === ENV_STATUS.READY &&
+    ? !versioningPending &&
+      env?.status === ENV_STATUS.READY &&
       Boolean(env?.platform?.runTestId) &&
       canRun
     : canRun;

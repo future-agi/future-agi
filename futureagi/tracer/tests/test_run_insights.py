@@ -449,8 +449,10 @@ VIEWS = Path(__file__).resolve().parents[1] / "views"
 # Where a view reaches the Insights tables, and why each is safe: a lookup
 # pair, a read of a report already found through a pair, or a write.
 READERS = {
-    ("insights.py", "InsightConfig", "observe_config"),
-    ("insights.py", "InsightRun", "observe_report"),
+    # The two workspace-scoped bases ``observe_config`` and ``observe_report``
+    # read through; each of them adds ``test_execution__isnull=True``.
+    ("insights.py", "InsightConfig", "_configs"),
+    ("insights.py", "InsightRun", "_runs"),
     # Observe's project list and its launch by config id read this one, which
     # carries ``test_execution__isnull=True`` (checked below).
     ("insights.py", "InsightConfig", "observe_project_configs"),

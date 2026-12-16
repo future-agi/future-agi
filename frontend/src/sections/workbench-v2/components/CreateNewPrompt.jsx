@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from "react";
+import React, { useCallback } from "react";
 import {
   DialogContent,
   DialogTitle,
@@ -11,11 +11,7 @@ import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import SvgColor from "src/components/svg-color";
 import { CREATE_PROMPT_OPTIONS } from "../common";
 import { useNavigate, useParams } from "react-router";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import axios, { endpoints } from "src/utils/axios";
-import { enqueueSnackbar } from "notistack";
 import { Events, PropertyName, trackEvent } from "src/utils/Mixpanel";
-import { createDraftPayload } from "src/sections/workbench/constant";
 import { usePromptStore } from "../store/usePromptStore";
 
 function PromptItem({ name, desc, icon, onClick }) {
@@ -73,65 +69,50 @@ PromptItem.propTypes = {
   icon: PropTypes.string,
   onClick: PropTypes.func,
 };
+
 export default function CreateNewPrompt({ open, onClose, isLoading }) {
   const theme = useTheme();
   const { folder } = useParams();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const [selectedOption, setSelectedOption] = useState(null);
   const { setSelectTemplateDrawerOpen, selectTemplateDrawerOpen } =
     usePromptStore();
 
-  const { mutate: createDraft, isPending: isLoadingCreate } = useMutation({
-    mutationFn: (body) =>
-      axios.post(endpoints.develop.runPrompt.createPromptDraft, body),
-    onSuccess: (data) => {
-      enqueueSnackbar("Prompt created successfully.", {
-        variant: "success",
-      });
-      queryClient.invalidateQueries({ queryKey: ["folder-items"] });
-      queryClient.invalidateQueries({ queryKey: ["prompt-templates"] });
+  // Open an unsaved local prompt workspace without eagerly POSTing create-draft.
+  // The backend draft is created lazily on the user's first edit, rename, save,
+  // or run inside WorkbenchProvider so leaving without edits creates zero drafts.
+  const handleOpenLazyDraft = useCallback(
+    (itemId) => {
+      if (!folder) return;
       trackEvent(Events.promptCreateClicked, {
         [PropertyName.click]: true,
       });
-      navigate(
-        `/dashboard/workbench/create/${data?.data?.result?.root_template}`,
-        {
-          state: { fromOption: selectedOption },
+      navigate("/dashboard/workbench/create/new", {
+        state: {
+          fromOption: itemId,
+          ...(folder !== "all" && folder !== "my-templates"
+            ? { promptFolder: folder }
+            : {}),
         },
-      );
+      });
       onClose();
       setSelectTemplateDrawerOpen(false);
     },
-  });
-
-  const handleWritePrompt = useCallback(() => {
-    if (!folder) return;
-    createDraft({
-      ...createDraftPayload,
-      ...(folder !== "all" && folder !== "my-templates"
-        ? { prompt_folder: folder }
-        : {}),
-    });
-  }, [createDraft, folder]);
+    [folder, navigate, onClose, setSelectTemplateDrawerOpen],
+  );
 
   const handleAction = (itemId) => {
-    setSelectedOption(itemId);
     trackEvent(Events.promptNewPromptModeSelected, {
       [PropertyName.type]: itemId,
     });
     switch (itemId) {
       case "gen_ai":
-        handleWritePrompt();
-        break;
       case "start_from_scratch":
-        handleWritePrompt();
+        handleOpenLazyDraft(itemId);
         break;
       case "start_with_template":
         onClose();
         setSelectTemplateDrawerOpen(true);
         break;
-
       default:
         break;
     }
@@ -177,10 +158,7 @@ export default function CreateNewPrompt({ open, onClose, isLoading }) {
               desc={option.desc}
               icon={option.icon}
               name={option.name}
-              onClick={() => {
-                if (isLoadingCreate) return;
-                handleAction(option.id);
-              }}
+              onClick={() => handleAction(option.id)}
             />
           ))}
         </Stack>

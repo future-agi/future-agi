@@ -6,6 +6,9 @@ copy of agentcc-gateway/catalog/connectors/dist/catalog.json. Hand-editing the
 Django copy causes the UI to advertise connectors or defaults that the gateway
 refuses.
 
+Either side may be committed gzip-compressed (catalog.json.gz), as the gateway
+embeds it and Django reads it; the check then compares the decompressed bundles.
+
 Usage:
     python3 scripts/sync-connector-catalog.py --check
     python3 scripts/sync-connector-catalog.py --sync
@@ -14,6 +17,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import math
@@ -30,7 +34,7 @@ DEFAULT_GATEWAY_BUNDLE = (
 DEFAULT_DJANGO_BUNDLE = (
     REPO_ROOT / "futureagi" / "agentcc" / "connector_catalog" / "catalog.json"
 )
-ALLOWED_DJANGO_DIR_ENTRIES = frozenset({"catalog.json", "README.md"})
+ALLOWED_DJANGO_DIR_ENTRIES = frozenset({"catalog.json", "catalog.json.gz", "README.md"})
 
 BUNDLE_SCHEMA = "connector-catalog-bundle/v1"
 BUNDLE_KEYS = frozenset(
@@ -50,6 +54,7 @@ BLOCKED_FIXED_REST_HOSTS: dict[str, str] = {
     "codeberg.org": "public Forgejo hosting instance",
     "try.access.worldpay.com": "vendor test/try environment",
     "demo.goharbor.io": "public Harbor demo instance",
+    "registry.goharbor.io": "public Harbor registry instance",
 }
 
 SELF_HOSTED_APP_IDS: frozenset[str] = frozenset(
@@ -63,13 +68,17 @@ SELF_HOSTED_APP_IDS: frozenset[str] = frozenset(
         "harbor",
         "harbor-registry",
         "moodle",
+        "moodle-lms",
         "nextcloud",
         "mattermost",
+        "orthanc-dicom",
         "sonarqube",
         "argocd",
         "grafana",
         "prometheus",
+        "prometheus-api",
         "backstage",
+        "backstage-spotify",
         "gitlab-self-hosted",
     }
 )
@@ -86,6 +95,14 @@ NON_PRODUCTION_HOST_PREFIXES: tuple[str, ...] = (
     "staging-",
     "stage-",
     "dev-",
+)
+# Official production API hosts whose vendor hostname has a "dev" label. These
+# lists mirror the gateway's runtime L1 rule (knownFixedNonCustomerHosts,
+# selfHostedAppIDs, knownProductionDevHosts in
+# agentcc-gateway/internal/connectorcatalog/manifest/l1.go), so this check never
+# refuses a bundle the gateway loads.
+KNOWN_PRODUCTION_DEV_HOSTS: frozenset[str] = frozenset(
+    {"dev.azure.com", "dev.to", "dev.dixa.io", "dev.slicktext.com", "dev.zuplo.com"}
 )
 
 
@@ -148,12 +165,18 @@ def _check_rest_provider_origins(doc: dict[str, Any], label: str) -> list[str]:
                 )
                 continue
             labels = host.split(".")
+            # The final label is the TLD, so production .dev domains such as
+            # api.depot.dev pass while dev.example.com does not.
+            checked = labels[:-1] if len(labels) >= 2 else labels
             bad_label = next(
                 (
                     lbl
-                    for lbl in labels
-                    if lbl in NON_PRODUCTION_HOST_LABELS
-                    or lbl.startswith(NON_PRODUCTION_HOST_PREFIXES)
+                    for lbl in checked
+                    if (
+                        lbl in NON_PRODUCTION_HOST_LABELS
+                        or lbl.startswith(NON_PRODUCTION_HOST_PREFIXES)
+                    )
+                    and not (lbl == "dev" and host in KNOWN_PRODUCTION_DEV_HOSTS)
                 ),
                 None,
             )
@@ -372,6 +395,28 @@ def summarize_bundle_drift(
     return lines
 
 
+def resolve_bundle(path: Path) -> Path | None:
+    """Return the committed bundle at path, else its gzip form (path + ".gz"), else None.
+
+    The plain file wins when both exist, the order Django's catalog view reads them in.
+    """
+    if path.is_file():
+        return path
+    if path.suffix != ".gz":
+        gz_path = path.with_name(path.name + ".gz")
+        if gz_path.is_file():
+            return gz_path
+    return None
+
+
+def read_bundle_bytes(path: Path) -> bytes:
+    """Read a bundle file, decompressing it when it is a .gz file."""
+    raw = path.read_bytes()
+    if path.suffix == ".gz":
+        return gzip.decompress(raw)
+    return raw
+
+
 def check_parity(
     gateway_path: Path,
     django_path: Path,
@@ -379,30 +424,31 @@ def check_parity(
     require_present: bool = False,
 ) -> tuple[bool, list[str]]:
     """Verify byte-for-byte parity and envelope validity between gateway and Django bundles."""
-    gw_exists = gateway_path.is_file()
-    dj_exists = django_path.is_file()
+    gw_file = resolve_bundle(gateway_path)
+    dj_file = resolve_bundle(django_path)
 
-    if not gw_exists and not dj_exists:
+    if gw_file is None and dj_file is None:
         if require_present:
             return False, [
-                f"gateway bundle missing: {gateway_path}",
-                f"django bundle missing: {django_path}",
+                f"gateway bundle missing: {gateway_path} (or {gateway_path.name}.gz)",
+                f"django bundle missing: {django_path} (or {django_path.name}.gz)",
             ]
         return True, [
             "no committed connector catalog bundles found; parity check skipped"
         ]
 
     problems: list[str] = []
-    if not gw_exists:
+    if gw_file is None:
         problems.append(
             f"gateway bundle missing while Django copy exists: {gateway_path}"
         )
-    if not dj_exists:
+    if dj_file is None:
         problems.append(
             f"Django catalog copy missing while gateway bundle exists: {django_path}"
         )
-    if problems:
+    if problems or gw_file is None or dj_file is None:
         return False, problems
+    gateway_path, django_path = gw_file, dj_file
 
     django_dir = django_path.parent
     if django_dir.is_dir():
@@ -416,8 +462,11 @@ def check_parity(
                 f"unexpected entry in {django_dir}: {name} (directory holds only catalog.json and README.md)"
             )
 
-    gw_bytes = gateway_path.read_bytes()
-    dj_bytes = django_path.read_bytes()
+    try:
+        gw_bytes = read_bundle_bytes(gateway_path)
+        dj_bytes = read_bundle_bytes(django_path)
+    except (OSError, EOFError) as exc:
+        return False, problems + [f"cannot read connector catalog bundle: {exc}"]
 
     gw_doc, gw_errs = parse_and_validate_bundle(gw_bytes, str(gateway_path))
     dj_doc, dj_errs = parse_and_validate_bundle(dj_bytes, str(django_path))
@@ -441,19 +490,29 @@ def check_parity(
 
 
 def sync_bundle(gateway_path: Path, django_path: Path) -> tuple[bool, list[str]]:
-    """Copy the validated gateway bundle byte-for-byte into the Django copy path."""
-    if not gateway_path.is_file():
+    """Copy the validated gateway bundle byte-for-byte into the Django copy path.
+
+    A gzip gateway bundle is copied as is to the Django path's .gz form.
+    """
+    gw_file = resolve_bundle(gateway_path)
+    if gw_file is None:
         return False, [
             f"gateway bundle not found at {gateway_path}; run `go run ./cmd/agentcc-catalog build` first"
         ]
-    raw = gateway_path.read_bytes()
-    doc, errs = parse_and_validate_bundle(raw, str(gateway_path))
+    raw = gw_file.read_bytes()
+    try:
+        bundle_bytes = read_bundle_bytes(gw_file)
+    except (OSError, EOFError) as exc:
+        return False, [f"cannot read connector catalog bundle {gw_file}: {exc}"]
+    doc, errs = parse_and_validate_bundle(bundle_bytes, str(gw_file))
     if errs:
         return False, errs
+    if gw_file.suffix == ".gz" and django_path.suffix != ".gz":
+        django_path = django_path.with_name(django_path.name + ".gz")
     django_path.parent.mkdir(parents=True, exist_ok=True)
     django_path.write_bytes(raw)
     return True, [
-        f"synced {gateway_path} -> {django_path} "
+        f"synced {gw_file} -> {django_path} "
         f"(version {doc['version']}, sha256 {doc['sha256'][:12]}, {len(raw)} bytes)"
     ]
 
@@ -486,7 +545,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require-present",
         action="store_true",
-        help="Fail --check if neither bundle file exists on disk",
+        help="Fail --check if neither bundle file (plain or .gz) exists on disk",
     )
     args = parser.parse_args(argv)
 
