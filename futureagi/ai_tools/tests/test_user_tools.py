@@ -1912,11 +1912,13 @@ def test_an_invite_for_a_new_address_writes_only_the_pending_invite(
     assert invite_inserts, sqls
     assert user_locks, sqls
     assert not user_inserts, sqls
-    assert not membership_locks, sqls
+    # Inviter membership is locked in canonical order after the invite row to
+    # guard against concurrent demotion; no target user or seat row is created.
+    assert membership_locks, sqls
     assert not seat_locks, sqls
-    # The scoped locking lookup finds no row; only the pending invite is
-    # written, with no User account created.
-    assert user_locks[0] < invite_locks[0] < invite_inserts[0], sqls
+    assert user_locks[0] < invite_locks[0] < invite_inserts[0] < membership_locks[0], (
+        sqls
+    )
     assert not User.objects.filter(email=email).exists()
     invite = OrganizationInvite.objects.get(
         organization=tool_context.organization, target_email=email

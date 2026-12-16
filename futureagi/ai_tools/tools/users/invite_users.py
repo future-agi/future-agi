@@ -409,6 +409,35 @@ class InviteUsersTool(BaseTool):
                     # This is the one gate before any write to that invite:
                     # the merge, the expiry refresh and the accept below
                     # all act on it only past here.
+                    # Lock the inviter's (and any in-org target's) organization
+                    # memberships in canonical pk order after the invite row so
+                    # a concurrent demotion is always observed before any write.
+                    from accounts.services.member_role_service import locked_org_level
+
+                    lock_member_user_ids = (
+                        [inviter.pk]
+                        if found_user is None
+                        else [inviter.pk, found_user.pk]
+                    )
+                    all_locked_memberships = list(
+                        OrganizationMembership._base_manager.select_for_update()
+                        .filter(
+                            user_id__in=lock_member_user_ids,
+                            organization=org,
+                        )
+                        .order_by("id")
+                    )
+                    inviter_level = locked_org_level(
+                        inviter, org, all_locked_memberships
+                    )
+                    if inviter_level < Level.ADMIN or (
+                        is_org_role
+                        and not can_invite_at_level(inviter_level, org_level)
+                    ):
+                        raise _AddressRefused(
+                            "You do not have permission to invite users at this role."
+                        )
+
                     if pending_invite and not may_replace_pending_invite(
                         inviter, inviter_level, pending_invite
                     ):
@@ -424,29 +453,6 @@ class InviteUsersTool(BaseTool):
                         # The account here, locked above before the invite.
                         target_user = found_user
                         status = "existing"
-
-                        from accounts.services.member_role_service import (
-                            locked_org_level,
-                        )
-
-                        all_locked_memberships = list(
-                            OrganizationMembership._base_manager.select_for_update()
-                            .filter(
-                                user_id__in=[inviter.pk, target_user.pk],
-                                organization=org,
-                            )
-                            .order_by("id")
-                        )
-                        inviter_level = locked_org_level(
-                            inviter, org, all_locked_memberships
-                        )
-                        if inviter_level < Level.ADMIN or (
-                            is_org_role
-                            and not can_invite_at_level(inviter_level, org_level)
-                        ):
-                            raise _AddressRefused(
-                                "You do not have permission to invite users at this role."
-                            )
 
                         membership_rows = [
                             row
