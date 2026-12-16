@@ -72,6 +72,7 @@ import {
 } from "./askFilter";
 import { sourceViewTitle } from "./askLinks";
 import { scopeWords } from "./askFormat";
+import { inAppHref } from "./askOrigin";
 
 const asDraft = (entry) => draftsFromQuestions([entry])[0];
 
@@ -80,9 +81,7 @@ const asDraft = (entry) => draftsFromQuestions([entry])[0];
 // of this app.
 const handoffBack = (seed) => {
   const back = seed?.back;
-  const href = typeof back?.href === "string" ? back.href : "";
-  const inApp = href.startsWith("/") && !href.startsWith("//");
-  return back?.from && inApp ? back : null;
+  return back?.from && inAppHref(back.href) ? back : null;
 };
 
 // What a topic's hand-off wrote its question from, for the banner's ⓘ.

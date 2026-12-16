@@ -343,6 +343,8 @@ def test_a_start_without_an_origin_keeps_none(
     [
         ({**TOPIC_ORIGIN, "href": "https://example.com/topic"}, "href"),
         ({**TOPIC_ORIGIN, "href": "//example.com/topic"}, "href"),
+        ({**TOPIC_ORIGIN, "href": "/\\example.com/topic"}, "href"),
+        ({**TOPIC_ORIGIN, "href": "/\t/example.com/topic"}, "href"),
         ({**TOPIC_ORIGIN, "split": {"by": "prompt_version"}}, "split"),
         ({**TOPIC_ORIGIN, "split": {"by": "window"}}, "split"),
         ({**TOPIC_ORIGIN, "kind": "elsewhere"}, "kind"),

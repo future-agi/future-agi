@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  inAppHref,
   originBack,
   originFromSeed,
   originProblem,
@@ -83,6 +84,10 @@ describe("where a handed-over question came from", () => {
     const back = { href: "https://example.com", from: "From Sessions" };
     expect(originFromSeed({ unit: "sessions", back })).toBeNull();
     expect(originBack({ label: "Away", href: "//example.com" })).toBeNull();
+    expect(originBack({ label: "Away", href: "/\\example.com" })).toBeNull();
+    expect(originBack({ label: "Away", href: "/\t/example.com" })).toBeNull();
+    expect(inAppHref("/\\example.com")).toBe(false);
+    expect(inAppHref(WHY_PAGE)).toBe(true);
     expect(originBack({ label: "The explanation", href: WHY_PAGE })).toEqual({
       label: "The explanation",
       href: WHY_PAGE,

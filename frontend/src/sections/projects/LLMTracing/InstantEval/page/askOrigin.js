@@ -7,8 +7,18 @@ const VIEW_WORDS = /^From (Traces|Spans|Sessions|Users)$/;
 // The explanation's own lanes, as the summary's split names them.
 const SPLIT_BY = { prompt: "prompt_version", model: "model" };
 
-const inApp = (href) =>
-  typeof href === "string" && href.startsWith("/") && !href.startsWith("//");
+/**
+ * Whether a link leads to a page of this app. Browsers read "\" as "/" and
+ * drop tabs and line breaks, so "/\host" or "/<tab>/host" would leave the
+ * app just as "//host" does.
+ */
+export const inAppHref = (href) =>
+  typeof href === "string" &&
+  href.startsWith("/") &&
+  !href.startsWith("//") &&
+  ![...href].some((char) => char === "\\" || char < " ");
+
+const inApp = inAppHref;
 
 const text = (value, max) =>
   typeof value === "string" && value.trim()

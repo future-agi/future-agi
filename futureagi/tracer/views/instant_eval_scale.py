@@ -435,7 +435,13 @@ class InstantEvalOriginSerializer(serializers.Serializer):
 
     def validate_href(self, value):
         value = (value or "").strip()
-        if value and (not value.startswith("/") or value.startswith("//")):
+        # Browsers read "\" as "/" and drop tabs and line breaks, so "/\host"
+        # or "/<tab>/host" would leave the app just as "//host" does.
+        if value and (
+            not value.startswith("/")
+            or value.startswith("//")
+            or any(char == "\\" or char < " " for char in value)
+        ):
             raise serializers.ValidationError("The way back is a path in this app.")
         return value
 
