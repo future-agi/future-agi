@@ -162,6 +162,7 @@ from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
     read_trace_context_evidence,
     read_trace_spans,
+    session_context_for_run,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
@@ -8189,6 +8190,9 @@ class EvalPlayGroundAPIView(APIView):
                         "playground_trace_context_unavailable",
                         error_type=type(_e).__name__,
                     )
+            _resolved_session_loaded = False
+            _resolved_session_fields: dict[str, object] | None = None
+            _resolved_session_project_id: str | None = None
             if session_context is None and _session_id:
                 try:
                     from tracer.models.project import Project
@@ -8203,29 +8207,44 @@ class EvalPlayGroundAPIView(APIView):
                     # PG_ORM_READ_MIGRATION), NOT PG ``TraceSession``: a net-new
                     # session (first seen post-flip) has no PG row, and a straddler
                     # queried by its NEW deterministic id would 404 the old
-                    # ``.first()``. ``resolve_session_fields`` is remap-aware
-                    # (straddler old|new id → ONE survivor) and returns
-                    # external_session_id / first_seen / project_id / bookmarked /
-                    # display_name. Absent → ``_ss_fields`` is None → behave like
-                    # the old ``.first()`` returning None (session_context stays
-                    # None, no error). The org-scope the old ``project__organization
-                    # =org`` filter enforced is reproduced by validating the
-                    # CH-derived project_id belongs to ``org`` (mirrors the span_id
-                    # / Project.exists() guard above) — so a net-new session in
-                    # another tenant cannot leak.
-                    _ss_fields = resolve_session_fields([_session_id]).get(
-                        str(_session_id)
+                    # ``.first()``. Pin ``resolve_session_fields`` to the caller's
+                    # organization projects before querying ClickHouse so missing
+                    # and cross-organization sessions take the same query and code
+                    # path with no extra overlay or project-existence lookup. An
+                    # empty project list omits the WHERE filter, so skip the lookup
+                    # when the organization has no projects.
+                    _ss_org_project_ids = [
+                        str(p)
+                        for p in Project.objects.filter(organization=org).values_list(
+                            "id", flat=True
+                        )
+                    ]
+                    _ss_org_project_id_set = set(_ss_org_project_ids)
+                    _ss_fields = (
+                        resolve_session_fields(
+                            [_session_id], project_ids=_ss_org_project_ids
+                        ).get(str(_session_id))
+                        if _ss_org_project_ids
+                        else None
                     )
                     _ss_project_id = (
-                        _ss_fields.get("project_id") if _ss_fields else None
+                        cast("str | None", _ss_fields.get("project_id"))
+                        if _ss_fields
+                        else None
                     )
                     _ss_in_org = (
                         bool(_ss_project_id)
-                        and Project.objects.filter(
-                            id=_ss_project_id, organization=org
-                        ).exists()
+                        and str(_ss_project_id) in _ss_org_project_id_set
                     )
-                    if _ss_fields and _ss_in_org:
+                    _resolved_session_loaded = True
+                    _resolved_session_fields = _ss_fields if _ss_in_org else None
+                    _resolved_session_project_id = (
+                        str(_ss_project_id) if _ss_in_org else None
+                    )
+                    if (
+                        _ss_fields is not None
+                        and _resolved_session_project_id is not None
+                    ):
                         # The builder's span read expects the survivor id, not
                         # a remapped alias. Resolve only after the project check.
                         with get_reader() as reader:
@@ -8237,7 +8256,7 @@ class EvalPlayGroundAPIView(APIView):
                         session_context = build_session_context(
                             TraceSession(
                                 id=_canonical_session_id,
-                                project_id=_ss_project_id,
+                                project_id=_resolved_session_project_id,
                                 name=(
                                     _ss_fields["display_name"]
                                     or _ss_fields["external_session_id"]
@@ -8246,8 +8265,16 @@ class EvalPlayGroundAPIView(APIView):
                                 created_at=_ss_fields["first_seen"],
                             )
                         )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch session {_session_id}: {_e}")
+                        if session_context is not None:
+                            session_context = session_context_for_run(
+                                session_context, org
+                            )
+                except Exception as _e:  # noqa: BLE001 - no session context then
+                    session_context = None
+                    logger.warning(
+                        "playground_session_context_unavailable",
+                        error_type=type(_e).__name__,
+                    )
 
             # Resolve session-level dotted-path mapping server-side.
             # The TaskLivePreview session branch sends `mapping_paths`
@@ -8300,28 +8327,33 @@ class EvalPlayGroundAPIView(APIView):
                 # whose project is outside ``org`` is treated as absent.
                 # Pinned to the org's projects, as the span_id branch is. An
                 # empty list would add no filter, so it answers "not found".
-                _map_org_project_ids = [
-                    str(p)
-                    for p in Project.objects.filter(organization=org).values_list(
-                        "id", flat=True
+                if _resolved_session_loaded:
+                    _map_fields = _resolved_session_fields
+                    _map_project_id = _resolved_session_project_id
+                else:
+                    _map_org_project_ids = [
+                        str(p)
+                        for p in Project.objects.filter(organization=org).values_list(
+                            "id", flat=True
+                        )
+                    ]
+                    if not _map_org_project_ids:
+                        return self._gm.bad_request(f"Session {_session_id} not found")
+                    _map_fields = resolve_session_fields(
+                        [_session_id], project_ids=_map_org_project_ids
+                    ).get(str(_session_id))
+                    _map_project_id = (
+                        cast("str | None", _map_fields.get("project_id"))
+                        if _map_fields
+                        else None
                     )
-                ]
-                if not _map_org_project_ids:
-                    return self._gm.bad_request(f"Session {_session_id} not found")
-                _map_fields = resolve_session_fields(
-                    [_session_id], project_ids=_map_org_project_ids
-                ).get(str(_session_id))
-                _map_project_id = (
-                    cast("str | None", _map_fields.get("project_id"))
-                    if _map_fields
-                    else None
-                )
-                if _map_fields is None or not (
-                    _map_project_id
-                    and Project.objects.filter(
-                        id=_map_project_id, organization=org
-                    ).exists()
-                ):
+                    if not (
+                        _map_project_id
+                        and str(_map_project_id) in set(_map_org_project_ids)
+                    ):
+                        _map_fields = None
+                        _map_project_id = None
+                if _map_fields is None or not _map_project_id:
                     return self._gm.bad_request(f"Session {_session_id} not found")
                 _ss_for_mapping = TraceSession(
                     id=_session_id,
@@ -8351,7 +8383,11 @@ class EvalPlayGroundAPIView(APIView):
                             template_id,
                         )
                 except ValueError as ve:
-                    return self._gm.bad_request(str(ve))
+                    logger.warning(
+                        "eval_playground_session_mapping_failed",
+                        error_type=type(ve).__name__,
+                    )
+                    return self._gm.bad_request("Session mapping could not be resolved")
                 except TraceSpansUnavailable as _unavailable:
                     logger.warning(
                         "playground_session_mapping_recordings_unavailable",
