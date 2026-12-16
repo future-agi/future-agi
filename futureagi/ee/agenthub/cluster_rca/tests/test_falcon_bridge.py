@@ -1227,7 +1227,9 @@ class TestHeldTerminalStepThroughTheConsumer:
                 task._rca_stop_event.is_set(),
                 task._rca_access_ended.is_set(),
             )
-            running["workspace_check_passed"] = await consumer._workspace_still_allowed()
+            running[
+                "workspace_check_passed"
+            ] = await consumer._workspace_still_allowed()
 
         def last_turn():
             # Runs in the worker thread, as the agent's concluding step. It
