@@ -4517,7 +4517,10 @@ def check_creation_credentials(
 
         raise HostedHarnessError(
             "agent_preflight_failed",
-            preflight_failure_message(report),
+            preflight_failure_message(
+                report,
+                source_kind=str((payload.get("source") or {}).get("kind") or ""),
+            ),
             status_code=422,
             details={"preflight_report": public_preflight_report(report)},
         )

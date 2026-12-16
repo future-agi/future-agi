@@ -2535,6 +2535,13 @@ _SOURCE_FIX_HINTS = {
     ),
 }
 
+_GITHUB_SOURCE_FIX_HINTS = {
+    "source_archive_too_large": (
+        "Upload only the agent's folder as an archive instead of connecting"
+        " the full repository"
+    ),
+}
+
 
 def _check(
     check_id,
@@ -2666,13 +2673,18 @@ def _preflight_checks(
             )
         )
     elif source_error is not None:
+        fix = (
+            _GITHUB_SOURCE_FIX_HINTS.get(source_error.code)
+            if source_kind == "github"
+            else None
+        ) or _SOURCE_FIX_HINTS.get(source_error.code, source_error.message)
         checks.append(
             _check(
                 "source",
                 "Source reachable",
                 "failed",
                 source_error.message,
-                fix=_SOURCE_FIX_HINTS.get(source_error.code, source_error.message),
+                fix=fix,
             )
         )
     else:

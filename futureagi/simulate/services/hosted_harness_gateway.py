@@ -3799,7 +3799,8 @@ def acquire_source_archive(
         if archive.tell() > max_bytes:
             raise HostedHarnessError(
                 "source_archive_too_large",
-                "compressed source exceeds the hosted source limit",
+                "The GitHub repository exceeds the hosted source size limit."
+                " Upload only the agent's folder as an archive.",
                 status_code=413,
             )
         body = archive.getvalue()
