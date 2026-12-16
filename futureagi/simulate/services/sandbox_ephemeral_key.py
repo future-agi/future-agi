@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import threading
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -46,6 +47,10 @@ _ACTIVE_KEY_IDS: dict[str, str] = {}
 # answered had no copy of the key and recorded its revocation for every replica
 # (agentcc.services.auth_bridge counts the same answer as revoked).
 _KEY_GONE_CODES = frozenset({"key_not_held_tombstoned"})
+# A replica without a copy of the key only broadcasts the revoke by id and
+# answers this; another try may reach a replica that holds the key.
+_REVOKE_RETRY_CODES = frozenset({"revocation_not_broadcast"})
+_REVOKE_RETRY_DELAYS_SECONDS = (0.5, 1.0, 2.0)
 
 
 @dataclass(frozen=True)
@@ -239,6 +244,9 @@ def issue_ephemeral_sandbox_key(
         "expires_at": expires_at.isoformat(),
         "ttl_seconds": str(clamped_ttl),
         "max_spend_usd": f"{spend_cap:.2f}",
+        # The gateway enforces and reports the cap from these two entries.
+        "budget_limit_usd": f"{spend_cap:.2f}",
+        "budget_period": "grant",
     }
     try:
         resp = client.create_key(
@@ -313,29 +321,37 @@ def revoke_ephemeral_sandbox_key(run_id: str, *, key_id: str | None = None) -> b
 
     from agentcc.services.gateway_client import GatewayClientError
 
-    try:
-        client.revoke_key(resolved_id)
-    except (
-        GatewayClientError,
-        httpx.HTTPError,
-        OSError,
-        ValueError,
-        TypeError,
-        RuntimeError,
-    ) as exc:
-        gone = (
-            getattr(exc, "status_code", None) == 404
-            or getattr(exc, "error_code", None) in _KEY_GONE_CODES
-        )
-        if not gone:
-            logger.warning(
-                "sandbox_ephemeral_key_revoke_failed",
-                run_id=run_id,
-                key_id=resolved_id,
-                error_type=type(exc).__name__,
-            )
-            _forget_key_id_in_memory(run_id, resolved_id)
-            return False
+    delays = iter(_REVOKE_RETRY_DELAYS_SECONDS)
+    while True:
+        try:
+            client.revoke_key(resolved_id)
+            break
+        except (
+            GatewayClientError,
+            httpx.HTTPError,
+            OSError,
+            ValueError,
+            TypeError,
+            RuntimeError,
+        ) as exc:
+            error_code = getattr(exc, "error_code", None)
+            if (
+                getattr(exc, "status_code", None) == 404
+                or error_code in _KEY_GONE_CODES
+            ):
+                break
+            delay = next(delays, None) if error_code in _REVOKE_RETRY_CODES else None
+            if delay is None:
+                logger.warning(
+                    "sandbox_ephemeral_key_revoke_failed",
+                    run_id=run_id,
+                    key_id=resolved_id,
+                    error_type=type(exc).__name__,
+                    error_code=error_code,
+                )
+                _forget_key_id_in_memory(run_id, resolved_id)
+                return False
+            time.sleep(delay)
     # Only clear tracked state matching resolved_id so a late abort cannot erase a newer attempt's key.
     _pop_key_id(run_id, expected_key_id=resolved_id)
     return True
