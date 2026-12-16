@@ -1,0 +1,48 @@
+# GitBook's hosted MCP server with a personal access token as a bearer token
+# (OAuth is also offered; this record is the token path). The vendor states
+# the server has no plan-based usage quota; the GitBook API rate limit applies.
+# Pages cited (saved bytes):
+#   https://gitbook.com/docs/docs-as-code/gitbook-mcp.md  sha256 fdf586b64cb4e506a353e52d14d64c75eefffee66002b81c28097e6cebd82194  (2026-11-21)
+#   https://gitbook.com/docs/developers/gitbook-api/authentication.md  sha256 2d2eaed1cfb0f43b15d806b64fb84b45e25b47893648d33de39c095433f4496c  (2026-11-21)
+schema: "connector-manifest/v1#provider"
+app: gitbook
+id: pat
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.gitbook.com/mcp
+  variant: streamable
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent]
+auth:
+  kind: api_key
+  credentialParts:
+    - in: header
+      name: Authorization
+      prefix: "Bearer "
+      secret: true
+      label: Personal access token
+      help: "A personal access token from the Developer settings of your GitBook account. It carries the full privileges of the account that created it."
+      helpUrl: https://gitbook.com/docs/developers/gitbook-api/authentication.md
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://gitbook.com/docs/docs-as-code/gitbook-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: transport.variant
+    url: https://gitbook.com/docs/docs-as-code/gitbook-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.kind
+    url: https://gitbook.com/docs/docs-as-code/gitbook-mcp.md
+    fetchedAt: 2026-11-21
+  - fact: auth.credentialParts
+    url: https://gitbook.com/docs/docs-as-code/gitbook-mcp.md
+    fetchedAt: 2026-11-21

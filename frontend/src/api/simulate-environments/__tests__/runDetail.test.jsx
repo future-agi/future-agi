@@ -1008,6 +1008,9 @@ describe("useRunDetail", () => {
     expect(result.current.identity.status).toBe("passed");
     expect(result.current.identity.ordinal).toBe(2);
     expect(result.current.identity.name).toBe("Refund Copilot");
+    expect(result.current.identity.completedAt).toBe(
+      "2026-01-14T09:22:00.000Z",
+    );
     expect(result.current.identity.scenarioIds).toEqual([
       "scenario-a",
       "scenario-b",
@@ -2362,9 +2365,7 @@ describe("useCallTraces", () => {
       expect(traceIdsOf(result)).toEqual(["trace-first"]);
 
       await act(async () => answerSecond());
-      await waitFor(() =>
-        expect(traceIdsOf(result)).toEqual(["trace-second"]),
-      );
+      await waitFor(() => expect(traceIdsOf(result)).toEqual(["trace-second"]));
       expect(result.current.isFetching).toBe(false);
       expect(result.current.isLoading).toBe(false);
     });
@@ -2435,6 +2436,41 @@ describe("useCallTraces", () => {
     renderHook(() => useCallTraces("exec-1", null), { wrapper: makeWrapper() });
 
     expect(axios.get).not.toHaveBeenCalled();
+  });
+
+  it("keeps the client's default retry on initial load, but suppresses retries for pollRefetch", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: 1, retryDelay: 0 } },
+    });
+    const Wrapper = ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    Wrapper.propTypes = { children: PropTypes.node };
+    axios.get
+      .mockRejectedValueOnce({ statusCode: 503, result: "transient" })
+      .mockResolvedValueOnce({
+        data: {
+          project_id: "hidden-project",
+          traces: [{ trace_id: "trace-1", name: null }],
+        },
+      })
+      .mockRejectedValueOnce({ statusCode: 503, result: "poll failed" });
+
+    const { result } = renderHook(() => useCallTraces("exec-1", "call-1"), {
+      wrapper: Wrapper,
+    });
+
+    await waitFor(() =>
+      expect(result.current.traces.map((t) => t.traceId)).toEqual(["trace-1"]),
+    );
+    expect(axios.get).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await result.current.pollRefetch();
+    });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(axios.get).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -2916,6 +2952,61 @@ describe("CUA audit safety nets in runDetail", () => {
     });
     expect(mapped.durationS).toBe(69);
   });
+
+  it("keeps a pending run waiting for capacity stoppable and maps capacityQueue", async () => {
+    axios.get.mockResolvedValue({
+      status: 200,
+      data: {
+        execution: {
+          id: "ex-waiting-capacity",
+          status: "pending",
+          agent_type: "text",
+          capacity_queue: {
+            state: "waiting_for_capacity",
+            position: 3,
+            reason: "platform_capacity",
+          },
+          summary: {
+            total: 2,
+            outcomes: { passed: 2, failed: 0, queued: 0, in_progress: 0 },
+          },
+        },
+        summary: { scoring: { pending: 0 } },
+        results: [],
+      },
+    });
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const w = ({ children }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(
+      () => useRunDetail("rt-1", "ex-waiting-capacity"),
+      { wrapper: w },
+    );
+    await waitFor(() => expect(result.current.identity).not.toBeNull());
+    expect(result.current.identity.runState).toBe("waiting_for_capacity");
+    expect(result.current.identity.stoppable).toBe(true);
+    expect(result.current.identity.capacityQueue).toEqual({
+      state: "waiting_for_capacity",
+      position: 3,
+      reason: "platform_capacity",
+    });
+  });
+
+  it("maps ttfw_ms, media_connected_offset_ms, and provider_end_reason in mapCallDetail", () => {
+    const mapped = mapCallDetail({
+      id: "call-retell",
+      ttfw_ms: 1500,
+      media_connected_offset_ms: 12_000,
+      provider_end_reason: "inactivity",
+      transcript: [],
+    });
+    expect(mapped.stats.ttfwMs).toBe(1500);
+    expect(mapped.mediaConnectedOffsetMs).toBe(12_000);
+    expect(mapped.providerEndReason).toBe("inactivity");
+  });
 });
 
 describe("chat call detail tool-call isolation, words, and traces", () => {
@@ -3015,5 +3106,4 @@ describe("chat call detail tool-call isolation, words, and traces", () => {
     expect(toolRows).toHaveLength(1);
     expect(rows.map((row) => row.id)).toEqual(["u1", "fc-1", "a1"]);
   });
-
 });

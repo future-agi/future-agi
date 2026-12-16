@@ -20,6 +20,7 @@ from simulate.services.agent_contracts import (
     store_version_contract,
     stored_read_contract,
 )
+from simulate.services.agent_reading import MODEL_ERROR, gateway_failure_kind
 from simulate.services.agent_reading_sandbox import ReadOutcome, read_version
 from simulate.services.agent_setup import AgentStoreError, store_agent, stored_agent
 from simulate.services.connected_agent_config import CONNECTION_ERRORS
@@ -153,6 +154,9 @@ def supersede(version_id: Any) -> list[str]:
                 preflight_report=report,
                 updated_at=timezone.now(),
             )
+            from simulate.services.harness_held_builds import release_on_commit
+
+            release_on_commit(older_id)
         superseded.append(str(older_id))
         logger.info(
             "agent_version_superseded",
@@ -448,6 +452,9 @@ def fail(version_id: Any, *, code: str, message: str, retryable: bool) -> None:
             preflighted_at=now,
             updated_at=now,
         )
+        from simulate.services.harness_held_builds import release_on_commit
+
+        release_on_commit(version_id)
     logger.info("agent_version_failed", version_id=str(version_id), code=code)
 
 
@@ -715,6 +722,15 @@ def _call_limit_stage(spend: Any) -> tuple[int | None, int | None] | None:
     return max(exhausted or counted, key=lambda one: one[0] or 0)
 
 
+def reading_provider_failure(reading: Mapping[str, Any] | None) -> dict[str, str]:
+    if not isinstance(reading, Mapping) or reading.get("code") != MODEL_ERROR:
+        return {}
+    details = reading.get("details")
+    status = details.get("status") if isinstance(details, Mapping) else None
+    kind = gateway_failure_kind(status)
+    return {"provider_failure": kind} if kind else {}
+
+
 def reading_call_counts(reading: Mapping[str, Any] | None) -> dict[str, int]:
     """Safe positive integer ``calls`` / ``limit`` from a reading record's
     failure ``details`` or ``spend`` summary."""
@@ -764,6 +780,7 @@ def check_failure(runtime: HarnessAgentVersionRuntime | None) -> dict[str, Any] 
             "message": str(reading.get("message") or ""),
             "retryable": bool(reading.get("retryable")),
             **reading_call_counts(reading),
+            **reading_provider_failure(reading),
         }
     if report.get("error"):
         error_code = str(report["error"])

@@ -1,0 +1,43 @@
+schema: "connector-manifest/v1#provider"
+app: "flagsmith-mcp"
+id: "vendor-mcp"
+version: "1.0.0"
+kind: "vendor_mcp"
+publisher: "vendor"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://mcp.flagsmith.com/mcp"
+  era: "auto"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Flagsmith Flags MCP MCP token"
+      help: "MCP access token from your Flagsmith Flags MCP workspace."
+      helpUrl: "https://docs.flagsmith.com/clients/rest"
+tools:
+  source: "upstream_mcp"
+  defaultPosture: "ask"
+pricing:
+  model: "vendor_plan"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "transport.url"
+    url: "https://docs.flagsmith.com/clients/rest"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "project44"
+version: "1.0.0"
+name: "project44"
+description: "Track real-time multimodal truckload, LTL, rail, and ocean freight ETAs via project44 Movement."
+vendor:
+  name: "project44"
+  domains:
+    - "project44.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "supply-chain"
+  - "visibility"
+  - "freight"
+tags:
+  - "project44"
+  - "ltl"
+  - "tl"
+  - "eta"
+docsUrl: "https://developers.project44.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.project44.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

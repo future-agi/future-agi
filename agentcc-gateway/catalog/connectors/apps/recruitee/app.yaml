@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "recruitee"
+version: "1.0.0"
+name: "Recruitee"
+description: "Collaborative ATS for job offers, candidate talent pools, and interview notes."
+vendor:
+  name: "Tellent"
+  domains:
+    - "recruitee.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "ats"
+  - "recruiting"
+  - "collaborative-hiring"
+tags:
+  - "recruitee"
+  - "tellent"
+  - "offers"
+  - "talent-pools"
+docsUrl: "https://docs.recruitee.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.recruitee.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

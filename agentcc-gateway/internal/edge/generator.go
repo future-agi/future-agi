@@ -17,7 +17,7 @@ const WorkerVersion = "2"
 // The worker handles:
 // - Geographic routing to the nearest backend region
 // - Weighted load balancing across regions
-// - Edge caching using the Cache API
+// - Edge caching using the Cache API, keyed per caller credential
 // - Header forwarding including auth
 // - SSE streaming passthrough
 func Generate(cfg config.EdgeConfig) string {
@@ -161,6 +161,11 @@ function parseCacheControl(headerValue) {
   return directives;
 }
 
+// x-agentcc-cache values meaning the gateway's own response cache handled the
+// request for this org: the org opted in and the request was cacheable. Any
+// other value ("skip", "skip_org_disabled", none) is never stored at the edge.
+const GATEWAY_CACHEABLE = new Set(["miss", "hit_exact", "hit_semantic"]);
+
 // Check whether the gateway response explicitly authorizes edge caching.
 function isResponseEdgeCacheable(proxyResponse) {
   if (proxyResponse.status !== 200) return false;
@@ -168,6 +173,7 @@ function isResponseEdgeCacheable(proxyResponse) {
   if (!etag) return false;
   const agentccCache = (proxyResponse.headers.get("x-agentcc-cache") || "").toLowerCase();
   if (agentccCache.startsWith("skip")) return false;
+  if (!GATEWAY_CACHEABLE.has(agentccCache)) return false;
   const varyValues = (proxyResponse.headers.get("vary") || "")
     .split(",")
     .map(v => v.trim());

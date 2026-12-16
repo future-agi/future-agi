@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "circle-so"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/circle-so/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Token "
+      secret: true
+      label: "Circle API key"
+      help: "API credential from your Circle developer settings."
+      helpUrl: "https://api-headless.circle.so/"
+  verify:
+    tool: "list_circle_spaces"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api-headless.circle.so/"
+    format: "openapi-3"
+    sha256: "5346e1491a9accafeeabb016152657d45f0c8bd37fb2eb4f699303559bf222ce"
+    licence: "Vendor API specification at circle.so"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api-headless.circle.so/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

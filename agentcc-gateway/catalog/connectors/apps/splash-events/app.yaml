@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "splash-events"
+version: "1.0.0"
+name: "Splash"
+description: "Field-marketing event platform scaling branded executive dinners, roadshows, and RSVP tracking."
+vendor:
+  name: "Cvent"
+  domains:
+    - "splashthat.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "event-marketing"
+  - "field-marketing"
+  - "b2b-events"
+tags:
+  - "field-events"
+  - "rsvps"
+  - "brand-templates"
+  - "demand-gen"
+docsUrl: "https://developers.splashthat.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.splashthat.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

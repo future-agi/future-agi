@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "hume-ai"
+version: "1.0.0"
+name: "Hume AI"
+description: "Empathic Voice Interface (EVI) configs and multimodal expression measurement."
+vendor:
+  name: "Hume AI"
+  domains:
+    - "hume.ai"
+eeCategory: "research"
+group: "other"
+categories:
+  - "voice-ai"
+  - "emotion-ai"
+  - "multimodal-ai"
+tags:
+  - "hume"
+  - "evi"
+  - "prosody"
+  - "voice"
+docsUrl: "https://dev.hume.ai"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://dev.hume.ai"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

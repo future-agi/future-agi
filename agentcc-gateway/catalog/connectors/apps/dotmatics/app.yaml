@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dotmatics"
+version: "1.0.0"
+name: "Dotmatics"
+description: "Manage small-molecule compound registration, SAR screening data, and notebooks in Dotmatics."
+vendor:
+  name: "Dotmatics"
+  domains:
+    - "dotmatics.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "biotech"
+  - "cheminformatics"
+  - "drug-discovery"
+tags:
+  - "dotmatics"
+  - "smiles"
+  - "sar"
+  - "screening"
+docsUrl: "https://docs.dotmatics.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dotmatics.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

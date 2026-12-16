@@ -85,7 +85,11 @@ class AgentccSessionSerializer(serializers.Serializer):
 
     session_id = serializers.CharField()
     request_count = serializers.IntegerField()
-    total_cost = serializers.DecimalField(max_digits=12, decimal_places=6)
+    priced_request_count = serializers.IntegerField(default=0)
+    unpriced_request_count = serializers.IntegerField(default=0)
+    total_cost = serializers.DecimalField(
+        max_digits=12, decimal_places=6, allow_null=True
+    )
     total_tokens = serializers.IntegerField()
     avg_latency = serializers.FloatField()
     first_request_at = serializers.DateTimeField()

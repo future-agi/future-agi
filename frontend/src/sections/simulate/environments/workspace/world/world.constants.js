@@ -95,7 +95,9 @@ export const WORLD_COPY = {
 
 export const isWritingWorld = (env) => env?.buildStatus === "building";
 
-export const isConnectOnly = (env) => env?.agentMode === "connect_only";
+export const isConnectOnly = (env) =>
+  env?.agentMode === "connect_only" &&
+  !["github", "archive"].includes(env?.source?.kind);
 
 export function worldTableCount(env) {
   if (isConnectOnly(env)) return 0;

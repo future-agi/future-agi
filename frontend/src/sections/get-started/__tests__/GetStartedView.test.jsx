@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 
 // The setup-status request; each test sets its response.
 const getTabs = vi.fn();
@@ -33,7 +34,7 @@ const tabWrites = vi.fn();
 vi.mock("src/routes/hooks", async () => {
   const React = await import("react");
   return {
-    useSearchParams: (defaults) => {
+    useSearchParams: (defaults = {}) => {
       const [value, setValue] = React.useState(defaults);
       return [
         value,
@@ -83,9 +84,11 @@ const makeClient = (overrides = {}) =>
 
 function renderView(client) {
   return render(
-    <QueryClientProvider client={client}>
-      <GetStartedView />
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={client}>
+        <GetStartedView />
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
 }
 
@@ -160,9 +163,11 @@ describe("GetStartedView setup steps", () => {
     );
     act(() => pickTab("inviteTeamMembers"));
     view.rerender(
-      <QueryClientProvider client={client}>
-        <GetStartedView />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <GetStartedView />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     expect(screen.getByTestId("setup-steps")).toHaveTextContent(
       "tab:inviteTeamMembers",
@@ -175,9 +180,11 @@ describe("GetStartedView setup steps", () => {
     const view = renderView(client);
     await screen.findByTestId("setup-steps");
     view.rerender(
-      <QueryClientProvider client={client}>
-        <GetStartedView />
-      </QueryClientProvider>,
+      <MemoryRouter>
+        <QueryClientProvider client={client}>
+          <GetStartedView />
+        </QueryClientProvider>
+      </MemoryRouter>,
     );
     await waitFor(() => expect(trackEvent).toHaveBeenCalledTimes(1));
     expect(sessionStorage.getItem("videoShows")).toBe("yes");

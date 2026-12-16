@@ -607,6 +607,7 @@ func TestEdgeCacheConditional304AcrossCachedRoutes(t *testing.T) {
 		body string
 	}{
 		{"chat_completions", "/v1/chat/completions", `{"model":"gpt-5.5","messages":[{"role":"user","content":"hello chat route"}]}`},
+		{"completions_native", "/v1/completions", `{"model":"gpt-5.5","prompt":"hello completions"}`},
 		{"completions_translated", "/v1/completions", `{"model":"claude-sonnet-5-5","prompt":"hello translated completions"}`},
 		{"messages_translated", "/v1/messages", `{"model":"gpt-5.5","max_tokens":16,"messages":[{"role":"user","content":"hello messages"}]}`},
 		{"genai_translated", "/v1beta/models/gpt-5.5:generateContent", `{"contents":[{"role":"user","parts":[{"text":"hello genai"}]}]}`},
@@ -619,10 +620,11 @@ func TestEdgeCacheConditional304AcrossCachedRoutes(t *testing.T) {
 		})
 	}
 
-	// Native completions bypass the response cache, so they are never edge
-	// cacheable: every request reaches upstream and gets no ETag or 304.
-	t.Run("completions_native_not_cached", func(t *testing.T) {
-		body := `{"model":"gpt-5.5","prompt":"hello completions"}`
+	// A native completion that sets echo bypasses the response cache (its key
+	// does not cover echo), so it is never edge cacheable: every request
+	// reaches upstream and gets no ETag or 304.
+	t.Run("completions_native_echo_not_cached", func(t *testing.T) {
+		body := `{"model":"gpt-5.5","prompt":"hello completions echo","echo":true}`
 		before := up.served()
 		for i := 0; i < 2; i++ {
 			req := httptest.NewRequest(http.MethodPost, "/v1/completions", strings.NewReader(body))

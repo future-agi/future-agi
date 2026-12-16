@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "megaphone-fm"
+version: "1.0.0"
+name: "Megaphone"
+description: "Enterprise podcast publishing and targeted ad-insertion platform for major media publishers."
+vendor:
+  name: "Spotify"
+  domains:
+    - "megaphone.fm"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "enterprise-podcasts"
+  - "audio-publishing"
+  - "media"
+tags:
+  - "podcasts"
+  - "dai"
+  - "networks"
+  - "publishing"
+docsUrl: "https://developers.megaphone.fm/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.megaphone.fm/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
