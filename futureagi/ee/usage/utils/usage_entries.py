@@ -51,7 +51,7 @@ from tfc.settings.settings import (
     BUSINESS_YEARLY_STRIPE_PRICE_IDS_ALL,
 )
 from tfc.utils.error_codes import get_error_message
-from tfc.utils.lazy_extras import av
+from tfc.utils.lazy_extras import av, is_missing_extra
 from tfc.utils.ssrf_guard import safe_fetch
 from tfc.utils.storage import (
     MAX_AUDIO_FILE_SIZE,
@@ -2723,6 +2723,13 @@ def _fetch_audio_url(url: str) -> bytes:
 
 
 def process_audio(value, organization_id=None):
+    if is_missing_extra(av):
+        logger.warning(
+            "audio_duration_skipped_missing_extra",
+            extras_group="audio",
+            module="av",
+        )
+        return 0.0
     if isinstance(value, str) and value.startswith(("http://", "https://")):
         # PyAV gets the bytes, never the URL: given a URL, FFmpeg would
         # resolve and follow it itself, outside the guard. A URL into our
