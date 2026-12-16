@@ -578,7 +578,7 @@ def test_voice_list_forces_export_bound_and_retains_csv_fields():
     sentinel = object()
 
     with (
-        patch("tracer.views.trace.Project.objects.get"),
+        patch("tracer.views.trace.request_project_queryset") as project_qs,
         patch("tracer.views.trace.V2AnalyticsQueryService"),
         patch.object(
             TraceView,
@@ -586,6 +586,7 @@ def test_voice_list_forces_export_bound_and_retains_csv_fields():
             return_value=sentinel,
         ) as internal_list,
     ):
+        project_qs.return_value.filter.return_value.first.return_value = object()
         response = TraceView.list_voice_calls.__wrapped__(
             view, request, bounded_export=True
         )

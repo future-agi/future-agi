@@ -135,7 +135,7 @@ def test_the_same_through_the_edit_and_run_view(
     uem.dataset.save()
 
     payload = {
-        "name": "Updated Eval",
+        "name": "updated-eval",
         "output_column_id": str(output_column.id),
         "config": {
             "config": {"system_prompt": "edited through view"},
@@ -237,8 +237,8 @@ def test_every_caller_states_make_default():
             ):
                 calls.append((relative, node.lineno, node))
 
-    assert len(calls) == 13, (
-        f"expected 13 EvalTemplateVersion.objects.create_version calls, "
+    assert len(calls) == 15, (
+        f"expected 15 EvalTemplateVersion.objects.create_version calls, "
         f"found {len(calls)}: {[(str(r), ln) for r, ln, _ in calls]}"
     )
 

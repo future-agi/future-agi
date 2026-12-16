@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 
 let lastWsInstance = null;
 
@@ -18,6 +19,10 @@ class MockWebSocket {
 }
 
 globalThis.WebSocket = MockWebSocket;
+const flushTicket = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
 vi.mock("src/auth/hooks", () => ({
   useAuthContext: () => ({ user: { accessToken: "mock-token" } }),
@@ -38,6 +43,22 @@ describe("useFalconSocket error routing", () => {
 
   beforeEach(async () => {
     lastWsInstance = null;
+    let ticketSeq = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        ticketSeq += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ticket: `t${String(ticketSeq).padStart(42, "0")}`,
+          }),
+        };
+      }),
+    );
+    // The signed-in tab knows its account, so its socket opens at once.
+    sessionStorage.setItem(SS_KEY_USER_ID, "mock-user");
     const storeMod = await import("../store/useFalconStore");
     useFalconStore = storeMod.default;
     useFalconStore.getState().resetAll();
@@ -47,10 +68,12 @@ describe("useFalconSocket error routing", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.clearAllMocks();
+    sessionStorage.clear();
   });
 
-  it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", () => {
+  it("surfaces stream errors on active streamingMessageId when message_id is omitted by backend", async () => {
     const convId = "conv-123";
     const placeholderId = "assistant-temp-456";
 
@@ -62,6 +85,7 @@ describe("useFalconSocket error routing", () => {
     });
 
     renderHook(() => useFalconSocket());
+    await flushTicket();
 
     expect(lastWsInstance).not.toBeNull();
 
@@ -83,7 +107,7 @@ describe("useFalconSocket error routing", () => {
 
   it.each([undefined, "server-message"])(
     "shows the backend model message with message_id=%s",
-    (messageId) => {
+    async (messageId) => {
       useFalconStore.setState({
         currentConversationId: "current",
         messages: [{ id: "placeholder", role: "assistant", content: "" }],
@@ -91,6 +115,7 @@ describe("useFalconSocket error routing", () => {
         streamingMessageId: "placeholder",
       });
       renderHook(() => useFalconSocket());
+      await flushTicket();
 
       lastWsInstance.onmessage({
         data: JSON.stringify({
@@ -115,7 +140,7 @@ describe("useFalconSocket error routing", () => {
 
   it.each([undefined, null])(
     "does not fall back to the active reply without a conversation (%s)",
-    (conversationId) => {
+    async (conversationId) => {
       useFalconStore.setState({
         currentConversationId: "current",
         messages: [
@@ -125,6 +150,7 @@ describe("useFalconSocket error routing", () => {
         streamingMessageId: "placeholder",
       });
       renderHook(() => useFalconSocket());
+      await flushTicket();
       lastWsInstance.onmessage({
         data: JSON.stringify({
           type: "error",
@@ -142,7 +168,7 @@ describe("useFalconSocket error routing", () => {
     },
   );
 
-  it("does not claim a late error when no conversation is selected", () => {
+  it("does not claim a late error when no conversation is selected", async () => {
     useFalconStore.setState({
       currentConversationId: null,
       messages: [{ id: "placeholder", role: "assistant", content: "" }],
@@ -150,6 +176,7 @@ describe("useFalconSocket error routing", () => {
       streamingMessageId: "placeholder",
     });
     renderHook(() => useFalconSocket());
+    await flushTicket();
     lastWsInstance.onmessage({
       data: JSON.stringify({
         type: "error",
@@ -160,9 +187,10 @@ describe("useFalconSocket error routing", () => {
     expect(useFalconStore.getState().messages[0].error).toBeUndefined();
   });
 
-  it("ignores the old conversation after a switch, then handles the current error", () => {
+  it("ignores the old conversation after a switch, then handles the current error", async () => {
     useFalconStore.setState({ currentConversationId: "previous" });
     renderHook(() => useFalconSocket());
+    await flushTicket();
     useFalconStore.setState({
       currentConversationId: "current",
       messages: [{ id: "current-placeholder", role: "assistant", content: "" }],
@@ -203,7 +231,7 @@ describe("useFalconSocket error routing", () => {
     expect(useFalconStore.getState().isStreaming).toBe(false);
   });
 
-  it("keeps the generic fallback when a scoped error has no text", () => {
+  it("keeps the generic fallback when a scoped error has no text", async () => {
     useFalconStore.setState({
       currentConversationId: "current",
       messages: [{ id: "placeholder", role: "assistant", content: "" }],
@@ -211,6 +239,7 @@ describe("useFalconSocket error routing", () => {
       streamingMessageId: "placeholder",
     });
     renderHook(() => useFalconSocket());
+    await flushTicket();
     lastWsInstance.onmessage({
       data: JSON.stringify({
         type: "error",
@@ -223,7 +252,59 @@ describe("useFalconSocket error routing", () => {
     expect(useFalconStore.getState().isStreaming).toBe(false);
   });
 
-  it("surfaces stream errors when message_id is explicitly provided", () => {
+  it("hands Imagine widget events to the socket's own callback only", async () => {
+    useFalconStore.setState({ currentConversationId: "conv-1" });
+    const onWidgetRender = vi.fn();
+    const view = renderHook(() => useFalconSocket({ onWidgetRender }));
+    await flushTicket();
+    const event = {
+      type: "widget_render",
+      data: {
+        conversation_id: "conv-1",
+        message_id: "m-1",
+        action: "add",
+        widget: { id: "summary", type: "markdown" },
+      },
+    };
+
+    lastWsInstance.onmessage({ data: JSON.stringify(event) });
+    expect(onWidgetRender).toHaveBeenCalledTimes(1);
+    expect(onWidgetRender).toHaveBeenCalledWith(event.data);
+
+    // A socket without the callback (the Falcon sidebar) leaves them alone.
+    renderHook(() => useFalconSocket());
+    await flushTicket();
+    expect(() =>
+      lastWsInstance.onmessage({ data: JSON.stringify(event) }),
+    ).not.toThrow();
+    expect(onWidgetRender).toHaveBeenCalledTimes(1);
+
+    view.unmount();
+  });
+
+  it("drops Imagine widget events that arrive after its chat unmounted", async () => {
+    useFalconStore.setState({ currentConversationId: "conv-1" });
+    const onWidgetRender = vi.fn();
+    const view = renderHook(() => useFalconSocket({ onWidgetRender }));
+    await flushTicket();
+    const socket = lastWsInstance;
+
+    view.unmount();
+    socket.onmessage({
+      data: JSON.stringify({
+        type: "widget_render",
+        data: {
+          conversation_id: "conv-1",
+          action: "add",
+          widget: { id: "summary", type: "markdown" },
+        },
+      }),
+    });
+
+    expect(onWidgetRender).not.toHaveBeenCalled();
+  });
+
+  it("surfaces stream errors when message_id is explicitly provided", async () => {
     const convId = "conv-123";
     const explicitMsgId = "msg-789";
 
@@ -235,6 +316,7 @@ describe("useFalconSocket error routing", () => {
     });
 
     renderHook(() => useFalconSocket());
+    await flushTicket();
 
     lastWsInstance.onmessage({
       data: JSON.stringify({
@@ -250,5 +332,111 @@ describe("useFalconSocket error routing", () => {
     const state = useFalconStore.getState();
     expect(state.isStreaming).toBe(false);
     expect(state.messages[0].error).toBe("Agent error occurred");
+  });
+});
+
+describe("useFalconSocket attachment notices", () => {
+  let useFalconStore;
+  let useFalconSocket;
+
+  const olderUser = {
+    id: "user-1",
+    role: "user",
+    content: "earlier",
+    files: [{ id: "img-old", name: "old.png" }],
+  };
+  const newestUser = {
+    id: "user-2",
+    role: "user",
+    content: "what is in these?",
+    files: [
+      { id: "img-a", name: "a.png" },
+      { id: "img-b", name: "b.png" },
+      { id: "img-c", name: "c.png" },
+    ],
+  };
+  const placeholder = { id: "assistant-2", role: "assistant", content: "" };
+
+  beforeEach(async () => {
+    lastWsInstance = null;
+    let ticketSeq = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        ticketSeq += 1;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ticket: `t${String(ticketSeq).padStart(42, "0")}`,
+          }),
+        };
+      }),
+    );
+    sessionStorage.setItem(SS_KEY_USER_ID, "mock-user");
+    const storeMod = await import("../store/useFalconStore");
+    useFalconStore = storeMod.default;
+    useFalconStore.getState().resetAll();
+
+    const socketMod = await import("../hooks/useFalconSocket");
+    useFalconSocket = socketMod.useFalconSocket;
+
+    useFalconStore.setState({
+      currentConversationId: "current",
+      messages: [olderUser, newestUser, placeholder],
+      isStreaming: true,
+      streamingMessageId: "assistant-2",
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+    sessionStorage.clear();
+  });
+
+  const sendNotices = (conversationId, files) =>
+    lastWsInstance.onmessage({
+      data: JSON.stringify({
+        type: "file_notices",
+        data: { conversation_id: conversationId, files },
+      }),
+    });
+
+  it("flags the files of the message just sent in the same turn", async () => {
+    renderHook(() => useFalconSocket());
+    await flushTicket();
+
+    sendNotices("current", {
+      "img-a": { load_error: true },
+      "img-c": { skipped: true },
+    });
+
+    const state = useFalconStore.getState();
+    const sent = state.messages.find((m) => m.id === "user-2");
+    expect(sent.files).toEqual([
+      { id: "img-a", name: "a.png", load_error: true },
+      { id: "img-b", name: "b.png" },
+      { id: "img-c", name: "c.png", skipped: true },
+    ]);
+    // Other messages and the streaming reply are left as they were.
+    expect(state.messages.find((m) => m.id === "user-1").files).toEqual(
+      olderUser.files,
+    );
+    expect(state.messages.find((m) => m.id === "assistant-2")).toBeDefined();
+    expect(state.streamingMessageId).toBe("assistant-2");
+    expect(state.isStreaming).toBe(true);
+  });
+
+  it("ignores notices for another conversation", async () => {
+    renderHook(() => useFalconSocket());
+    await flushTicket();
+
+    sendNotices("other", { "img-a": { load_error: true } });
+
+    const sent = useFalconStore
+      .getState()
+      .messages.find((m) => m.id === "user-2");
+    expect(sent.files).toEqual(newestUser.files);
   });
 });

@@ -1,16 +1,18 @@
 import time
 from abc import abstractmethod
 
+from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from agentic_eval.core_evals.fi_metrics.metric_type import MetricType
 from agentic_eval.core_evals.fi_utils.evals_result import EvalResult, EvalResultMetric
 from agentic_eval.core_evals.fi_utils.logging import logger
 from agentic_eval.core_evals.llm_services.abstract_llm import AbstractLlmService
 from agentic_eval.core_evals.llm_services.openai_api import OpenAiService
-from agentic_eval.core_evals.fi_evals.base_evaluator import BaseEvaluator
 from ee.evals.llm.example import FewShotExample
 
 
 class LlmEvaluator(BaseEvaluator):
+    paid_call_started = False
+
     llm_service: AbstractLlmService
     _model: str
     _system_message_template: str | None = None
@@ -119,6 +121,7 @@ class LlmEvaluator(BaseEvaluator):
         messages = self._prompt_messages(**kwargs)
         # Run the LLM Completion
 
+        self.paid_call_started = True
         chat_completion_response_json: dict = self.llm_service.json_completion(
             model=self._model,
             messages=messages,
@@ -188,6 +191,7 @@ class LlmEvaluator(BaseEvaluator):
                 params["response_format"] = response_format
 
             # Get the completion - use chat_completion instead of completion
+            self.paid_call_started = True
             chat_completion_response = self.llm_service.chat_completion(**params)
 
             # Return just the content string

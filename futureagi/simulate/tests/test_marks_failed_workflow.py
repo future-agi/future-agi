@@ -117,8 +117,15 @@ async def test_w2_a_job_that_never_starts_is_marked_once_with_its_args(
     temporal_test_server_options,
 ):
     marker = _Marker()
+    # The time-skipping server waits out a queued job's schedule-to-start limit
+    # in real time; the rule under test is the same at one second.
     with pytest.raises(WorkflowFailureError) as failed:
-        await _run(temporal_test_server_options, marker, job=None)
+        await _run(
+            temporal_test_server_options,
+            marker,
+            job=None,
+            schedule_to_start_timeout=1,
+        )
 
     assert _job_timeout(failed.value) == TimeoutType.SCHEDULE_TO_START
     assert marker.calls == [{"args": ARGS, "kwargs": KWARGS}]
@@ -166,7 +173,12 @@ async def test_w5_a_failing_marker_leaves_the_jobs_error_raised(
 ):
     marker = _Marker(fails=True)
     with pytest.raises(WorkflowFailureError) as failed:
-        await _run(temporal_test_server_options, marker, job=None)
+        await _run(
+            temporal_test_server_options,
+            marker,
+            job=None,
+            schedule_to_start_timeout=1,
+        )
 
     assert _job_timeout(failed.value) == TimeoutType.SCHEDULE_TO_START
     assert len(marker.calls) == marks_failed.MARKER_ATTEMPTS

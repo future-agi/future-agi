@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from ee.falcon_ai.consumers import FalconAIConsumer
+from ee.falcon_ai.consumers import WORKSPACE_ACCESS_CLOSE_CODE, FalconAIConsumer
 
 logger = logging.getLogger("tests.usage_events")
 
@@ -39,8 +39,17 @@ def _make_consumer(query_string="workspace_id=ws-123", user=None):
     consumer.channel_name = "synthetic-channel"
     # Membership revalidation has its own tests (test_consumer_membership.py).
     consumer._membership = MagicMock(
-        spec=consumer._membership, ensure_member=AsyncMock(return_value=True)
+        spec=consumer._membership,
+        ensure_member=AsyncMock(return_value=True),
+        closed=False,
     )
+    consumer._workspace_still_allowed = AsyncMock(return_value=True)
+    # These protocol unit tests use synthetic user/org objects. Live turn
+    # authorization and its ordering use real rows in test_chat_turn_access_gate.
+    consumer._chat_access_allowed = AsyncMock(return_value=True)
+    # Synthetic protocol targets are authorized here; real conversation scoping
+    # and denial-before-effects are covered in test_chat_conversation_boundary.
+    consumer._owns_conversation = AsyncMock(return_value=True)
     return consumer
 
 
@@ -66,13 +75,19 @@ def _make_org(org_id=None):
 @pytest.mark.django_db
 class TestFalconAIConsumer:
     # --- Authentication ---
+    #
+    # A refusal accepts the handshake only to deliver its close code: a
+    # browser cannot read a code sent before acceptance, so the client would
+    # keep reconnecting. Nothing else is sent and no group is joined.
 
     async def test_rejects_unauthenticated_connection(self):
         """Should close with 4001 when user is not in scope."""
         consumer = _make_consumer(user=None)
         await consumer.connect()
         consumer.close.assert_called_with(code=4001)
-        consumer.accept.assert_not_called()
+        consumer.accept.assert_awaited_once()
+        consumer.send_json.assert_not_called()
+        consumer.channel_layer.group_add.assert_not_called()
 
     async def test_rejects_anonymous_user(self):
         """Should close with 4001 when user.is_authenticated is False."""
@@ -91,7 +106,9 @@ class TestFalconAIConsumer:
         consumer = _make_consumer(query_string="", user=user)
         await consumer.connect()
         consumer.close.assert_called_with(code=4002)
-        consumer.accept.assert_not_called()
+        consumer.accept.assert_awaited_once()
+        consumer.send_json.assert_not_called()
+        consumer.channel_layer.group_add.assert_not_called()
 
     # --- Valid connection ---
 
@@ -133,8 +150,12 @@ class TestFalconAIConsumer:
 
         await consumer.connect()
 
-        consumer.close.assert_called_once_with(code=4003)
-        consumer.accept.assert_not_called()
+        # The OSS stub's upgrade-required code; 4003 would make the client
+        # treat the refusal as a rejected token and refresh it.
+        consumer.close.assert_called_once_with(code=4402)
+        consumer.accept.assert_awaited_once()
+        consumer.send_json.assert_not_called()
+        consumer.channel_layer.group_add.assert_not_called()
 
     # --- Ping / pong ---
 
@@ -291,6 +312,47 @@ class TestFalconAIConsumer:
         assert call_args["type"] == "error"
         assert "Message not found" in call_args["data"]["error"]
 
+    @patch.object(FalconAIConsumer, "_update_message_feedback", new_callable=AsyncMock)
+    async def test_feedback_without_workspace_closes_before_the_write(
+        self, mock_update
+    ):
+        consumer = _make_consumer()
+        consumer.user = _make_user()
+        consumer.organization = _make_org()
+        consumer._workspace_still_allowed = AsyncMock(return_value=False)
+
+        await consumer._handle_feedback(
+            {
+                "type": "feedback",
+                "message_id": str(uuid.uuid4()),
+                "feedback": "thumbs_down",
+            }
+        )
+
+        consumer.close.assert_awaited_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+        mock_update.assert_not_awaited()
+        consumer.send_json.assert_not_awaited()
+
+    async def test_reconnect_without_workspace_closes_before_the_replay(
+        self, stream_buffers
+    ):
+        streams, reads = stream_buffers
+        conversation_id = str(uuid.uuid4())
+        _seed_stream(streams, conversation_id, "running")
+        consumer = _make_consumer()
+        consumer.user = _make_user()
+        consumer.organization = _make_org()
+        consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=False)
+
+        await consumer._handle_reconnect(
+            {"type": "reconnect", "conversation_id": conversation_id}
+        )
+
+        consumer.close.assert_awaited_once_with(code=WORKSPACE_ACCESS_CLOSE_CODE)
+        consumer.send_json.assert_not_awaited()
+        assert reads == [], "the buffered stream was read"
+
     # --- Disconnect ---
 
     async def test_disconnect_leaves_agent_task_running(self):
@@ -430,8 +492,10 @@ class TestFalconAIConsumer:
         consumer.workspace_id = str(workspace.id)
         # connect() sets the user; this test drives receive_json directly.
         consumer.user = consumer.scope["user"]
-        # Conversation scoping has its own tests (test_workspace_memories.py).
+        # Conversation scoping and the workspace gate have their own tests
+        # (test_workspace_memories.py); the workspace here is not a stored row.
         consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(
@@ -454,6 +518,13 @@ class TestFalconAIConsumer:
         assert mock_save_user_message.await_count == 1
         assert mock_save_assistant.await_count == 1
         mock_update_tokens.assert_awaited_once_with(conversation_id, 165)
+        # The run gets the socket's own workspace check for its tool calls.
+        assert (
+            mock_agent_loop.call_args.kwargs["workspace_check"]
+            is consumer._workspace_still_allowed
+        )
+        # A reply the check did not end leaves the socket open.
+        consumer.close.assert_not_called()
 
         assert event.event_type == "falcon_ai_chat"
         assert event.amount == 5
@@ -548,8 +619,11 @@ class TestFalconAIConsumer:
         consumer.workspace_id = str(workspace.id)
         # connect() sets the user; this test drives receive_json directly.
         consumer.user = consumer.scope["user"]
-        # Conversation scoping has its own tests (test_workspace_memories.py).
+        # Conversation scoping and the workspace gate have their own tests
+        # (test_workspace_memories.py); the workspace here is not a stored row.
         consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
+        consumer._chat_access_allowed = AsyncMock(return_value=True)
 
         conversation_id = str(uuid.uuid4())
         await consumer.receive_json(
@@ -571,6 +645,84 @@ class TestFalconAIConsumer:
         buffered = [c.args[0] for c in stream_buffer.append_event.call_args_list]
         assert any(e["type"] == "tool_call_result" for e in buffered)
         assert one_time_text not in repr(buffered)
+
+    @pytest.mark.asyncio
+    @patch("ee.falcon_ai.consumers.check_usage")
+    @patch("ee.falcon_ai.url_fetcher.fetch_urls_from_message")
+    @patch("ee.falcon_ai.consumers.StreamBuffer")
+    @patch("ee.falcon_ai.consumers.AgentLoop")
+    @patch.object(
+        FalconAIConsumer, "_update_conversation_tokens", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_assistant_message", new_callable=AsyncMock)
+    @patch.object(
+        FalconAIConsumer, "_get_conversation_and_history", new_callable=AsyncMock
+    )
+    @patch.object(FalconAIConsumer, "_save_user_message", new_callable=AsyncMock)
+    @patch.object(FalconAIConsumer, "_emit_chat_usage")
+    async def test_turn_for_deleted_chat_sends_no_done(
+        self,
+        mock_emit_usage,
+        mock_save_user_message,
+        mock_get_history,
+        mock_save_assistant,
+        mock_update_tokens,
+        mock_agent_loop,
+        mock_stream_buffer,
+        mock_fetch_urls,
+        mock_check_usage,
+    ):
+        mock_fetch_urls.return_value = ""
+        mock_check_usage.return_value = SimpleNamespace(allowed=True, reason="")
+        stream_buffer = mock_stream_buffer.return_value
+        agent = mock_agent_loop.return_value
+        agent.partial_content = None
+        agent.llm_client = SimpleNamespace(_gateway_cost=0)
+        agent.run = AsyncMock(
+            return_value={
+                "id": str(uuid.uuid4()),
+                "content": "",
+                "tool_calls": [],
+                "model_used": "turing_large",
+                "mode": "general",
+                "input_tokens": 10,
+                "output_tokens": 3,
+            }
+        )
+        # The chat was deleted during the turn: the save finds no conversation.
+        mock_save_assistant.return_value = None
+        mock_save_user_message.return_value = MagicMock(id=uuid.uuid4())
+        mock_get_history.return_value = (MagicMock(id=uuid.uuid4()), [])
+
+        org = _make_org("org-123")
+        workspace = MagicMock(id=uuid.uuid4())
+        consumer = _make_consumer(
+            query_string=f"workspace_id={workspace.id}",
+            user=_make_user(organization=org),
+        )
+        consumer.organization = org
+        consumer.organization_id = str(org.id)
+        consumer.workspace = workspace
+        consumer.workspace_id = str(workspace.id)
+        consumer.user = consumer.scope["user"]
+        consumer._owns_conversation = AsyncMock(return_value=True)
+        consumer._workspace_still_allowed = AsyncMock(return_value=True)
+        consumer._chat_access_allowed = AsyncMock(return_value=True)
+
+        conversation_id = str(uuid.uuid4())
+        await consumer.receive_json(
+            {"type": "chat", "conversation_id": conversation_id, "message": "Hi"}
+        )
+        await consumer._agent_task
+
+        sent_types = [c.args[0]["type"] for c in consumer.send_json.call_args_list]
+        assert "done" not in sent_types
+        stream_buffer.cleanup_after_done.assert_not_called()
+        assert stream_buffer.set_status.call_args.args == ("cancelled",)
+        mock_update_tokens.assert_not_awaited()
+        # Usage already incurred before the delete is still recorded once.
+        mock_emit_usage.assert_called_once()
+        assert mock_emit_usage.call_args.args[:2] == (10, 3)
 
 
 def _member_with_legacy_fk(*, membership_active):
@@ -634,7 +786,9 @@ def test_removed_member_connect_is_refused_before_former_org():
     consumer = _make_consumer(query_string="", user=user)
     async_to_sync(consumer.connect)()
     consumer.close.assert_called_once_with(code=4002)
-    consumer.accept.assert_not_called()
+    # Accepted only to deliver the refusal code; no group joined.
+    consumer.accept.assert_awaited_once()
+    consumer.channel_layer.group_add.assert_not_called()
 
 
 REPLAY_TEXT_MARKER = "synthetic-replay-text"
@@ -738,6 +892,7 @@ def _reconnect_frames(user, organization, workspace, conversation_id):
     consumer.organization = organization
     consumer.organization_id = str(organization.id)
     consumer.workspace = workspace
+    del consumer._owns_conversation
     async_to_sync(consumer.receive_json)(
         {"type": "reconnect", "conversation_id": str(conversation_id)}
     )

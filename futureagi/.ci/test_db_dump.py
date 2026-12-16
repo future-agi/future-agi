@@ -1,6 +1,7 @@
 """The migrated-database dump: its cache key, its fail-closed restore and the control compare."""
 
 import gzip
+import hashlib
 import importlib.util
 import json
 import os
@@ -453,6 +454,8 @@ class KeyTest(Workspace):
             "futureagi/.ci/migrated_db.py",
             "futureagi/pyproject.toml",
             "futureagi/pytest.ini",
+            "futureagi/tfc/apps.py",
+            "futureagi/tfc/db/fast_migrate.py",
             "futureagi/tfc/ee_loader.py",
             # Data a migration reads before post_migrate.
             "futureagi/ee/falcon_ai/builtin_skills/cluster-rca.yaml",
@@ -629,8 +632,88 @@ class SetupTest(Workspace):
                 self.assertIn("Service image prefetch: log", result.stdout)
                 self.assertEqual([c for c in calls if " up " in c], [])
 
+    def test_named_services_alone_are_pulled_and_started(self):
+        # The plan job's migrate: no prefetch, and no MinIO from GHCR.
+        named = "test-db test-redis test-clickhouse"
+        for services, tail in ((named, " " + named), ("", "")):
+            with self.subTest(services=services):
+                self.run_setup("baseline", status=0)  # writes the fake tools
+                (self.dir / "service-pull.log").unlink()
+                (self.dir / "service-pull.status").unlink()
+                env = dict(
+                    os.environ,
+                    RUNNER_TEMP=str(self.dir),
+                    PROFILE="baseline",
+                    SERVICES=services,
+                    PATH=f"{self.dir}:{os.environ['PATH']}",
+                )
+                (self.dir / "services").unlink(missing_ok=True)
+                subprocess.run(
+                    [
+                        "bash",
+                        str(
+                            ROOT
+                            / ".github/actions/backend-test-packages/environment/setup.sh"
+                        ),
+                    ],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                )
+                calls = (self.dir / "services").read_text().splitlines()
+                pulls = [c for c in calls if " pull " in c]
+                ups = [c for c in calls if " up " in c]
+                self.assertEqual(len(pulls), 1, calls)
+                self.assertEqual(len(ups), 1, calls)
+                self.assertTrue(
+                    pulls[0].rstrip().endswith("pull --quiet" + tail), pulls[0]
+                )
+                self.assertTrue(
+                    ups[0].rstrip().endswith("--wait-timeout 180" + tail), ups[0]
+                )
+
+    def test_the_sync_skips_the_plan_wheels_and_tuned_skips_bytecode(self):
+        # UV_COMPILE_BYTECODE=false loses to uv.toml's compile-bytecode = true
+        # (uv 0.13.9), so only the command-line flag turns compilation off.
+        script = ROOT / ".github/actions/backend-test-packages/environment/setup.sh"
+        for name, contents in {
+            "uv": 'echo "$*" >> "$RUNNER_TEMP/syncs"; mkdir -p .venv',
+            "docker": "exit 0",
+        }.items():
+            tool = self.dir / name
+            tool.write_text("#!/bin/sh\n" + contents + "\n")
+            tool.chmod(0o755)
+        work = self.dir / "futureagi"
+        work.mkdir()
+        skip = "--no-install-package en-core-web-sm --no-install-package hdbscan"
+        for profile, flags in (
+            ("baseline", ""),
+            ("overlap", ""),
+            ("tuned", " --no-compile-bytecode --link-mode hardlink"),
+        ):
+            with self.subTest(profile=profile):
+                (self.dir / "syncs").unlink(missing_ok=True)
+                env = dict(
+                    os.environ,
+                    RUNNER_TEMP=str(self.dir),
+                    PROFILE=profile,
+                    PATH=f"{self.dir}:{os.environ['PATH']}",
+                )
+                subprocess.run(
+                    ["bash", str(script)],
+                    env=env,
+                    cwd=work,
+                    capture_output=True,
+                    text=True,
+                )
+                (sync,) = (self.dir / "syncs").read_text().splitlines()
+                self.assertEqual(sync, f"sync --frozen --all-extras {skip}{flags}")
+                # lock_wheels.py check then requires it, even on the GCE path.
+                marker = work / ".venv/skipped-built-packages"
+                self.assertEqual(marker.read_text(), "hdbscan\n")
+
     def test_up_waits_for_the_prefetch_and_never_pulls(self):
-        for profile in ("baseline", "overlap"):
+        for profile in ("baseline", "overlap", "tuned"):
             with self.subTest(profile=profile):
                 # The prefetch ends 1 s after setup.sh starts; `up` must come after.
                 result, calls = self.run_setup(profile, status=0, delay=1)
@@ -796,6 +879,26 @@ class ProducerTest(Workspace):
         # Not found, but something is staged: not a clean directory.
         self.assertNotEqual(self.produce().returncode, 0)
 
+    def test_a_forward_migrated_dump_unlike_the_control_names_the_way_back(self):
+        self.assertEqual(self.produce().returncode, 0)
+        line = "dump-fallback: the forward-migrated dump differs from a fresh migrate"
+        different = {"COMPARE_STATUS": str(db_dump.COMPARE_DIFFERENT)}
+        result = self.produce(FOUND="true", FORWARD="true", **different)
+        # The run still fails with the comparison's own status.
+        self.assertEqual(result.returncode, db_dump.COMPARE_DIFFERENT)
+        self.assertIn(line, result.stdout)
+        result = self.produce(FOUND="true", FORWARD="true", REPLAYED="b" * 64)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(line, result.stdout)
+        # A saved or from-zero dump that differs is not a forward migrate.
+        result = self.produce(FOUND="true", **different)
+        self.assertEqual(result.returncode, db_dump.COMPARE_DIFFERENT)
+        self.assertNotIn(line, result.stdout)
+        # Equal: no line, and the run goes on.
+        result = self.produce(FOUND="true", FORWARD="true")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("dump-fallback", result.stdout)
+
     def test_a_dev_push_replaces_a_dump_saved_under_another_runtime(self):
         self.assertEqual(self.produce(RECIPE="old-runtime").returncode, 0)
         # Same inputs, a new test-db image: this run's recipe differs. The
@@ -871,10 +974,22 @@ class SeedTest(Workspace):
             "#!/bin/sh\n"
             'echo "$*" >> "$CALLS"\n'
             '[ "${MIGRATE_STATUS:-0}" = 0 ] || exit "$MIGRATE_STATUS"\n'
+            # Only the forward migrate (no --create-db) can be made to fail.
+            'case "$*" in *--create-db*) ;; *) [ "${FORWARD_STATUS:-0}" = 0 ] || exit "$FORWARD_STATUS" ;; esac\n'
             f'echo {"a" * 64} > "$CI_PRESEED_DIGEST"\n'
             'echo public > "$CI_PRESEED_DUMP"\n'
         )
         (tools / "uv").chmod(0o755)
+        # The test database service, and db_dump.py's restore into it.
+        (tools / "docker").write_text('#!/bin/sh\necho "docker $*" >> "$CALLS"\n')
+        (tools / "docker").chmod(0o755)
+        (self.work / ".ci").mkdir()
+        (self.work / ".ci/db_dump.py").write_text(
+            "import os, sys\n"
+            "with open(os.environ['CALLS'], 'a') as calls:\n"
+            "    calls.write('db_dump ' + ' '.join(sys.argv[1:3]) + '\\n')\n"
+            "sys.exit(int(os.environ.get('RESTORE_STATUS', '0')))\n"
+        )
         self.env = dict(
             os.environ,
             PATH=f"{tools}:{os.environ['PATH']}",
@@ -904,7 +1019,8 @@ class SeedTest(Workspace):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             self.output.read_text(),
-            "artifact=backend-db-100-2\nrecipe=migrated-db-v3-inputs-runtime\n",
+            "artifact=backend-db-100-2\nrecipe=migrated-db-v3-inputs-runtime\n"
+            "forward=false\n",
         )
         self.assertEqual(
             sorted(p.name for p in self.stage.iterdir()),
@@ -915,6 +1031,93 @@ class SeedTest(Workspace):
         self.assertEqual(
             self.calls.read_text(), "run pytest .ci/migrated_db.py --create-db -q\n"
         )
+
+    def ancestor(self, recipe="migrated-db-v3-older-runtime", **files):
+        """An ancestor's saved record, as fetch_migrated_db.py --ancestor-of leaves it."""
+        base = self.dir / "base-db"
+        shutil.rmtree(base, ignore_errors=True)
+        base.mkdir()
+        contents = {
+            "dump.sql.gz": b"ancestor\n",
+            "preseed": b"b" * 64 + b"\n",
+            "recipe": recipe.encode() + b"\n",
+            **files,
+        }
+        sums = ""
+        for name, data in contents.items():
+            (base / name).write_bytes(data)
+            sums += f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+        (base / "checksums").write_text(sums)
+        return base
+
+    def test_an_ancestor_dump_is_restored_and_migrated_forward(self):
+        self.ancestor()
+        result = self.run_seed(ANCESTOR="base-db")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(
+            "dump-forward: restored migrated-db-v3-older-runtime", result.stdout
+        )
+        self.assertNotIn("dump-fallback", result.stdout)
+        # This run's own record, under this run's recipe.
+        self.assertEqual(
+            self.output.read_text(),
+            "artifact=backend-db-100-2\nrecipe=migrated-db-v3-inputs-runtime\n"
+            "forward=true\n",
+        )
+        self.assertEqual(
+            (self.stage / "recipe").read_text(), "migrated-db-v3-inputs-runtime\n"
+        )
+        calls = self.calls.read_text().splitlines()
+        # Restore, then one migrate that applies only what the dump lacks.
+        self.assertIn("db_dump restore " + str(self.dir / "base-db/dump.sql.gz"), calls)
+        self.assertEqual(
+            [c for c in calls if c.startswith("run ")],
+            ["run pytest .ci/migrated_db.py -q"],
+        )
+        self.assertLess(
+            calls.index(next(c for c in calls if "createdb" in c)),
+            calls.index(next(c for c in calls if c.startswith("db_dump"))),
+        )
+
+    def test_any_forward_failure_logs_and_migrates_from_zero(self):
+        cases = {
+            "the ancestor's record is incomplete": (
+                {"files": {"extra": b"x\n"}},
+                {},
+            ),
+            "the ancestor's dump is for another runtime": (
+                {"recipe": "migrated-db-v3-older-otherruntime"},
+                {},
+            ),
+            "the ancestor's dump did not restore": ({}, {"RESTORE_STATUS": "1"}),
+            "the forward migrate failed": ({}, {"FORWARD_STATUS": "2"}),
+        }
+        for reason, (record, env) in cases.items():
+            with self.subTest(reason=reason):
+                self.calls.unlink(missing_ok=True)
+                self.ancestor(
+                    record.get("recipe", "migrated-db-v3-older-runtime"),
+                    **record.get("files", {}),
+                )
+                result = self.run_seed(ANCESTOR="base-db", **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(
+                    f"dump-fallback: {reason}; migrating from zero", result.stdout
+                )
+                self.assertTrue(
+                    self.output.read_text().endswith("forward=false\n"),
+                    self.output.read_text(),
+                )
+                # Today's path, last: one migrate from zero into a clean stage.
+                runs = [
+                    c
+                    for c in self.calls.read_text().splitlines()
+                    if c.startswith("run ")
+                ]
+                self.assertEqual(
+                    runs[-1], "run pytest .ci/migrated_db.py --create-db -q"
+                )
+                self.assertEqual((self.stage / "dump.sql.gz").read_text(), "public\n")
 
     def test_the_private_package_or_a_failed_migrate_hands_out_nothing(self):
         (self.work / "ee/cloud").mkdir(parents=True)
@@ -1054,16 +1257,41 @@ class BackendWorkflowTest(unittest.TestCase):
         control_job = self.workflow.split("\n  migrated-database:\n")[1].split(
             "\n  agentic-eval:"
         )[0]
-        # Never a merge group (it can hold a fork's pull request) nor a fork's
-        # pull request (internal is false); a pull request saves only the
-        # dump its own plan migrated, not a copy of one it reused.
+        # Never a fork's pull request (internal is false), nor a merge group
+        # into another branch or one that holds a fork's pull request; a pull
+        # request or a dev merge group saves only the dump its own plan
+        # migrated, not a copy of one it reused.
         self.assertIn(
             "save: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/dev')"
             " || (github.event_name == 'pull_request'"
             " && needs.changes.outputs.internal == 'true'"
-            " && needs.plan.outputs.db_reused != 'true') }}",
+            " && needs.plan.outputs.db_reused != 'true')"
+            " || (github.event_name == 'merge_group'"
+            " && github.event.merge_group.base_ref == 'refs/heads/dev'"
+            " && needs.plan.outputs.db_reused != 'true'"
+            " && steps.members.outputs.save == 'true') }}",
             control_job,
         )
+        # The fork check runs from the landed dev tip, before the save, and
+        # only its save=true lets a merge group save.
+        members = control_job.split("        id: members\n", 1)[1].split(
+            "\n      - ", 1
+        )[0]
+        self.assertIn("continue-on-error: true", members)
+        self.assertIn("BASE_REF: ${{ github.event.merge_group.base_ref }}", members)
+        self.assertIn(
+            'git fetch --no-tags --quiet --depth=1 origin "$BASE_REF"', members
+        )
+        self.assertIn(
+            'git show FETCH_HEAD:.github/scripts/merge_group_forks.py > "$check"',
+            members,
+        )
+        self.assertIn('python3 -I "$check" --save-gate', members)
+        self.assertLess(
+            control_job.index("id: members"),
+            control_job.index("uses: ./.github/actions/backend-test-packages/database"),
+        )
+        self.assertIn("pull-requests: read", control_job.split("    steps:\n", 1)[0])
         self.assertIn(
             'pull_request) if [[ $GITHUB_WORKFLOW == "Backend CI" && -n $PR_HEAD_REPO'
             ' && $PR_HEAD_REPO == "$GITHUB_REPOSITORY" ]]; then internal=true; fi ;;',
@@ -1133,6 +1361,42 @@ class BackendWorkflowTest(unittest.TestCase):
         # Before the hand-off, which carries either dump under one name.
         self.assertLess(plan.index("id: seeded-db"), plan.index(HANDOFF))
 
+    def test_a_miss_first_tries_an_ancestor_dump_and_names_it_to_the_control(self):
+        plan = self.workflow.split("\n  plan:\n", 1)[1].split("\n  test:\n", 1)[0]
+        steps = plan.split("\n      - ")
+        base = next(step for step in steps if "id: base-db" in step)
+        env = next(step for step in steps if "id: seed-env" in step)
+        seed = next(step for step in steps if "id: seeded-db" in step)
+        # Only on a miss, only on a first attempt (a re-run migrates from
+        # zero), with an off switch for the queue, and never fatal to the plan.
+        self.assertIn(
+            "if: steps.saved-db.outputs.artifact == '' && github.run_attempt == '1'"
+            " && vars.BACKEND_DB_FORWARD != 'off'\n",
+            base,
+        )
+        self.assertIn("BACKEND_DB_FORWARD=off", self.producer)
+        self.assertIn("continue-on-error: true", base)
+        self.assertIn("timeout-minutes:", base)
+        self.assertIn("fetch_migrated_db.py --ancestor-of", base)
+        self.assertIn("dump-fallback:", base)
+        self.assertLess(plan.index("id: saved-db"), plan.index("id: base-db"))
+        self.assertLess(plan.index("id: base-db"), plan.index("id: seeded-db"))
+        self.assertIn(
+            "ANCESTOR: ${{ steps.base-db.outputs.found == 'true' && 'base-db' || '' }}",
+            seed,
+        )
+        # The plan's migrate starts no MinIO (the one image from GHCR).
+        services = re.search(r"\n\s+services: ([^\n]+)", env)[1].split()
+        self.assertNotIn("test-minio", services)
+        self.assertIn("test-db", services)
+        # The control is told, so a difference names the from-zero re-run.
+        self.assertIn(
+            "db_forward: ${{ steps.seeded-db.outputs.forward == 'true' }}", plan
+        )
+        self.assertIn("forward: ${{ needs.plan.outputs.db_forward }}", self.workflow)
+        action = (self.jobs / "database/action.yml").read_text()
+        self.assertIn("FORWARD: ${{ inputs.forward }}", action)
+
     def test_the_from_zero_job_creates_its_database_as_a_shard_does(self):
         control_job = self.workflow.split("\n  migrated-database:\n")[1].split(
             "\n  agentic-eval:"
@@ -1142,6 +1406,7 @@ class BackendWorkflowTest(unittest.TestCase):
         )[0]
         for line in (
             "LITELLM_MODE: PRODUCTION",
+            'LITELLM_LOCAL_MODEL_COST_MAP: "True"',
             "CH25_DATABASE: test_tfc",
             "CH_DATABASE: test_tfc",
             'PYTHONHASHSEED: "0"',
@@ -1178,6 +1443,12 @@ class BackendWorkflowTest(unittest.TestCase):
         # it interpolates nothing from the environment.
         self.assertIn("config=$(sha256sum < docker-compose.test.yml)\n", key_text)
         self.assertNotIn("${", (ROOT / "futureagi/docker-compose.test.yml").read_text())
+        # The recipe hashes the database image's ID. A floating tag changes it
+        # when the registry rebuilds the tag, and every saved dump stops matching.
+        self.assertRegex(
+            (ROOT / "futureagi/docker-compose.test.yml").read_text(),
+            r"\n  test-db:\n(?:    #[^\n]*\n)*    image: [^\s@]+@sha256:[0-9a-f]{64}\n",
+        )
 
         # Exercise key.sh's exact recipe output against a stable, synthetic
         # service snapshot. Changing only the runner release must not change
@@ -1242,13 +1513,41 @@ class BackendWorkflowTest(unittest.TestCase):
         self.assertNotIn("continue-on-error", self.shard + self.control)
         self.assertIn("        migrated-database,", self.workflow)
 
-    def test_saml_uses_no_dump_and_e2e_never_this_one(self):
+    def test_saml_and_agentic_eval_restore_verified_dump_and_e2e_never_this_one(self):
         e2e = (ROOT / ".github/workflows/e2e-ci.yml").read_text()
         saml = self.workflow.split("\n  saml-multiworker:\n")[1].split(
             "\n  migrated-database:"
         )[0]
+        agentic = self.workflow.split("\n  agentic-eval:\n")[1].split(
+            "\n  extended-overlay:"
+        )[0]
+        exact_gate = (
+            "if: needs.plan.outputs.db_artifact != '' "
+            "&& needs.plan.outputs.db_recipe == steps.db-key.outputs.key"
+        )
+        for label, job in (("saml-multiworker", saml), ("agentic-eval", agentic)):
+            with self.subTest(job=label):
+                self.assertIn(exact_gate, job)
+                self.assertIn(
+                    'bash ../.github/actions/backend-test-packages/database/verify-record.sh "$RUNNER_TEMP/migrated-db" "$RECIPE"',
+                    job,
+                )
+                self.assertIn(
+                    'python3 -I .ci/db_dump.py restore "$RUNNER_TEMP/migrated-db/dump.sql.gz"',
+                    job,
+                )
+                self.assertIn(
+                    'cmp "$RUNNER_TEMP/replayed" "$RUNNER_TEMP/migrated-db/preseed"',
+                    job,
+                )
+                self.assertIn('UV_PYTHON: "3.12.3"', job)
+                self.assertIn("uses: astral-sh/setup-uv@", job)
+                self.assertNotIn('version: "0.13.9"', job)
+                self.assertNotIn("continue-on-error", job)
+        # SAML keeps its --create-db fallback on dump miss; agentic-eval reuses
+        # the restored DB via --reuse-db (creating fresh on miss).
         self.assertIn("--create-db", saml)
-        self.assertNotIn("db_dump.py", saml)
+        self.assertIn("--reuse-db", agentic)
         # E2E has a dump of its own (.ci/e2e_db.py): the stack's image and
         # the stack's settings. This workflow's dump is pytest's database and
         # must never reach a stack.

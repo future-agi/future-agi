@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "duffel-flights"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/duffel-flights/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Duffel API key"
+      help: "API credential from your Duffel developer settings."
+      helpUrl: "https://duffel.com/docs/api"
+  verify:
+    tool: "list_offer_requests"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://duffel.com/docs/api"
+    format: "openapi-3"
+    sha256: "c6eb8aa6d12c071f0a15c43af18d6032123945710fdb9b2e64c47fb7ce09367c"
+    licence: "Vendor API specification at duffel.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://duffel.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -73,6 +73,7 @@ const palettes = {
       "400": "#A1A1AA",
       "450": "#8B8B94",
       "500": "#71717A",
+      "550": "#6D6D76",
       "600": "#52525B",
       "700": "#3F3F46",
       "750": "#303036",
@@ -90,10 +91,10 @@ const palettes = {
     "text": {
       "primary": "#18181B",
       "secondary": "#52525B",
-      "tertiary": "#71717A",
-      "subtitle": "#71717A",
+      "tertiary": "#6D6D76",
+      "subtitle": "#6D6D76",
       "muted": "#52525B",
-      "disabled": "#A1A1AA",
+      "disabled": "#71717A",
       "link": "#573FCC"
     },
     "background": {
@@ -116,7 +117,7 @@ const palettes = {
       "selected": "#7857FC"
     },
     "action": {
-      "active": "#71717A",
+      "active": "#6D6D76",
       "hover": "rgba(24, 24, 27, 0.04)",
       "selected": "rgba(24, 24, 27, 0.06)",
       "focus": "rgba(24, 24, 27, 0.08)",
@@ -263,6 +264,7 @@ const palettes = {
       "400": "#A1A1AA",
       "450": "#8B8B94",
       "500": "#71717A",
+      "550": "#6D6D76",
       "600": "#52525B",
       "700": "#3F3F46",
       "750": "#303036",
@@ -280,10 +282,10 @@ const palettes = {
     "text": {
       "primary": "#EFEFF1",
       "secondary": "#A1A1AA",
-      "tertiary": "#8B8B94",
-      "subtitle": "#8B8B94",
+      "tertiary": "#A1A1AA",
+      "subtitle": "#A1A1AA",
       "muted": "#A1A1AA",
-      "disabled": "#52525B",
+      "disabled": "#A1A1AA",
       "link": "#B8AFFF"
     },
     "background": {

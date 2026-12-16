@@ -1,15 +1,19 @@
 import PropTypes from "prop-types";
-import { Alert, Box, Chip, Stack, Typography } from "@mui/material";
+import { Alert, Box, Stack, Typography } from "@mui/material";
 import SectionCard from "../../components/SectionCard";
 import {
   BENCHMARK_COPY,
   formatRepeatsMetric,
   graderLabelOf,
-  lockedParitySummaryOf,
+  lockedParityDetailOf,
   splitCountsOf,
   subsetNoticeOf,
   verificationModeLabelOf,
 } from "../../benchmarks/benchmarkCopy";
+import {
+  ParityResult,
+  TestOnlyBadge,
+} from "../../benchmarks/BenchmarkStatusBadges";
 import GraderDeterminismCallout from "../../benchmarks/GraderDeterminismCallout";
 import VerificationModeValue from "../../benchmarks/VerificationModeValue";
 
@@ -152,12 +156,10 @@ export default function BenchmarkReleaseCard({ release }) {
 
         {release.parity && (
           <ReleaseFactRow label="Score parity">
-            <Box
-              component="span"
-              sx={{ color: "status.success.fg", fontWeight: 500 }}
-            >
-              {lockedParitySummaryOf(release.parity)}
-            </Box>
+            <ParityResult
+              isMatched={release.parity.isMatched !== false}
+              detail={lockedParityDetailOf(release.parity)}
+            />
           </ReleaseFactRow>
         )}
 
@@ -179,11 +181,7 @@ export default function BenchmarkReleaseCard({ release }) {
               flexWrap="wrap"
               useFlexGap
             >
-              <Chip
-                size="small"
-                variant="outlined"
-                label={BENCHMARK_COPY.testOnlyLabel}
-              />
+              <TestOnlyBadge />
               <Typography sx={{ typography: "s2", color: "text.secondary" }}>
                 {release.rlMessage || BENCHMARK_COPY.testOnlyMessage}
               </Typography>

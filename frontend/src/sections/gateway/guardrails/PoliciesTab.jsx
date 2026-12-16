@@ -172,11 +172,22 @@ export default function PoliciesTab({ gatewayId }) {
                 </TableCell>
                 <TableCell>{policy.applied_keys?.length || 0}</TableCell>
                 <TableCell>
-                  <StatusBadge
-                    status={policy.mode}
-                    label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
-                    role={policy.mode === "monitor" ? "info" : "warning"}
-                  />
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <StatusBadge
+                      status={policy.mode}
+                      label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
+                      role={policy.mode === "monitor" ? "info" : "warning"}
+                    />
+                    {policy.mode === "enforce" && (
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        data-testid={`guardrail-policy-route-scope-${policy.id}`}
+                      >
+                        Not enforceable on pass-through routes
+                      </Typography>
+                    )}
+                  </Stack>
                 </TableCell>
                 <TableCell>
                   <Stack direction="row" alignItems="center" spacing={1}>

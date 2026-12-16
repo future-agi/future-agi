@@ -1,0 +1,30 @@
+schema: "connector-manifest/v1#app"
+id: "cyera"
+version: "1.0.0"
+name: "Cyera DSPM"
+description: "AI-native Data Security Posture Management discovering and classifying sensitive cloud data."
+vendor:
+  name: "Cyera"
+  domains:
+    - "cyera.io"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "dspm"
+  - "data-security"
+  - "security"
+tags:
+  - "cyera"
+  - "data-classification"
+  - "cloud-dspm"
+docsUrl: "https://docs.cyera.io/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.cyera.io/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

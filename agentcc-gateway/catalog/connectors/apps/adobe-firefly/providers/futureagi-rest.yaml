@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "adobe-firefly"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/adobe-firefly/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Adobe Firefly Services API key"
+      help: "API credential from your Adobe Firefly Services developer settings."
+      helpUrl: "https://developer.adobe.com/firefly-services/docs/firefly-api/"
+  verify:
+    tool: "list_firefly_generations"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.adobe.com/firefly-services/docs/firefly-api/"
+    format: "openapi-3"
+    sha256: "72af88195cf24468cc9065686bcbc28b3c9ac6214caf23c3f60da632b43679ab"
+    licence: "Vendor API specification at adobe.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.adobe.com/firefly-services/docs/firefly-api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

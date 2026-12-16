@@ -3,7 +3,6 @@ package redisstate
 import (
 	"context"
 	"fmt"
-	"github.com/futureagi/agentcc-gateway/internal/models"
 	"log/slog"
 	"math"
 	"strconv"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	budgetpkg "github.com/futureagi/agentcc-gateway/internal/budget"
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -284,6 +284,14 @@ func (s *BudgetStore) GetSpend(org, level, key, period string) (float64, map[str
 	return totalSpend, modelSpend, true
 }
 
+// SeedSpendAt pins the Redis key to the window checked by the caller, even
+// if the clock rolls over between snapshot validation and the Redis write.
+func (s *BudgetStore) SeedSpendAt(org, level, key, period string, at time.Time, totalSpend float64, modelSpend map[string]float64) bool {
+	pinned := *s
+	pinned.at = at
+	return pinned.SeedSpend(org, level, key, period, totalSpend, modelSpend)
+}
+
 // SeedSpend sets initial spend values. Used at startup to seed from PostgreSQL.
 // Skips seeding if the key already exists (another replica may have seeded and
 // real traffic may have incremented the counters since then).
@@ -429,4 +437,177 @@ func (s *BudgetStore) OperationApplied(ctx context.Context, org, level, key, per
 		return err
 	})
 	return applied, err
+}
+
+const budgetHoldSweepLua = `
+local expired = redis.call('ZRANGEBYSCORE', holdexp_key, '-inf', now_ms, 'LIMIT', 0, 64)
+for i = 1, #expired do
+    local hid = expired[i]
+    local raw = redis.call('HGET', holds_key, hid)
+    if raw then
+        local sep = string.find(raw, '|', 1, true)
+        local amt = tonumber(sep and string.sub(raw, 1, sep - 1) or raw) or 0
+        local mf = sep and string.sub(raw, sep + 1) or ''
+        if amt > 0 then
+            local cur_t = tonumber(redis.call('HGET', held_key, 'total') or '0')
+            local next_t = cur_t - amt
+            if next_t < 0 then next_t = 0 end
+            redis.call('HSET', held_key, 'total', next_t)
+            if mf ~= '' then
+                local cur_m = tonumber(redis.call('HGET', held_key, mf) or '0')
+                local next_m = cur_m - amt
+                if next_m < 0 then next_m = 0 end
+                redis.call('HSET', held_key, mf, next_m)
+            end
+        end
+    end
+    redis.call('HDEL', holds_key, hid)
+    redis.call('ZREM', holdexp_key, hid)
+end
+`
+
+var reserveBudgetHoldScript = redis.NewScript(`
+local key = KEYS[1]
+local holds_key = KEYS[2]
+local holdexp_key = KEYS[3]
+local held_key = KEYS[4]
+local hold_id = ARGV[1]
+local amount = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local model_field = ARGV[4]
+local model_limit = tonumber(ARGV[5])
+local expire_ms = tonumber(ARGV[6])
+local now_ms = tonumber(ARGV[7])
+local meta_ttl = tonumber(ARGV[8])
+if not amount or amount <= 0 then
+    return -1
+end
+` + budgetHoldSweepLua + `
+local spent = tonumber(redis.call('HGET', key, 'total') or '0')
+local held_total = tonumber(redis.call('HGET', held_key, 'total') or '0')
+if limit > 0 and (spent + held_total + amount) > limit then
+    return -1
+end
+if model_field ~= '' and model_limit > 0 then
+    local model_spent = tonumber(redis.call('HGET', key, model_field) or '0')
+    local model_held = tonumber(redis.call('HGET', held_key, model_field) or '0')
+    if (model_spent + model_held + amount) > model_limit then
+        return -2
+    end
+end
+redis.call('HSET', holds_key, hold_id, tostring(amount) .. '|' .. model_field)
+redis.call('ZADD', holdexp_key, expire_ms, hold_id)
+redis.call('HINCRBY', held_key, 'total', amount)
+if model_field ~= '' then
+    redis.call('HINCRBY', held_key, model_field, amount)
+end
+if meta_ttl > 0 then
+    redis.call('EXPIRE', holds_key, meta_ttl)
+    redis.call('EXPIRE', holdexp_key, meta_ttl)
+    redis.call('EXPIRE', held_key, meta_ttl)
+end
+return spent + held_total + amount
+`)
+
+var releaseBudgetHoldScript = redis.NewScript(`
+local holds_key = KEYS[1]
+local holdexp_key = KEYS[2]
+local held_key = KEYS[3]
+local hold_id = ARGV[1]
+local now_ms = tonumber(ARGV[2])
+` + budgetHoldSweepLua + `
+local raw = redis.call('HGET', holds_key, hold_id)
+if not raw then
+    return 1
+end
+local sep = string.find(raw, '|', 1, true)
+local amt = tonumber(sep and string.sub(raw, 1, sep - 1) or raw) or 0
+local mf = sep and string.sub(raw, sep + 1) or ''
+redis.call('HDEL', holds_key, hold_id)
+redis.call('ZREM', holdexp_key, hold_id)
+if amt > 0 then
+    local cur_t = tonumber(redis.call('HGET', held_key, 'total') or '0')
+    local next_t = cur_t - amt
+    if next_t < 0 then next_t = 0 end
+    redis.call('HSET', held_key, 'total', next_t)
+    if mf ~= '' then
+        local cur_m = tonumber(redis.call('HGET', held_key, mf) or '0')
+        local next_m = cur_m - amt
+        if next_m < 0 then next_m = 0 end
+        redis.call('HSET', held_key, mf, next_m)
+    end
+end
+return 1
+`)
+
+func (s *BudgetStore) holdKeys(org, level, key, period string) (budgetKey, holdsKey, holdExpKey, heldKey string) {
+	base := s.budgetKey(org, level, key, period)
+	return base, base + ":holds", base + ":holdexp", base + ":held"
+}
+
+// ReserveHold atomically checks recorded spend + active cross-replica holds +
+// amount against limit and modelLimit, and records a bounded-TTL hold in Redis.
+func (s *BudgetStore) ReserveHold(org, level, key, period, model, holdID string, amount, limit, modelLimit float64, ttl time.Duration) (float64, bool, bool) {
+	if s.client == nil || !s.client.Available() || holdID == "" || amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) || limit < 0 || modelLimit < 0 || math.IsNaN(limit) || math.IsNaN(modelLimit) {
+		return -1, false, false
+	}
+	if ttl <= 0 {
+		ttl = 5 * time.Minute
+	}
+	now := time.Now().UTC()
+	if !s.at.IsZero() {
+		now = s.at.UTC()
+	}
+	modelField := ""
+	if model != "" {
+		modelField = "model:" + model
+	}
+	metaTTL := max(int64((ttl*2)/time.Second), 600)
+	bKey, holdsKey, holdExpKey, heldKey := s.holdKeys(org, level, key, period)
+
+	var result int64
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		var err error
+		result, err = reserveBudgetHoldScript.Run(ctx, rdb,
+			[]string{bKey, holdsKey, holdExpKey, heldKey},
+			holdID, models.SpendMicros(amount), usdToMicros(limit), modelField, usdToMicros(modelLimit),
+			now.Add(ttl).UnixMilli(), now.UnixMilli(), metaTTL,
+		).Int64()
+		return err
+	})
+	if err != nil {
+		slog.Debug("redis budget reserve-hold failed", "org", org, "level", level, "error", err)
+		return -1, false, false
+	}
+	if result < 0 {
+		return -1, false, true
+	}
+	return microsToUSD(result), true, true
+}
+
+// ReleaseHold idempotently releases a cross-replica budget hold.
+func (s *BudgetStore) ReleaseHold(org, level, key, period, model, holdID string) bool {
+	if s.client == nil || !s.client.Available() || holdID == "" {
+		return false
+	}
+	now := time.Now().UTC()
+	if !s.at.IsZero() {
+		now = s.at.UTC()
+	}
+	_, holdsKey, holdExpKey, heldKey := s.holdKeys(org, level, key, period)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	err := s.client.Do(func(rdb redis.UniversalClient) error {
+		return releaseBudgetHoldScript.Run(ctx, rdb,
+			[]string{holdsKey, holdExpKey, heldKey},
+			holdID, now.UnixMilli(),
+		).Err()
+	})
+	if err != nil {
+		slog.Debug("redis budget release-hold failed", "org", org, "level", level, "error", err)
+		return false
+	}
+	return true
 }

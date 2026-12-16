@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "adobe-commerce"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/adobe-commerce/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Adobe Commerce (Magento) API key"
+      help: "API credential from your Adobe Commerce (Magento) developer settings."
+      helpUrl: "https://developer.adobe.com/commerce/webapi/rest/"
+  verify:
+    tool: "list_magento_products"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developer.adobe.com/commerce/webapi/rest/"
+    format: "openapi-3"
+    sha256: "5e085c534cdadd2265f79b943db6c19552191855cbc2d96799c885a0f7a737d7"
+    licence: "Vendor API specification at magento.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developer.adobe.com/commerce/webapi/rest/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

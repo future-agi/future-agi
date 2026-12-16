@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "zscaler"
+version: "1.0.0"
+name: "Zscaler Zero Trust Exchange"
+description: "Cloud-native Zero Trust Exchange for ZIA web security, ZPA private access, and inline DLP."
+vendor:
+  name: "Zscaler"
+  domains:
+    - "zscaler.com"
+    - "zscaler.net"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "zero-trust"
+  - "sse"
+  - "network-security"
+tags:
+  - "zscaler"
+  - "zia"
+  - "zpa"
+  - "swg"
+  - "dlp"
+docsUrl: "https://help.zscaler.com/zia/getting-started-zia-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://help.zscaler.com/zia/getting-started-zia-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

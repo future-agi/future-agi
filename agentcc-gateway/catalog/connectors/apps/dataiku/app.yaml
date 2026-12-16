@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dataiku"
+version: "1.0.0"
+name: "Dataiku"
+description: "Enterprise Everyday AI platform for data preparation, flows, and ML scenarios."
+vendor:
+  name: "Dataiku"
+  domains:
+    - "dataiku.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "data-science"
+  - "mlops"
+  - "data-preparation"
+tags:
+  - "dataiku"
+  - "dss"
+  - "recipes"
+  - "scenarios"
+docsUrl: "https://doc.dataiku.com"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://doc.dataiku.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
