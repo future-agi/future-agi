@@ -18,6 +18,8 @@ from model_hub.views.custom_model import (
     UpdateBaselineDatasetCustomAIModelView,
     UpdateMetricCustomAIModelView,
 )
+from model_hub.views.dataset_results import DatasetResultsView
+from model_hub.views.dataset_runs import DatasetBaselineView
 from model_hub.views.dataset_optimization import DatasetOptimizationViewSet
 from model_hub.views.datasets.add_rows.existing_dataset import AddRowsFromExistingView
 from model_hub.views.datasets.add_rows.huggingface import AddRowsFromHuggingFaceView
@@ -95,6 +97,7 @@ from model_hub.views.eval_summary_templates import (
     EvalSummaryTemplateDetailView,
     EvalSummaryTemplateListView,
 )
+from model_hub.views.experiment_summary import SummaryBindingView, SummaryScoresView
 from model_hub.views.experiment_feedback_v2 import (
     ExperimentFeedbackCreateV2View,
     ExperimentFeedbackDetailsV2View,
@@ -182,6 +185,12 @@ from model_hub.views.prompt_template import (  # UserResponseSchemaView,
     UploadFileView,
     UserResponseSchemaViewSet,
 )
+from model_hub.views.results_runs import ResultsRunsView
+from model_hub.views.results_to_dataset import (
+    NewResultsToDatasetView,
+    ResultsToDatasetView,
+)
+from model_hub.views.row_runs import DatasetRowRunsView
 from model_hub.views.run_prompt import *  # noqa: F403
 from model_hub.views.run_prompt import (
     ApiKeyViewSet,
@@ -1253,6 +1262,50 @@ urlpatterns = [
         "datasets/<uuid:dataset_id>/derived-variables/",
         get_dataset_derived_variables_view,
         name="get-dataset-derived-variables",
+    ),
+    # Results reads: the runs catalog, the results grid, the baseline pin and
+    # one row across runs.
+    path(
+        "datasets/<uuid:dataset_id>/runs/",
+        ResultsRunsView.as_view(),
+        name="dataset-results-runs",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/results/",
+        DatasetResultsView.as_view(),
+        name="dataset-results",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/baseline/",
+        DatasetBaselineView.as_view(),
+        name="dataset-baseline",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/<uuid:row_id>/runs/",
+        DatasetRowRunsView.as_view(),
+        name="dataset-row-runs",
+    ),
+    # Selected result copies; the new target is deliberately not a UUID.
+    path(
+        "datasets/new/rows/from-results/",
+        NewResultsToDatasetView.as_view(),
+        name="dataset-new-rows-from-results",
+    ),
+    path(
+        "datasets/<uuid:dataset_id>/rows/from-results/",
+        ResultsToDatasetView.as_view(),
+        name="dataset-rows-from-results",
+    ),
+    # Experiment-level summary evaluators and their per-run scores.
+    path(
+        "experiments/v2/<uuid:experiment_id>/summary-evaluators/",
+        SummaryBindingView.as_view(),
+        name="experiment-summary-evaluators",
+    ),
+    path(
+        "experiments/v2/<uuid:experiment_id>/runs/<uuid:run_id>/summary-scores/",
+        SummaryScoresView.as_view(),
+        name="experiment-summary-scores",
     ),
     # V2 Experiment APIs
     path(
