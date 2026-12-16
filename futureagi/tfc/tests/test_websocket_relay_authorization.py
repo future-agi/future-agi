@@ -340,7 +340,8 @@ def test_removed_member_fresh_login_cannot_relay(
         assert control.status_code == 200, control.text
         assert json.loads(ws.recv(timeout=10)) == control_message
         assert (response.status_code, delivered) == (403, None)
-        assert response.json()["code"] == "permission_denied"
+        # The removed member is in no organization now.
+        assert response.json()["code"] == "no_active_organization"
 
 
 def caller_headers(server, caller, org, owner, member, key):
