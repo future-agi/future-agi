@@ -288,6 +288,14 @@ SPAN_LIST_ENRICHMENT_TIMEOUT_MS = settings.INTERACTIVE_ANALYTICS_DEFAULT_WALL_MS
 # plus a resumable checkpoint. Numbered pages cannot resume, so they keep the
 # candidate deadline above; hydration stays under the request wall.
 SPAN_LIST_PAGE_WALL_MS = settings.SPAN_LIST_PAGE_WALL_MS
+# A request that refuses a lower-bound total (allow_sampled=false without a
+# cursor) when only a bounded page is available.
+EXACT_TOTAL_UNAVAILABLE_CODE = "exact_total_unavailable"
+EXACT_TOTAL_UNAVAILABLE_MESSAGE = (
+    "An exact total for these spans is not available within the time limit. "
+    "Send cursor_mode=true to page through them, or leave out allow_sampled "
+    "to accept a lower-bound total."
+)
 # Bound header and data cells, including blanks for sparse custom attributes.
 SPAN_EXPORT_MAX_CELLS = 100_000
 # Bound the text one export holds: rows are kept in memory and the CSV is
@@ -2620,10 +2628,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         self,
         failure: _SpanListFailure,
         message="Span data is temporarily unavailable. Please retry.",
+        code="service_unavailable",
     ):
         self._span_list_failure = failure
         return self._gm.custom_error_response(
-            status.HTTP_503_SERVICE_UNAVAILABLE, message, code="service_unavailable"
+            status.HTTP_503_SERVICE_UNAVAILABLE, message, code=code
         )
 
     @bounded_list_request(
@@ -4209,7 +4218,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             validated_data,
             allow_exact_cursor_lower_bound=True,
         ):
-            return self._span_list_503(_SpanListFailure("strict_total_refused"))
+            # Retrying the same request does the same read and fails the same
+            # way, so say how to get an answer instead of asking for a retry.
+            return self._span_list_503(
+                _SpanListFailure("strict_total_refused"),
+                message=EXACT_TOTAL_UNAVAILABLE_MESSAGE,
+                code=EXACT_TOTAL_UNAVAILABLE_CODE,
+            )
         if project_id:
             filter_evidence = applied_filter_attestation(
                 project_id=project_id,
