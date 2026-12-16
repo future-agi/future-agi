@@ -728,7 +728,9 @@ def _uncovered(
 _MISS_SCORE = 1.0
 
 
-def _span_score(hits: Sequence[tuple], entity: str, start: int, end: int) -> float:
+def _span_score(
+    hits: Sequence[tuple[str, int, int, float]], entity: str, start: int, end: int
+) -> float:
     """The score behind a settled finding of *entity* at ``start..end``, from
     the ``(entity, start, end, score)`` *hits*: the highest of the hits with
     exactly that entity and span; else, as a settle may merge overlapping hits
@@ -803,7 +805,7 @@ def _settle_findings(
         # No name on an ID-shaped token: this is the settle without the rule.
         return settled
     taken = [(f.start, f.end) for f in settled]
-    parts = []
+    parts: list[tuple[str, int, int, float]] = []
     # (b) Guard-kept names, highest score first.
     for entity, start, end, score in sorted(
         kept_names, key=lambda h: (-h[3], h[1], h[2])
