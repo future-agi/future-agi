@@ -147,6 +147,39 @@ printf '%s\n' "$PASSWORD" | docker compose exec -T app python manage.py create_u
 
 On Helm: `kubectl -n futureagi exec -it deploy/futureagi-backend -c backend -- python manage.py create_user`.
 
+#### Bootstrap a rollout operator without SQL or `manage.py shell`
+
+Under `ENV_TYPE=production` and `NO_STARTUP_DB_MUTATIONS=true`, interactive
+`manage.py shell` is refused, except for the self-hosted break-glass recovery
+shell described below. Use the management commands
+`create_user` (records an audit entry for `--staff`/`--superuser` grants)
+and `omega_rollout` (records rollout audit entries) instead (no direct SQL needed):
+
+```bash
+# 1. Create an active superuser approver and a rollout operator account:
+printf '%s\n' "$APPROVER_PASS" | docker compose exec -T app python manage.py create_user \
+  --email approver@example.com --name "Approver" --superuser
+printf '%s\n' "$OPERATOR_PASS" | docker compose exec -T app python manage.py create_user \
+  --email operator@example.com --name "Operator"
+
+# 2. Grant rollout-operator permission (names an approving superuser via --by != --email; recorded as supplied, not independently verified):
+docker compose exec -T app python manage.py omega_rollout grant-operator \
+  --email operator@example.com --by approver@example.com --reason "initial rollout operator"
+
+# 3. Inspect rollout state or change admission:
+docker compose exec -T app python manage.py omega_rollout status
+docker compose exec -T app python manage.py omega_rollout allow all \
+  --org <org-uuid> --cohort staff --actor operator@example.com --reason "self-host admission"
+```
+
+If you need a break-glass self-hosted recovery shell under `ENV_TYPE=production` (never allowed on Cloud and never configured on running app/worker services):
+
+```bash
+docker compose exec -T -e NO_STARTUP_DB_MUTATIONS=false -e ALLOW_OPERATOR_SHELL=true app python manage.py shell
+```
+
+> **Security warning (`--staff` & `ADMIN_REQUIRE_2FA`):** `--staff` grants Django admin and SOS user-impersonation access (`is_staff=True`). Reserve `--staff` strictly for break-glass/support operators rather than ordinary rollout operators, and set `ADMIN_REQUIRE_2FA=true` in production so every privileged admin/staff session requires two-factor authentication.
+
 ### Reset a password
 
 With [email](#email) configured, "Forgot password" on the sign-in page emails
@@ -402,13 +435,17 @@ nftables egress policy allowing only `CODE_EXECUTOR_EGRESS_PORTS` (default
 `80,443`) and blocking loopback, RFC1918, link-local, cloud metadata and any
 `CODE_EXECUTOR_INTERNAL_CIDRS`.
 
-Both `docker-compose.yml` (Standalone) and `docker-compose.distributed.yml`
-place `code-executor` on the dedicated `executor` network alongside only the API
-and worker services that invoke it, keeping Postgres, ClickHouse, Redis, MinIO
-and Temporal on `default` out of reach, and require `CODE_EXECUTOR_API_TOKEN`
-bearer authentication on every request (`./bin/install` generates it into
-`.env`). See [`deploy/seccomp/README.md`](deploy/seccomp/README.md) for
-AppArmor/seccomp host details and opt-outs.
+Distributed (`docker-compose.distributed.yml`) places `code-executor` on the
+dedicated `executor` network alongside only the backend and worker services
+that invoke it, keeping Postgres, ClickHouse, Redis, MinIO and Temporal on
+`default`; Standalone (`docker-compose.yml`) runs `code-executor` alongside the
+stack while every evaluation run executes inside its own isolated namespace and
+network policy. Both setups require `CODE_EXECUTOR_API_TOKEN` bearer
+authentication on every request (`./bin/install` generates it into `.env`). See
+[`deploy/seccomp/README.md`](deploy/seccomp/README.md) for AppArmor/seccomp
+host details and opt-outs (note Compose `fa-code-executor-relaxed` keeps
+seccomp enabled, whereas Helm `codeExecutor.confinement=relaxed` sets both
+AppArmor `unconfined` and seccomp `Unconfined` while staying non-privileged).
 
 ### Distributed (at scale)
 
@@ -439,21 +476,17 @@ any non-laptop deployment. For production on Compose, layer the
 `code-executor` runs on its own Compose network, `executor`
 (`<project>_executor`), which only the backend and the Temporal workers join
 besides it. Temporal and the data stores are only on the default network,
-which `code-executor` is not on. Code evals keep outbound access, so they can
-still fetch URLs, and reach whatever is published on the host's interfaces
-(the UI, API and gateway ports) as any other client would. On Linux Docker
-Engine the loopback-only ports (Temporal and the data stores) are not
-reachable from containers. On Docker Desktop and Colima the host can be
-reached from containers. `code-executor` maps `host.docker.internal` and
-`gateway.docker.internal` to itself, which only stops those names resolving
-to the host; it does not block the host's address, so Docker Desktop and
-Colima installs are not isolated this way. Run production on Linux Docker
-Engine, where the loopback ports stay host-only.
-
-Outbound access from code evals is not restricted: they can reach cloud
-metadata endpoints, listeners the host publishes on all interfaces
-(`0.0.0.0`), and anything else on the host's LAN or VPC. Restrict egress at the
-host or network level if your environment needs it.
+which `code-executor` is not on. By default each nsjail run executes in an
+isolated network namespace (`network: "none"`, no outbound network access).
+When `CODE_EXECUTOR_ALLOW_NETWORK=true`, container init applies an nftables
+egress policy allowing only TCP/UDP DNS to the container's literal resolvers
+and TCP `CODE_EXECUTOR_EGRESS_PORTS` (default `80,443`) to public unicast
+addresses while blocking loopback, RFC1918, link-local, cloud metadata
+(`169.254.0.0/16`), `CODE_EXECUTOR_INTERNAL_CIDRS`, and listeners on `0.0.0.0`
+or internal networks. On Linux Docker Engine the loopback-only host ports stay
+unreachable from containers; Docker Desktop and Colima add host-gateway routes
+(`code-executor` maps `host.docker.internal` and `gateway.docker.internal` to
+`127.0.0.1`), so run production on Linux Docker Engine.
 
 Upgrade note: code evals that called `host.docker.internal` (for example a
 model server on the host) now reach the `code-executor` container itself and

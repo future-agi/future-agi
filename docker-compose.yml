@@ -107,7 +107,7 @@ services:
       # in .env to serve admin endpoints on the published gateway port instead.
       AGENTCC_ADMIN_LISTEN_ADDR: ${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}
       ALK_RUNNER_API_URL: ${ALK_RUNNER_API_URL:-http://127.0.0.1:8000}
-      # code-executor service on the executor network.
+      # Dedicated non-privileged code-executor container.
       CODE_EXECUTOR_URL: ${CODE_EXECUTOR_URL:-http://code-executor:8060}
       # Never fall back to running eval code inside the API process when the
       # executor is down: that process holds every secret and /data.

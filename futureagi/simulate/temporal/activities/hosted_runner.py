@@ -454,6 +454,34 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
     which we trigger here so it settles even if the last PATCH already fired.
     """
     from simulate.models.test_execution import CallExecution, TestExecution
+    from simulate.services.alk_simulate_ingestion import (
+        PLATFORM_RESULT_SINKS,
+        RESULT_SINK_KEY,
+        SDK_RESULT_SINK,
+    )
+
+    def _is_sdk_sink_execution(execution: TestExecution | None) -> bool:
+        if execution is None:
+            return False
+        metadata = execution.execution_metadata
+        return isinstance(metadata, dict) and metadata.get(RESULT_SINK_KEY) == (
+            SDK_RESULT_SINK
+        )
+
+    def _runner_owned_calls(execution_id, *, statuses, sdk_sink: bool):
+        qs = CallExecution.objects.filter(
+            test_execution_id=execution_id,
+            status__in=statuses,
+            deleted=False,
+        )
+        if sdk_sink:
+            # On an SDK-started execution, a hosted-runner job only owns calls
+            # explicitly handed over to the platform; never sweep the SDK's own
+            # in-flight calls.
+            qs = qs.filter(
+                **{f"call_metadata__{RESULT_SINK_KEY}__in": PLATFORM_RESULT_SINKS}
+            )
+        return qs
 
     if input.job_phase == "completed":
         from simulate.tasks.chat_sim import monitor_test_execution_for_chat
@@ -464,10 +492,15 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             # result PATCH) — fail it so it can't display "ongoing" forever.
             # PENDING rows (never started — e.g. an over-provisioned batch) are
             # left untouched, unchanged from before this transition existed.
-            CallExecution.objects.filter(
-                test_execution_id=input.test_execution_id,
-                status=CallExecution.CallStatus.ONGOING,
-                deleted=False,
+            execution = (
+                TestExecution.no_workspace_objects.filter(id=input.test_execution_id)
+                .only("execution_metadata")
+                .first()
+            )
+            _runner_owned_calls(
+                input.test_execution_id,
+                statuses=[CallExecution.CallStatus.ONGOING],
+                sdk_sink=_is_sdk_sink_execution(execution),
             ).update(
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
@@ -480,33 +513,36 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
 
     def _mark_terminal() -> str:
         execution = TestExecution.no_workspace_objects.get(id=input.test_execution_id)
+        sdk_sink = _is_sdk_sink_execution(execution)
+        open_statuses = [
+            CallExecution.CallStatus.PENDING,
+            CallExecution.CallStatus.ONGOING,
+        ]
         if input.job_phase == "cancelled":
-            execution.status = TestExecution.ExecutionStatus.CANCELLED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason or "stopped")
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
+            _runner_owned_calls(
+                execution.id,
+                statuses=open_statuses,
+                sdk_sink=sdk_sink,
             ).update(
                 status=CallExecution.CallStatus.CANCELLED,
                 completed_at=timezone.now(),
             )
+            if (
+                sdk_sink
+                and CallExecution.objects.filter(
+                    test_execution=execution,
+                    status__in=open_statuses,
+                    deleted=False,
+                ).exists()
+            ):
+                return "cancelled"
+            execution.status = TestExecution.ExecutionStatus.CANCELLED
+            execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason or "stopped")
             return "cancelled"
         # A run already scoring is not turned failed by a failed runner
         # child: its finished calls are being graded, and the settle ends it.
         scoring = execution.status == TestExecution.ExecutionStatus.EVALUATING
-        if execution.status not in (
-            TestExecution.ExecutionStatus.COMPLETED,
-            TestExecution.ExecutionStatus.CANCELLED,
-            TestExecution.ExecutionStatus.EVALUATING,
-        ):
-            execution.status = TestExecution.ExecutionStatus.FAILED
-            execution.save(update_fields=["status"])
-            _record_status_reason(execution.id, input.status_reason)
         if execution.status not in (
             TestExecution.ExecutionStatus.COMPLETED,
             TestExecution.ExecutionStatus.CANCELLED,
@@ -515,17 +551,30 @@ async def finalize_hosted_execution(input: FinalizeRunnerInput) -> str:
             # open. A scoring run can hold such calls too (an eval rerun of a
             # finished call moves a run still in transport into scoring), and
             # nothing would ever end the run while they stay open.
-            CallExecution.objects.filter(
-                test_execution=execution,
-                status__in=[
-                    CallExecution.CallStatus.PENDING,
-                    CallExecution.CallStatus.ONGOING,
-                ],
-                deleted=False,
+            _runner_owned_calls(
+                execution.id,
+                statuses=open_statuses,
+                sdk_sink=sdk_sink,
             ).update(
                 status=CallExecution.CallStatus.FAILED,
                 completed_at=timezone.now(),
             )
+        has_sdk_in_flight = (
+            sdk_sink
+            and CallExecution.objects.filter(
+                test_execution=execution,
+                status__in=open_statuses,
+                deleted=False,
+            ).exists()
+        )
+        if not has_sdk_in_flight and execution.status not in (
+            TestExecution.ExecutionStatus.COMPLETED,
+            TestExecution.ExecutionStatus.CANCELLED,
+            TestExecution.ExecutionStatus.EVALUATING,
+        ):
+            execution.status = TestExecution.ExecutionStatus.FAILED
+            execution.save(update_fields=["status"])
+            _record_status_reason(execution.id, input.status_reason)
         if scoring:
             from simulate.services.scoring_status import settle_run
 

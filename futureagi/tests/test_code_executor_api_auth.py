@@ -266,7 +266,7 @@ class EveryJailIsFilteredTests(unittest.TestCase):
     def jail_command(self, body):
         jail = FakeJail()
 
-        def bounded(argv, timeout, *, cwd=None, max_output_bytes=None):
+        def bounded(argv, timeout, *, cwd=None, max_output_bytes=None, pass_fds=()):
             jail.argv = list(argv)
             return ('{"status": "success", "data": true}\n', "", 0, False)
 

@@ -458,7 +458,7 @@ Each of these is off until you set it.
     keys = ["COMPOSE_PROFILES"]
     default = "empty"
     setups = ["S", "D"]
-    text = "Read by Docker Compose, comma-separated. Standalone: Standalone and Distributed start the nsjail `code-executor` by default (privileged: false, non-root, NET_ADMIN, read-only root, with named seccomp and AppArmor profiles; the host must allow unprivileged user namespaces); `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
+    text = "Read by Docker Compose, comma-separated (both Standalone and Distributed start the nsjail `code-executor` by default with `privileged: false`, non-root, init-only `NET_ADMIN`, read-only root, and named seccomp and AppArmor profiles; the host must allow unprivileged user namespaces). Standalone: `ml` adds the `serving` embedding-model container (a few GB of RAM) for embedding-based evals and knowledge bases. Distributed: `all` adds the per-queue workers, the Temporal UI and the PeerDB UI; `workers`, `observability` and `peerdb` add one group each."
 
   [[part.section]]
   heading = "Google Cloud and Vertex AI"

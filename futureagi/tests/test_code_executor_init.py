@@ -369,7 +369,7 @@ class JailCommandTests(unittest.TestCase):
         server.NODE_PATH = "/synthetic/node"
         seen = {}
 
-        def fake_run(argv, timeout, *, cwd=None, max_output_bytes=None):
+        def fake_run(argv, timeout, *, cwd=None, max_output_bytes=None, pass_fds=()):
             seen["argv"] = list(argv)
             return ('{"status": "success", "data": {"result": 1.0}}', "", 0, False)
 
