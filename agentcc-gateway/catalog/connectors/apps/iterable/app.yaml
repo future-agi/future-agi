@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "iterable"
-version: "1.0.0"
+version: "1.0.1"
 name: "Iterable"
 description: "Cross-channel growth marketing platform orchestrating email, SMS, push, and in-app journeys."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.iterable.com/api/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.iterable.com/api/docs"

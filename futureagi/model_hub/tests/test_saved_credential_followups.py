@@ -29,7 +29,6 @@ from model_hub.utils.custom_model_credentials import (
     CUSTOM_ENDPOINT_NOT_SUPPORTED,
     DISALLOWED_CREDENTIAL_FIELDS,
     PROVIDER_UNKNOWN,
-    VERTEX_AUDIO_NOT_SUPPORTED,
     VERTEX_CREDENTIALS_REQUIRED,
     CustomModelCredentialError,
     check_litellm_payload_credentials,
@@ -414,7 +413,7 @@ def test_legacy_speech_pins_provider_and_refuses_disallowed(monkeypatch):
     speech.reset_mock()
     custom_creds = {"api_key": USER_KEY, "api_base": API_BASE}
     for api_key, provider, expected_error in (
-        (dict(SERVICE_ACCOUNT), "vertex_ai", VERTEX_AUDIO_NOT_SUPPORTED),
+        (USER_KEY, "vertex_ai", VERTEX_CREDENTIALS_REQUIRED),
         (custom_creds, "custom", CUSTOM_ENDPOINT_NOT_SUPPORTED),
         (USER_KEY, None, PROVIDER_UNKNOWN),
     ):
@@ -435,7 +434,7 @@ def test_legacy_transcription_pins_provider_and_refuses_disallowed(monkeypatch):
 
     custom_creds = {"api_key": USER_KEY, "api_base": API_BASE}
     for api_key, provider, expected_error in (
-        (dict(SERVICE_ACCOUNT), "vertex_ai", VERTEX_AUDIO_NOT_SUPPORTED),
+        (USER_KEY, "vertex_ai", VERTEX_CREDENTIALS_REQUIRED),
         (custom_creds, "custom", CUSTOM_ENDPOINT_NOT_SUPPORTED),
         (USER_KEY, None, PROVIDER_UNKNOWN),
     ):
@@ -446,7 +445,9 @@ def test_legacy_transcription_pins_provider_and_refuses_disallowed(monkeypatch):
     monkeypatch.setattr(
         prompt, "_get_input_audio_from_messages", lambda: {"data": "ZmFrZQ=="}
     )
-    monkeypatch.setattr(lr_module, "audio_bytes_from_url_or_base64", lambda _: b"ID3")
+    monkeypatch.setattr(
+        lr_module, "audio_bytes_from_url_or_base64", lambda *_args, **_kwargs: b"ID3"
+    )
     monkeypatch.setattr(lr_module, "detect_audio_format", lambda _: "mp3")
     monkeypatch.setattr(lr_module, "get_audio_duration", lambda _: 1.0)
     monkeypatch.setattr(lr_module, "calculate_total_cost", lambda **_: 0.0)

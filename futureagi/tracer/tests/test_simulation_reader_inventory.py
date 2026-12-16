@@ -1163,6 +1163,7 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
         "distinct_sessions": _ROOT_CAUSE_AGENT_READ,
         "error_messages_in_traces": _ROOT_CAUSE_AGENT_READ,
         "list_spans_in_traces": _ROOT_CAUSE_AGENT_READ,
+        "search_sessions_in_traces": _ROOT_CAUSE_AGENT_READ,
         "search_spans_in_traces": _ROOT_CAUSE_AGENT_READ,
         "search_trace_ids": _ROOT_CAUSE_AGENT_READ,
         "timeline_trace_counts": _ROOT_CAUSE_AGENT_READ,
@@ -3146,7 +3147,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
@@ -3154,7 +3156,8 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             NO_SPAN_TABLE,
             why=(
                 "integrations_reencrypt key-rotation service reading Postgres "
-                "EncryptedDeliveryField columns on alert monitors"
+                "EncryptedDeliveryField and EncryptedTokenField columns on alert "
+                "monitors and agent definitions"
             ),
             table="the Postgres model tables it is given",
         ),
@@ -3189,6 +3192,7 @@ FILED: dict[str, Filing] = {
 # token adds its file here in the same commit; the case below is the prompt.
 TOKENS = re.compile(r"\bwith_simulation\b|\bsimulation_agent(?:__\w+)?\b")
 TOKEN_FILES = {
+    "tfc/utils/storage.py": "checks the owning organization of a recording's project",
     "tracer/models/project.py": "declares the column and the manager",
     "tracer/migrations/0115_project_simulation_agent.py": "adds the column",
     "tracer/services/falcon_analysis_scope.py": "excludes simulation projects when resolving a project by id for analysis",

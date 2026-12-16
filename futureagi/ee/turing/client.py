@@ -151,10 +151,10 @@ class TuringClient:
         }
         cost = llm.cost
         self._cost = {
-            "prompt_cost": self._cost["prompt_cost"] + cost.get("prompt_cost", 0.0),
+            "prompt_cost": self._cost["prompt_cost"] + (cost.get("prompt_cost") or 0.0),
             "completion_cost": self._cost["completion_cost"]
-            + cost.get("completion_cost", 0.0),
-            "total_cost": self._cost["total_cost"] + cost.get("total_cost", 0.0),
+            + (cost.get("completion_cost") or 0.0),
+            "total_cost": self._cost["total_cost"] + (cost.get("total_cost") or 0.0),
         }
 
     def _accumulate_response_usage(self, response: Dict[str, Any]) -> None:

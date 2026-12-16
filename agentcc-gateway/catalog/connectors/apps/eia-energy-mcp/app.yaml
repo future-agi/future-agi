@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "eia-energy-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "U.S. EIA Energy Data MCP"
 description: "Query live US electric grid generation, natural gas storage, and petroleum stats via EIA MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.eia.gov/opendata/documentation.php"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.eia.gov/opendata/documentation.php"
