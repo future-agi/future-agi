@@ -78,7 +78,6 @@ describe("the cause an entry point names", () => {
     expect(refOpens({ clickable: false })).toBe(false);
     expect(seeWhyTip(null)).toBe("See why this changed");
   });
-
 });
 
 describe("the bodies entry points start an explanation with", () => {

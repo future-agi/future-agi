@@ -38,11 +38,7 @@ import {
 import { actionErrorMessage } from "src/sections/projects/requestErrors";
 import TopicWhyButton from "../../why/TopicWhyButton";
 import { startExplanation } from "../../why/whyApi";
-import {
-  causeTip,
-  releaseCompareRequest,
-  seeWhyTip,
-} from "../../why/whyEntry";
+import { causeTip, releaseCompareRequest, seeWhyTip } from "../../why/whyEntry";
 import { useWhyInTopics } from "../../why/whyList";
 import TopicsActionSlot from "../../TopicsActionSlot";
 import { useTopicsConfig } from "../api/configApi";

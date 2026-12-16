@@ -815,8 +815,7 @@ def test_normal_ups_and_downs_name_the_day_the_range_was_read_for():
         unit="%",
     )
     assert daily["verdict"]["sentence"] == (
-        "Error rate on Nov 25 is inside its normal range for a Wednesday, "
-        "3.1% to 4.3%."
+        "Error rate on Nov 25 is inside its normal range for a Wednesday, 3.1% to 4.3%."
     )
     before = {"lo": 3.1, "hi": 4.25, "method": "before_change"}
     plain = explain.explain(
