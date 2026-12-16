@@ -122,7 +122,6 @@ import { dashboardRoutes } from "../dashboard";
 
 const testTheme = createTheme({
   palette: {
-    // @ts-ignore custom DS palette tokens used in components
     status: {
       success: { bg: "#e8f5e9", fg: "#1b5e20", solid: "#2e7d32" },
       warning: { bg: "#fff8e1", fg: "#b45309", solid: "#d97706" },
