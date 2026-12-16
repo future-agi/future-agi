@@ -11,7 +11,7 @@ from django.contrib.auth.models import (
     BaseUserManager,
     PermissionsMixin,
 )
-from django.db import models, transaction
+from django.db import models, router, transaction
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -214,6 +214,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     @pg_response_save
     def save(self, *args, **kwargs):
         force_insert = kwargs.get("force_insert", args[0] if len(args) > 0 else False)
+        force_update = kwargs.get("force_update", args[1] if len(args) > 1 else False)
+        using = kwargs.get("using", args[2] if len(args) > 2 else None)
         update_fields = kwargs.get("update_fields", args[3] if len(args) > 3 else None)
         if update_fields is not None:
             # Materialize single-use iterables before membership checks so
@@ -311,7 +313,40 @@ class User(AbstractBaseUser, PermissionsMixin):
                         kwargs["update_fields"] = update_fields
                     else:
                         args = (*args[:3], update_fields, *args[4:])
-        result = super().save(*args, **kwargs)
+
+        using = using or router.db_for_write(type(self), instance=self)
+        check_password_change = not (
+            force_insert
+            or (self._state.adding and not force_update and update_fields is None)
+            or (update_fields is not None and "password" not in update_fields)
+            or (
+                update_fields is None
+                and using == self._state.db
+                and "password" in deferred
+            )
+        )
+        if check_password_change:
+            # Admin forms, invitations and recovery commands all save the account.
+            # Compare the persisted hash under the same lock used to issue links:
+            # an ordinary full save must not retire the user's outstanding link.
+            with transaction.atomic(using=using):
+                previous_password = (
+                    type(self)
+                    ._base_manager.using(using)
+                    .select_for_update(no_key=True)
+                    .filter(pk=self.pk)
+                    .values_list("password", flat=True)
+                    .first()
+                )
+                result = super().save(*args, **kwargs)
+                if previous_password is not None and previous_password != self.password:
+                    from accounts.services.token_service import (
+                        retire_password_reset_links,
+                    )
+
+                    retire_password_reset_links(self, using=using)
+        else:
+            result = super().save(*args, **kwargs)
         if "config" not in self.get_deferred_fields() and (
             update_fields is None or "config" in update_fields
         ):
