@@ -655,6 +655,24 @@ type authReporter interface {
 	AuthSnapshot() auth.AuthSnapshot
 }
 
+func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) {
+	s := w.Snapshot()
+	code, status := healthStatus(s)
+	body := withIngest(healthBody(status, s, router), admission)
+	body["build"] = buildInfo(os.Getenv)
+	body["runtime"] = runtimeInfo()
+	body["writer"] = w.Policy()
+	if usage != nil {
+		body["usage"] = usage.UsageSnapshot()
+	}
+	if admission != nil {
+		body["limits"] = admission.Limits()
+		body["admission"] = admission.Admission()
+	}
+	rw.WriteHeader(code)
+	_ = json.NewEncoder(rw).Encode(body)
+}
+
 // adminHandler serves /healthz: writer statistics and insert policy, the
 // simulation routing counters, the build the binary identifies as, its CPU and
 // memory limits, the admission limits in force and the current backlog
@@ -667,30 +685,37 @@ func adminHandler(w *chwriter.Writer, router routingReporter, admission admissio
 	authStats, _ := router.(authReporter)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
-		s := w.Snapshot()
-		code, status := healthStatus(s)
-		body := withIngest(healthBody(status, s, router), admission)
-		body["build"] = buildInfo(os.Getenv)
-		body["runtime"] = runtimeInfo()
-		body["writer"] = w.Policy()
-		if usage != nil {
-			body["usage"] = usage.UsageSnapshot()
-		}
-		if admission != nil {
-			body["limits"] = admission.Limits()
-			body["admission"] = admission.Admission()
-		}
-		rw.WriteHeader(code)
-		_ = json.NewEncoder(rw).Encode(body)
+		writeFullHealthz(rw, w, router, admission, usage)
 	})
 	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage, admission))
+	return mux
+}
+
+// newAdminMux enforces Bearer token authentication on /metrics and detailed
+// /healthz output, returning minimal probe status for unauthenticated /healthz
+// checks so container and Kubernetes probes keep working without credentials.
+func newAdminMux(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, token string) http.Handler {
+	authStats, _ := router.(authReporter)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
+		if isAdminAuthorized(r, token) {
+			writeFullHealthz(rw, w, router, admission, usage)
+			return
+		}
+		s := w.Snapshot()
+		code, status := healthStatus(s)
+		rw.Header().Set("Content-Type", "application/json")
+		rw.WriteHeader(code)
+		_ = json.NewEncoder(rw).Encode(map[string]string{"status": status})
+	})
+	mux.Handle("/metrics", withAdminAuth(metricsHandler(w, authStats, usage, admission), token))
 	return mux
 }
 
 // runAdmin serves /healthz for container health checks and /metrics for
 // scrapes.
 func runAdmin(addr string, w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter, log *slog.Logger) {
-	mux := withAdminAuth(adminHandler(w, router, admission, usage), os.Getenv(adminTokenEnv))
+	mux := newAdminMux(w, router, admission, usage, os.Getenv(adminTokenEnv))
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		log.Warn("admin server stopped", "err", err)
