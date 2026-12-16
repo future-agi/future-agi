@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "hyperdx"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/hyperdx/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "HyperDX API key"
+      help: "API credential from your HyperDX developer settings."
+      helpUrl: "https://www.hyperdx.io/docs/api"
+  verify:
+    tool: "list_hdx_alerts"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://www.hyperdx.io/docs/api"
+    format: "openapi-3"
+    sha256: "d7683da4d731862d30734b53d88a8f772b1d79e621b78e82aba7ec4dccff6199"
+    licence: "Vendor API specification at hyperdx.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://www.hyperdx.io/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

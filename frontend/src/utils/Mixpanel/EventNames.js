@@ -10,6 +10,8 @@ export const Events = {
   signupSubmitFailed: "Signup_submit_failed",
   // No reCAPTCHA token for an auth request, with a constant reason and action.
   recaptchaTokenFailed: "Recaptcha_token_failed",
+  // A refused social sign-in shown on the login page, with reason_code and provider only.
+  authDeniedShown: "auth_denied_shown",
   signInPageVisited: "Sign In Page Visited", //
   forgotPassPageVisited: "Forgot Password Initial Page Visited", //
   changePassPageVisitied: "Forgot Password (Change Password Page)", //

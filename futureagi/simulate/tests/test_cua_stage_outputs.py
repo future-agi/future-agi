@@ -20,20 +20,16 @@ from simulate.services.hosted_harness_gateway import (
     HostedHarnessGateway,
     authoring_stage_outputs_from_archive,
 )
-
-
-class _FakeSandboxFS:
-    def __init__(self, files: dict[str, bytes]) -> None:
-        self._files = dict(files)
-
-    def download_file(self, path: str, timeout: int = 30) -> bytes:
-        if path not in self._files:
-            raise FileNotFoundError(path)
-        return self._files[path]
+from simulate.tests.sandbox_reads import reading_exec, refuse_read
 
 
 def _make_sandbox(files: dict[str, bytes]) -> SimpleNamespace:
-    return SimpleNamespace(fs=_FakeSandboxFS(files))
+    # Progress documents are read through bounded execs. A whole-file read
+    # fails the test, past any broad except in the gateway.
+    return SimpleNamespace(
+        fs=SimpleNamespace(download_file=refuse_read, download_file_stream=refuse_read),
+        process=SimpleNamespace(exec=reading_exec(files)),
+    )
 
 
 @pytest.mark.django_db

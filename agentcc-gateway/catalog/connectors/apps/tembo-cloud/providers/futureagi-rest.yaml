@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "tembo-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/tembo-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Tembo Cloud API key"
+      help: "API credential from your Tembo Cloud developer settings."
+      helpUrl: "https://tembo.io/docs/tembo-cloud/api/"
+  verify:
+    tool: "list_tembo_instances"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://tembo.io/docs/tembo-cloud/api/"
+    format: "openapi-3"
+    sha256: "dec936142b11a4c760a6652599628512b33ff352a0d2cff59a99f7e7fdea9526"
+    licence: "Vendor API specification at tembo.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://tembo.io/docs/tembo-cloud/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

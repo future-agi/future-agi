@@ -1,0 +1,703 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.postscript.io/reference",
+    "sha256": "6073039434e37ddee7492ee0f1e50186827c200cd0dd95afc84b9177aeb16d93"
+  },
+  "tools": [
+    {
+      "name": "list_ps_subscribers",
+      "title": "List Postscript ps subscribers",
+      "description": "Retrieve a paginated list of ps subscribers from Postscript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps subscribers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_subscriber",
+      "title": "Get Postscript ps subscriber",
+      "description": "Fetch full details for one Postscript ps subscriber by subscriber_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Postscript ps subscriber identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_subscriber",
+      "title": "Create Postscript ps subscriber",
+      "description": "Create a new ps subscriber record in Postscript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/subscribers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "phone_number": {
+            "type": "string",
+            "description": "Shopper E.164 phone"
+          },
+          "keyword_id": {
+            "type": "string",
+            "description": "Opt-in keyword ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "phone_number",
+          "keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_subscriber",
+      "title": "Update Postscript ps subscriber",
+      "description": "Update fields on an existing Postscript ps subscriber.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Postscript ps subscriber identifier"
+          },
+          "phone_number": {
+            "type": "string",
+            "description": "Shopper E.164 phone"
+          },
+          "keyword_id": {
+            "type": "string",
+            "description": "Opt-in keyword ID"
+          },
+          "email": {
+            "type": "string",
+            "description": "Shopper email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ps_subscriber",
+      "title": "Delete Postscript ps subscriber",
+      "description": "Permanently delete a ps subscriber from Postscript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/subscribers/{subscriber_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Postscript ps subscriber identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_optin_keywords",
+      "title": "List Postscript optin keywords",
+      "description": "Retrieve a paginated list of optin keywords from Postscript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/keywords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum optin keywords per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_optin_keyword",
+      "title": "Get Postscript optin keyword",
+      "description": "Fetch full details for one Postscript optin keyword by keyword_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/keywords/{keyword_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword_id": {
+            "type": "string",
+            "description": "Postscript optin keyword identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_optin_keyword",
+      "title": "Create Postscript optin keyword",
+      "description": "Create a new optin keyword record in Postscript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/keywords"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword": {
+            "type": "string",
+            "description": "SMS opt-in keyword e.g. VIP"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Automated confirmation SMS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "keyword",
+          "reply"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_optin_keyword",
+      "title": "Update Postscript optin keyword",
+      "description": "Update fields on an existing Postscript optin keyword.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/keywords/{keyword_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "keyword_id": {
+            "type": "string",
+            "description": "Postscript optin keyword identifier"
+          },
+          "keyword": {
+            "type": "string",
+            "description": "SMS opt-in keyword e.g. VIP"
+          },
+          "reply": {
+            "type": "string",
+            "description": "Automated confirmation SMS"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "keyword_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ps_campaigns",
+      "title": "List Postscript ps campaigns",
+      "description": "Retrieve a paginated list of ps campaigns from Postscript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps campaigns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_campaign",
+      "title": "Get Postscript ps campaign",
+      "description": "Fetch full details for one Postscript ps campaign by campaign_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Postscript ps campaign identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_campaign",
+      "title": "Create Postscript ps campaign",
+      "description": "Create a new ps campaign record in Postscript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/campaigns"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SMS campaign title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Text message copy"
+          },
+          "segment_id": {
+            "type": "string",
+            "description": "Target segment ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "name",
+          "body"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ps_campaign",
+      "title": "Delete Postscript ps campaign",
+      "description": "Permanently delete a ps campaign from Postscript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v2/campaigns/{campaign_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "campaign_id": {
+            "type": "string",
+            "description": "Postscript ps campaign identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "campaign_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ps_segments",
+      "title": "List Postscript ps segments",
+      "description": "Retrieve a paginated list of ps segments from Postscript.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ps segments per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ps_segment",
+      "title": "Get Postscript ps segment",
+      "description": "Fetch full details for one Postscript ps segment by segment_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v2/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Postscript ps segment identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ps_segment",
+      "title": "Create Postscript ps segment",
+      "description": "Create a new ps segment record in Postscript.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/segments"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SMS subscriber segment"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Purchase and engagement rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "name",
+          "filters"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ps_segment",
+      "title": "Update Postscript ps segment",
+      "description": "Update fields on an existing Postscript ps segment.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v2/segments/{segment_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "segment_id": {
+            "type": "string",
+            "description": "Postscript ps segment identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SMS subscriber segment"
+          },
+          "filters": {
+            "type": "array",
+            "description": "Purchase and engagement rules",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "segment_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "trigger_postscript_event",
+      "title": "Fire Postscript custom SMS event",
+      "description": "Send a custom shopper event to trigger an automated Postscript SMS flow.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/events"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "event_type": {
+            "type": "string",
+            "description": "Trigger event name"
+          },
+          "subscriber_id": {
+            "type": "string",
+            "description": "Subscriber ID"
+          },
+          "properties": {
+            "type": "object",
+            "description": "Event variables"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "event_type",
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "unsubscribe_postscript_phone",
+      "title": "Unsubscribe Postscript phone",
+      "description": "Opt a mobile phone number out of future Postscript SMS campaigns.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v2/subscribers/{subscriber_id}/unsubscribe"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscriber_id": {
+            "type": "string",
+            "description": "Subscriber ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.postscript.io",
+        "required": [
+          "subscriber_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

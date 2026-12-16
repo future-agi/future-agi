@@ -1,0 +1,87 @@
+name: Omega Gateway CI
+
+on:
+  pull_request:
+    paths:
+      - "services/omega-gateway/**"
+      - ".github/workflows/omega-gateway-ci.yml"
+  push:
+    branches: [main, develop, dev]
+    paths:
+      - "services/omega-gateway/**"
+      - ".github/workflows/omega-gateway-ci.yml"
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    omega-gateway-ci-${{ github.event_name }}-${{
+    github.event_name == 'pull_request' && github.run_attempt == '1' &&
+    format('pr-{0}', github.event.pull_request.number) ||
+    format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.run_attempt == '1' }}
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }} tests (with Redis)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      OMEGA_GATEWAY_TEST_REDIS_URL: redis://127.0.0.1:6379
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Run omega-gateway test suite
+        working-directory: services/omega-gateway
+        run: npm run check
+
+  docker-build:
+    name: Build omega-gateway image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build omega-gateway Docker image
+        run: docker build -f services/omega-gateway/Dockerfile -t omega-gateway:ci services/omega-gateway
+
+  pass:
+    name: Omega Gateway Pass
+    if: always()
+    needs: [test, docker-build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require tests and image build
+        env:
+          TEST_RESULT: ${{ needs.test.result }}
+          BUILD_RESULT: ${{ needs.docker-build.result }}
+        run: |
+          echo "test=$TEST_RESULT docker-build=$BUILD_RESULT"
+          test "$TEST_RESULT" = "success"
+          test "$BUILD_RESULT" = "success"

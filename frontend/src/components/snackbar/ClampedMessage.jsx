@@ -2,7 +2,8 @@ import React, { useLayoutEffect, useRef, useState } from "react";
 import { Box } from "@mui/material";
 import PropTypes from "prop-types";
 
-const MAX_LINES = 3;
+// A phone toast sets `--fa-toast-lines` to 2 (snackbar-provider).
+const MAX_LINES = "var(--fa-toast-lines, 3)";
 
 export default function ClampedMessage({ children }) {
   const textRef = useRef(null);

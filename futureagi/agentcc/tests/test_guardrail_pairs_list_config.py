@@ -405,9 +405,8 @@ class TestGuardrailPairsListRejectedOnEveryWritePath:
         policy = AgentccGuardrailPolicy.no_workspace_objects.get(
             organization=organization, name="__ui_guardrails__"
         )
-        assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
-            "lakera-guard": {"api_key": SYNTHETIC_SECRET}
-        }
+        decrypted = CredentialManager.decrypt(bytes(policy.encrypted_check_configs))
+        assert decrypted["lakera-guard"]["api_key"] == SYNTHETIC_SECRET
         pushed = _build_payload(str(organization.id), saved)
         assert (
             pushed["guardrails"]["checks"]["lakera-guard"]["config"]["api_key"]
@@ -687,6 +686,7 @@ class TestMaskedReadRoundTripKeepsSecrets:
                 **config,
                 "api_key": ENCRYPTED_SENTINEL,
                 "client_secret": ENCRYPTED_SENTINEL,
+                "detect_secrets": ENCRYPTED_SENTINEL,
                 "headers": {"Authorization": ENCRYPTED_SENTINEL, "X-Trace": "t"},
             }
             for secret in ("synthetic-client-secret", "synthetic-header"):
@@ -698,10 +698,20 @@ class TestMaskedReadRoundTripKeepsSecrets:
             )
         assert saved.status_code == status.HTTP_200_OK, saved.content
         policy.refresh_from_db()
-        assert policy.checks[0]["config"] == {**config, "api_key": ENCRYPTED_SENTINEL}
-        assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
-            "lakera-guard": {"api_key": SYNTHETIC_SECRET}
+        assert policy.checks[0]["config"] == {
+            **config,
+            "api_key": ENCRYPTED_SENTINEL,
+            "client_secret": ENCRYPTED_SENTINEL,
+            "detect_secrets": ENCRYPTED_SENTINEL,
+            "headers": {"Authorization": ENCRYPTED_SENTINEL, "X-Trace": "t"},
         }
+        decrypted = CredentialManager.decrypt(bytes(policy.encrypted_check_configs))
+        assert decrypted["lakera-guard"]["api_key"] == SYNTHETIC_SECRET
+        assert decrypted["lakera-guard"]["client_secret"] == "synthetic-client-secret"
+        assert (
+            decrypted["lakera-guard"]["headers.Authorization"]
+            == "Bearer synthetic-header"
+        )
 
     def test_policy_put_keeps_legacy_plaintext_secret(
         self, user, organization, workspace
@@ -734,9 +744,8 @@ class TestMaskedReadRoundTripKeepsSecrets:
         assert saved.status_code == status.HTTP_200_OK, saved.content
         policy.refresh_from_db()
         assert policy.checks[0]["config"]["api_key"] == ENCRYPTED_SENTINEL
-        assert CredentialManager.decrypt(bytes(policy.encrypted_check_configs)) == {
-            "lakera-guard": {"api_key": SYNTHETIC_SECRET}
-        }
+        decrypted = CredentialManager.decrypt(bytes(policy.encrypted_check_configs))
+        assert decrypted["lakera-guard"]["api_key"] == SYNTHETIC_SECRET
 
     def _save_and_read_back(self, client):
         guardrails = {
@@ -794,6 +803,9 @@ class TestMaskedReadRoundTripKeepsSecrets:
     def test_org_config_get_then_save_keeps_key_policy_secrets(
         self, user, organization, workspace
     ):
+        AgentccAPIKey.no_workspace_objects.create(
+            organization=organization, gateway_key_id="gw-key-1", name="Synthetic"
+        )
         client = _jwt_client(user, organization, workspace)
         with patch("agentcc.services.config_push.get_gateway_client"):
             read_guardrails = self._save_and_read_back(client)
@@ -806,6 +818,9 @@ class TestMaskedReadRoundTripKeepsSecrets:
     def test_gateway_update_config_keeps_key_policy_secrets(
         self, user, organization, workspace
     ):
+        AgentccAPIKey.no_workspace_objects.create(
+            organization=organization, gateway_key_id="gw-key-1", name="Synthetic"
+        )
         client = _jwt_client(user, organization, workspace)
         with patch("agentcc.services.config_push.get_gateway_client"):
             read_guardrails = self._save_and_read_back(client)
@@ -820,6 +835,9 @@ class TestMaskedReadRoundTripKeepsSecrets:
     def test_org_config_refuses_placeholder_with_nothing_stored(
         self, user, organization, workspace
     ):
+        AgentccAPIKey.no_workspace_objects.create(
+            organization=organization, gateway_key_id="gw-key-1", name="Synthetic"
+        )
         _active_config(organization, version=1, is_active=True)
         client = _jwt_client(user, organization, workspace)
         with patch("agentcc.services.config_push.get_gateway_client") as gw_client:

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "kixie"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/kixie/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "X-API-Key"
+      secret: true
+      label: "Kixie API key"
+      help: "API credential from your Kixie developer settings."
+      helpUrl: "https://support.kixie.com/hc/en-us/articles/360046233673"
+  verify:
+    tool: "list_powerlists"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://support.kixie.com/hc/en-us/articles/360046233673"
+    format: "openapi-3"
+    sha256: "40db62b3f6819ac88691c1a4118b0d99ec0c83e9e7c7e5d40a479fe915461311"
+    licence: "Vendor API specification at kixie.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://support.kixie.com/hc/en-us/articles/360046233673"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

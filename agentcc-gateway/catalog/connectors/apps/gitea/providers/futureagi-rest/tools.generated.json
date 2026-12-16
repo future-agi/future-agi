@@ -1,0 +1,878 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.gitea.com/api/1.22/",
+    "sha256": "87bf660995db50c0cdef2a6082cbaae82298d4c1e4686859110dc8a3fe8d1346"
+  },
+  "tools": [
+    {
+      "name": "list_gitea_repos",
+      "title": "List Gitea gitea repos",
+      "description": "Retrieve a paginated list of gitea repos from Gitea.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gitea repos per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "org"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gitea_repo",
+      "title": "Get Gitea gitea repo",
+      "description": "Fetch full details for one Gitea gitea repo by repo.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Gitea gitea repo identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "org",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gitea_repo",
+      "title": "Create Gitea gitea repo",
+      "description": "Create a new gitea repo record in Gitea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org}/repos"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Private repository flag"
+          },
+          "default_branch": {
+            "type": "string",
+            "description": "Default Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "org",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gitea_repo",
+      "title": "Update Gitea gitea repo",
+      "description": "Update fields on an existing Gitea gitea repo.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orgs/{org}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Gitea gitea repo identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Repository name"
+          },
+          "private": {
+            "type": "boolean",
+            "description": "Private repository flag"
+          },
+          "default_branch": {
+            "type": "string",
+            "description": "Default Git branch"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "org",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gitea_repo",
+      "title": "Delete Gitea gitea repo",
+      "description": "Permanently delete a gitea repo from Gitea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orgs/{org}/repos/{repo}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Organization slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Gitea gitea repo identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "org",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gitea_pulls",
+      "title": "List Gitea gitea pulls",
+      "description": "Retrieve a paginated list of gitea pulls from Gitea.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gitea pulls per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gitea_pull",
+      "title": "Get Gitea gitea pull",
+      "description": "Fetch full details for one Gitea gitea pull by index.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls/{index}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "index": {
+            "type": "string",
+            "description": "Gitea gitea pull identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "index"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gitea_pull",
+      "title": "Create Gitea gitea pull",
+      "description": "Create a new gitea pull record in Gitea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pull request title"
+          },
+          "head": {
+            "type": "string",
+            "description": "Source branch"
+          },
+          "base": {
+            "type": "string",
+            "description": "Target branch"
+          },
+          "body": {
+            "type": "string",
+            "description": "PR description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "title",
+          "head",
+          "base"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_gitea_pull",
+      "title": "Update Gitea gitea pull",
+      "description": "Update fields on an existing Gitea gitea pull.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls/{index}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "index": {
+            "type": "string",
+            "description": "Gitea gitea pull identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Pull request title"
+          },
+          "head": {
+            "type": "string",
+            "description": "Source branch"
+          },
+          "base": {
+            "type": "string",
+            "description": "Target branch"
+          },
+          "body": {
+            "type": "string",
+            "description": "PR description"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "index"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gitea_releases",
+      "title": "List Gitea gitea releases",
+      "description": "Retrieve a paginated list of gitea releases from Gitea.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gitea releases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gitea_release",
+      "title": "Get Gitea gitea release",
+      "description": "Fetch full details for one Gitea gitea release by release_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Gitea gitea release identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gitea_release",
+      "title": "Create Gitea gitea release",
+      "description": "Create a new gitea release record in Gitea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/releases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "tag_name": {
+            "type": "string",
+            "description": "Git tag name"
+          },
+          "name": {
+            "type": "string",
+            "description": "Release title"
+          },
+          "body": {
+            "type": "string",
+            "description": "Release changelog"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "tag_name",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gitea_release",
+      "title": "Delete Gitea gitea release",
+      "description": "Permanently delete a gitea release from Gitea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{owner}/{repo}/releases/{release_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "release_id": {
+            "type": "string",
+            "description": "Gitea gitea release identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "release_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_gitea_branch_prots",
+      "title": "List Gitea gitea branch prots",
+      "description": "Retrieve a paginated list of gitea branch prots from Gitea.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/branch_protections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum gitea branch prots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_gitea_branch_prot",
+      "title": "Get Gitea gitea branch prot",
+      "description": "Fetch full details for one Gitea gitea branch prot by rule_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/repos/{owner}/{repo}/branch_protections/{rule_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Gitea gitea branch prot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_gitea_branch_prot",
+      "title": "Create Gitea gitea branch prot",
+      "description": "Create a new gitea branch prot record in Gitea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/branch_protections"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Branch glob rule"
+          },
+          "required_approvals": {
+            "type": "integer",
+            "description": "Minimum approving reviews"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_gitea_branch_prot",
+      "title": "Delete Gitea gitea branch prot",
+      "description": "Permanently delete a gitea branch prot from Gitea.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/repos/{owner}/{repo}/branch_protections/{rule_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "rule_name": {
+            "type": "string",
+            "description": "Gitea gitea branch prot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "rule_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "merge_gitea_pull",
+      "title": "Merge Gitea pull request",
+      "description": "Merge an approved Gitea pull request via merge, rebase, or squash.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/pulls/{index}/merge"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "index": {
+            "type": "integer",
+            "description": "PR number"
+          },
+          "Do": {
+            "type": "string",
+            "description": "merge, rebase, or squash"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "index",
+          "Do"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "dispatch_gitea_workflow",
+      "title": "Dispatch Gitea Actions workflow",
+      "description": "Manually trigger a Gitea Actions workflow_dispatch run on a ref.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "description": "Owner slug"
+          },
+          "repo": {
+            "type": "string",
+            "description": "Repo slug"
+          },
+          "workflow_id": {
+            "type": "string",
+            "description": "Workflow filename"
+          },
+          "ref": {
+            "type": "string",
+            "description": "Git branch or tag"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://your-gitea.gitea.com",
+        "required": [
+          "owner",
+          "repo",
+          "workflow_id",
+          "ref"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
