@@ -28,11 +28,7 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import {
-  Link as RouterLink,
-  useLocation,
-  useNavigate,
-} from "react-router-dom";
+import { Link as RouterLink, useLocation, useNavigate } from "react-router-dom";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
