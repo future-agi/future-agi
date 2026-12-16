@@ -31,6 +31,39 @@ _DEFAULT_DECRYPT_TOKEN = decrypt_token
 logger = structlog.get_logger(__name__)
 
 
+def _endpoint_for_log(url: str) -> str:
+    parsed = urlparse(url)
+    return parsed._replace(
+        netloc=parsed.netloc.rpartition("@")[2], params="", query="", fragment=""
+    ).geturl()
+
+
+def _safe_endpoint_error(exc: Exception) -> Exception:
+    """Keep the status and retry category, not a transport's URL-bearing text."""
+    if isinstance(
+        exc,
+        (
+            outbound.ResponseTooLarge,
+            outbound.ResponseEncoded,
+            NotAConnectorAnswer,
+            ConnectorAddressRefused,
+        ),
+    ):
+        # Their text is fixed and names why the answer was not read, so the
+        # caller's failure_message() can still tell them apart.
+        return exc
+    message = outbound.failure_message(exc)
+    if isinstance(exc, httpx.HTTPStatusError):
+        return httpx.HTTPStatusError(
+            message, request=exc.request, response=exc.response
+        )
+    error_types = (SsrfBlocked, httpx.TimeoutException, httpx.HTTPError, ValueError)
+    for error_type in error_types:
+        if isinstance(exc, error_type):
+            return error_type(message)
+    return RuntimeError(message)
+
+
 def _mcp_request_error_message(error: BaseException) -> str:
     """User-facing error message for a failed MCP discovery/test call."""
     if isinstance(error, (SsrfBlocked, ConnectorAddressRefused)):
@@ -240,35 +273,24 @@ class MCPConnectorProxy:
         if self._holds_credentials(connector):
             return [connector.server_url]
 
-        url = connector.server_url.rstrip("/")
-        parsed = urlparse(url)
-        base = f"{parsed.scheme}://{parsed.netloc}"
+        parsed = urlparse(connector.server_url)
         path = parsed.path.rstrip("/")
-
-        urls = []
+        # Keep the configured endpoint as before: a slash before the query is
+        # part of its path, while a terminal slash on a bare path was trimmed.
+        original = parsed._replace(fragment="")
+        # Parsing drops an empty "?" or "#", so check the configured text: a
+        # delimiter after the path (even with nothing after it) keeps the path.
+        after_host = connector.server_url.split(parsed.netloc, 1)[-1]
+        if not any(mark in after_host for mark in "?;#"):
+            original = original._replace(path=path)
+        url = original.geturl()
+        if path.endswith("/mcp"):
+            return [url]
 
         if connector.transport == "sse":
-            # SSE servers: try streamable HTTP at /mcp first, then original URL
-            if path.endswith("/sse"):
-                mcp_path = path[:-4] + "/mcp"
-                urls.append(base + mcp_path)
-            elif not path.endswith("/mcp"):
-                urls.append(base + path + "/mcp")
-            urls.append(url)
-        else:
-            # Streamable HTTP: try URL as-is, then append /mcp if not already
-            urls.append(url)
-            if not path.endswith("/mcp"):
-                urls.append(base + path + "/mcp")
-
-        # Deduplicate while preserving order
-        seen = set()
-        unique = []
-        for u in urls:
-            if u not in seen:
-                seen.add(u)
-                unique.append(u)
-        return unique
+            mcp_path = path.removesuffix("/sse") + "/mcp"
+            return [original._replace(path=mcp_path).geturl(), url]
+        return [url, original._replace(path=path + "/mcp").geturl()]
 
     def _parse_sse_lines(self, lines, request_id=None):
         """Extract the matching JSON-RPC response from SSE event lines.
@@ -549,25 +571,26 @@ class MCPConnectorProxy:
                 data = self._post_jsonrpc(cached_url, payload, sess_headers, timeout)
                 return cached_url, data
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in (400, 401, 403, 404):
-                    # Session expired or unknown to the server — clear and
-                    # fall through to a single fresh init
-                    self._clear_session(connector)
-                else:
-                    raise
+                if e.response.status_code not in (400, 401, 403, 404):
+                    raise _safe_endpoint_error(e) from None
+                # Session expired or unknown to the server — try a fresh init.
+                self._clear_session(connector)
+            except (SsrfBlocked, httpx.HTTPError, ValueError) as e:
+                raise _safe_endpoint_error(e) from None
 
         # No cache or cache miss — try URLs with initialization
         urls = self._get_endpoint_urls(connector)
-        last_error = None
+        last_error: Exception = RuntimeError("No MCP endpoint configured.")
         outside_the_protocol = None
         for url in urls:
+            log_url = _endpoint_for_log(url)
             try:
                 if before_send:
                     before_send()
                 data = self._post_jsonrpc(url, payload, headers, timeout)
                 if _carries(data, needs):
                     logger.debug(
-                        "mcp_endpoint_success", url=url, connector=connector.name
+                        "mcp_endpoint_success", url=log_url, connector=connector.name
                     )
                 return url, data
             except AttemptRefused:
@@ -587,7 +610,7 @@ class MCPConnectorProxy:
                         if _carries(data, needs):
                             logger.debug(
                                 "mcp_endpoint_success",
-                                url=url,
+                                url=log_url,
                                 connector=connector.name,
                             )
                         # Cache this session for future calls
@@ -595,39 +618,42 @@ class MCPConnectorProxy:
                         return url, data
                     except AttemptRefused:
                         raise
-                    except Exception as init_err:
+                    except Exception as init_err:  # noqa: BLE001
                         if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(
                             init_err
                         ):
-                            raise
+                            raise _safe_endpoint_error(init_err) from None
+                        last_error = _safe_endpoint_error(init_err)
                         logger.debug(
                             "mcp_init_then_request_failed",
                             error_class=type(init_err).__name__,
-                            error="MCP initialization failed",
+                            error=str(last_error),
                         )
-                        last_error = init_err
                 else:
                     if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
-                        raise
+                        raise _safe_endpoint_error(e) from None
+                    last_error = _safe_endpoint_error(e)
                     logger.debug(
                         "mcp_endpoint_attempt_failed",
                         error_class=type(e).__name__,
-                        error="MCP request failed",
+                        error=str(last_error),
                     )
-                    last_error = e
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
-                    raise
+                    raise _safe_endpoint_error(e) from None
+                last_error = _safe_endpoint_error(e)
                 logger.debug(
                     "mcp_endpoint_attempt_failed",
                     error_class=type(e).__name__,
-                    error="MCP request failed",
+                    error=str(last_error),
                 )
-                last_error = e
             if isinstance(last_error, NotAConnectorAnswer):
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
-            data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+            try:
+                data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+            except Exception as e:  # noqa: BLE001
+                raise _safe_endpoint_error(e) from None
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
         # addresses is told as such when no address answered as a connector.
@@ -741,22 +767,24 @@ class MCPConnectorProxy:
                 )
                 return cached_url, data
             except httpx.HTTPStatusError as e:
-                if e.response.status_code in (400, 401, 403, 404):
-                    self._clear_session(connector)
-                else:
-                    raise
+                if e.response.status_code not in (400, 401, 403, 404):
+                    raise _safe_endpoint_error(e) from None
+                self._clear_session(connector)
+            except (SsrfBlocked, httpx.HTTPError, ValueError) as e:
+                raise _safe_endpoint_error(e) from None
 
         urls = self._get_endpoint_urls(connector)
-        last_error = None
+        last_error: Exception = RuntimeError("No MCP endpoint configured.")
         outside_the_protocol = None
         for url in urls:
+            log_url = _endpoint_for_log(url)
             try:
                 if before_send:
                     await before_send()
                 data = await self._async_post_jsonrpc(url, payload, headers, timeout)
                 if _carries(data, needs):
                     logger.debug(
-                        "mcp_endpoint_success", url=url, connector=connector.name
+                        "mcp_endpoint_success", url=log_url, connector=connector.name
                     )
                 return url, data
             except AttemptRefused:
@@ -778,49 +806,52 @@ class MCPConnectorProxy:
                         if _carries(data, needs):
                             logger.debug(
                                 "mcp_endpoint_success",
-                                url=url,
+                                url=log_url,
                                 connector=connector.name,
                             )
                         self._cache_session(connector, session_id, url)
                         return url, data
                     except AttemptRefused:
                         raise
-                    except Exception as init_err:
+                    except Exception as init_err:  # noqa: BLE001
                         if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(
                             init_err
                         ):
-                            raise
+                            raise _safe_endpoint_error(init_err) from None
+                        last_error = _safe_endpoint_error(init_err)
                         logger.debug(
                             "mcp_init_then_request_failed",
                             error_class=type(init_err).__name__,
-                            error="MCP initialization failed",
+                            error=str(last_error),
                         )
-                        last_error = init_err
                 else:
                     if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
-                        raise
+                        raise _safe_endpoint_error(e) from None
+                    last_error = _safe_endpoint_error(e)
                     logger.debug(
                         "mcp_endpoint_attempt_failed",
                         error_class=type(e).__name__,
-                        error="MCP request failed",
+                        error=str(last_error),
                     )
-                    last_error = e
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001
                 if not allow_fallback_on_ambiguous and _is_ambiguous_tool_error(e):
-                    raise
+                    raise _safe_endpoint_error(e) from None
+                last_error = _safe_endpoint_error(e)
                 logger.debug(
                     "mcp_endpoint_attempt_failed",
                     error_class=type(e).__name__,
-                    error="MCP request failed",
+                    error=str(last_error),
                 )
-                last_error = e
             if isinstance(last_error, NotAConnectorAnswer):
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
             # The legacy exchange is blocking; run it off the event loop.
-            data = await asyncio.to_thread(
-                self._legacy_sse_exchange, connector, payload, headers, timeout
-            )
+            try:
+                data = await asyncio.to_thread(
+                    self._legacy_sse_exchange, connector, payload, headers, timeout
+                )
+            except Exception as e:  # noqa: BLE001
+                raise _safe_endpoint_error(e) from None
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
         # addresses is told as such when no address answered as a connector.
@@ -897,7 +928,7 @@ class MCPConnectorProxy:
         and the result is a failure.
         """
         try:
-            headers = self._build_headers(connector)
+            headers = await self._async_build_headers(connector)
             tools = await self._list_tools(connector, headers)
 
             # Update connector with discovered tools
@@ -994,18 +1025,11 @@ class MCPConnectorProxy:
                     await before_send()
 
                 post_before_send = _post_before_send
-            if getattr(self, "background_analysis", None) is not None:
-                from channels.db import database_sync_to_async
-
-                # OAuth refresh is synchronous. Keep it off the loop so the
-                # background deadline can cancel the awaiting agent promptly.
-                headers = await database_sync_to_async(self._build_headers)(
-                    connector, before_save=self._check_background
-                )
-            else:
-                headers = self._build_headers(
-                    connector, before_save=self._check_background
-                )
+            # OAuth refresh is synchronous. Keep it off the loop so Django
+            # allows the save and the background deadline can cancel promptly.
+            headers = await self._async_build_headers(
+                connector, before_save=self._check_background
+            )
             payload = {
                 "jsonrpc": "2.0",
                 "id": self._next_id(),
@@ -1267,6 +1291,19 @@ class MCPConnectorProxy:
             ),
             "is_error": True,
         }
+
+    async def _async_build_headers(self, connector, *, before_save=None):
+        """``_build_headers`` for async callers.
+
+        An expired OAuth token is refreshed there: a blocking HTTP call and a
+        database save, neither of which may run on the event loop (Django
+        refuses the save). The sync version runs in a worker thread instead.
+        """
+        from channels.db import database_sync_to_async
+
+        return await database_sync_to_async(self._build_headers)(
+            connector, before_save=before_save
+        )
 
     def _build_headers(self, connector, *, before_save=None):
         """Build auth headers for the MCP server."""
