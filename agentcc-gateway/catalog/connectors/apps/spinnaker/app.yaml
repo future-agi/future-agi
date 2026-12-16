@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "spinnaker"
-version: "1.0.0"
+version: "1.0.1"
 name: "Spinnaker"
 description: "Automate Spinnaker multi-cloud delivery pipelines, apps, Kayenta canary configs, and groups."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://spinnaker.io/docs/reference/api/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://spinnaker.io/docs/reference/api/"
