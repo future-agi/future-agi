@@ -3,6 +3,23 @@
 from django.db import migrations, models
 
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["not_null"],
+    "tables": ["postgres:agentcc_end_user_connect_link", "postgres:agentcc_hosted_connect_settings"],
+    "mitigation": (
+        "Adds NOT NULL browser-proof and return-origin columns with Python defaults to "
+        "the hosted connect link and settings tables, which 0093 creates earlier in this "
+        "release, so both are empty when this runs on an upgrade and no row is rewritten; "
+        "0106 then sets their database defaults. "
+        "Recovery restores the sealed source snapshot rather than reversing migrations."
+    ),
+    "reviewer": "<actual-github-login>",
+    "review": "<actual-PR-review-discussion-permalink>",
+    "large_volume_rehearsal": True,
+}
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("prism", "0104_hosted_connect_end_user_connection"),

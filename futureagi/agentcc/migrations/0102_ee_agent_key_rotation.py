@@ -4,6 +4,22 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["not_null"],
+    "tables": ["postgres:agentcc_ee_agent_key"],
+    "mitigation": (
+        "Adds NOT NULL rotation columns with Python defaults to agentcc_ee_agent_key, "
+        "which 0052_mcp_service_provisioning creates earlier in this release, so it is "
+        "empty when this runs on an upgrade and no row is rewritten. "
+        "Recovery restores the sealed source snapshot rather than reversing migrations."
+    ),
+    "reviewer": "<actual-github-login>",
+    "review": "<actual-PR-review-discussion-permalink>",
+    "large_volume_rehearsal": True,
+}
+
+
 class Migration(migrations.Migration):
     dependencies = [
         ("prism", "0101_used_assertion"),

@@ -2,7 +2,24 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
-UPDATE_SCOPE = ("postgres:agentcc_request_log",)
+UPDATE_SAFETY = {
+    "schema_version": 1,
+    "risk_classes": ["constraint"],
+    "tables": ["postgres:agentcc_request_log", "postgres:agentcc_request_attempt"],
+    "mitigation": (
+        "Creates the new agentcc_request_attempt table. Its nullable request_log "
+        "foreign key adds a constraint that takes SHARE ROW EXCLUSIVE on the "
+        "existing agentcc_request_log table, blocking its writes until this "
+        "atomic migration commits; the new table is empty, so the lock is held "
+        "only for the CREATE TABLE and the constraint check. Run it in an "
+        "off-peak window with a lock_timeout and retry. No existing row is "
+        "rewritten. Recovery restores the sealed source snapshot rather than "
+        "reversing migrations."
+    ),
+    "reviewer": "<actual-github-login>",
+    "review": "<actual-PR-review-discussion-permalink>",
+    "large_volume_rehearsal": True,
+}
 
 
 class Migration(migrations.Migration):

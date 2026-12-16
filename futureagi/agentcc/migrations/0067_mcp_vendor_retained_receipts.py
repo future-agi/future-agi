@@ -7,7 +7,7 @@ from tfc.migration_database import executor_alias_scope
 
 UPDATE_SAFETY = {
     "schema_version": 1,
-    "risk_classes": ["data_migration"],
+    "risk_classes": ["data_migration", "not_null"],
     "tables": [
         "postgres:prism_agentccmcpvendorbinding",
         "postgres:prism_agentccmcpvendorconnection",
