@@ -6,7 +6,7 @@ import React, {
   lazy,
   Suspense,
 } from "react";
-import { AgGridReact } from "ag-grid-react";
+import { AgGridReact } from "src/components/ag-grid/AgGridReact";
 import "src/utils/ag-grid-setup";
 import {
   useDatapointDrawerStore,
@@ -37,7 +37,9 @@ import {
   enhanceCol,
   getColumnConfig,
   getDatasetViewOptions,
+  fromGridColDef,
   getTypeDefinitions,
+  toGridColumnDefs,
   onCellValueChangedWrapper,
   postProcessPopup,
 } from "./common";
@@ -839,7 +841,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
 
   const columnDefs = useMemo(() => {
     if (isLoadingTable || averageMetaData?.isProcessingData) {
-      return getDefaultColDefs();
+      return toGridColumnDefs(getDefaultColDefs());
     }
     const grouping = {};
     for (const eachCol of columnConfig) {
@@ -933,7 +935,7 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
         );
       }
     }
-    return columnMap;
+    return toGridColumnDefs(columnMap);
   }, [
     columnConfig,
     averageMetaData?.columnConfig,
@@ -1267,8 +1269,10 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   const doubleClickCellEdit = useCallback(
     (event) => {
       if (isViewerRole) return;
-      const dataType = event?.colDef?.dataType;
-      const originType = event?.colDef?.originType;
+      const dataType =
+        event?.colDef?.context?.dataType ?? event?.colDef?.dataType;
+      const originType =
+        event?.colDef?.context?.originType ?? event?.colDef?.originType;
       const colId = event?.column?.colId;
 
       if (
@@ -1420,14 +1424,19 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
                           index: params.rowIndex,
                           rowData: params.data,
                           value_infos:
-                            params?.data[params?.colDef?.col?.id]?.value_infos,
+                            params?.data[
+                              (
+                                params?.colDef?.context?.col ??
+                                params?.colDef?.col
+                              )?.id
+                            ]?.value_infos,
                         };
                         useDatapointDrawerStore
                           .getState()
                           .setDatapoint(datapointValue);
                         useDatapointDrawerStore
                           .getState()
-                          .setDrawerColumn(params?.colDef);
+                          .setDrawerColumn(fromGridColDef(params?.colDef));
                       }
                     }, 0);
                   }}
