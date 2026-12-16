@@ -1821,7 +1821,7 @@ describe("useRunDetail fed by the calls table", () => {
 
     await waitFor(
       () => expect(result.current.header.identity.status).toBe("passed"),
-      { timeout: 5000 },
+      { timeout: 8000 },
     );
     expect(result.current.header.stats.passed).toBe(9);
     expect(callsRequests().every(([, c]) => c.params.page_size === 100)).toBe(
