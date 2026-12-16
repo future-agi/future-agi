@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-lambda"
-version: "1.0.0"
+version: "1.0.1"
 name: "AWS Lambda"
 description: "List, inspect, invoke, update configuration, and delete serverless functions via the AWS Lambda."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/lambda/latest/api/welcome.html"
