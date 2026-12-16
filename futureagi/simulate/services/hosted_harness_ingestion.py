@@ -132,11 +132,11 @@ _TERMINAL_STAGES = {"completed", "failed", "canceled"}
 _NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_grading"})
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
-    "target_agent_stalled": "The agent stopped responding during the trial.",
-    "vapi_target_id_unavailable": (
-        "This voice environment lost its Vapi setup. Rebuild the environment to fix it."
-    ),
 }
+# Trial endings said in the customer copy registry's own words, as the call's error message says them.
+_REGISTRY_TRIAL_FAILURES = frozenset(
+    {"target_agent_stalled", "vapi_target_id_unavailable"}
+)
 
 
 def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
@@ -1741,7 +1741,13 @@ def _apply_receipt_to_call(
         if failure:
             ending = "The trial ended before grading could finish."
             code = failure.get("code")
-            if isinstance(code, str):
+            if isinstance(code, str) and code in _REGISTRY_TRIAL_FAILURES:
+                from simulate.services.harness_failure_attribution import (
+                    receipt_failure_copy,
+                )
+
+                ending = receipt_failure_copy(code) or ending
+            elif isinstance(code, str):
                 ending = _TRIAL_FAILURE_COPY.get(code, ending)
         metadata["harness_grading_error"] = (
             "Required evaluation coverage was incomplete "
