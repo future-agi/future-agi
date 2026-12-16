@@ -569,6 +569,82 @@ class TestSettleAndForget:
         } == {evidence_drafts.TIMED_OUT}
         assert not any(_gone(conversation).values())
 
+    def test_sweep_does_not_overwrite_a_case_that_lands_after_waiting_read(
+        self, cases, user, scheduled
+    ):
+        conversation = _start(cases, user)
+        HostedHarnessJob._base_manager.filter(id=conversation.job_id).update(
+            created_at=timezone.now()
+            - evidence_drafts.DRAFTING_TIMEOUT
+            - timedelta(minutes=1)
+        )
+        landed, still_queued = cases[0], cases[1]
+        original_exists = QuerySet.exists
+        raced = False
+
+        def land_after_exists(qs):
+            nonlocal raced
+            result = original_exists(qs)
+            if not raced and result and qs.model is EvidenceImportCase:
+                raced = True
+                EvidenceImportCase.objects.filter(id=landed.id).update(
+                    status=EvidenceImportCase.Status.DRAFTED,
+                    scenario_key="landed_scenario",
+                    scenario_name="Landed scenario",
+                    reason="",
+                    reason_code=EvidenceImportCase.ReasonCode.NONE,
+                )
+            return result
+
+        with patch.object(QuerySet, "exists", land_after_exists):
+            swept = evidence_drafts.sweep()
+
+        assert raced is True
+        assert swept == {"timed_out": 1, "forgotten": 1}
+        landed.refresh_from_db()
+        still_queued.refresh_from_db()
+        assert landed.status == EvidenceImportCase.Status.DRAFTED
+        assert landed.scenario_key == "landed_scenario"
+        assert landed.reason == ""
+        assert still_queued.status == EvidenceImportCase.Status.BLOCKED
+        assert still_queued.reason == evidence_drafts.TIMED_OUT
+
+    def test_sweep_skips_timeout_when_all_cases_land_before_lock(
+        self, cases, user, scheduled
+    ):
+        conversation = _start(cases, user)
+        HostedHarnessJob._base_manager.filter(id=conversation.job_id).update(
+            created_at=timezone.now()
+            - evidence_drafts.DRAFTING_TIMEOUT
+            - timedelta(minutes=1)
+        )
+        original_exists = QuerySet.exists
+        raced = False
+
+        def land_all_after_exists(qs):
+            nonlocal raced
+            result = original_exists(qs)
+            if not raced and result and qs.model is EvidenceImportCase:
+                raced = True
+                EvidenceImportCase.objects.filter(id__in=[c.id for c in cases]).update(
+                    status=EvidenceImportCase.Status.DRAFTED,
+                    scenario_key="landed_scenario",
+                    scenario_name="Landed scenario",
+                    reason="",
+                    reason_code=EvidenceImportCase.ReasonCode.NONE,
+                )
+            return result
+
+        with patch.object(QuerySet, "exists", land_all_after_exists):
+            swept = evidence_drafts.sweep()
+
+        assert raced is True
+        assert swept == {"timed_out": 0, "forgotten": 1}
+        for case in cases:
+            case.refresh_from_db()
+            assert case.status == EvidenceImportCase.Status.DRAFTED
+            assert case.reason == ""
+
     def test_a_young_turn_is_left_to_finish(self, cases, user, scheduled):
         conversation = _start(cases, user)
 

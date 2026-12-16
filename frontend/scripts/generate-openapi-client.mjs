@@ -398,6 +398,15 @@ const NULLABLE_REFS = {
   // RL access attempts: a "train my model" episode has no trainer session, and an
   // attempt still running has no reward, end or grading yet.
   RlAccessSession: [],
+  RlAccessResponse: ["lock", "trainer_key"],
+  RlAccessLock: [],
+  RlAccessTrainerKey: [],
+  RlUiWorkspaceRunRow: ["active_lock", "run"],
+  RlUiRunRow: ["lock", "held_out"],
+  RlUiRunDetail: ["lock"],
+  RlUiSupport: ["lock"],
+  RlUiCompareTraining: [],
+  RlUiCompareHeadline: [],
 };
 
 function hasNullableFields(name) {
