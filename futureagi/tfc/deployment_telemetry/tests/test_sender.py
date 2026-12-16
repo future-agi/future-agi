@@ -817,3 +817,41 @@ def test_corrupt_buffer_window_logs_before_delete(telemetry_buffer_dir):
         call.args and call.args[0] == "deployment_telemetry_buffer_corrupt"
         for call in warning.call_args_list
     )
+
+
+@pytest.mark.django_db
+def test_reregistration_signs_the_posted_body(monkeypatch):
+    from tfc.deployment_telemetry.transport import SIGNATURE_HEADER, compute_signature
+
+    monkeypatch.setenv("FUTURE_AGI_TELEMETRY_DISABLED", "false")
+    User.objects.create_user(
+        email="admin@example.com",
+        name="Admin",
+        password="password",
+    )
+    state = get_or_create_telemetry_state()
+    state.registered_at = timezone.now()
+    state.registration_kind = DeploymentTelemetryState.RegistrationKind.MINIMAL_DISABLED
+    state.instance_secret = "synthetic-registration-fixture"
+    state.save()
+    with (
+        patch(
+            "tfc.deployment_telemetry.sender.is_self_hosted_deployment",
+            return_value=True,
+        ),
+        patch(
+            "tfc.deployment_telemetry.transport.requests.post",
+            return_value=MagicMock(
+                status_code=200,
+                json=MagicMock(return_value={"instance_secret": state.instance_secret}),
+            ),
+        ) as post,
+    ):
+        ensure_registration()
+    post.assert_called_once()
+    assert post.call_args.args[0].endswith("/telemetry/register/")
+    sent = post.call_args.kwargs
+    assert SIGNATURE_HEADER in sent["headers"]
+    assert sent["headers"][SIGNATURE_HEADER] == compute_signature(
+        state.instance_secret, sent["data"]
+    )
