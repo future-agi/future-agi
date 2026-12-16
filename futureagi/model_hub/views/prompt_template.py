@@ -970,7 +970,7 @@ def _clear_binding_results(binding: PromptEvalConfig) -> None:
 
 
 class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
-    queryset = PromptTemplate.objects.all()
+    queryset = PromptTemplate.no_workspace_objects.all()
     serializer_class = PromptTemplateSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -4851,7 +4851,7 @@ class ColumnValuesAPIView(APIView):
 
 
 class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSet):
-    queryset = PromptTemplate.objects.all()
+    queryset = PromptTemplate.no_workspace_objects.all()
     serializer_class = PromptExecutionSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
@@ -5091,7 +5091,7 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 class PromptHistoryExecutionViewSet(
     BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSet
 ):
-    queryset = PromptVersion.objects.all()
+    queryset = PromptVersion.no_workspace_objects.none()
     serializer_class = PromptHistoryExecutionSerializer
     permission_classes = [IsAuthenticated]
     pagination_class = ExtendedPageNumberPagination
