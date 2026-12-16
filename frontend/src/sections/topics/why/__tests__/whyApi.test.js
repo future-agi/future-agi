@@ -43,6 +43,7 @@ import {
   oddsTiles,
   pollInterval,
   primaryAction,
+  revertEvalOffer,
   questionOf,
   restorePromptAction,
   rolloutFor,
@@ -354,17 +355,15 @@ describe("primaryAction", () => {
   });
 
   it.each(["overlap", "timing", "unknown"])(
-    "records a missing release when the verdict is %s",
+    "never makes recording a release the primary when the verdict is %s",
     (kind) => {
+      // As in the design, "Add a release marker" stays in the ⋯ menu.
       const result = resultWith({
         family: null,
         verdict: { kind, headline: "x" },
         cause_event_id: null,
       });
-      expect(primaryAction(result)).toMatchObject({
-        id: ACTION.ADD_MARKER,
-        label: "Add release marker",
-      });
+      expect(primaryAction(result)).toBeNull();
     },
   );
 
@@ -404,18 +403,18 @@ describe("primaryAction", () => {
     ]);
   });
 
-  it("records a missing release for changes that landed together, whichever way it moved and whatever led", () => {
+  it("offers the replay, once built, for changes that landed together, whichever way it moved and whatever led", () => {
     for (const family of [null, "agent", "measurement", "users"]) {
+      const overlap = noCause("overlap", { family });
+      expect(primaryAction(overlap, { worse: false })).toBeNull();
       expect(
-        primaryAction(noCause("overlap", { family }), { worse: false })?.id,
-      ).toBe(ACTION.ADD_MARKER);
+        primaryAction(overlap, { worse: false, built: every })?.id,
+      ).toBe(ACTION.REPLAY);
     }
   });
 
-  it("records a missing release for a change for the better with no cause", () => {
-    expect(primaryAction(noCause("unknown"), { worse: false })?.id).toBe(
-      ACTION.ADD_MARKER,
-    );
+  it("has no primary for a change for the better with no cause", () => {
+    expect(primaryAction(noCause("unknown"), { worse: false })).toBeNull();
   });
 
   it("keeps every label within three words", () => {
@@ -878,6 +877,31 @@ describe("shownChecks", () => {
       }).map((check) => check.id),
     ).toEqual(["b"]);
     expect(shownChecks({ checks: "timing" })).toEqual([]);
+  });
+});
+
+describe("revertEvalOffer", () => {
+  const evalCause = (diff, family = "measurement") => ({
+    family,
+    cause_event_id: "eval:c1:v4",
+    events: [{ id: "eval:c1:v4", kind: "eval", label: "Tone v4", diff }],
+  });
+  const DIFF = { config_id: "c1", old_version_id: "v3", new_version_id: "v4" };
+
+  it("names the eval whose scoring can go back", () => {
+    expect(revertEvalOffer(evalCause(DIFF))).toEqual({
+      name: "Tone",
+      label: "Tone v4",
+    });
+  });
+
+  it("offers nothing without the version before, or for another change", () => {
+    expect(
+      revertEvalOffer(evalCause({ ...DIFF, old_version_id: null })),
+    ).toBeNull();
+    expect(revertEvalOffer(evalCause(DIFF, "agent"))).toBeNull();
+    expect(revertEvalOffer(explanation().result)).toBeNull();
+    expect(revertEvalOffer(null)).toBeNull();
   });
 });
 

@@ -56,6 +56,7 @@ import MarkExpectedButton from "./MarkExpectedButton";
 import MethodPopover, { METHOD_TITLE } from "./MethodPopover";
 import ReleaseMarkerDrawer from "./ReleaseMarkerDrawer";
 import RestorePromptDrawer, { useCanEditPrompts } from "./RestorePromptDrawer";
+import RevertEvalDialog, { REVERT_LABEL } from "./RevertEvalDialog";
 import RuledOut from "./RuledOut";
 import SaveExplanationButton from "./SaveExplanationButton";
 import VerdictAction from "./VerdictAction";
@@ -90,6 +91,7 @@ import {
   openedFiltered,
   primaryAction,
   questionOf,
+  revertEvalOffer,
   ruledOutRows,
   scopeFilters,
   shortQuestionOf,
@@ -511,8 +513,14 @@ const OUTLINED_ICON = { border: "1px solid", borderColor: "divider" };
 // The page's ⋯ menu, and the method popover it opens. `alertOffer` is the
 // alert the verdict may offer (`{ candidate, projectId, onPick }`), or null.
 // `promptLink` is the cause's template in Prompts while Restore is the
-// primary action, which then takes the place of "Open prompt".
-function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
+// primary action, which then takes the place of "Open prompt". `onRevert`
+// opens the confirmation to revert the eval that changed, when it can.
+function PageMenu({
+  onAddMarker,
+  alertOffer = null,
+  promptLink = null,
+  onRevert = null,
+}) {
   const [anchorEl, setAnchorEl] = useState(null);
   // The popover opens from the ⋯ button, which outlives the closed menu.
   const [methodAnchor, setMethodAnchor] = useState(null);
@@ -558,6 +566,19 @@ function PageMenu({ onAddMarker, alertOffer = null, promptLink = null }) {
             Open in Prompts
           </MenuItem>
         )}
+        {onRevert && (
+          <MenuItem
+            onClick={() => {
+              setAnchorEl(null);
+              onRevert();
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon="solar:restart-linear" width={16} />
+            </ListItemIcon>
+            {REVERT_LABEL}
+          </MenuItem>
+        )}
         {/* After the first item, which takes the menu's focus. */}
         {alertOffer && (
           <AlertMenuItem
@@ -597,6 +618,7 @@ PageMenu.propTypes = {
     onPick: PropTypes.func.isRequired,
   }),
   promptLink: PropTypes.string,
+  onRevert: PropTypes.func,
 };
 
 // Copies the question, the headline with how sure, and the link: three
@@ -1101,6 +1123,8 @@ export default function WhyPage() {
   // The explanation Restore's drawer was opened on, or null while closed.
   const [openRestore, setOpenRestore] = useState(null);
   const restoreOpen = openRestore === shown;
+  // The explanation the eval's revert was opened on, or null while closed.
+  const [openRevert, setOpenRevert] = useState(null);
   // Closed for good once the page moves on, so coming back does not reopen
   // them.
   useEffect(() => {
@@ -1108,6 +1132,7 @@ export default function WhyPage() {
     setOpenMarker(null);
     setOpenAlert(null);
     setOpenRestore(null);
+    setOpenRevert(null);
   }, [shown]);
 
   // One view per explanation, once its answer shows. Ids and fixed words
@@ -1306,6 +1331,9 @@ export default function WhyPage() {
       setOpenAlert({ shown, plan, open: true });
     },
   };
+  // Reverting the eval that changed writes its pin, so it takes the role
+  // adding an alert does.
+  const revertOffer = canAlert ? revertEvalOffer(result) : null;
   // The page offers the mark, and the chart notes a saved one, only for a
   // change in the eval itself or a change for the better.
   const markable = canMarkExpected(result, worse);
@@ -1344,6 +1372,14 @@ export default function WhyPage() {
         onAddMarker={addMarker}
         alertOffer={alertMenu}
         promptLink={promptLink}
+        onRevert={
+          revertOffer
+            ? () => {
+                actionClicked("revert_eval");
+                setOpenRevert(shown);
+              }
+            : null
+        }
       />
     </Stack>
   );
@@ -1465,6 +1501,16 @@ export default function WhyPage() {
           setOpenAlert((current) => current && { ...current, open: false })
         }
       />
+      {revertOffer && (
+        <RevertEvalDialog
+          key={`revert-${shown}`}
+          open={openRevert === shown}
+          offer={revertOffer}
+          explanationId={String(explanationId)}
+          onClose={() => setOpenRevert(null)}
+          onReverted={reread}
+        />
+      )}
       {restoring && (
         <RestorePromptDrawer
           key={`restore-${shown}`}

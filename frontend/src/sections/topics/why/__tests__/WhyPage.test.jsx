@@ -1,6 +1,7 @@
 import React from "react";
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -2035,29 +2036,21 @@ describe("The verdict's action", () => {
     expect(action()).toBeNull();
   });
 
-  it("opens the release marker drawer when changes landed together", () => {
+  it("keeps recording a release in the ⋯ menu when changes landed together", () => {
     state.query = loaded(overlapExplanation());
     renderPage();
-    const add = screen.getByRole("button", { name: "Add release marker" });
-    expect(countWords(add.textContent)).toBeLessThanOrEqual(3);
-    fireEvent.click(add);
+    // As in the design, never the primary button.
+    expect(action()).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Add release marker" }),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "Add a release marker" }),
+    );
     expect(
       screen.getByRole("dialog", { name: "Add a release marker" }),
     ).toBeInTheDocument();
-    const clicks = vi
-      .mocked(trackEvent)
-      .mock.calls.filter(([name]) => name === Events.whyActionClicked);
-    expect(clicks).toEqual([
-      [
-        Events.whyActionClicked,
-        {
-          project_id: "p1",
-          explanation_id: "e1",
-          action: "add_marker",
-          verdict_kind: "overlap",
-        },
-      ],
-    ]);
   });
 
   it("shows only one primary button", () => {
@@ -2111,14 +2104,14 @@ describe("The verdict's action", () => {
     ).toHaveLength(markable ? 1 : 0);
   });
 
-  it("offers no replay before it is built, and records a release instead", () => {
+  it("offers no replay before it is built, and no other primary in its place", () => {
     state.query = loaded(overlapExplanation());
     renderPage();
     expect(screen.queryByRole("button", { name: "Run replay" })).toBeNull();
-    expect(action()).toHaveAttribute("data-action", "add_marker");
+    expect(action()).toBeNull();
   });
 
-  it("records a release when changes landed together, also on a rise", () => {
+  it("has no primary when changes landed together, also on a rise", () => {
     const base = explanation().result.change;
     state.query = loaded(
       overlapExplanation({
@@ -2127,7 +2120,7 @@ describe("The verdict's action", () => {
       }),
     );
     renderPage();
-    expect(action()).toHaveAttribute("data-action", "add_marker");
+    expect(action()).toBeNull();
   });
 });
 
@@ -2883,5 +2876,88 @@ describe("Share", () => {
     state.query = loaded(explanation({ status: "running" }));
     renderPage();
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
+  });
+});
+
+describe("Revert eval", () => {
+  const EVAL_EVENT = "eval:c1:v4";
+  // The eval itself changed how the number is measured: Tone v4 replaced
+  // its one earlier version.
+  const evalChanged = () => {
+    const base = explanation().result;
+    return explanation({
+      family: "measurement",
+      result: {
+        family: "measurement",
+        events: [
+          ...base.events,
+          {
+            id: EVAL_EVENT,
+            kind: "eval",
+            at: "2026-11-24T21:00:00+00:00",
+            label: "Tone v4",
+            ramp: null,
+            origin: "from Evals",
+            ref: "c1:v4",
+            diff: {
+              config_id: "c1",
+              old_version_id: "v3-id",
+              new_version_id: "v4-id",
+              version: 4,
+            },
+          },
+        ],
+        verdict: {
+          kind: "eval_changed",
+          headline: "Eval changed: Tone v4",
+          sentence: "Tone v4 landed Nov 24, 21:00 UTC.",
+        },
+        cause_event_id: EVAL_EVENT,
+      },
+    });
+  };
+
+  it("goes back to the earlier version from the ⋯ menu, saying where it lands", async () => {
+    const post = vi.spyOn(axios, "post").mockResolvedValue({
+      data: {
+        result: { eval_config_id: "c1", version: "v3", lands: "Evals › Tone" },
+      },
+    });
+    try {
+      state.query = loaded(evalChanged());
+      renderPage();
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Revert eval" }));
+      const dialog = screen.getByRole("dialog", { name: "Revert Tone?" });
+      expect(dialog).toHaveTextContent(
+        "Lands in Evals › Tone. Scoring goes back to the earlier version from now on. Past scores stay as they are.",
+      );
+      fireEvent.click(within(dialog).getByRole("button", { name: "Revert" }));
+      await waitFor(() =>
+        expect(post).toHaveBeenCalledWith("/tracer/why/actions/revert-eval/", {
+          explanation_id: "e1",
+          confirm: true,
+        }),
+      );
+      await waitFor(() =>
+        expect(enqueueAppSnackbar).toHaveBeenCalledWith(
+          "Scoring went back to v3 in Evals › Tone. Past scores stay as they are.",
+          { variant: "success" },
+        ),
+      );
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  it("is not offered for a change the eval did not make, or to a Viewer", async () => {
+    renderPage();
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
+    cleanup();
+    state.query = loaded(evalChanged());
+    renderPage(URL, { role: "workspace_viewer" });
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Revert eval" })).toBeNull();
   });
 });

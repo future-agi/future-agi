@@ -3449,12 +3449,6 @@ const OPEN_TOPIC_ACTION = {
   label: "Open topic",
   tip: "",
 };
-const ADD_MARKER_ACTION = {
-  id: ACTION.ADD_MARKER,
-  label: "Add release marker",
-  tip: "Record a release your traces don't show",
-};
-
 // The way to the prompt behind the cause: it opens in Prompts, where its
 // earlier versions are. Only a version Prompts knows (the change carries
 // its id as `ref`) can be found there. The snapshot does not say which
@@ -3528,6 +3522,43 @@ function restoredLevel(result) {
   return isNumber(without) ? formatValue(without, unitOf(result)) : "";
 }
 
+// An eval change's label ends with the version it made the default.
+const EVAL_VERSION_TAIL = /\s+v\d+$/i;
+
+/**
+ * The eval whose scoring can go back to the version before, for a change
+ * in how it is measured that the eval itself caused: `{ name, label }`
+ * ("Tone", "Tone v4"), or null. Only when the change names the eval and
+ * the one version before it, which is what the server reverts to.
+ */
+export function revertEvalOffer(result) {
+  if (result?.family !== "measurement") return null;
+  const event = eventById(result, result?.cause_event_id);
+  const diff = event?.diff;
+  if (
+    event?.kind !== "eval" ||
+    !isText(diff?.config_id) ||
+    !isText(diff?.old_version_id)
+  ) {
+    return null;
+  }
+  const label = isText(event.label) ? event.label.trim() : "";
+  const name = label.replace(EVAL_VERSION_TAIL, "");
+  return { name: name || "the eval", label };
+}
+
+/**
+ * Scoring of the eval behind the explanation goes back to the version
+ * before the change, from now on: `{ eval_config_id, version, lands }`.
+ */
+export async function revertEval(explanationId) {
+  const response = await axios.post(
+    apiPath("/tracer/why/actions/revert-eval/"),
+    { explanation_id: explanationId, confirm: true },
+  );
+  return response?.data?.result ?? null;
+}
+
 /**
  * What restoring the version before the cause should bring the number to,
  * as the design's verdict sentence ends: "Restoring v2.3 should bring it
@@ -3559,7 +3590,8 @@ export function verdictSentence(explanation) {
 /**
  * The one primary action that fits the verdict: `{ id, label, tip }`, or
  * null when none does. Normal ups and downs get an alert. Changes that
- * landed together are replayed, else a missing release is recorded. A
+ * landed together are replayed. Recording a missing release is never the
+ * primary: as in the design, it is always in the ⋯ menu instead. A
  * change in how it is measured is marked as expected. Changes that fit
  * only by timing, or none at all, go the way of changes that landed
  * together. A change for the better is marked as expected; a change in
@@ -3576,7 +3608,7 @@ export function primaryAction(
 ) {
   const kind = result?.verdict?.kind;
   if (!isText(kind)) return null;
-  const findOne = [REPLAY_ACTION, ADD_MARKER_ACTION];
+  const findOne = [REPLAY_ACTION];
   let candidates = [];
   if (kind === "noise") candidates = [ALERT_ACTION];
   else if (kind === "overlap") candidates = findOne;
