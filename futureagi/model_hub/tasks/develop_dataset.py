@@ -219,9 +219,16 @@ def generate_new_rows(
             },
         }
 
-        logger.info(f"payload: {payload}")
-
+        started_at = time.monotonic()
         synthetic_df = agent.generate_and_validate(payload)
+        logger.info(
+            "synthetic_row_generation_completed",
+            dataset_id=str(dataset_id),
+            num_rows=validated_data["num_rows"],
+            gen_columns_count=len(gen_columns),
+            reference_rows_count=len(sampled_row_ids),
+            duration_ms=round((time.monotonic() - started_at) * 1000, 2),
+        )
 
         for col in total_columns:
             for i in range(validated_data["num_rows"]):
@@ -466,9 +473,11 @@ def create_synthetic_dataset(
         if kb_id:
             indexer = KBIndexer()
             doc_ids = indexer.get_subset_kb_id(
-                validated_data["dataset"]["description"], kb_id
+                validated_data["dataset"]["description"],
+                kb_id,
+                organization_id=str(organization.id),
             )
-            doc_ids = [str(u) for u in doc_ids]
+            doc_ids = [str(u) for u in doc_ids] if doc_ids else []
             if doc_ids:
                 payload.update(
                     {
@@ -551,6 +560,8 @@ def create_synthetic_dataset(
             if "Deterministic Evals" not in recommend_evals
             else recommend_evals
         )
+        if not isinstance(dataset.dataset_config, dict):
+            dataset.dataset_config = {}
         dataset.dataset_config.update(
             {
                 "eval_recommendations": recommend_evals,
@@ -605,9 +616,9 @@ def create_synthetic_dataset(
                 except ImportError:
                     llm_usage_properties = lambda obj: {}
 
-                actual_cost = getattr(agent, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(agent, "cost", {}).get("total_cost") or 0
                 if not actual_cost and hasattr(agent, "llm"):
-                    actual_cost = getattr(agent.llm, "cost", {}).get("total_cost", 0)
+                    actual_cost = getattr(agent.llm, "cost", {}).get("total_cost") or 0
                 credits = 0
                 if BillingConfig is not None:
                     credits = BillingConfig.get().calculate_ai_credits(actual_cost)
@@ -678,7 +689,10 @@ def create_synthetic_dataset(
 
 def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
     """Mark running synthetic columns/cells as failed and record the error on dataset_config."""
-    reason = str(error_message or "Synthetic dataset generation failed")
+    reason = (
+        str(error_message or "Synthetic dataset generation failed.").strip()
+        or "Synthetic dataset generation failed."
+    )
     try:
         Column.no_workspace_objects.filter(
             dataset_id=dataset_id,
@@ -700,7 +714,8 @@ def mark_synthetic_dataset_failed(dataset_id, error_message: str) -> None:
                 if isinstance(dataset.dataset_config, dict)
                 else {}
             )
-            config["synthetic_generation_error"] = reason
+            config["synthetic_generation_status"] = "failed"
+            config["synthetic_generation_error"] = reason[:1000]
             dataset.dataset_config = config
             dataset.save(update_fields=["dataset_config", "updated_at"])
     except Exception:

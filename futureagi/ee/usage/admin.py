@@ -249,6 +249,15 @@ class APICallTypeAdmin(admin.ModelAdmin):
     search_fields = ("name", "description", "id")
     readonly_fields = ("created_at", "updated_at")
 
+    # Deleting an API call type cascades into usage history rows.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
 
 @admin.register(Pricing)
 class PricingAdmin(admin.ModelAdmin):
@@ -451,6 +460,15 @@ class APICallLogAdmin(admin.ModelAdmin):
     )
     date_hierarchy = "created_at"
 
+    # Usage log rows are historical billing records and cannot be deleted via admin.
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_actions(self, request):
+        actions = super().get_actions(request)
+        actions.pop("delete_selected", None)
+        return actions
+
 
 # ── NEW BILLING MODELS (Phase 1-6a) ────────────────────────────────────────
 
@@ -497,8 +515,42 @@ class FeatureCategoryFilter(admin.SimpleListFilter):
         return queryset
 
 
+RETENTION_FEATURE_PREFIX = "retention_"
+RETENTION_ENFORCEMENT_MODULE = "ee.cloud.tasks.retention"
+RETENTION_UNENFORCED_MESSAGE = (
+    "Retention windows are not enforced in this build: automatic retention "
+    "deletion needs the private ee.cloud package (ee-billing-v2 mounted at "
+    "futureagi/ee/cloud). Saving a retention_* entitlement here would not "
+    "delete any data."
+)
+
+
+def retention_enforcement_available() -> bool:
+    """Whether this build ships the worker that deletes data past retention."""
+    from tfc.ee_loader import has_ee
+
+    return has_ee(RETENTION_ENFORCEMENT_MODULE)
+
+
+class PlanEntitlementAdminForm(forms.ModelForm):
+    class Meta:
+        model = PlanEntitlement
+        fields = "__all__"
+
+    def clean(self):
+        cleaned = super().clean() or self.cleaned_data
+        feature = (cleaned.get("feature") or "").strip()
+        if (
+            feature.startswith(RETENTION_FEATURE_PREFIX)
+            and not retention_enforcement_available()
+        ):
+            raise forms.ValidationError(RETENTION_UNENFORCED_MESSAGE)
+        return cleaned
+
+
 @admin.register(PlanEntitlement)
 class PlanEntitlementAdmin(admin.ModelAdmin):
+    form = PlanEntitlementAdminForm
     list_display = (
         "feature",
         "plan",

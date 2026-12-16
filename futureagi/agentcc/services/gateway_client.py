@@ -103,9 +103,23 @@ class GatewayClient:
                     json=json_body,
                 )
             if resp.status_code >= 400:
+                error_code = None
+                try:
+                    payload = resp.json()
+                    if isinstance(payload, dict):
+                        err_obj = payload.get("error")
+                        if isinstance(err_obj, dict) and isinstance(
+                            err_obj.get("code"), str
+                        ):
+                            error_code = err_obj["code"]
+                        elif isinstance(payload.get("code"), str):
+                            error_code = payload["code"]
+                except (ValueError, TypeError):
+                    pass
                 raise GatewayClientError(
                     f"Gateway returned {resp.status_code}: {resp.text}",
                     status_code=resp.status_code,
+                    error_code=error_code,
                 )
             return resp.json() if resp.content else {}
         except httpx.ConnectError as e:
@@ -303,9 +317,14 @@ class GatewayClient:
         """Get MCP gateway status: enabled, sessions, tools, servers."""
         return self._request("GET", "/-/mcp/status")
 
-    def mcp_tools(self):
-        """Get all registered MCP tools with stats."""
-        return self._request("GET", "/-/mcp/tools")
+    def mcp_tools(self, org_id=None, vs=None):
+        """Get registered MCP tools for an organization and optional virtual server."""
+        params = {}
+        if org_id is not None:
+            params["org_id"] = str(org_id)
+        if vs:
+            params["vs"] = vs
+        return self._request("GET", "/-/mcp/tools", params=params or None)
 
     def mcp_test_tool(self, name, arguments=None):
         """Execute an MCP tool call in the playground."""

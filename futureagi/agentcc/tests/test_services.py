@@ -428,6 +428,51 @@ class TestAuthBridge:
         assert api_key.workspace_id is None
 
     @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_provision_key_refuses_a_key_stored_in_a_deleted_workspace(
+        self, mock_get_client, organization, workspace, user, db
+    ):
+        """A key stored in a workspace that a delete has already deactivated is
+        marked revoked locally and revoked on the gateway, and the create fails."""
+        deleted_workspace = Workspace.objects.create(
+            name="Deleted Workspace",
+            organization=organization,
+            is_default=False,
+            is_active=False,
+            created_by=user,
+        )
+        mock_client = MagicMock()
+        mock_client.create_key.return_value = {
+            "id": "gw-late-key-id",
+            "key": "pk-late-raw-key-123",
+            "key_prefix": "pk-late",
+            "name": "late-key",
+            "owner": "test",
+            "status": "active",
+            "models": [],
+            "providers": [],
+            "created_at": "2026-02-23T00:00:00Z",
+        }
+        mock_get_client.return_value = mock_client
+        set_workspace_context(
+            workspace=deleted_workspace,
+            organization=organization,
+            user=user,
+        )
+
+        with pytest.raises(auth_bridge.GatewayKeyWorkspaceDeleted):
+            auth_bridge.provision_key(
+                name="late-key",
+                owner="test",
+                user=user,
+                organization=organization,
+            )
+
+        mock_client.revoke_key.assert_called_once_with("gw-late-key-id")
+        stored = AgentccAPIKey.no_workspace_objects.get(gateway_key_id="gw-late-key-id")
+        assert stored.workspace_id == deleted_workspace.id
+        assert stored.status == AgentccAPIKey.REVOKED
+
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
     def test_revoke_key(self, mock_get_client, organization, workspace):
         key = AgentccAPIKey.objects.create(
             gateway_key_id="gw-to-revoke",
@@ -663,6 +708,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_missed_revoke",
                     "key_prefix": "sk-agentcc-1...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -694,6 +740,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_deleted",
                     "key_prefix": "sk-agentcc-3...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -731,6 +778,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "id": "key_2",
                     "key_prefix": "sk-agentcc-9...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": {"org_id": str(organization.id)},
                 }
             ]
@@ -756,6 +804,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "name": "expiring",
                     "key_prefix": "sk-agentcc-3...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": org_metadata,
                     # The gateway writes a key's expiry in RFC 3339, with up
                     # to nine fractional digits.
@@ -766,6 +815,7 @@ class TestAuthBridgeKeyIdsAndSync:
                     "name": "plain",
                     "key_prefix": "sk-agentcc-4...",
                     "status": "active",
+                    "source": "sync",
                     "metadata": org_metadata,
                 },
             ]
@@ -782,6 +832,53 @@ class TestAuthBridgeKeyIdsAndSync:
             gateway_key_id="key_gateway_plain"
         )
         assert plain.expires_at is None
+
+    @pytest.mark.parametrize(
+        "stored_status, gateway_status",
+        [
+            (AgentccAPIKey.REVOKED, "active"),
+            (AgentccAPIKey.ACTIVE, "revoked"),
+        ],
+    )
+    @patch("agentcc.services.auth_bridge.get_gateway_client")
+    def test_sync_leaves_another_orgs_key_untouched(
+        self, mock_get_client, stored_status, gateway_status, organization
+    ):
+        # Same ID and prefix, so the row reads as the key the gateway lists.
+        other_org = Organization.objects.create(name="Other Organization")
+        row = AgentccAPIKey.objects.create(
+            gateway_key_id="key_other_org",
+            name="other-orgs-key",
+            organization=other_org,
+            workspace=None,
+            key_hash="3" * 64,
+            key_prefix="sk-agentcc-3...",
+            status=stored_status,
+        )
+        mock_client = MagicMock()
+        mock_client.list_keys.return_value = {
+            "data": [
+                {
+                    "id": "key_other_org",
+                    "key_prefix": "sk-agentcc-3...",
+                    "status": gateway_status,
+                    "source": "sync",
+                    "metadata": {"org_id": str(organization.id)},
+                }
+            ]
+        }
+        mock_get_client.return_value = mock_client
+
+        auth_bridge.sync_keys(org=organization)
+
+        mock_client.revoke_key.assert_not_called()
+        row.refresh_from_db()
+        assert row.organization_id == other_org.id
+        assert row.status == stored_status
+        assert row.name == "other-orgs-key"
+        assert not AgentccAPIKey.no_workspace_objects.filter(
+            organization=organization
+        ).exists()
 
 
 @pytest.mark.integration

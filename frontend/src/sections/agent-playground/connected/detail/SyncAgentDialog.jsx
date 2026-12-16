@@ -103,7 +103,7 @@ function SyncForm({ agent, kind, start, saving, onClose, onSave }) {
           label="System prompt"
           required
           error={shown("prompt")}
-          helper={`${PROMPT_HELP[kind]} ${promptLength(values.prompt).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
+          helper={`${PROMPT_HELP[kind]} ${promptLength(values.prompt.trim()).toLocaleString()} / ${PROMPT_MAX.toLocaleString()}`}
         >
           <TextField
             id="sync-agent-prompt"

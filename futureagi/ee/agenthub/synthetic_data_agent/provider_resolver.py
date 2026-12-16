@@ -69,61 +69,55 @@ def _lookup_org_byok_key(
     organization_id: str | None,
     workspace_id: str | None = None,
 ) -> str | None:
-    """Fetch a decrypted org/workspace BYOK key for ``provider``, or None if absent."""
+    """Return the decrypted BYOK key for ``provider``, or None if there is none.
+
+    Provider API keys use the same lookup as prompt and eval execution
+    (``LiteLLMModelManager._find_api_key_entry``): the workspace's own key, else
+    the organization-level key (saved with no workspace), and never a key saved
+    in another workspace. Without a workspace id it uses the organization's
+    default workspace, as execution does. The lookup filters explicitly rather
+    than through the request's workspace context, so the request-time preflight
+    and the Celery task resolve the same key. AI Gateway credentials, scoped the
+    same way, are the fallback.
+    """
     if not organization_id:
         return None
     try:
         from django.core.exceptions import ImproperlyConfigured
         from django.db import DatabaseError
 
-        from model_hub.models.api_key import ApiKey
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            LiteLLMModelManager,
+        )
         from model_hub.utils.model_endpoints import refuse_platform_values
     except ImportError:
         return None
 
     try:
-        base_qs = ApiKey.objects.filter(
-            organization_id=organization_id,
-            provider=provider,
-            deleted=False,
-        )
-        candidates = []
-        if workspace_id:
-            candidates.extend(
-                list(
-                    base_qs.filter(workspace_id=workspace_id).order_by("-updated_at")[
-                        :2
-                    ]
-                )
-            )
-        candidates.extend(
-            list(base_qs.filter(workspace__isnull=True).order_by("-updated_at")[:2])
-        )
-        if not candidates:
-            candidates.extend(list(base_qs.order_by("-updated_at")[:2]))
-
-        for row in candidates:
+        manager = LiteLLMModelManager("")
+        if not workspace_id:
+            workspace_id = manager._resolve_default_workspace_id(organization_id)
+        entry = manager._find_api_key_entry(organization_id, workspace_id, provider)
+        if entry is not None:
             try:
-                key_val = row.actual_key
+                key_val = entry.actual_key
             except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
                 logger.debug(
                     "synthetic_byok_key_read_failed",
                     provider=provider,
                     error_type=type(exc).__name__,
                 )
-                continue
-            if not isinstance(key_val, str) or not key_val.strip():
-                continue
-            try:
-                refuse_platform_values(key_val)
-            except ValueError as exc:
-                logger.debug(
-                    "synthetic_byok_key_rejected",
-                    provider=provider,
-                    error_type=type(exc).__name__,
-                )
-                continue
-            return key_val.strip()
+                key_val = None
+            if isinstance(key_val, str) and key_val.strip():
+                try:
+                    refuse_platform_values(key_val)
+                    return key_val.strip()
+                except ValueError as exc:
+                    logger.debug(
+                        "synthetic_byok_key_rejected",
+                        provider=provider,
+                        error_type=type(exc).__name__,
+                    )
 
         from model_hub.services.gateway_provider_keys import (
             lookup_gateway_provider_credential,

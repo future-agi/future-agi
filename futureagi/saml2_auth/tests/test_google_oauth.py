@@ -27,7 +27,7 @@ from django.urls import reverse
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.test import APIClient
 
-from accounts.models.auth_token import AuthToken
+from accounts.models.auth_token import OAUTH_GOOGLE_ORIGIN, AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
@@ -286,7 +286,10 @@ def test_google_callback_signs_in_with_google_issuer(
     assert query["sso_token"]
     assert query["is_new_user"] == ["false"]
     assert (
-        AuthToken.objects.filter(user=google_user, is_active=True).count() == before + 1
+        AuthToken.objects.filter(
+            user=google_user, is_active=True, auth_origin=OAUTH_GOOGLE_ORIGIN
+        ).count()
+        == before + 1
     )
     assert [r[:2] for r in identity_server["requests"]] == [
         ("POST", "/token"),
@@ -1166,6 +1169,46 @@ def test_cancelled_marketplace_sign_up_returns_to_its_onboarding(
         reverse(CALLBACK_ROUTES[provider]), {"error": "access_denied", "state": state}
     )
     _login_page_refusal(again, token)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "error,reason,message",
+    [
+        ("access_denied", "authorization_cancelled", views.OAUTH_CANCELLED_MESSAGE),
+        (
+            "interaction_required",
+            "authorization_incomplete",
+            views.OAUTH_INCOMPLETE_MESSAGE,
+        ),
+    ],
+)
+def test_authorize_error_with_a_code_returns_marketplace_sign_up_to_onboarding(
+    identity_server, view_log, marketplace_onboarding, error, reason, message
+):
+    token, _ = marketplace_onboarding
+    client = APIClient()
+    state = start_oauth_login(client, "google", onboarding_token=token)["state"]
+    # An authorize error ends the sign-in even when a code came with it.
+    response = client.get(
+        reverse(CALLBACK_ROUTES["google"]),
+        {"error": error, "code": "unused-code", "state": state},
+    )
+    query = _onboarding_redirect(response, token)
+    assert urlsafe_base64_decode(query["reason"][0]).decode() == message
+    assert query["reason_code"] == [reason]
+    # No code was exchanged.
+    assert identity_server["requests"] == []
+    assert token not in repr(view_log.calls)
+    assert _logged(view_log, "error") == []
+    assert _logged(view_log, "warning") == _denied("auth0", reason)
+    # The state was used once: the same callback again carries no token.
+    again = client.get(
+        reverse(CALLBACK_ROUTES["google"]),
+        {"error": error, "code": "unused-code", "state": state},
+    )
+    _login_page_refusal(again, token)
+    assert identity_server["requests"] == []
 
 
 @pytest.mark.django_db

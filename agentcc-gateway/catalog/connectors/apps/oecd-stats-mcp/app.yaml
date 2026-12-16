@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "oecd-stats-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "OECD Data Explorer MCP"
 description: "Retrieve cross-country SDMX macroeconomic, education, and health indicators via OECD MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.oecd.org/en/data/insights/data-explainers/2024/09/api.html"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.oecd.org/en/data/insights/data-explainers/2024/09/api.html"

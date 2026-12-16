@@ -1,3 +1,4 @@
+import ast
 import base64
 import json
 import re
@@ -97,6 +98,7 @@ from model_hub.utils.bounded_template_render import (
     NonSerializableContextError,
     render_jinja_bounded,
 )
+from model_hub.utils.column_concurrency import bounded_concurrency
 from model_hub.utils.custom_model_credentials import (
     API_KEY_REQUIRED,
     DISALLOWED_CREDENTIAL_FIELDS,
@@ -871,6 +873,23 @@ def render_template(
         )
 
 
+def _is_list_literal(value: str) -> bool:
+    """True when ``value`` is written as a JSON or Python list.
+
+    Text that only the tolerant JSON repair turns into a list, such as
+    "{{ 7*7 }}", is not a list literal.
+    """
+    text = value.strip()
+    try:
+        return isinstance(json.loads(text), list)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    try:
+        return isinstance(ast.literal_eval(text), list)
+    except (TypeError, ValueError, SyntaxError, MemoryError, RecursionError):
+        return False
+
+
 def populate_placeholders(
     messages: list[dict], dataset_id, row_id, col_id, model_name, template_format=None
 ):
@@ -920,9 +939,12 @@ def populate_placeholders(
                             is_valid
                             and isinstance(parsed_json, list)
                             and template_format in ("jinja", "jinja2")
+                            and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
                             # Mustache/default mode keeps the raw JSON string.
+                            # Only text written as a list becomes one: repaired
+                            # text such as "{{ 7*7 }}" stays as the user wrote it.
                             cell_value = parsed_json
 
                     # Create nested objects
@@ -1412,8 +1434,9 @@ class LitellmAPIView(CreateAPIView):
 
             run_prompt = RunPrompt(
                 model=validated_data.get("model"),
-                organization_id=getattr(request, "organization", None)
-                or request.user.organization.id,
+                organization_id=(
+                    getattr(request, "organization", None) or request.user.organization
+                ).id,
                 messages=messages,
                 temperature=validated_data.get("temperature"),
                 frequency_penalty=validated_data.get("frequency_penalty"),
@@ -1510,7 +1533,7 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 dataset=dataset,
                 workspace=dataset.workspace,
-                concurrency=validated_data.get("concurrency"),
+                concurrency=bounded_concurrency(validated_data.get("concurrency")),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
             )
@@ -1552,6 +1575,40 @@ class LitellmAPIView(CreateAPIView):
             )
 
         return self._gm.success_response("success")
+
+
+def _persist_run_prompt_api_call_status(api_call_log_row, status):
+    """Retry terminal status writes, then bypass model save hooks as a fallback."""
+    api_call_pk = getattr(api_call_log_row, "pk", None)
+    if api_call_pk is None:
+        api_call_pk = getattr(api_call_log_row, "id", None)
+    api_call_log_row.status = status
+    for attempt in range(2):
+        try:
+            api_call_log_row.save(update_fields=["status"])
+            return
+        except Exception:
+            logger.warning(
+                "RunPrompts_api_call_status_save_failed",
+                api_call_id=str(api_call_pk),
+                status=status,
+                attempt=attempt + 1,
+                exc_info=True,
+            )
+
+    try:
+        updated = (
+            type(api_call_log_row).objects.filter(pk=api_call_pk).update(status=status)
+        )
+        if updated != 1:
+            raise RuntimeError("API call row was not updated")
+    except Exception as error:
+        logger.exception(
+            "RunPrompts_api_call_terminal_status_failed",
+            api_call_id=str(api_call_pk),
+            status=status,
+        )
+        raise RuntimeError("Unable to persist run-prompt API call status") from error
 
 
 class RunPrompts:
@@ -1640,7 +1697,7 @@ class RunPrompts:
             wrapped_process_row = wrap_for_thread(self.process_row)
 
             with ThreadPoolExecutor(
-                max_workers=self.run_prompt_model.concurrency
+                max_workers=bounded_concurrency(self.run_prompt_model.concurrency)
             ) as executor:
                 futures = [
                     executor.submit(wrapped_process_row, row, column) for row in rows
@@ -1743,6 +1800,10 @@ class RunPrompts:
             raise
 
     def process_row(self, row, column, edit_mode=False):
+        api_call_log_row = None
+        api_call_started = False
+        api_call_succeeded = False
+        usage_declined = False
         row_id = str(row.id)
         logger.info(
             "RunPrompts_process_row_started",
@@ -1757,8 +1818,6 @@ class RunPrompts:
                 self.is_editing = True
             status = CellStatus.PASS.value
             is_llm_error = False
-            usage_declined = False
-            # api_call_log_row = None
             try:
                 logger.info(
                     "RunPrompts_process_row_validating_api_call",
@@ -1818,41 +1877,7 @@ class RunPrompts:
                             error_message=error_message,
                         )
                         raise ValueError(error_message)
-                    elif (
-                        api_call_log_row.status == APICallStatusChoices.PROCESSING.value
-                    ):
-                        api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-                        api_call_log_row.save()
-                        logger.info(
-                            "RunPrompts_process_row_api_call_status_set_success",
-                            run_prompt_id=str(self.run_prompt_id),
-                            row_id=row_id,
-                        )
-
-                # Dual-write: emit usage event for new billing system
-                try:
-                    try:
-                        from ee.usage.schemas.events import UsageEvent
-                    except ImportError:
-                        UsageEvent = None
-                    try:
-                        from ee.usage.services.emitter import emit
-                    except ImportError:
-                        emit = None
-
-                    if emit is not None and UsageEvent is not None:
-                        emit(
-                            UsageEvent(
-                                org_id=str(self.run_prompt_model.organization.id),
-                                event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
-                                properties={
-                                    "source": "dataset_run_prompt",
-                                    "source_id": str(self.run_prompt_id),
-                                },
-                            )
-                        )
-                except Exception:
-                    pass  # Metering failure must not break the action
+                    api_call_started = True
 
                 logger.info(
                     "RunPrompts_process_row_populating_placeholders",
@@ -1956,26 +1981,6 @@ class RunPrompts:
                 response = str(e)
                 value_info = {"reason": error_message}
                 status = CellStatus.ERROR.value
-
-            # if status == CellStatus.ERROR.value:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.ERROR.value
-            #             api_call_log_row.save()
-            #         refund_config = {"evaluation_id": str(self.user_eval_metric_id)}
-            #         refund_cost_for_api_call(api_call_log_row, config=refund_config)
-            #     except Exception as e:
-            #         print(f"Error refunding cost for api call: {str(e)}")
-            # else:
-            #     try:
-            #         if api_call_log_row:
-            #             api_call_log_row.status = APICallStatusChoices.SUCCESS.value
-            #             api_call_log_row.save()
-            #             print(
-            #                 f"Updated api call status to processed: {api_call_log_row.id}"
-            #             )
-            #     except Exception as e:
-            #         print(f"Error updating api call status to processed: {str(e)}")
 
             if self.is_editing:
                 logger.info(
@@ -2119,14 +2124,22 @@ class RunPrompts:
                     run_prompt_id=str(self.run_prompt_id),
                     status=status,
                 )
+            if (
+                api_call_started
+                and api_call_log_row is not None
+                and status == CellStatus.PASS.value
+            ):
+                _persist_run_prompt_api_call_status(
+                    api_call_log_row, APICallStatusChoices.SUCCESS.value
+                )
+                api_call_succeeded = True
+
             logger.info(
                 "RunPrompts_process_row_completed",
                 run_prompt_id=str(self.run_prompt_id),
                 row_id=row_id,
                 status=status,
             )
-            # True tells the caller the usage limiter declined this row.
-            return usage_declined
         except Exception as e:
             logger.exception(
                 "RunPrompts_process_row_fatal_error",
@@ -2136,12 +2149,63 @@ class RunPrompts:
             )
             raise
         finally:
-            logger.info(
-                "RunPrompts_process_row_cleanup",
-                run_prompt_id=str(self.run_prompt_id),
-                row_id=row_id,
+            try:
+                if (
+                    api_call_started
+                    and not api_call_succeeded
+                    and api_call_log_row is not None
+                ):
+                    _persist_run_prompt_api_call_status(
+                        api_call_log_row, APICallStatusChoices.ERROR.value
+                    )
+            finally:
+                logger.info(
+                    "RunPrompts_process_row_cleanup",
+                    run_prompt_id=str(self.run_prompt_id),
+                    row_id=row_id,
+                )
+                close_old_connections()
+
+        if api_call_succeeded and api_call_log_row is not None:
+            event_key = (
+                getattr(api_call_log_row, "log_id", None)
+                or getattr(api_call_log_row, "pk", None)
+                or getattr(api_call_log_row, "id", None)
             )
-            close_old_connections()
+            usage_event_id = str(event_key or uuid.uuid4())
+
+            def emit_usage():
+                try:
+                    try:
+                        from ee.usage.schemas.events import UsageEvent
+                        from ee.usage.services.emitter import emit
+                    except ImportError:
+                        return
+
+                    emit(
+                        UsageEvent(
+                            event_id=usage_event_id,
+                            org_id=str(self.run_prompt_model.organization.id),
+                            event_type=APICallTypeChoices.DATASET_RUN_PROMPT.value,
+                            properties={
+                                "source": "dataset_run_prompt",
+                                "source_id": str(self.run_prompt_id),
+                            },
+                        )
+                    )
+                except Exception:
+                    # A metering outage must not roll back or rerun a saved result.
+                    logger.exception(
+                        "RunPrompts_process_row_usage_event_failed",
+                        run_prompt_id=str(self.run_prompt_id),
+                        row_id=row_id,
+                    )
+
+            # Also honor any enclosing transaction: rolled-back cells are not usage.
+            transaction.on_commit(emit_usage)
+
+        # True tells the caller the usage limiter declined this row.
+        return usage_declined
 
     def empty_column(self, column):
         cells = Cell.objects.filter(
@@ -2238,7 +2302,7 @@ class AddRunPromptColumnView(APIView):
                     ),  # Default to string if not specified
                     dataset=dataset,
                     run_prompt_config=run_prompt_config,
-                    concurrency=config.get("concurrency", 5),
+                    concurrency=bounded_concurrency(config.get("concurrency", 5)),
                     status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
                 )
                 column_order = dataset.column_order
@@ -2584,8 +2648,8 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.output_format = config.get(
                     "output_format", run_prompter.output_format
                 )
-                run_prompter.concurrency = config.get(
-                    "concurrency", run_prompter.concurrency
+                run_prompter.concurrency = bounded_concurrency(
+                    config.get("concurrency", run_prompter.concurrency)
                 )
                 run_prompter.status = (
                     StatusType.RUNNING.value
@@ -2770,15 +2834,17 @@ class RetrieveRunPromptOptionsView(APIView):
                 assert isinstance(model, dict)
                 available_models.append(model.copy())
 
-            # Get provider status across native ApiKeys and AI Gateway BYOK credentials
+            # Get provider status using workspace-first, organization-second precedence
+            # across native ApiKeys and AI Gateway BYOK credentials
             from model_hub.services.gateway_provider_keys import (
                 get_gateway_provider_names,
             )
 
             providers = LiteLlmModelProvider.get_choices()
             existing_keys = set(
-                ApiKey.objects.filter(organization=organization).values_list(
-                    "provider", flat=True
+                LiteLLMModelManager.get_available_providers(
+                    organization_id,
+                    workspace_id=workspace_id,
                 )
             )
             existing_keys.update(
@@ -2973,15 +3039,12 @@ class LiteLLMModelListView(APIView):
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
-        # Optimization: Fetch all ApiKeys for the org and build a set of providers with valid keys/configs
-        # Do this early to avoid unnecessary model processing if we need to filter by availability
-        valid_providers = set(
-            ApiKey.objects.filter(organization=organization)
-            .filter(
-                Q(key__regex=r"^(?!\s*$).+")
-                | Q(config_json__regex=r"^(?!(\s*|{}|null)$).+")
-            )
-            .values_list("provider", flat=True)
+        # Use the same workspace-first, organization-second precedence as preview
+        # execution to compute provider availability without reading key material.
+        workspace = getattr(request, "workspace", None)
+        valid_providers = LiteLLMModelManager.get_available_providers(
+            organization.id,
+            workspace_id=getattr(workspace, "id", None),
         )
 
         valid_providers.update(

@@ -58,7 +58,7 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 		"auth_type":"oauth2",
 		"scope":"personal",
 		"oauth_access_token":"`+rawToken+`",
-		"models":["grok-pooled-test"],
+		"models":["grok-4.5"],
 		"priority":1,
 		"weight":2,
 		"daily_token_cap":500000,
@@ -103,11 +103,11 @@ func TestAccountPoolRoutesAuthAndLifecycle(t *testing.T) {
 
 	// 5. GET /v1/account-pools/models and GET /v1/models both expose pooled model
 	w = doAuth(http.MethodGet, "/v1/account-pools/models", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-pooled-test") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-4.5") {
 		t.Fatalf("GET /v1/account-pools/models = %d; body=%s", w.Code, w.Body.String())
 	}
 	w = doAuth(http.MethodGet, "/v1/models", "")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-pooled-test") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "grok-4.5") {
 		t.Fatalf("GET /v1/models did not include pooled model: %d; body=%s", w.Code, w.Body.String())
 	}
 

@@ -13,7 +13,21 @@ from channels.db import database_sync_to_async
 from ai_tools.base import ToolContext, ToolResult
 from ai_tools.registry import registry as tool_registry
 from ee.falcon_ai._compat import acts_in_organization
-from ee.falcon_ai.context_manager import ContextManager, frame_tool_result
+from ee.falcon_ai.access_change_gate import (
+    PENDING_REFUSED_ACCESS_KEY,
+    build_access_change_effects,
+    effects_match,
+    format_access_change_refusal,
+    is_access_change_tool,
+    merge_effect_lists,
+    user_message_authorizes_effect,
+)
+from ee.falcon_ai.context_manager import (
+    ContextManager,
+    PromptBudgetExceededError,
+    frame_tool_result,
+    summary_has_stored_content,
+)
 from ee.falcon_ai.llm_client import FalconLLMClient
 from ee.falcon_ai.modes import (
     detect_mode,
@@ -30,6 +44,11 @@ logger = structlog.get_logger(__name__)
 
 SELF_CORRECTION_THRESHOLD = 3  # inject hint after this many consecutive errors
 REPETITION_THRESHOLD = 3  # warn if same tool called this many times
+TURN_BUDGET_NOTICE = (
+    "I stopped here because this reply reached its per-turn token limit. "
+    "Ask me to continue and I will pick up from what I have so far."
+)
+_DATASET_APPEND_NAMESPACE = uuid.UUID("7f3b5c1e-8d9a-4b2c-9e1f-0a6d4c2b8e11")
 
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
 _UUID_IN_BACKTICKS = re.compile(rf"`{_UUID}`")
@@ -54,6 +73,23 @@ def _is_destructive_tool(tool: Any) -> bool:
     if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
         return True
     return getattr(tool, "destructive", False) is True
+
+
+def _is_connector_write_tool(tool: Any) -> bool:
+    """Return True when an external MCP connector tool is not explicitly read-only."""
+    if tool is None or getattr(tool, "category", "") != "mcp_external":
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("readOnlyHint") is True:
+        return annotations.get("destructiveHint") is True
+    return True
+
+
+def _requires_turn_confirmation(tool: Any, *, outside_content: bool) -> bool:
+    """Return True when a tool call requires explicit user confirmation."""
+    return _is_destructive_tool(tool) or (
+        outside_content and _is_connector_write_tool(tool)
+    )
 
 
 def _canonical_tool_args(args: Any) -> str:
@@ -128,9 +164,9 @@ def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
 
 class AgentLoop:
     # Pure safety circuit breaker — should never be hit.
-    # The token budget warning (at 80% of MAX_TURN_TOKENS) is the real stopping mechanism.
     MAX_ITERATIONS = 200
-    # Token budget per turn — warn model when approaching this
+    # Token budget per turn (input + output). The model is warned at 80%; at
+    # 100% the loop stops before another model call or tool batch.
     MAX_TURN_TOKENS = 500000
 
     def __init__(
@@ -168,8 +204,30 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self.conversation_deleted = False
+        self._pending_dataset_appends: dict[str, dict[str, Any]] = {}
         self._confirmed_destructive_calls: set[tuple[str, str]] = set()
         self._pending_destructive_confirmations: list[dict[str, Any]] = []
+        self._pending_refused_access_changes: list[dict[str, str]] = []
+        self._pending_updates: dict[str, Any] | None = None
+
+    async def _conversation_deleted(self):
+        """Whether the chat was deleted while this turn ran (sticky once seen)."""
+        from ee.falcon_ai.models import Conversation
+
+        if self.conversation_deleted:
+            return True
+        if not isinstance(self.conversation, Conversation):
+            return False  # evaluation callers pass a stand-in, never deleted
+        # Read the row, not this instance: DELETE may run in another worker.
+        rows = Conversation._base_manager.filter(pk=self.conversation.pk, deleted=True)
+        self.conversation_deleted = await database_sync_to_async(rows.exists)()
+        return self.conversation_deleted
+
+    def _turn_budget_reached(self):
+        """True once this turn's input + output tokens reach MAX_TURN_TOKENS."""
+        turn_tokens = self.total_input_tokens + self.total_output_tokens
+        return bool(self.MAX_TURN_TOKENS) and turn_tokens >= self.MAX_TURN_TOKENS
 
     def _read_pending_destructive_confirmations(self) -> list[dict[str, Any]]:
         if self.conversation is None:
@@ -195,6 +253,52 @@ class AgentLoop:
         else:
             updated_metadata.pop(_PENDING_DESTRUCTIVE_KEY, None)
         self.conversation.metadata = updated_metadata
+        if isinstance(self._pending_updates, dict):
+            self._pending_updates["metadata"] = dict(updated_metadata)
+
+        from ee.falcon_ai.models import Conversation
+
+        if isinstance(self.conversation, Conversation) and self.conversation.pk:
+
+            @database_sync_to_async
+            def _persist():
+                Conversation.no_workspace_objects.filter(
+                    pk=self.conversation.pk
+                ).update(metadata=updated_metadata)
+
+            await _persist()
+
+    def _read_pending_refused_access_changes(self) -> list[dict[str, str]]:
+        if self.conversation is None:
+            return [dict(item) for item in self._pending_refused_access_changes]
+        metadata = getattr(self.conversation, "metadata", None)
+        if not isinstance(metadata, dict):
+            return []
+        pending = metadata.get(PENDING_REFUSED_ACCESS_KEY)
+        if not isinstance(pending, list):
+            return []
+        return [
+            {str(k): str(v) for k, v in item.items()}
+            for item in pending
+            if isinstance(item, dict)
+        ]
+
+    async def _write_pending_refused_access_changes(
+        self, pending: list[dict[str, str]]
+    ) -> None:
+        cleaned = [dict(item) for item in pending if isinstance(item, dict)]
+        self._pending_refused_access_changes = list(cleaned)
+        if self.conversation is None:
+            return
+        metadata = getattr(self.conversation, "metadata", None)
+        updated_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        if cleaned:
+            updated_metadata[PENDING_REFUSED_ACCESS_KEY] = list(cleaned)
+        else:
+            updated_metadata.pop(PENDING_REFUSED_ACCESS_KEY, None)
+        self.conversation.metadata = updated_metadata
+        if isinstance(self._pending_updates, dict):
+            self._pending_updates["metadata"] = dict(updated_metadata)
 
         from ee.falcon_ai.models import Conversation
 
@@ -310,6 +414,7 @@ class AgentLoop:
         raise_on_stream_error: bool = False,
         one_time_callback=None,
         pending_updates=None,
+        initial_outside_content: bool = False,
     ):
         from ee.falcon_ai._compat import analysis_transport_scope
 
@@ -329,6 +434,7 @@ class AgentLoop:
                 raise_on_stream_error=raise_on_stream_error,
                 one_time_callback=one_time_callback,
                 pending_updates=pending_updates,
+                initial_outside_content=initial_outside_content,
             )
 
     async def _run(
@@ -346,6 +452,7 @@ class AgentLoop:
         raise_on_stream_error: bool = False,
         one_time_callback=None,
         pending_updates=None,
+        initial_outside_content: bool = False,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
@@ -371,6 +478,24 @@ class AgentLoop:
 
         # Evaluate any pending destructive-tool confirmation strictly from this
         # explicit user message (never from tool-role results appended mid-loop).
+        self._pending_updates = (
+            pending_updates if isinstance(pending_updates, dict) else None
+        )
+        turn_has_live_outside_content = bool(
+            initial_outside_content or file_images or precontent_blocks
+        )
+        turn_has_outside_content = (
+            turn_has_live_outside_content
+            or summary_has_stored_content(self.conversation)
+        )
+        active_refused_access_effects = self._read_pending_refused_access_changes()
+        persisted_refused_access_effects = list(active_refused_access_effects)
+        if (
+            persisted_refused_access_effects
+            and _classify_confirmation_reply(user_message) == "cancel"
+        ):
+            persisted_refused_access_effects = []
+            await self._write_pending_refused_access_changes([])
         pending_confirmations = self._read_pending_destructive_confirmations()
         self._confirmed_destructive_calls = set()
         if pending_confirmations:
@@ -514,6 +639,21 @@ class AgentLoop:
             if extra.get("instruction"):
                 context_str += f"\n\n## Mode Instructions\n{extra['instruction']}"
 
+            base_system_prompt = self.prompt_builder.build(
+                mode=self.mode,
+                skill=skill,
+                memories=[],
+                tools=self.tools,
+                context=context_str,
+                workspace_name=workspace_name,
+                user_email=user_email,
+            )
+            memory_char_budget = self.context_manager.memory_char_budget(
+                base_system_prompt=base_system_prompt,
+                history=history_messages,
+                user_message=user_message,
+                context_summary=self.conversation.context_summary,
+            )
             system_prompt = self.prompt_builder.build(
                 mode=self.mode,
                 skill=skill,
@@ -522,6 +662,8 @@ class AgentLoop:
                 context=context_str,
                 workspace_name=workspace_name,
                 user_email=user_email,
+                memory_char_budget=memory_char_budget,
+                user_id=getattr(self.tool_context.user, "id", None),
             )
 
         # 3. Context compaction — multi-tier: light strip or full LLM summarization
@@ -534,6 +676,8 @@ class AgentLoop:
             self.llm_client,
             pending_updates=pending_updates,
         )
+        if summary_has_stored_content(self.conversation):
+            turn_has_outside_content = True
         # Fold summary completion token usage into turn totals exactly once.
         summary_in = int(getattr(self.llm_client, "_simple_input_tokens", 0) or 0)
         summary_out = int(getattr(self.llm_client, "_simple_output_tokens", 0) or 0)
@@ -544,12 +688,23 @@ class AgentLoop:
             self.llm_client._simple_output_tokens = 0
 
         # 4. Build messages with context management
-        messages = self.context_manager.prepare_messages(
-            system_prompt,
-            history_messages,
-            user_message,
-            context_summary=self.conversation.context_summary,
-        )
+        try:
+            messages = self.context_manager.prepare_messages(
+                system_prompt,
+                history_messages,
+                user_message,
+                context_summary=self.conversation.context_summary,
+            )
+        except PromptBudgetExceededError as exc:
+            error_msg = str(exc)
+            await send_callback({"type": "error", "data": {"error": error_msg}})
+            return {
+                "content": error_msg,
+                "tool_calls": [],
+                "model": "",
+                "input_tokens": 0,
+                "output_tokens": 0,
+            }
 
         self._apply_precontent_to_last_user_message(
             messages,
@@ -569,9 +724,18 @@ class AgentLoop:
         model_used = ""
         tool_call_counter = 0
         consecutive_errors = 0
+        budget_exhausted = False
+        repetition_warned = set()
 
         finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
+            # Hard stop: no new model request once the turn budget is spent.
+            if self._turn_budget_reached():
+                budget_exhausted = True
+                break
+            # A deleted chat starts no further model calls.
+            if iteration and await self._conversation_deleted():
+                break
             if iteration > 0 and self.usage_check is not None:
                 check = await self.usage_check()
                 if check is not None and not getattr(check, "allowed", True):
@@ -818,6 +982,15 @@ class AgentLoop:
             if not tool_calls_accumulator:
                 break
 
+            # Usage is drained: the call that reached the budget keeps its
+            # text and billing, but its tool calls are not dispatched.
+            if self._turn_budget_reached():
+                budget_exhausted = True
+                break
+            # Nor any tool calls, if the chat was deleted during the model call.
+            if await self._conversation_deleted():
+                break
+
             # Build assistant message with tool calls for conversation.
             # rstrip: some upstreams reject trailing whitespace in history.
             _content = current_content.rstrip() if current_content else ""
@@ -992,12 +1165,95 @@ class AgentLoop:
                     }
                 )
 
-            # Server-side confirmation gate for destructive tools: suspend
+            # Effect-keyed hold for access-changing tools when outside/stored
+            # content is active or when a previously refused change is retried
+            # without an explicit user message naming target and role.
+            newly_refused_access_effects: list[dict[str, str]] = []
+            cleared_prior_refusal = False
+            for exec_info in tool_executions:
+                if exec_info["tool"] is None or not is_access_change_tool(
+                    exec_info["tool"], exec_info["tool_name"]
+                ):
+                    continue
+                candidate_effects = await database_sync_to_async(
+                    build_access_change_effects
+                )(exec_info["tool_name"], exec_info["args"], self.tool_context)
+                matches_prior_refusal = any(
+                    effects_match(pend, cand)
+                    for pend in active_refused_access_effects
+                    for cand in candidate_effects
+                )
+                explicitly_authorized = (
+                    not turn_has_live_outside_content
+                    and bool(candidate_effects)
+                    and all(
+                        user_message_authorizes_effect(user_message, cand)
+                        for cand in candidate_effects
+                    )
+                )
+                if matches_prior_refusal and not explicitly_authorized:
+                    exec_info["refused_access_change"] = format_access_change_refusal(
+                        exec_info["tool"],
+                        exec_info["tool_name"],
+                        exec_info["args"],
+                        follow_up=True,
+                    )
+                    newly_refused_access_effects = merge_effect_lists(
+                        newly_refused_access_effects, candidate_effects
+                    )
+                elif turn_has_outside_content and not explicitly_authorized:
+                    exec_info["refused_access_change"] = format_access_change_refusal(
+                        exec_info["tool"],
+                        exec_info["tool_name"],
+                        exec_info["args"],
+                        follow_up=False,
+                    )
+                    newly_refused_access_effects = merge_effect_lists(
+                        newly_refused_access_effects, candidate_effects
+                    )
+                elif matches_prior_refusal and explicitly_authorized:
+                    active_refused_access_effects = [
+                        pend
+                        for pend in active_refused_access_effects
+                        if not any(
+                            effects_match(pend, cand) for cand in candidate_effects
+                        )
+                    ]
+                    persisted_refused_access_effects = [
+                        pend
+                        for pend in persisted_refused_access_effects
+                        if not any(
+                            effects_match(pend, cand) for cand in candidate_effects
+                        )
+                    ]
+                    cleared_prior_refusal = True
+
+            if newly_refused_access_effects:
+                active_refused_access_effects = merge_effect_lists(
+                    active_refused_access_effects, newly_refused_access_effects
+                )
+                persisted_refused_access_effects = merge_effect_lists(
+                    persisted_refused_access_effects, newly_refused_access_effects
+                )
+                await self._write_pending_refused_access_changes(
+                    persisted_refused_access_effects
+                )
+            elif cleared_prior_refusal:
+                await self._write_pending_refused_access_changes(
+                    persisted_refused_access_effects
+                )
+
+            # Server-side confirmation gate for destructive tools and connector
+            # write tools in turns carrying attached or fetched content: suspend
             # execution and persist the exact proposed call until a subsequent
             # user turn explicitly confirms the same tool and arguments.
             suspended_destructive_calls: list[dict[str, Any]] = []
             for exec_info in tool_executions:
-                if not _is_destructive_tool(exec_info["tool"]):
+                if exec_info.get("refused_access_change"):
+                    continue
+                if not _requires_turn_confirmation(
+                    exec_info["tool"], outside_content=turn_has_outside_content
+                ):
                     continue
                 canonical_args = _canonical_tool_args(exec_info["args"])
                 call_key = (exec_info["tool_name"], canonical_args)
@@ -1036,6 +1292,8 @@ class AgentLoop:
             async def _run_tool(exec_info):
                 if background_guard is not None:
                     self.tool_context = await background_guard.checkpoint()
+                if exec_info.get("refused_access_change"):
+                    return exec_info["refused_access_change"], True
                 if exec_info.get("requires_confirmation"):
                     proposed_args = json.dumps(
                         exec_info["args"] or {}, sort_keys=True, default=str
@@ -1071,11 +1329,18 @@ class AgentLoop:
                                 timeout=45,  # MCP tools get more time (network calls)
                             )
                         else:
-                            # Built-in tools: run in thread pool
-                            result = await asyncio.wait_for(
-                                self._execute_tool(tool, exec_info["args"]),
-                                timeout=30,
+                            # Built-in tools: run in thread pool with write reconciliation
+                            (
+                                content,
+                                is_err,
+                                one_time_display,
+                            ) = await self._dispatch_builtin_tool(
+                                tool,
+                                exec_info["tool_name"],
+                                exec_info["args"],
                             )
+                            exec_info["one_time_display"] = one_time_display
+                            return content, is_err
                     except TimeoutError:
                         return (
                             f"Tool '{exec_info['tool_name']}' timed out after 30s",
@@ -1122,6 +1387,14 @@ class AgentLoop:
                 )
 
             # Process results and send tool_call_result events
+            if any(
+                not ei.get("requires_confirmation")
+                and not ei.get("refused_access_change")
+                and ei.get("tool") is not None
+                for ei in tool_executions
+            ):
+                turn_has_outside_content = True
+                turn_has_live_outside_content = True
             for exec_info, result in zip(tool_executions, results, strict=False):
                 if isinstance(result, Exception):
                     logger.error(
@@ -1132,7 +1405,7 @@ class AgentLoop:
                             type(result), result, result.__traceback__
                         ),
                     )
-                    result_text = f"Tool execution error: {str(result)}"
+                    result_text = self._sanitize_tool_exception(result).content
                     is_error = True
                 else:
                     result_text, is_error = result
@@ -1350,7 +1623,10 @@ class AgentLoop:
                 tn = log_entry["tool_name"]
                 tool_name_counts[tn] = tool_name_counts.get(tn, 0) + 1
             for tn, count in tool_name_counts.items():
-                if count == REPETITION_THRESHOLD:
+                # Once per tool, the first time its count reaches the threshold
+                # (a parallel batch can jump past it).
+                if count >= REPETITION_THRESHOLD and tn not in repetition_warned:
+                    repetition_warned.add(tn)
                     messages.append(
                         {
                             "role": "system",
@@ -1373,8 +1649,29 @@ class AgentLoop:
                 )
                 break
 
+        if budget_exhausted:
+            logger.warning(
+                "falcon_ai_turn_token_budget_reached",
+                conversation_id=str(getattr(self.conversation, "id", "")),
+                turn_tokens=self.total_input_tokens + self.total_output_tokens,
+            )
+            # Keep the completed work and tell the user why the reply ended.
+            notice = ("\n\n" if full_content else "") + TURN_BUDGET_NOTICE
+            full_content += notice
+            self.partial_content = full_content
+            await send_callback(
+                {
+                    "type": "text_delta",
+                    "data": {"delta": notice, "message_id": assistant_message_id},
+                }
+            )
+
         # Send completion card if we have one
-        if completion_card and not self.workspace_ended:
+        if (
+            completion_card
+            and not self.workspace_ended
+            and not self.conversation_deleted
+        ):
             await send_callback(
                 {
                     "type": "completion",
@@ -1386,9 +1683,15 @@ class AgentLoop:
             )
 
         # Auto-generate title for new conversations. A title is a model call,
-        # so none once the workspace check or credit budget pause has ended the reply.
+        # so none once the workspace check, turn token budget, credit budget
+        # pause, or chat deletion has ended the reply.
         title = None
-        if not self.workspace_ended and not self._budget_paused:
+        if (
+            not self.workspace_ended
+            and not self._budget_paused
+            and not self._turn_budget_reached()
+            and not self.conversation_deleted
+        ):
             title_allowed = True
             if self.usage_check is not None:
                 title_check = await self.usage_check()
@@ -1438,6 +1741,8 @@ class AgentLoop:
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
             return None
+        if await self._conversation_deleted():
+            return None
 
         try:
             title_messages = [
@@ -1477,7 +1782,9 @@ class AgentLoop:
                 if pending_updates is not None:
                     pending_updates["title"] = title
                     return title
-                await self._save_conversation_title(title)
+                if not await self._save_conversation_title(title):
+                    # The stored title was changed meanwhile; keep it.
+                    return None
                 await send_callback(
                     {
                         "type": "title_generated",
@@ -1494,9 +1801,18 @@ class AgentLoop:
 
     @database_sync_to_async
     def _save_conversation_title(self, title):
-        """Save the generated title to the conversation."""
-        self.conversation.title = title
-        self.conversation.save(update_fields=["title", "updated_at"])
+        """Save the generated title unless the stored title is no longer the
+        default. Returns whether it was saved."""
+        from django.utils import timezone
+
+        from ee.falcon_ai.models import Conversation
+
+        saved = Conversation.no_workspace_objects.filter(
+            pk=self.conversation.pk, title="New conversation"
+        ).update(title=title, updated_at=timezone.now())
+        if saved:
+            self.conversation.title = title
+        return bool(saved)
 
     def _find_similar_tools(self, name, max_results=3):
         """Find tools with similar names to help LLM self-correct."""
@@ -1589,16 +1905,123 @@ class AgentLoop:
             self._entitlement_verdicts[tool.name] = bool(kept)
         return self._entitlement_verdicts[tool.name]
 
+    BUILTIN_TOOL_TIMEOUT_SECONDS = 30
+
+    @staticmethod
+    def _prepare_dataset_append_args(
+        args: dict[str, Any],
+    ) -> tuple[str, dict[str, Any]]:
+        """Attach deterministic row IDs derived from a stable operation_id.
+
+        Returns (operation_id, sanitized_args_without_operation_id). Two
+        separate logical appends without an operation_id receive distinct
+        operation_ids so identical cell values still create distinct rows.
+        """
+        raw = dict(args or {})
+        op_id = str(raw.pop("operation_id", "") or "").strip() or str(uuid.uuid4())
+        rows = raw.get("rows")
+        if isinstance(rows, list):
+            prepared_rows = []
+            for idx, row in enumerate(rows):
+                if isinstance(row, dict) and not row.get("id"):
+                    row_copy = dict(row)
+                    row_copy["id"] = str(
+                        uuid.uuid5(_DATASET_APPEND_NAMESPACE, f"{op_id}:{idx}")
+                    )
+                    prepared_rows.append(row_copy)
+                else:
+                    prepared_rows.append(row)
+            raw["rows"] = prepared_rows
+        return op_id, raw
+
+    async def _dispatch_builtin_tool(
+        self, tool, tool_name: str, args: dict[str, Any]
+    ) -> tuple[str, bool, Any]:
+        """Run a built-in tool with deadline handling and write reconciliation."""
+        timeout = self.BUILTIN_TOOL_TIMEOUT_SECONDS
+        if tool_name == "add_dataset_rows":
+            op_id, prepared_args = self._prepare_dataset_append_args(args)
+            pending = self._pending_dataset_appends.get(op_id)
+            if pending is not None:
+                task = pending["task"]
+                if not task.done():
+                    done, _ = await asyncio.wait({task}, timeout=timeout)
+                    if task not in done:
+                        return (
+                            f"Tool '{tool_name}' is still running after {timeout}s; "
+                            "its outcome is unknown. Retry with "
+                            f"operation_id='{op_id}' to reconcile without "
+                            "creating duplicate rows.",
+                            True,
+                            None,
+                        )
+                self._pending_dataset_appends.pop(op_id, None)
+                try:
+                    committed = task.result()
+                    if committed and not committed.is_error:
+                        return (
+                            committed.content,
+                            False,
+                            getattr(committed, "one_time_display", None),
+                        )
+                except Exception as exc:  # noqa: BLE001 - fall through to idempotent retry
+                    logger.warning(
+                        "dataset_append_reconcile_fallback",
+                        operation_id=op_id,
+                        error=str(exc),
+                    )
+
+            task = asyncio.create_task(self._execute_tool(tool, prepared_args))
+            done, _ = await asyncio.wait({task}, timeout=timeout)
+            if task not in done:
+                self._pending_dataset_appends[op_id] = {
+                    "task": task,
+                    "args": prepared_args,
+                }
+                return (
+                    f"Tool '{tool_name}' timed out after {timeout}s while the write "
+                    "was still running; its outcome is unknown. Retry with "
+                    f"operation_id='{op_id}' to reconcile the committed result "
+                    "without creating duplicate rows.",
+                    True,
+                    None,
+                )
+            result = task.result()
+            return (
+                result.content if result else "No result",
+                result.is_error if result else True,
+                getattr(result, "one_time_display", None) if result else None,
+            )
+
+        try:
+            result = await asyncio.wait_for(
+                self._execute_tool(tool, args),
+                timeout=timeout,
+            )
+        except TimeoutError:
+            return (
+                f"Tool '{tool_name}' timed out after {timeout}s",
+                True,
+                None,
+            )
+        return (
+            result.content if result else "No result",
+            result.is_error if result else True,
+            getattr(result, "one_time_display", None) if result else None,
+        )
+
     async def _execute_tool(self, tool, params):
         """Execute a built-in tool, running pure network tools off the DB executor."""
         if not getattr(tool, "uses_database", True):
-            dispatch_context, denial = await self._prepare_non_db_tool_context(tool)
+            dispatch_context, denial = await AgentLoop.__dict__[
+                "_prepare_non_db_tool_context"
+            ](self, tool)
             if denial is not None:
                 return denial
             return await asyncio.to_thread(
-                self._run_non_db_tool, tool, params, dispatch_context
+                AgentLoop._run_non_db_tool, self, tool, params, dispatch_context
             )
-        return await self._execute_db_tool(tool, params)
+        return await AgentLoop.__dict__["_execute_db_tool"](self, tool, params)
 
     @database_sync_to_async
     def _prepare_non_db_tool_context(self, tool):
@@ -1733,6 +2156,10 @@ class AgentLoop:
                 exc_info=True,
             )
             return AgentLoop._sanitize_tool_exception(e)
+
+    # Preserve the synchronous `.func` accessor for callers that invoke the
+    # underlying database-tool body directly inside a synchronous transaction.
+    _execute_tool.func = _execute_db_tool.func  # type: ignore[attr-defined]
 
     @staticmethod
     def _sanitize_tool_exception(exc: Exception) -> ToolResult:

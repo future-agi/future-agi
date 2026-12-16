@@ -152,6 +152,13 @@ _TRIGGER_LABELS = {
     Trigger.SYNC: "Synced",
     Trigger.SKILLS: "Skills changed",
 }
+_TRIGGER_LABELS_BY_NAME: dict[str, str] = {
+    str(trigger): label for trigger, label in _TRIGGER_LABELS.items()
+}
+
+
+def trigger_label(trigger: str) -> str:
+    return _TRIGGER_LABELS_BY_NAME.get(trigger, trigger)
 
 
 @dataclass(frozen=True)
@@ -197,6 +204,17 @@ def public_preflight_report(report: Any) -> dict[str, Any] | None:
     if not isinstance(report, Mapping):
         return None
     return {key: value for key, value in report.items() if not str(key).startswith("_")}
+
+
+def preflight_failure_attribution(report: Any) -> str:
+    """Derive ``Attribution`` for a failed preflight report: ``platform_internal``
+    when preflight itself errored (``preflight_error``), else ``user_actionable``."""
+    from simulate.services.harness_failure_attribution import Attribution
+
+    error = report.get("error") if isinstance(report, Mapping) else None
+    if error == "preflight_error":
+        return str(Attribution.PLATFORM_INTERNAL)
+    return str(Attribution.USER_ACTIONABLE)
 
 
 def configured_prompt(payload: Mapping[str, Any] | None) -> str:
@@ -1580,6 +1598,7 @@ def create_agent_version(
             parent_runtime = legacy_side_row(env, parent)
         parent_facts = effective_runtime(env, parent_runtime)
         base = dict(parent_facts.agent_payload or {}) if parent_facts else {}
+        base.pop("no_code_changes_from", None)
         payload = copy.deepcopy(dict(agent_payload) if agent_payload else base)
         connector = str(payload.get("connector") or "")
         if env is not None and not scope_matches(
@@ -2633,17 +2652,19 @@ def refuse_rejected_values(runtime: HarnessAgentVersionRuntime | None) -> None:
     rejected = rejected_value_names(stored_version_values(runtime.agent_version_id))
     if not rejected:
         return
+    report = {
+        "missing": [],
+        "invalid": rejected,
+        "rejected": rejected,
+        "checks": [],
+    }
     raise HostedHarnessError(
         "agent_preflight_failed",
         "The provider rejected the agent's keys: " + ", ".join(rejected),
         status_code=422,
         details={
-            "preflight_report": {
-                "missing": [],
-                "invalid": rejected,
-                "rejected": rejected,
-                "checks": [],
-            },
+            "attribution": preflight_failure_attribution(report),
+            "preflight_report": report,
             "agent_definition_id": version_definition_id(runtime),
         },
     )
@@ -4509,9 +4530,15 @@ def check_creation_credentials(
 
         raise HostedHarnessError(
             "agent_preflight_failed",
-            preflight_failure_message(report),
+            preflight_failure_message(
+                report,
+                source_kind=str((payload.get("source") or {}).get("kind") or ""),
+            ),
             status_code=422,
-            details={"preflight_report": public_preflight_report(report)},
+            details={
+                "attribution": preflight_failure_attribution(report),
+                "preflight_report": public_preflight_report(report),
+            },
         )
     readiness = _connector_credential_readiness(
         payload,
@@ -4946,14 +4973,20 @@ def _require_ready(
     reader = reading_environment(
         runtime.agent_version_id,
         organization_id=runtime.organization_id,
+        workspace_id=runtime.workspace_id,
         exclude_job_id=job_id,
     )
     if reader is not None:
+        where = (
+            f'the environment "{reader["name"]}"'
+            if reader["name"]
+            else "another environment in your organization"
+        )
         raise HostedHarnessError(
             "version_not_ready",
-            f"{_runtime_label(runtime)} is still being read for the environment"
-            f' "{reader["name"]}", so nothing was built. Build again once the read'
-            " finishes; it usually takes a few minutes.",
+            f"{_runtime_label(runtime)} is still being read for {where}, so nothing"
+            " was built. Build again once the read finishes; it usually takes a few"
+            " minutes.",
             status_code=409,
             details={
                 "preflight_status": runtime.preflight_status,
@@ -5915,6 +5948,7 @@ def fork_reused_version_with_credentials(
             "The changed credentials didn't pass their check, so nothing was built",
             status_code=422,
             details={
+                "attribution": preflight_failure_attribution(result.report),
                 "agent_version_id": str(child.id),
                 "agent_definition_id": str(parent.agent_definition_id),
                 "preflight_report": public_preflight_report(result.report),
@@ -6090,7 +6124,29 @@ def ensure_environment_agent(
     if raw_id:
         found, reason = _requested_definition(job, raw_id, connector)
         if found is not None:
-            if connected_agent(found.id):
+            has_any_version = AgentVersion._base_manager.filter(
+                agent_definition_id=found.id
+            ).exists()
+            has_any_runtime = HarnessAgentVersionRuntime._base_manager.filter(
+                agent_definition_id=found.id
+            ).exists()
+            source = (job.payload or {}).get("source") or {}
+            agent_cfg = (job.payload or {}).get("agent") or {}
+            has_repo_source = bool(
+                isinstance(source, dict)
+                and source.get("kind")
+                not in (None, "", "none", "external", "connect_only")
+                and not (
+                    isinstance(agent_cfg, dict)
+                    and agent_cfg.get("mode") == "connect_only"
+                )
+            )
+            if connected_agent(found.id) or (
+                not environment_owned(found.id)
+                and (
+                    not has_any_version or (not has_any_runtime and not has_repo_source)
+                )
+            ):
                 # The version admission read, when it read this agent's.
                 version_id = (
                     admitted.version_id
