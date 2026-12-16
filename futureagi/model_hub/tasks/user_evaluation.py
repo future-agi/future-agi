@@ -18,6 +18,7 @@ from django.utils import timezone
 
 from model_hub.services.localization_errors import LocalizationFailure
 from tfc.utils.media_tools import MediaToolUnavailable
+from tfc.utils.safe_traceback import sanitized_exception_traceback
 
 logger = structlog.get_logger(__name__)
 try:
@@ -403,11 +404,11 @@ def process_single_evaluation(user_eval_metric):
                 updated_at=now,
             )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "process_single_evaluation_error",
             eval_id=str(eval_id),
-            error=str(e),
             error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise
     finally:
@@ -530,12 +531,12 @@ def process_experiment_evaluation(user_eval_metric):
                 experiment_id=str(experiment_id),
             )
     except Exception as e:
-        logger.exception(
+        logger.error(
             "process_experiment_evaluation_error",
             experiment_id=str(experiment_id),
             eval_metric_id=str(user_eval_metric.id),
-            error=str(e),
             error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
         raise
     finally:
@@ -593,7 +594,11 @@ def execute_evaluation():
             process_evaluation_single_task.apply_async(args=(eval,))
 
     except Exception as e:
-        logger.error(f"Fatal error in execute_evaluation: {str(e)}")
+        logger.error(
+            "execute_evaluation_failed",
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
+        )
         raise
 
 
@@ -784,9 +789,12 @@ def process_eval_batch_async_task(column_id, row_ids, runner_params):
             f"Completed processing batch of {len(row_ids)} rows for column {column_id}"
         )
 
-    except Exception as e:
-        logger.exception(
-            f"Error in process_eval_batch_async_task for column {column_id}: {str(e)}"
+    except Exception as e:  # noqa: BLE001 - task boundary; sanitized log
+        logger.error(
+            "process_eval_batch_async_task_failed",
+            column_id=str(column_id),
+            error_type=type(e).__name__,
+            exception_traceback=sanitized_exception_traceback(e),
         )
     finally:
         close_old_connections()
@@ -1623,13 +1631,13 @@ def process_single_error_localization(task_id):
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost", 0)
+            actual_cost = getattr(localizer, "cost", {}).get("total_cost") or 0
             if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost") or 0
             if not actual_cost:
                 error_agent = getattr(localizer, "error_agent", None)
                 error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(error_llm, "cost", {}).get("total_cost") or 0
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 

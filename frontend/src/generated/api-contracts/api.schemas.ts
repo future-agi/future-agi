@@ -4660,6 +4660,11 @@ export interface SdkUrlsApi {
   traces_url: string;
 }
 
+export interface OAuthProvidersApi {
+  google: boolean;
+  github: boolean;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   total_spend_budgets_enforced: boolean;
@@ -4668,6 +4673,7 @@ export interface DeploymentInfoResultApi {
   sdk_urls: SdkUrlsApi | null;
   public_signup_open?: boolean | null;
   account_exists?: boolean | null;
+  oauth_providers?: OAuthProvidersApi;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -11846,6 +11852,8 @@ export type DatasetRowDataRequestApiFiltersItem = {
   filter_config: DatasetRowDataRequestApiFiltersItemFilterConfig;
 };
 
+export type DatasetRowDataRequestApiSearch = { [key: string]: unknown };
+
 export type DatasetRowDataRequestApiSortItemType =
   (typeof DatasetRowDataRequestApiSortItemType)[keyof typeof DatasetRowDataRequestApiSortItemType];
 
@@ -11861,6 +11869,7 @@ export type DatasetRowDataRequestApiSortItem = {
 
 export interface DatasetRowDataRequestApi {
   filters?: DatasetRowDataRequestApiFiltersItem[];
+  search?: DatasetRowDataRequestApiSearch;
   /** @maxItems 1 */
   sort?: DatasetRowDataRequestApiSortItem[];
   row_id: string;
