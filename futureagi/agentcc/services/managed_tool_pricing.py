@@ -682,10 +682,10 @@ def sync_managed_tool_rates(
             )
             vendor_url = str(raw.get("vendor_pricing_url") or "")
             effective_until = _parse_optional_dt(raw.get("price_effective_until"))
-            # Never fabricate a vendor verification date from sync wall-clock time
-            # when the feed omits `last_verified_at`: an existing row keeps its
-            # stored date, and a new row takes the column's default (the column
-            # is not nullable on this schema).
+            # `last_verified_at` is the vendor's verification date. When the feed
+            # omits it, an existing row keeps its stored date; a new row takes
+            # the column default, because the column is not nullable on this
+            # schema (a None here failed full_clean and stopped the sync).
             verified_at = _parse_optional_dt(raw.get("last_verified_at"))
             notes = str(raw.get("notes") or "")
             is_active = bool(raw.get("is_active", True))
