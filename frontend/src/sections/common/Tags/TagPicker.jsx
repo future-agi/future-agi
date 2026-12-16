@@ -88,7 +88,7 @@ export default function TagPicker({
           sx={{ display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 1 }}
         >
           <Iconify
-            icon="mdi:magnify"
+            icon="solar:magnifer-linear"
             width={16}
             sx={{ color: "text.secondary" }}
           />
@@ -154,7 +154,7 @@ export default function TagPicker({
               data-testid="tag-create"
             >
               <ListItemIcon sx={{ minWidth: 30 }}>
-                <Iconify icon="mdi:plus" width={18} />
+                <Iconify icon="solar:add-linear" width={18} />
               </ListItemIcon>
               <ListItemText
                 primary={`Create tag “${normaliseTagName(query)}”`}
