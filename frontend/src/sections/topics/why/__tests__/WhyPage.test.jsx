@@ -2030,9 +2030,9 @@ describe("The verdict's action", () => {
   it("has no button for normal ups and downs", () => {
     state.query = loaded(noiseExplanation());
     renderPage();
-    // The design's words for the server's "Not a real change".
+    // This run read no normal range, so the server's words stay.
     expect(screen.getByRole("heading", { level: 3 })).toHaveTextContent(
-      "Inside the normal range",
+      "Not a real change",
     );
     expect(action()).toBeNull();
   });
