@@ -175,6 +175,7 @@ export default function MapSelectionBar({
         anchorEl={more}
         open={Boolean(more)}
         onClose={() => setMore(null)}
+        onKeyDown={(event) => event.stopPropagation()}
         MenuListProps={{ "aria-label": "More selection actions" }}
       >
         {menu.map(([icon, label, run]) => (

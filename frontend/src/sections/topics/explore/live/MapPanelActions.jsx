@@ -42,6 +42,7 @@ export function NamePopover({
     <CustomPopover
       open={anchor}
       onClose={onClose}
+      onKeyDown={(event) => event.stopPropagation()}
       arrow="top-right"
       slotProps={{ paper: { role: "dialog", "aria-label": title } }}
       sx={{ width: 300, p: 1.5 }}
@@ -139,6 +140,7 @@ export function PickMenu({
       anchorEl={anchor}
       open={Boolean(anchor)}
       onClose={onClose}
+      onKeyDown={(event) => event.stopPropagation()}
       MenuListProps={{ "aria-label": label }}
       slotProps={{ paper: { sx: { width: 300 } } }}
     >
@@ -284,9 +286,7 @@ export function PanelFooter({
         <Button
           size="small"
           color="inherit"
-          startIcon={
-            <Iconify icon="solar:question-circle-linear" width={14} />
-          }
+          startIcon={<Iconify icon="solar:question-circle-linear" width={14} />}
           onClick={() => onWhy(topic)}
         >
           Why different?
@@ -332,6 +332,7 @@ export function PanelFooter({
         anchorEl={more}
         open={Boolean(more)}
         onClose={close}
+        onKeyDown={(event) => event.stopPropagation()}
         MenuListProps={{ "aria-label": "More actions" }}
       >
         {menu.map(([icon, label, run]) => (

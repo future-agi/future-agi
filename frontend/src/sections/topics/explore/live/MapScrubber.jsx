@@ -36,7 +36,6 @@ function PlayButton({ playing, onPlay }) {
         size="small"
         aria-label={label}
         onClick={() => onPlay(!playing)}
-        sx={{ border: "1px solid", borderColor: "divider", borderRadius: 1 }}
       >
         <Iconify
           icon={playing ? "solar:pause-linear" : "solar:play-linear"}
@@ -87,6 +86,7 @@ function RangePill({ days, start, length, onWindow }) {
         anchorEl={anchor}
         open={Boolean(anchor)}
         onClose={() => setAnchor(null)}
+        onKeyDown={(event) => event.stopPropagation()}
         MenuListProps={{ "aria-label": "Days shown" }}
       >
         {choices.map((choice) => (

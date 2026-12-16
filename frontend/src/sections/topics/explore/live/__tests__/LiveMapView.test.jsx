@@ -58,10 +58,14 @@ vi.mock("../mapExplainApi", async (importOriginal) => {
     },
   };
 });
-const edits = vi.hoisted(() => ({ post: vi.fn() }));
+const edits = vi.hoisted(() => ({ post: vi.fn(), units: vi.fn() }));
 vi.mock("../../api/editsApi", async (importOriginal) => ({
   ...(await importOriginal()),
   postTopicEdit: edits.post,
+}));
+vi.mock("../../api/topicApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  fetchTopicUnits: edits.units,
 }));
 
 const theme = createTheme({ palette: palette("light"), typography });
@@ -892,6 +896,74 @@ describe("a group's panel and a selection", () => {
         expect.anything(),
       ),
     );
+  });
+
+  it("splits the failing part off as a topic and selects its dots", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e2" } });
+    enqueueSnackbar.mockClear();
+    const { panel } = openRefunds();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Split" }));
+    const menu = screen.getByRole("menu", { name: "Make its own topic" });
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+    fireEvent.click(within(menu).getAllByRole("menuitem")[0]);
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "add",
+          name: "Refunds: prompt v2.4 part",
+          unit_ids: ["Refunds-0"],
+        }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(screen.getByRole("toolbar", { name: "Selection" })).toBeVisible(),
+    );
+    expect(enqueueSnackbar).toHaveBeenCalledWith(
+      "Split “Refunds” into 2 topics in What users want. They fill in as sessions are re-sorted.",
+      expect.objectContaining({ variant: "success" }),
+    );
+  });
+
+  it("moves selected units into a topic from Add to topic", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e3" } });
+    explained.data = null;
+    view();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "More selection actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Add to topic" }));
+    const menu = screen.getByRole("menu", { name: "Add to topic" });
+    const promo = within(menu).getByRole("menuitem", { name: /Promo code/ });
+    fireEvent.click(promo);
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({ op: "move_session", into: "Promo code" }),
+      ),
+    );
+    expect(edits.post.mock.calls[0][0].unit_ids).toHaveLength(6);
+  });
+
+  it("opens a topic's newest units in Observe from Open in Sessions", async () => {
+    edits.units.mockReset();
+    edits.units.mockResolvedValue({ unit_ids: ["u1", "u2"], truncated: false });
+    const onNavigate = vi.fn();
+    const { panel } = openRefunds({ onNavigate });
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in Sessions" }));
+    await vi.waitFor(() => expect(onNavigate).toHaveBeenCalled());
+    expect(edits.units.mock.calls[0][1]).toBe("Refunds");
+    expect(onNavigate.mock.calls[0][0]).toContain("observeLinkFilter");
   });
 
   it("asks about a selection, scoped to the units handed over", () => {
