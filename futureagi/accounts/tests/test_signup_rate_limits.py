@@ -511,11 +511,11 @@ class TestFailedSignupsDoNotCount:
         assert cache.get(_domain_key()) is None
         assert (
             _signup(api_client, f"taken@{DOMAIN}").status_code
-            == status.HTTP_429_TOO_MANY_REQUESTS
+            == status.HTTP_403_FORBIDDEN
         )
         assert (
             _signup(api_client, f"fresh@{DOMAIN}").status_code
-            == status.HTTP_429_TOO_MANY_REQUESTS
+            == status.HTTP_403_FORBIDDEN
         )
 
     def test_rejected_address(self, db, api_client):
