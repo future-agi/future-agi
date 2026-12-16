@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "pandadoc"
-version: "1.0.0"
+version: "1.0.1"
 name: "PandaDoc"
 description: "List, create, and send proposals, quotes, and eSignature contracts via the PandaDoc Public REST."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://developers.pandadoc.com/reference/about"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.pandadoc.com/reference/about"
