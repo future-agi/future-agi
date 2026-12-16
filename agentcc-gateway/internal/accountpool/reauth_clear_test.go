@@ -15,7 +15,10 @@ import (
 // flagged reauth_required with a refresh token for that endpoint.
 func newReauthClearFixture(t *testing.T, tokenSrv *httptest.Server, ids ...string) (*Manager, Caller) {
 	t.Helper()
-	vault := newTestVault(t)
+	vault, err := NewVault("0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatalf("NewVault: %v", err)
+	}
 	store, err := NewFileStore("")
 	if err != nil {
 		t.Fatalf("NewFileStore: %v", err)

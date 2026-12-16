@@ -29,12 +29,12 @@ func TestAccountPoolAdminRolesAreOrganizationAdminAndOwner(t *testing.T) {
 
 func TestAccountPoolProxyWorkspaceAdminCannotManageThePool(t *testing.T) {
 	srv := newKeyAuthRouteServer(t)
-	send := func(method, path, body, roleHeader, role string) *httptest.ResponseRecorder {
+	send := func(method, path, body, role string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, path, bytes.NewBufferString(body))
 		req.Header.Set("X-Gateway-Admin-Token", routeTestAdminToken)
 		req.Header.Set("X-Org-Id", "org-roles")
-		req.Header.Set("X-User-ID", "u-workspace-admin")
-		req.Header.Set(roleHeader, role)
+		req.Header.Set("X-Account-Pool-User-Id", "u-workspace-admin")
+		req.Header.Set("X-Account-Pool-Role", role)
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		srv.httpServer.Handler.ServeHTTP(rec, req)
@@ -42,16 +42,14 @@ func TestAccountPoolProxyWorkspaceAdminCannotManageThePool(t *testing.T) {
 	}
 	createShared := `{"provider":"xai","label":"Shared","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-role","models":["gpt-4o"]}`
 
-	for _, header := range []string{"X-Account-Pool-Role", "X-User-Role"} {
-		if w := send(http.MethodPost, "/-/account-pools", createShared, header, "workspace_admin"); w.Code != http.StatusForbidden {
-			t.Fatalf("%s workspace_admin create workspace_pool = %d, want 403; body=%s", header, w.Code, w.Body.String())
-		}
-		if w := send(http.MethodPost, "/-/account-pools/policy", `{"strategy":"round_robin"}`, header, "workspace_admin"); w.Code != http.StatusForbidden {
-			t.Fatalf("%s workspace_admin update policy = %d, want 403; body=%s", header, w.Code, w.Body.String())
-		}
+	if w := send(http.MethodPost, "/-/account-pools", createShared, "workspace_admin"); w.Code != http.StatusForbidden {
+		t.Fatalf("workspace_admin create workspace_pool = %d, want 403; body=%s", w.Code, w.Body.String())
+	}
+	if w := send(http.MethodPost, "/-/account-pools/policy", `{"strategy":"round_robin"}`, "workspace_admin"); w.Code != http.StatusForbidden {
+		t.Fatalf("workspace_admin update policy = %d, want 403; body=%s", w.Code, w.Body.String())
 	}
 
-	if w := send(http.MethodPost, "/-/account-pools", createShared, "X-User-Role", "admin"); w.Code != http.StatusOK {
+	if w := send(http.MethodPost, "/-/account-pools", createShared, "admin"); w.Code != http.StatusOK {
 		t.Fatalf("admin create workspace_pool = %d, want 200; body=%s", w.Code, w.Body.String())
 	}
 }
