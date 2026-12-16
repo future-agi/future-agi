@@ -661,8 +661,12 @@ def test_the_runs_list_counts_a_passed_receipt_whose_call_has_no_score_as_no_sco
         call.save(update_fields=["status", "call_metadata"])
         _result(finished_run, call, status="passed")
 
+    from simulate.services.run_outcome import receipt_counts
+
     tally = receipt_outcome_counts([finished_run.id])[finished_run.id]
     assert tally["by_status"] == {"no_score": 2}
+    counts = receipt_counts(tally)
+    assert (counts["passed"], counts["no_score"]) == (0, 2)
 
 
 def test_a_worker_s_own_check_names_its_worker_and_the_task_s_does_not():

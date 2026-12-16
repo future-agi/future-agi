@@ -154,9 +154,7 @@ from simulate.services.hosted_harness_ingestion import (
     graded_call_receipt,
     has_stored_tool_calls_data,
     sub_goal_result,
-    unverified_checks_for_run,
-    unverified_checks_for_versions,
-    unverified_checks_pair_for_versions,
+    unverified_checks_as_captured,
 )
 from simulate.services.hosted_sandbox import sandbox_runtime_policy
 from simulate.services.run_compare import REGRESSED, verdict
@@ -246,6 +244,24 @@ def _keys_with_any_stored_tool_calls(
     }
 
 
+def _stored_call_rows(source_run: HostedHarnessJob) -> Iterable[tuple[Any, Any, Any]]:
+    """Each call of ``source_run`` as (scenario key, stored unverified checks, captured tool calls): only those
+    two fields of its stored JSON are read, not the whole payload."""
+    return (
+        HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
+        .annotate(
+            _unverified=KeyTransform(
+                UNVERIFIED_KEY, F("call_execution__call_metadata")
+            ),
+            _tool_calls=KeyTransform(
+                "tool_calls",
+                KeyTransform("livekit", F("call_execution__provider_call_data")),
+            ),
+        )
+        .values_list("source_scenario__scenario_key", "_unverified", "_tool_calls")
+    )
+
+
 def suite_excused_sub_goals(
     source_run: HostedHarnessJob,
     *,
@@ -264,20 +280,7 @@ def suite_excused_sub_goals(
             if scanned_names:
                 merged.setdefault(key, set()).update(scanned_names)
     else:
-        for key, unverified, tool_calls in (
-            HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
-            .annotate(
-                _unverified=KeyTransform(
-                    UNVERIFIED_KEY, F("call_execution__call_metadata")
-                ),
-                # Only the captured calls of each call's provider data, not the whole payload.
-                _tool_calls=KeyTransform(
-                    "tool_calls",
-                    KeyTransform("livekit", F("call_execution__provider_call_data")),
-                ),
-            )
-            .values_list("source_scenario__scenario_key", "_unverified", "_tool_calls")
-        ):
+        for key, unverified, tool_calls in _stored_call_rows(source_run):
             if key:
                 scanned_keys.add(key)
                 if isinstance(tool_calls, list) and tool_calls:
@@ -302,24 +305,18 @@ def suite_excused_sub_goals(
         and source_run.environment_version_id
     ):
         agent_version_id = base_agent_version_id or source_run.agent_version_id
-        unverified_readiness, unverified_captured = unverified_checks_pair_for_versions(
+        current, calls_only = unverified_checks_as_captured(
             source_run.suite_version_id,
             source_run.environment_version_id,
             keys_to_query,
+            any_with_calls,
             agent_version_id=agent_version_id,
         )
         for key in keys_to_query:
-            source_map = (
-                unverified_captured if key in any_with_calls else unverified_readiness
-            )
-            if key in any_with_calls and key in merged:
-                calls_only = set(unverified_readiness.get(key) or ()) - set(
-                    unverified_captured.get(key) or ()
-                )
-                merged[key].difference_update(calls_only)
-            live_names = source_map.get(key)
-            if live_names:
-                merged.setdefault(key, set()).update(live_names)
+            if key in merged:
+                merged[key].difference_update(calls_only.get(key, ()))
+            if current.get(key):
+                merged.setdefault(key, set()).update(current[key])
     return {key: sorted(names) for key, names in sorted(merged.items()) if names}
 
 
@@ -351,10 +348,15 @@ def _fix_run_excused_sub_goals(
     ):
         return {}
     lookup_keys = list(dict.fromkeys([*keys, *req.variation_parents.values()]))
-    live = unverified_checks_for_versions(
+    live, _ = unverified_checks_as_captured(
         source_run.suite_version_id,
         source_run.environment_version_id,
         lookup_keys,
+        {
+            key
+            for key, _unverified, tool_calls in _stored_call_rows(source_run)
+            if isinstance(tool_calls, list) and tool_calls
+        },
         agent_version_id=fix_run.base_agent_version_id,
     )
     out = {}
@@ -650,20 +652,25 @@ def source_failures(
         .order_by("trial_index", "execution_key")
     )
     frozen_excused = request.excused_sub_goals
-    live_source_excused: dict[str, list[str]] = (
-        {}
-        if frozen_excused is not None
-        else unverified_checks_for_run(
-            source_run,
+    live_source_excused: dict[str, list[str]] = {}
+    if frozen_excused is None:
+        cases = [
             (
                 request.variation_parents.get(
                     execution.source_scenario.scenario_key,
                     execution.source_scenario.scenario_key,
-                )
-                for execution in executions
-            ),
+                ),
+                execution.call_execution.provider_call_data,
+            )
+            for execution in executions
+        ]
+        live_source_excused, _ = unverified_checks_as_captured(
+            source_run.suite_version_id,
+            source_run.environment_version_id,
+            [key for key, _ in cases],
+            _keys_with_any_stored_tool_calls(cases),
+            agent_version_id=getattr(source_run, "agent_version_id", None),
         )
-    )
     found: dict[str, tuple[Any, CheckRecord]] = {}
     for execution in executions:
         key = execution.source_scenario.scenario_key
@@ -1407,21 +1414,21 @@ def source_run_scan(
         .select_related("call_execution", "source_scenario")
         .order_by("source_scenario__number", "source_scenario__scenario_key")
     )
-    unverified_readiness, unverified_captured = unverified_checks_pair_for_versions(
+    current_unverified, calls_only = unverified_checks_as_captured(
         source_run.suite_version_id,
         source_run.environment_version_id,
-        (execution.source_scenario.scenario_key for execution in executions),
+        [execution.source_scenario.scenario_key for execution in executions],
+        _keys_with_any_stored_tool_calls(
+            (
+                execution.source_scenario.scenario_key,
+                execution.call_execution.provider_call_data
+                if execution.call_execution is not None
+                else None,
+            )
+            for execution in executions
+        ),
         agent_version_id=agent_version_id
         or getattr(source_run, "agent_version_id", None),
-    )
-    any_with_calls = _keys_with_any_stored_tool_calls(
-        (
-            execution.source_scenario.scenario_key,
-            execution.call_execution.provider_call_data
-            if execution.call_execution is not None
-            else None,
-        )
-        for execution in executions
     )
     live_evals = (
         live_eval_specs(source_run.run_test_id)
@@ -1452,24 +1459,16 @@ def source_run_scan(
             ),
         )
         metadata = execution.call_execution.call_metadata
-        current_for_key = (
-            unverified_captured if key in any_with_calls else unverified_readiness
-        ).get(key, ())
+        current_for_key = current_unverified.get(key, ())
         if current_for_key:
             excused_sets.setdefault(key, set()).update(current_for_key)
         if isinstance(metadata, Mapping):
             stored_unverified = metadata.get(UNVERIFIED_KEY)
             if isinstance(stored_unverified, (list, tuple)):
-                calls_only = (
-                    set(unverified_readiness.get(key) or ())
-                    - set(unverified_captured.get(key) or ())
-                    if key in any_with_calls
-                    else set()
-                )
                 stored_names = [
                     str(one)
                     for one in stored_unverified
-                    if one and str(one) not in calls_only
+                    if one and str(one) not in calls_only.get(key, ())
                 ]
                 if stored_names:
                     excused_sets.setdefault(key, set()).update(stored_names)

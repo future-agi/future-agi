@@ -161,7 +161,7 @@ def _not_measured_warnings(
     from simulate.services.hosted_harness_ingestion import (
         calls_seen,
         case_proofs_for_versions,
-        never_verified,
+        unverified_pair,
     )
 
     entries = case_proofs_for_versions(
@@ -170,19 +170,18 @@ def _not_measured_warnings(
         keys,
         agent_version_id=agent_version_id,
     )
-    seen = calls_seen(suite_version.id, environment_version.id, entries)
-    affected: list[str] = []
+    by_readiness, by_captured = unverified_pair(
+        entries, calls_seen(suite_version.id, environment_version.id, entries)
+    )
+    affected = list(by_readiness)
     checks: set[str] = set()
     # Read Not measured only on a call that captures no tool calls (the run's grading reads each call's own).
     calls_only: set[str] = set()
     tools: set[str] = set()
-    for key, entry in entries.items():
-        unverified = never_verified(entry, calls_seen=seen)
-        if unverified:
-            affected.append(key)
-            checks.update(unverified)
-            calls_only.update(set(unverified) - set(never_verified(entry)))
-            tools.update(str(one) for one in entry.get("assumed") or [])
+    for key, unverified in by_readiness.items():
+        checks.update(unverified)
+        calls_only.update(set(unverified) - set(by_captured.get(key) or ()))
+        tools.update(str(one) for one in entries[key].get("assumed") or [])
     if not affected:
         return []
     count = len(affected)

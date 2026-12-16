@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -2173,23 +2173,12 @@ def has_stored_tool_calls_data(provider_data: Any) -> bool:
     return isinstance(tool_calls, (list, tuple)) and bool(tool_calls)
 
 
-def unverified_checks_pair_for_versions(
-    suite_version_id: Any,
-    environment_version_id: Any,
-    scenario_keys: Iterable[str],
-    *,
-    agent_version_id: Any = None,
+def unverified_pair(
+    entries: Mapping[str, Mapping[str, Any]], seen: bool
 ) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
-    """Unverified checks per scenario key, two ways from one proof read: for a call that captured no tool calls, where
-    readiness says whether the run sees them (`calls_seen`), and for a call that captured some, which grades the checks
-    that read only them. One pair for a run's grading and for Epoch, so both read a trial the same way."""
-    entries = case_proofs_for_versions(
-        suite_version_id,
-        environment_version_id,
-        scenario_keys,
-        agent_version_id=agent_version_id,
-    )
-    seen = calls_seen(suite_version_id, environment_version_id, entries)
+    """Unverified checks per scenario key, two ways: for a call that captured no tool calls, where readiness says
+    whether the run sees them (``seen``), and for a call that captured some, which grades the checks that read only
+    them. The one place the rule is written: a run's grading, its plan's warning and Epoch all read it here."""
     by_readiness = {
         key: names
         for key, entry in entries.items()
@@ -2207,6 +2196,54 @@ def unverified_checks_pair_for_versions(
     return by_readiness, by_captured
 
 
+def unverified_checks_pair_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """`unverified_pair` for the pair's current proofs, in one proof read."""
+    entries = case_proofs_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    return unverified_pair(
+        entries, calls_seen(suite_version_id, environment_version_id, entries)
+    )
+
+
+def unverified_checks_as_captured(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    with_calls: Collection[str],
+    *,
+    agent_version_id: Any = None,
+) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
+    """Each scenario key's unverified checks as its calls read them (the keys in ``with_calls`` captured tool calls,
+    the rest follow readiness), and for each key in ``with_calls`` the names a stored list must drop: the checks
+    unverified only for a call that captured none."""
+    by_readiness, by_captured = unverified_checks_pair_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    current = {
+        key: names
+        for key in {*by_readiness, *by_captured}
+        if (names := (by_captured if key in with_calls else by_readiness).get(key))
+    }
+    calls_only = {
+        key: set(by_readiness.get(key) or ()) - set(by_captured.get(key) or ())
+        for key in with_calls
+    }
+    return current, calls_only
+
+
 def unverified_checks_for_versions(
     suite_version_id: Any,
     environment_version_id: Any,
@@ -2214,20 +2251,14 @@ def unverified_checks_for_versions(
     *,
     agent_version_id: Any = None,
 ) -> dict[str, list[str]]:
-    """Current unverified checks (`never_verified`) per scenario key, from `case_proofs_for_versions`: one list for a
-    run's grading and for Epoch, so both read a trial the same way."""
-    entries = case_proofs_for_versions(
+    """Current unverified checks (`never_verified`) per scenario key for a call that captured no tool calls, from
+    `case_proofs_for_versions`."""
+    return unverified_checks_pair_for_versions(
         suite_version_id,
         environment_version_id,
         scenario_keys,
         agent_version_id=agent_version_id,
-    )
-    seen = calls_seen(suite_version_id, environment_version_id, entries)
-    return {
-        key: names
-        for key, entry in entries.items()
-        if (names := never_verified(entry, calls_seen=seen))
-    }
+    )[0]
 
 
 def unverified_checks_for_run(
@@ -2251,15 +2282,14 @@ def unverified_checks(
     run's agent version's own entry when it has one, else the case's entry; none without a proof. A proof plays the
     reference, not the agent, so another version's still says which checks it could verify. ``calls_captured`` says the
     call captured tool calls, so its checks that read only them are graded whatever readiness reads."""
-    if not calls_captured:
-        return unverified_checks_for_run(job, [scenario_key]).get(scenario_key, [])
-    entry = case_proofs_for_versions(
+    current, _ = unverified_checks_as_captured(
         job.suite_version_id,
         job.environment_version_id,
         [scenario_key],
+        [scenario_key] if calls_captured else (),
         agent_version_id=getattr(job, "agent_version_id", None),
-    ).get(scenario_key)
-    return never_verified(entry) if entry else []
+    )
+    return current.get(scenario_key, [])
 
 
 def _strip_proof_excused_marker(body: dict[str, Any]) -> dict[str, Any]:

@@ -10,6 +10,7 @@ the next run.
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import re
 import tarfile
@@ -1704,13 +1705,10 @@ def prepare_launch(job: HostedHarnessJob) -> LaunchAssembly | None:
                 # Replayed as sealed, without the environment's actors: said on the run.
                 without_actors = True
 
-        kept_manifest: list[bytes | None] = []
-
+        @functools.cache
         def provider_manifest() -> bytes | None:
             # Read once, and only for a miss: a hit replays its own sealed manifest.
-            if not kept_manifest:
-                kept_manifest.append(_provider_manifest(job))
-            return kept_manifest[0]
+            return _provider_manifest(job)
 
         def key_for(cached_bundle: HarnessAssembledBundle | None) -> str:
             return assembled_key(
