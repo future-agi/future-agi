@@ -618,11 +618,11 @@ export function useNavSettingsData() {
         icon: SettingsIcons.Providers,
       });
     }
-    // Connectors — opens AI Gateway Connectors
+    // Connectors (tools for Chat) — same access as integrations
     if (canAccess(RoutesName.integrations)) {
       wsSettingsItems.push({
         title: "Connectors",
-        path: paths.dashboard.gateway.connectors,
+        path: "/dashboard/settings/connectors",
         icon: SettingsIcons.Integrations,
         ...(connectorsDenied && { info: <EnterpriseMark /> }),
       });

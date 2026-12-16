@@ -7,13 +7,13 @@ import { paths } from "../paths";
 const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 describe("Connectors navigation destination", () => {
-  it("exposes paths.dashboard.gateway.connectors pointing to Gateway Connectors", () => {
-    expect(paths.dashboard.gateway.connectors).toBe(
-      "/dashboard/gateway/connectors",
+  it("exposes paths.dashboard.settings.falconAIConnectors pointing to Settings Connectors", () => {
+    expect(paths.dashboard.settings.falconAIConnectors).toBe(
+      "/dashboard/settings/connectors",
     );
   });
 
-  it("routes Agent Evaluator and Falcon Manage connectors actions to Gateway Connectors", () => {
+  it("routes Agent Evaluator and Falcon Manage connectors actions to Settings Connectors", () => {
     const modelSelectorPath = path.resolve(
       CURRENT_DIR,
       "../../sections/evals/components/ModelSelector.jsx",
@@ -25,8 +25,7 @@ describe("Connectors navigation destination", () => {
       Math.max(0, manageIdx - 550),
       manageIdx + 80,
     );
-    expect(modelSnippet).toContain("paths.dashboard.gateway.connectors");
-    expect(modelSnippet).not.toContain("falconAIConnectors");
+    expect(modelSnippet).toContain("paths.dashboard.settings.falconAIConnectors");
 
     const chatInputPath = path.resolve(
       CURRENT_DIR,
@@ -39,11 +38,10 @@ describe("Connectors navigation destination", () => {
       Math.max(0, chatIdx - 550),
       chatIdx + 80,
     );
-    expect(chatSnippet).toContain("paths.dashboard.gateway.connectors");
-    expect(chatSnippet).not.toContain("falconAIConnectors");
+    expect(chatSnippet).toContain("paths.dashboard.settings.falconAIConnectors");
   });
 
-  it("redirects legacy settings connectors routes to /dashboard/gateway/connectors", () => {
+  it("mounts FalconAIConnectorsPage at /dashboard/settings/connectors and redirects legacy falcon-ai-connectors", () => {
     const dashboardPath = path.resolve(
       CURRENT_DIR,
       "../sections/dashboard.jsx",
@@ -51,9 +49,9 @@ describe("Connectors navigation destination", () => {
     const source = fs.readFileSync(dashboardPath, "utf8");
     const idx = source.indexOf('path: "falcon-ai-connectors"');
     expect(idx).toBeGreaterThan(-1);
-    const snippet = source.slice(idx, idx + 320);
-    expect(snippet).toContain('to="/dashboard/gateway/connectors"');
+    const snippet = source.slice(idx, idx + 450);
+    expect(snippet).toContain('to="/dashboard/settings/connectors"');
     expect(snippet).toContain('path: "connectors"');
-    expect(snippet).not.toContain("FalconAIConnectorsPage");
+    expect(snippet).toContain("FalconAIConnectorsPage");
   });
 });

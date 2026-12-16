@@ -604,7 +604,7 @@ describe("ModelSelector Jev transitions and accessible controls", () => {
     }
   });
 
-  it("navigates to Gateway Connectors when clicking Manage connectors in configuration", async () => {
+  it("navigates to Settings Connectors when clicking Manage connectors in configuration", async () => {
     window.history.pushState({}, "", "/dashboard/evaluations");
     renderStatefulSelector();
     await userEvent.click(
@@ -616,6 +616,6 @@ describe("ModelSelector Jev transitions and accessible controls", () => {
     await userEvent.click(
       await screen.findByRole("menuitem", { name: /Manage connectors/ }),
     );
-    expect(window.location.pathname).toBe("/dashboard/gateway/connectors");
+    expect(window.location.pathname).toBe("/dashboard/settings/connectors");
   });
 });
