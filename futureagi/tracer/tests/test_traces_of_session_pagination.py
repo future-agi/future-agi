@@ -36,6 +36,7 @@ def _organization_without_simulation_calls(monkeypatch):
 
 
 @pytest.mark.unit
+@pytest.mark.django_db  # the list now reads the PG trace bookmark overlay
 class TestTracesOfSessionPagination:
     def _make_view(self):
         from tracer.views.trace import TraceView
