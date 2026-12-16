@@ -19,7 +19,10 @@ from agentic_eval.core_evals.run_prompt.available_models import (
     vertex_model_requires_sdk,
 )
 from model_hub.models.api_key import ApiKey
-from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.custom_models import (
+    CustomAIModel,
+    invalidate_custom_model_pricing_cache,
+)
 from model_hub.models.metric import Metric
 from model_hub.serializers.contracts import (
     MODEL_HUB_ERROR_RESPONSES,
@@ -753,9 +756,15 @@ class DeleteCustomAIModelView(APIView):
                 write_queryset = write_queryset.filter(workspace__isnull=False)
             for model_id in ai_model_ids:
                 # SECURITY: Only delete models belonging to user's organization
-                write_queryset.filter(
-                    id=model_id,
-                ).update(deleted=True, user_model_id=self._gm.generate_random_text())
+                models_qs = write_queryset.filter(id=model_id)
+                previous = models_qs.values_list(
+                    "organization_id", "workspace_id", "user_model_id"
+                ).first()
+                if previous and models_qs.update(
+                    deleted=True, user_model_id=self._gm.generate_random_text()
+                ):
+                    # QuerySet.update bypasses save().
+                    invalidate_custom_model_pricing_cache(*previous)
 
             return self._gm.success_response("AI model deleted successfully")
 

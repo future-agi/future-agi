@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 import pytest
 import requests
+from django.core.cache import cache
 from rest_framework import status
 from rest_framework.test import APITestCase
 from structlog.testing import capture_logs
@@ -40,6 +41,7 @@ from tfc.middleware.workspace_context import (
     set_workspace_context,
 )
 from tfc.utils.error_codes import get_error_message
+from tracer.utils.otel import _custom_model_pricing
 
 # Base URL prefix for model_hub endpoints
 BASE_URL = "/model-hub"
@@ -1873,6 +1875,129 @@ class TestDeleteCustomModelView(CustomModelsAPITestCase):
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["count"], 0)
+
+
+class TestCustomModelPricingCacheInvalidation(CustomModelsAPITestCase):
+    """Pricing cached at span ingest must follow model writes (issue #2635)."""
+
+    def setUp(self):
+        super().setUp()
+        cache.clear()
+
+    def cost(self, model_name):
+        pricing = _custom_model_pricing(
+            str(self.organization.id), self.workspace, model_name
+        )
+        return pricing["input_cost"] if pricing else 0
+
+    def test_private_model_invalidates_only_its_workspace(self):
+        name = "pricing-cache-private"
+        org = str(self.organization.id)
+        other = self.same_org_other_workspace
+        self.assertIsNone(_custom_model_pricing(org, self.workspace, name))
+        self.assertIsNone(_custom_model_pricing(org, other, name))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.create_custom_model(
+                user_model_id=name, workspace=other, input_token_cost=0.5
+            )
+
+        self.assertEqual(_custom_model_pricing(org, other, name)["input_cost"], 0.5)
+        with self.assertNumQueries(0):
+            self.assertIsNone(_custom_model_pricing(org, self.workspace, name))
+
+    def test_org_model_invalidates_only_default_workspace(self):
+        name = "pricing-cache-org"
+        org = str(self.organization.id)
+        other = self.same_org_other_workspace
+        self.assertIsNone(_custom_model_pricing(org, self.workspace, name))
+        self.assertIsNone(_custom_model_pricing(org, other, name))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            clear_workspace_context()
+            CustomAIModel.no_workspace_objects.create(
+                organization=self.organization,
+                user=self.user,
+                workspace=None,
+                user_model_id=name,
+                provider="openai",
+                input_token_cost=0.5,
+                output_token_cost=0.1,
+                key_config={"key": "test-api-key"},
+            )
+
+        self.assertEqual(self.cost(name), 0.5)
+        with self.assertNumQueries(0):
+            self.assertIsNone(_custom_model_pricing(org, other, name))
+
+    def test_creating_model_clears_cached_not_found(self):
+        self.assertEqual(self.cost("pricing-cache-model"), 0)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.create_custom_model(
+                user_model_id="pricing-cache-model", input_token_cost=0.5
+            )
+
+        self.assertEqual(self.cost("pricing-cache-model"), 0.5)
+
+    def test_updating_cost_clears_cached_pricing(self):
+        model = self.create_custom_model(
+            user_model_id="pricing-cache-model", input_token_cost=0.5
+        )
+        self.assertEqual(self.cost("pricing-cache-model"), 0.5)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"{BASE_URL}/custom-models/{model.id}/",
+                {"input_token_cost": 0.75},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(self.cost("pricing-cache-model"), 0.75)
+
+    def test_renaming_model_clears_pricing_under_old_name(self):
+        model = self.create_custom_model(
+            user_model_id="pricing-cache-model", input_token_cost=0.5
+        )
+        self.assertEqual(self.cost("pricing-cache-model"), 0.5)
+
+        self.assertEqual(self.cost("pricing-cache-renamed"), 0)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"{BASE_URL}/custom-models/{model.id}/",
+                {"model_name": "pricing-cache-renamed"},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(self.cost("pricing-cache-model"), 0)
+        self.assertEqual(self.cost("pricing-cache-renamed"), 0.5)
+
+    def test_cache_outage_does_not_fail_a_committed_save(self):
+        with (
+            patch.object(cache, "delete_many", side_effect=ConnectionError),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            model = self.create_custom_model(user_model_id="pricing-cache-model")
+
+        self.assertTrue(CustomAIModel.objects.filter(id=model.id).exists())
+
+    def test_deleting_model_clears_cached_pricing(self):
+        model = self.create_custom_model(
+            user_model_id="pricing-cache-model", input_token_cost=0.5
+        )
+        self.assertEqual(self.cost("pricing-cache-model"), 0.5)
+
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                f"{BASE_URL}/custom_models/delete/",
+                {"ids": [str(model.id)]},
+                format="json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(self.cost("pricing-cache-model"), 0)
 
 
 # =============================================================================

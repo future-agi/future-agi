@@ -11,7 +11,6 @@ from django.core.cache import cache
 from django.db import IntegrityError, InterfaceError, OperationalError, transaction
 from django.db.models import Q
 from django.utils import timezone
-from django.utils.crypto import salted_hmac
 from litellm import cost_per_token, model_cost
 
 from accounts.models import Organization
@@ -41,7 +40,11 @@ from tracer.utils.skill_attributes import (
 logger = structlog.get_logger(__name__)
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from model_hub.models.ai_model import AIModel
-from model_hub.models.custom_models import CustomAIModel
+from model_hub.models.custom_models import (  # noqa: E402 - imports below the logger
+    CustomAIModel,
+    custom_model_pricing_cache_key,
+    model_name_hash,
+)
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.utils.eval_mapping import require_mapping_paths
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -2146,21 +2149,6 @@ def calculate_cost_with_availability(
     return (0, False) if value is None else (value, True)
 
 
-# The purpose label of the key behind a model name's digest in the custom pricing
-# cache key and log. With the organization id it scopes the key derived from
-# SECRET_KEY, so a guessed name cannot be checked against a digest without it.
-_MODEL_HASH_PURPOSE = "tracer.custom-model-pricing.v3"
-
-
-def _model_name_hash(model: Any, organization_id: Any) -> str:
-    """A keyed digest of *model*'s text in *organization_id*, to name it without
-    storing it: an HMAC keyed from SECRET_KEY, ``_MODEL_HASH_PURPOSE`` and the
-    organization, cut to 16 hex digits."""
-    text = str(model).encode("utf-8", "surrogatepass")
-    salt = f"{_MODEL_HASH_PURPOSE}:{organization_id}"
-    return salted_hmac(salt, text, algorithm="sha256").hexdigest()[:16]
-
-
 def _in_organization(workspace, organization_id) -> bool:
     try:
         expected = uuid.UUID(str(organization_id))
@@ -2184,8 +2172,10 @@ def _custom_model_pricing(organization_id, workspace, model) -> dict | None:
     # The model name is text the sender chose and can hold personal data: only
     # its keyed digest reaches the cache key and the log. Keys of the earlier
     # forms, holding the name or an unkeyed digest of it, are never read.
-    model_hash = _model_name_hash(model, organization_id)
-    cache_key = f"custom_model_pricing:v3:{organization_id}:{workspace.pk}:{model_hash}"
+    model_hash = model_name_hash(model, organization_id)
+    cache_key = custom_model_pricing_cache_key(
+        organization_id, workspace.pk, model_hash
+    )
     custom_pricing: dict | None
     try:
         custom_pricing = cache.get(cache_key)
