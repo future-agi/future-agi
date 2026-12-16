@@ -15,8 +15,10 @@ from accounts.models.auth_token import AuthToken, AuthTokenType
 from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.falcon_ai.consumers import (
+    MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG,
     MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET,
     FalconAIConsumer,
+    _get_org_attachment_semaphore,
 )
 from tfc.constants.levels import Level
 from tfc.constants.roles import OrganizationRoles
@@ -92,6 +94,49 @@ async def test_single_chat_with_ten_slow_images_holds_at_most_two_threads_while_
     assert len(results_a) == 10
     assert all(r is not None and r.startswith("img-a-") for r in results_a)
     assert max_in_flight_a == MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET
+
+
+@pytest.mark.asyncio
+async def test_cancelling_attachment_read_while_waiting_on_org_semaphore_releases_socket_slot():
+    """Cancelling reads blocked on the org semaphore must release per-socket slots."""
+    org_id = str(uuid4())
+    consumer = _make_attachment_consumer(org_id)
+    consumer._read_attachment = (
+        lambda falcon_file, size, deadline=None: "recovered-ok"
+    )
+
+    loop = asyncio.get_running_loop()
+    org_sem = _get_org_attachment_semaphore(loop, org_id)
+    for _ in range(MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG):
+        await org_sem.acquire()
+
+    try:
+        deadline = loop.time() + 10.0
+        files = [
+            SimpleNamespace(id=uuid4(), size=64, organization_id=org_id)
+            for _ in range(MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET)
+        ]
+        queued_tasks = [
+            asyncio.create_task(consumer._await_attachment_read(f, deadline))
+            for f in files
+        ]
+        await asyncio.sleep(0.05)
+
+        for task in queued_tasks:
+            task.cancel()
+        results = await asyncio.gather(*queued_tasks, return_exceptions=True)
+        assert all(isinstance(r, asyncio.CancelledError) for r in results)
+    finally:
+        for _ in range(MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG):
+            org_sem.release()
+
+    # If socket_sem slots leaked on CancelledError, this read would deadlock until timeout.
+    recovered_file = SimpleNamespace(id=uuid4(), size=64, organization_id=org_id)
+    result = await asyncio.wait_for(
+        consumer._await_attachment_read(recovered_file, loop.time() + 5.0),
+        timeout=2.0,
+    )
+    assert result == "recovered-ok"
 
 
 @pytest.mark.django_db

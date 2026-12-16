@@ -2412,6 +2412,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             socket_sem.release()
             self._log_unreadable_attachment(falcon_file, exc)
             return None
+        except BaseException:
+            socket_sem.release()
+            raise
 
         started = loop.create_future()
 
@@ -2439,7 +2442,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
 
         try:
             future = _ATTACHMENT_READ_EXECUTOR.submit(read)
-        except Exception:
+        except BaseException:
             org_sem.release()
             socket_sem.release()
             raise
