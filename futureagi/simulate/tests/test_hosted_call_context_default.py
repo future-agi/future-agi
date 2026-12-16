@@ -125,8 +125,11 @@ def test_adding_an_eval_leaves_the_bindings_already_there_unchanged(
 
 @pytest.mark.django_db
 def test_an_eval_group_applied_to_a_harness_run_gets_the_call_context(
-    environment, user, workspace
+    environment, user, workspace, monkeypatch
 ):
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_for_template", lambda *_, **__: None
+    )
     template = _template("grouped_check", ["output"], tags=(), eval_type="agent")
     group = EvalGroup.objects.create(
         name="my group",

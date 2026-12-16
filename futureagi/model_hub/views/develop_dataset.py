@@ -10637,13 +10637,17 @@ class EditAndRunUserEvalView(APIView):
                 if requested_kb_id and not knowledge_base_in_scope(
                     request, requested_kb_id
                 ):
-                    return self._gm.bad_request("Knowledge base not found")
+                    return self._gm.bad_request(
+                        "Knowledge base not found in this workspace."
+                    )
 
                 requested_kb_id = request_data.get("kb_id") or eval_metric.kb_id
                 if requested_kb_id and not knowledge_base_in_scope(
                     request, requested_kb_id
                 ):
-                    return self._gm.bad_request("Knowledge base not found")
+                    return self._gm.bad_request(
+                        "Knowledge base not found in this workspace."
+                    )
 
                 from model_hub.services.dataset_eval_version_selection import (
                     selected_dataset_eval_version,
@@ -11419,7 +11423,9 @@ class AddUserEvalView(CreateAPIView):
                 )
             kb_id = validated_data.get("kb_id", None)
             if kb_id and not knowledge_base_in_scope(request, kb_id):
-                return self._gm.bad_request("Knowledge base not found")
+                return self._gm.bad_request(
+                    "Knowledge base not found in this workspace."
+                )
             if save_as_template:
                 try:
                     if (

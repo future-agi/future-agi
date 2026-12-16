@@ -36,7 +36,10 @@ def disable_external_mirrors(monkeypatch):
 
 
 @pytest.fixture
-def group(project, user, eval_template):
+def group(project, user, eval_template, monkeypatch):
+    monkeypatch.setattr(
+        "tfc.ee_gates.turing_oss_gate_for_template", lambda *_, **__: None
+    )
     eval_template.config = {"required_keys": ["input"], "optional_keys": ["output"]}
     eval_template.save(update_fields=["config"])
     group = EvalGroup.objects.create(

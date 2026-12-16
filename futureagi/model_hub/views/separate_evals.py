@@ -9433,6 +9433,16 @@ class EvalPlayGroundAPIView(APIView):
             except ValueError as ve:
                 return self._gm.bad_request(str(ve))
 
+            # A hosted harness call with call context on gets the context its evals get at run time; unticked, or any
+            # other call, keeps the context above.
+            if _hosted_ce is not None:
+                from simulate.services.harness_call_context import call_context_for
+
+                call_context = (
+                    call_context_for(_hosted_ce, runtime_config, eval_template, model)
+                    or call_context
+                )
+
             from evaluations.engine.instance import (
                 SUMMARY_TEMPLATE_UNAVAILABLE_MESSAGE,
                 SummaryTemplateUnavailable,

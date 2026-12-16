@@ -3802,19 +3802,49 @@ class EvaluationRunner:
         if self.eval_template is not None:
             self.eval_template = self._prepare_template(self.eval_template)
 
+        resolved_organization_id = organization_id or self.organization_id
+        resolved_workspace_id = (
+            workspace_id if organization_id or workspace_id else self.workspace_id
+        )
+        dataset = self.optimize.dataset if self.optimize is not None else self.dataset
+        if not organization_id and dataset is not None:
+            resolved_organization_id = dataset.organization_id
+            resolved_workspace_id = dataset.workspace_id
+
         if kb_id:
+            import uuid
+
             from accounts.models.workspace import Workspace
+            from model_hub.utils.workspace_scope import knowledge_base_queryset_for
 
             workspace = None
-            if self.workspace_id:
+            if resolved_workspace_id:
                 workspace = Workspace.no_workspace_objects.filter(
-                    id=self.workspace_id,
-                    organization_id=self.organization_id,
+                    id=resolved_workspace_id,
+                    organization_id=resolved_organization_id,
                 ).first()
                 if workspace is None:
                     raise ValueError("Knowledge base not found")
-            if knowledge_base_id_for(self.organization_id, workspace, kb_id) is None:
-                raise ValueError("Knowledge base not found")
+            resolved_kb_id = getattr(kb_id, "id", kb_id)
+            if (
+                knowledge_base_id_for(
+                    resolved_organization_id, workspace, resolved_kb_id
+                )
+                is None
+            ):
+                is_uuid = False
+                try:
+                    uuid.UUID(str(resolved_kb_id))
+                    is_uuid = True
+                except (TypeError, ValueError, AttributeError):
+                    is_uuid = False
+                if is_uuid or not (
+                    isinstance(kb_id, str)
+                    and knowledge_base_queryset_for(resolved_organization_id, workspace)
+                    .filter(name=kb_id)
+                    .exists()
+                ):
+                    raise ValueError("Knowledge base not found")
 
         if eval_class:
             self.eval_class = eval_class
@@ -3826,15 +3856,6 @@ class EvaluationRunner:
             runtime_config = self.user_eval_metric.config
         # format_output scores with this binding config's choice map.
         self._runtime_config = runtime_config
-
-        resolved_organization_id = organization_id or self.organization_id
-        resolved_workspace_id = (
-            workspace_id if organization_id or workspace_id else self.workspace_id
-        )
-        dataset = self.optimize.dataset if self.optimize is not None else self.dataset
-        if not organization_id and dataset is not None:
-            resolved_organization_id = dataset.organization_id
-            resolved_workspace_id = dataset.workspace_id
 
         create_kwargs = {
             "eval_class": self.eval_class,
