@@ -19,10 +19,19 @@ from accounts.serializers.contracts import (
 )
 from accounts.services.scope_selection import credential_organization_id
 from accounts.services.workspace_membership import resolve_org_membership
+from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.general_methods import GeneralMethods
 
 logger = logging.getLogger(__name__)
+
+
+def _org_role_label(membership: OrganizationMembership) -> str | None:
+    """Return the organization role label derived from the membership level."""
+    if membership.level is not None:
+        label = Level.LEVEL_TO_ORG_STRING.get(membership.level, membership.role)
+        return str(label) if label is not None else None
+    return str(membership.role) if membership.role is not None else None
 
 
 def _validate_uuid(value):
@@ -115,7 +124,9 @@ class OrganizationSelectionView(APIView):
                 org = Organization.objects.get(pk=bound_id)
                 membership = resolve_org_membership(user, org)
                 role = (
-                    membership.role if membership else user.get_organization_role(org)
+                    _org_role_label(membership)
+                    if membership
+                    else user.get_organization_role(org)
                 )
                 if role is None:
                     return self._gm.forbidden_response(
@@ -180,7 +191,7 @@ class OrganizationSelectionView(APIView):
                         "id": str(org.id),
                         "name": org.name,
                         "display_name": org.display_name,
-                        "role": membership.role,
+                        "role": _org_role_label(membership),
                         "level": membership.level_or_legacy,
                         "is_selected": str(org.id) == current_org_id,
                     }
@@ -262,7 +273,9 @@ class SwitchOrganizationView(APIView):
 
             # Get user's membership for role info
             membership = user.get_membership(selected_org)
-            org_role = membership.role if membership else user.organization_role
+            org_role = (
+                _org_role_label(membership) if membership else user.organization_role
+            )
             org_level = membership.level_or_legacy if membership else None
 
             # Resolve workspace for this org: the last-used or default workspace
@@ -429,7 +442,7 @@ def get_current_organization(request):
                         "display_name": selected_org.display_name,
                         "ws_enabled": selected_org.ws_enabled,
                     },
-                    "role": membership.role,
+                    "role": _org_role_label(membership),
                     "level": membership.level_or_legacy,
                     "source": source,
                 }
