@@ -2,7 +2,7 @@ import uuid
 
 import structlog
 from django.db import models
-from django.db.models.signals import post_delete
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from tfc.utils.base_model import BaseModel
@@ -441,11 +441,6 @@ class MCPConnector(BaseModel):
         self.clear_credentials()
         return False
 
-    def save(self, *args, **kwargs):
-        super().save(*args, **kwargs)
-        if not self.is_active or self.deleted:
-            _evict_connector_sessions(self.pk)
-
 
 def _evict_connector_sessions(connector_id) -> None:
     from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
@@ -511,3 +506,9 @@ class FalconFile(models.Model):
 
     def __str__(self):
         return self.name
+
+
+@receiver(post_save, sender=MCPConnector)
+def _evict_mcp_connector_sessions_on_save(sender, instance, **kwargs):
+    if not instance.is_active or instance.deleted:
+        _evict_connector_sessions(instance.pk)

@@ -12,7 +12,10 @@ from agentcc.guardrail_config_validation import (
     colliding_check_names,
     duplicate_check_identity,
     guardrails_remediation_error,
+    is_pairs_list_config,
+    mask_policy_check_secrets,
     remediation_error,
+    restore_policy_check_secrets,
 )
 from agentcc.guardrail_settings import (
     DESTINATION_FINGERPRINT_KEY,
@@ -179,6 +182,8 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         data["guardrail_remediation_error"] = guardrails_remediation_error(
             {"checks": data.get("checks")}, path="checks"
         )
+        if "checks" in data:
+            data["checks"] = mask_policy_check_secrets(data["checks"])
         return data
 
     def validate_name(self, value):
@@ -560,6 +565,14 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                     f"Check at index {i} must have a non-empty name"
                 )
             if not strict:
+                if (
+                    "config" in check
+                    and check["config"] is not None
+                    and not isinstance(check["config"], dict)
+                ):
+                    raise serializers.ValidationError(
+                        f"Check at index {i} has invalid config"
+                    )
                 continue
             if "action" in check and check["action"] not in ("block", "warn", "log"):
                 raise serializers.ValidationError(
@@ -593,10 +606,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
                 scope == AgentccGuardrailPolicy.SCOPE_KEY
                 and check["name"] in BUILTIN_CONFIG_NAMES
             )
-            if (
-                not deferred_config
-                and "config" in check
-                and not isinstance(check["config"], dict)
+            if "config" in check and (
+                (not deferred_config and not isinstance(check["config"], dict))
+                or (deferred_config and is_pairs_list_config(check["config"]))
             ):
                 raise serializers.ValidationError(
                     f"Check at index {i} has invalid config"
@@ -633,6 +645,9 @@ class AgentccGuardrailPolicySerializer(serializers.ModelSerializer):
         checks = validated_data.get("checks")
         if checks is not None:
             existing_secrets = _decrypt_secrets(instance.encrypted_check_configs)
+            # A read masks a secret a legacy row still stores in plain text;
+            # sent back, the placeholder keeps that stored value.
+            restore_policy_check_secrets(checks, instance.checks)
 
             # Capture which sensitive keys the user *explicitly* sent as the
             # sentinel — those mean "keep existing encrypted value". Must do

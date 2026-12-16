@@ -53,6 +53,9 @@ logger = structlog.get_logger(__name__)
 _request_context: ContextVar[MCPRequestContext | None] = ContextVar(
     "mcp_request_context", default=None
 )
+_request_session_id: ContextVar[str | None] = ContextVar(
+    "mcp_request_session_id", default=None
+)
 
 # Create the low-level MCP server so inputSchema comes directly from OpenAPI.
 mcp = Server(
@@ -115,13 +118,11 @@ def _authenticate_and_set_context(
     from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
-        # Use .all() to skip BaseModelManager workspace filtering. Not
-        # filtered on enabled: REST auth disables a key once it expires, and
+        # Use no_workspace_objects to skip BaseModelManager workspace filtering.
+        # Not filtered on enabled: REST auth disables a key once it expires, and
         # that key must still read as expired here, not as a wrong key.
-        org_api_key = (
-            OrgApiKey.objects.all()
-            .select_related("organization")
-            .get(api_key=api_key, secret_key=secret_key, deleted=False)
+        org_api_key = OrgApiKey.no_workspace_objects.select_related("organization").get(
+            api_key=api_key, secret_key=secret_key, deleted=False
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
@@ -214,14 +215,9 @@ def _authenticate_and_set_context(
             else None
         )
         if workspace is None:
-            fallback = (
-                workspaces.filter(is_default=True)
-                if membership.level_or_legacy >= Level.ADMIN
-                else workspaces
-            )
             # Prefer the default when it is accessible; otherwise use the
-            # member's first active workspace, without creating a membership.
-            workspace = fallback.order_by("-is_default", "created_at", "pk").first()
+            # first accessible active workspace, without creating a membership.
+            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
     if workspace is None:
         logger.warning("mcp_auth_workspace_denied", org=str(organization))
         raise WorkspaceDenied
@@ -379,6 +375,7 @@ def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
 
 def _clear_context() -> None:
     _request_context.set(None)
+    _request_session_id.set(None)
     clear_workspace_context()
 
 
@@ -468,10 +465,11 @@ async def call_generated_tool(name: str, arguments: dict):
             data={"required_scope": tool.group},
         )
 
-    from mcp_server.exceptions import RateLimitExceededError
+    from mcp_server.exceptions import RateLimitExceededError, SessionRevokedError
     from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
     from mcp_server.usage_helpers import (
         get_or_create_session,
+        is_session_revoked,
         record_usage,
         update_session_counters,
     )
@@ -479,6 +477,14 @@ async def call_generated_tool(name: str, arguments: dict):
     connection, enabled_names = await sync_to_async(_enabled_tools_for_context)(context)
     if name not in enabled_names:
         return _error_result(f"Tool is disabled: {name}", code="FORBIDDEN")
+
+    request_session_id = _request_session_id.get()
+    if await sync_to_async(is_session_revoked)(
+        connection,
+        request_session_id,
+        transport="streamable_http",
+    ):
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
 
     try:
         tier = await sync_to_async(get_rate_limit_tier)(context.organization)
@@ -503,9 +509,14 @@ async def call_generated_tool(name: str, arguments: dict):
             )
         return _error_result(str(exc), code="RATE_LIMITED")
 
-    session = await sync_to_async(get_or_create_session)(
-        connection, transport="streamable_http"
-    )
+    try:
+        session = await sync_to_async(get_or_create_session)(
+            connection,
+            session_id=request_session_id,
+            transport="streamable_http",
+        )
+    except SessionRevokedError:
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
     started_at = time.time()
     try:
         data = await executor.execute(tool, arguments, context)
@@ -794,6 +805,7 @@ _AUTH_HEADER_NAMES = (
     b"x-api-key",
     b"x-secret-key",
     b"x-workspace-id",
+    b"mcp-session-id",
 )
 
 
@@ -927,6 +939,7 @@ async def _mcp_streamable_with_auth(scope, receive, send):
             await response(scope, receive, send)
             return
 
+    _request_session_id.set(headers_str.get("mcp-session-id") or None)
     logger.debug(
         "mcp_request_authenticated",
         method=method,

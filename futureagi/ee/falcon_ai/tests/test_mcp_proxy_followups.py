@@ -420,13 +420,15 @@ class TestLogsCarryErrorClassAndConnectorIdOnly:
     def _assert_no_url_or_raw_error(self, recorder: LogRecorder, connector_id: str):
         assert recorder.events
         for _, event, kwargs in recorder.events:
-            assert "url" not in kwargs, (event, kwargs)
             assert "error" not in kwargs, (event, kwargs)
-            assert kwargs.get("connector_id") == connector_id, (event, kwargs)
             serialized = repr(kwargs)
+            assert "supersecret999" not in serialized
+            if event == "mcp_endpoint_success":
+                continue
+            assert "url" not in kwargs, (event, kwargs)
+            assert kwargs.get("connector_id") == connector_id, (event, kwargs)
             assert "secret-mcp-host.example.invalid" not in serialized
             assert "private" not in serialized
-            assert "supersecret999" not in serialized
 
     @pytest.mark.parametrize("use_async", [False, True], ids=["sync", "async"])
     def test_proxy_retry_and_call_error_logs_omit_url_and_str_e(

@@ -363,6 +363,30 @@ def test_verified_domain_match_ignores_case(identity_server, existing_user):
 
 
 @pytest.mark.django_db
+def test_proven_address_on_accounts_differing_only_by_case_is_refused(
+    identity_server, existing_user
+):
+    # The directory proves the address, but two live accounts hold it in
+    # different cases, so neither is picked, linked or signed in.
+    User.objects.create_user(
+        email=f"MS-Owner@{DOMAIN}",
+        name="Synthetic Owner Case",
+        password="synthetic-password",
+        organization=existing_user.organization,
+    )
+    before, users = AuthToken.objects.count(), User.objects.count()
+    links = MicrosoftIdentityLink.objects.count()
+    client, response = _callback()
+    _assert_refused(
+        client, response, before, views.OAUTH_ACCOUNT_AMBIGUOUS_MESSAGE.encode()
+    )
+    query = parse_qs(urlparse(response["Location"]).query)
+    assert query["reason_code"] == ["account_ambiguous"]
+    assert User.objects.count() == users
+    assert MicrosoftIdentityLink.objects.count() == links
+
+
+@pytest.mark.django_db
 def test_email_domain_owner_claim_links_and_signs_in(identity_server, existing_user):
     identity_server["domains"] = []
     identity_server["issue"](tid=OTHER_DIRECTORY, claims={"xms_edov": True})
