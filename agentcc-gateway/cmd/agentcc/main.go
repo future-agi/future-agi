@@ -266,9 +266,11 @@ func main() {
 	}
 
 	// Create RBAC plugin.
+	var rbacPlugin *rbacplugin.Plugin
 	if cfg.RBAC.Enabled {
 		rbacStore := rbac.NewStore(cfg.RBAC)
-		plugins = append(plugins, rbacplugin.New(rbacStore, true))
+		rbacPlugin = rbacplugin.New(rbacStore, true)
+		plugins = append(plugins, rbacPlugin)
 		slog.Info("rbac enabled",
 			"roles", len(cfg.RBAC.Roles),
 			"teams", len(cfg.RBAC.Teams),
@@ -403,6 +405,11 @@ func main() {
 		cachePlugin.SetTenantStore(tenantStore)
 		if guardrailPlugin != nil {
 			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
+		if rbacPlugin != nil {
+			cachePlugin.SetHitPermissionChecker(func(ctx context.Context, rc *models.RequestContext, servedModel, servedProvider string) bool {
+				return rbacPlugin.CheckHop(ctx, rc, servedProvider, servedModel) == nil
+			})
 		}
 
 		if cfg.Cache.Semantic.Enabled {

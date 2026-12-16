@@ -390,6 +390,20 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _default_workspace_id(organization_id):
+    """The organization's active default workspace id, or None."""
+    from accounts.models.workspace import Workspace
+
+    workspace_id = (
+        Workspace.objects.filter(
+            organization_id=organization_id, is_default=True, is_active=True
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    return str(workspace_id) if workspace_id else None
+
+
 def _resolve_eval_tenant_ids(
     eval_template: Any,
     organization_id: Any,
@@ -493,10 +507,22 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool and provider-key resolution
-        config["organization_id"], config["workspace_id"] = _resolve_eval_tenant_ids(
+        # Tools run in the scope of the run that was authorized, not of the
+        # template owner: system templates have no organization or workspace.
+        # The template's own scope is only a fallback when the caller passes
+        # none, and its workspace is only reused inside the same organization.
+        run_org_id, run_ws_id = _resolve_eval_tenant_ids(
             eval_template, organization_id, workspace_id
         )
+        if run_org_id and run_ws_id is None:
+            # As the trace and session runners do, a run without a workspace
+            # works in the organization's default one. If there is none the
+            # tools stay off: no workspace must never mean the whole org.
+            run_ws_id = _default_workspace_id(run_org_id)
+            if run_ws_id is None:
+                run_org_id = None
+        config["organization_id"] = run_org_id
+        config["workspace_id"] = run_ws_id
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":

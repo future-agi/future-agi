@@ -214,9 +214,9 @@ def analyze_single_trace(
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(agent, "cost", {}).get("total_cost", 0)
+            actual_cost = getattr(agent, "cost", {}).get("total_cost") or 0
             if not actual_cost and hasattr(agent, "llm"):
-                actual_cost = getattr(agent.llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(agent.llm, "cost", {}).get("total_cost") or 0
 
             credits = 0
             if BillingConfig is not None:

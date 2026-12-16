@@ -415,7 +415,7 @@ function ClassicExperimentDataViewInner() {
           children = viewAllPrompts
             ? children
             : children.filter(
-                (child) => !(child?.col?.isAgent && !child?.col?.isFinal),
+                (child) => !((child?.col?.is_agent ?? child?.col?.isAgent) && !(child?.col?.is_final ?? child?.col?.isFinal)),
               );
           if (children.length > 0 && children[0].col?.group) {
             const primaryCol =
