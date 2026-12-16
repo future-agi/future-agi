@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mercado-libre"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mercado Libre"
 description: "Latin America's largest ecommerce marketplace API managing listings, orders, and buyer Q&A."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.mercadolibre.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.mercadolibre.com/"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "quix-streams"
-version: "1.0.0"
+version: "1.0.1"
 name: "Quix"
 description: "Python-native real-time stream processing platform for ML and event pipelines."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://quix.io/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://quix.io/docs"
