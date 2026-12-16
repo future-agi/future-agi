@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "chembl-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "ChEMBL MCP"
 description: "Search 2.4M bioactive drug-like molecules, IC50 targets, and clinical phases via ChEMBL MCP."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://chembl.gitbook.io/chembl-interface-documentation/web-services"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://chembl.gitbook.io/chembl-interface-documentation/web-services"

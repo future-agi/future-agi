@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "kommo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Kommo"
 description: "Messenger-first CRM with Salesbot flows, unsorted lead queues, and deal pipelines."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.kommo.com/reference/kommo-api-reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.kommo.com/reference/kommo-api-reference"

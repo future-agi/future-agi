@@ -47,10 +47,12 @@ func TestFindDoubledWord(t *testing.T) {
 	}
 }
 
-func TestAuditQualityFlagsDocsRootSpecAndDoubledWordsWithoutBlockingRuntimeL1(t *testing.T) {
+func TestAuditQualityAndCheckL1RejectDocsRootSpecAndDoubledWords(t *testing.T) {
 	p := &Provider{
+		App:       "abacum",
 		ID:        "futureagi-rest",
 		Kind:      KindREST,
+		HostKind:  "vendor_saas",
 		Lifecycle: ProviderLifecycle{Status: "active"},
 		Upstream: &Upstream{
 			Spec: &Spec{
@@ -76,10 +78,10 @@ func TestAuditQualityFlagsDocsRootSpecAndDoubledWordsWithoutBlockingRuntimeL1(t 
 		},
 		path: "apps/abacum/providers/futureagi-rest.yaml",
 	}
-	// Runtime L1 must stay load-safe on catalog hygiene issues (duplicates, docs-root URLs,
-	// doubled words); strict audit enforces them in CI.
-	if errs := checkProviderL1(p); len(errs) != 0 {
-		t.Fatalf("runtime L1 should not reject spec-URL/doubled-word hygiene, got: %v", errs)
+	// Both checkProviderL1 and CheckL1 must fail the catalog build on site-root/HTML
+	// spec URLs and template doubled words.
+	if errs := checkProviderL1(p); len(errs) == 0 {
+		t.Fatalf("checkProviderL1 should reject docs-root spec URL and doubled words, got none")
 	}
 	cat := &Catalog{
 		Apps: []*App{{
@@ -89,8 +91,18 @@ func TestAuditQualityFlagsDocsRootSpecAndDoubledWordsWithoutBlockingRuntimeL1(t 
 			Providers: []*Provider{p},
 		}},
 	}
-	if err := CheckL1(cat); err != nil {
-		t.Fatalf("CheckL1 should not fail on hygiene issues, got: %v", err)
+	err := CheckL1(cat)
+	if err == nil {
+		t.Fatalf("CheckL1 must fail on docs-root spec URL and doubled words")
+	}
+	for _, want := range []string{
+		"site root or HTML docs page",
+		`title "List Abacum abacum datasets" repeats the word "abacum"`,
+		`description repeats the word "abacum"`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("CheckL1 error missing %q:\n%v", want, err)
+		}
 	}
 	rep := AuditQuality(cat)
 	joined := strings.Join(rep.RestSpecIssues, "\n")

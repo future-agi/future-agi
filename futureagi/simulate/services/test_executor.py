@@ -3782,6 +3782,7 @@ class TestExecutor:
                 return
 
             # Update CallExecution with complete data
+            status_ready_to_save = False
             try:
                 # Store complete Vapi call data
 
@@ -4209,12 +4210,11 @@ class TestExecutor:
                     "ai_interruption_rate",
                     "avg_stop_time_after_interruption_ms",
                     "conversation_metrics_data",
-                    "transcript_available",
-                    "status",
                     "provider_call_data",
                     "call_metadata",  # JSONFields that may be modified in-place
                 ]
                 call_execution.save(update_fields=fields_to_update)
+                status_ready_to_save = True
                 # Calculate call duration and deduct cost if call is completed and has recording
                 if (
                     call_execution.status == CallExecution.CallStatus.COMPLETED
@@ -4244,8 +4244,18 @@ class TestExecutor:
                 logger.error(f"Error storing call data: {str(e)}")
                 traceback.print_exc()
             close_old_connections()
-            # Store transcript data
-            self._fetch_and_store_transcript(call_execution_id)
+            # Persist transcript rows before saving the terminal status and
+            # transcript_available flag so concurrent readers never observe
+            # the completed status while the transcript is still missing or
+            # being rewritten.
+            try:
+                self._fetch_and_store_transcript(call_execution_id)
+            finally:
+                if status_ready_to_save:
+                    close_old_connections()
+                    call_execution.save(
+                        update_fields=["status", "transcript_available"]
+                    )
             # call_execution.refresh_from_db()
             # self._get_call_transcript_data(call_execution,url_save_only=True)
 

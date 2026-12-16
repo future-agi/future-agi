@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "great-expectations"
-version: "1.0.0"
+version: "1.0.1"
 name: "Great Expectations"
 description: "Data validation cloud for expectation suites, checkpoints, and data docs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.greatexpectations.io"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.greatexpectations.io"

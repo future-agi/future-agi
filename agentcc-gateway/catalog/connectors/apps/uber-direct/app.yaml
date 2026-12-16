@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "uber-direct"
-version: "1.0.0"
+version: "1.0.1"
 name: "Uber Direct"
 description: "Dispatch white-label same-day local courier deliveries with live map tracking via Uber Direct."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.uber.com/docs/deliveries/overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.uber.com/docs/deliveries/overview"
