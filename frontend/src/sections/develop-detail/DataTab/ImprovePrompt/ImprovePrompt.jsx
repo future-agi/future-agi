@@ -114,7 +114,7 @@ const LeftSection = ({
   const [edit, setEdit] = useState(false);
   const controllerRef = useRef(null);
   const websocketRef = useRef(null);
-  const getPromptStreamUrl = usePromptStreamUrl();
+  const promptStreamUrl = usePromptStreamUrl();
 
   // Helper function to update streamed text
   const setStreamedText = (updater) => {
@@ -179,9 +179,9 @@ const LeftSection = ({
         let resolvedUrl;
         try {
           resolvedUrl =
-            typeof getPromptStreamUrl === "function"
-              ? await getPromptStreamUrl()
-              : getPromptStreamUrl;
+            typeof promptStreamUrl === "function"
+              ? await promptStreamUrl()
+              : promptStreamUrl;
         } catch (err) {
           resetImprovementState();
           if (err?.name !== "AbortError") {

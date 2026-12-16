@@ -84,7 +84,8 @@ const ConfirmDeleteColumn = ({ dataset: datasetId }) => {
   };
 
   return (
-    <ClosableDialog closeLabel="Close delete column"
+    <ClosableDialog
+      closeLabel="Close delete column"
       open={Boolean(deleteColumn)}
       onClose={isLoading ? undefined : onClose}
       aria-labelledby="confirm-dialog-title"
