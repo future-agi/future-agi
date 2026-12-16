@@ -34,7 +34,7 @@ export function resultsCollabActions({
       id: "sendToQa",
       label: "Send to QA…",
       keywords: ["annotation queue", "review", "rubric", "qa"],
-      icon: "jam:write",
+      icon: "solar:pen-2-linear",
       priority: 2,
       disabled: Boolean(qaWhy),
       reason: qaWhy ?? undefined,

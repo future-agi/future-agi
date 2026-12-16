@@ -28,7 +28,7 @@ const ICON = {
     icon: "solar:check-circle-linear",
     color: "info.success",
   },
-  human: { icon: "jam:write", color: "text.secondary" },
+  human: { icon: "solar:pen-2-linear", color: "text.secondary" },
   preference: { icon: "solar:scale-linear", color: "text.secondary" },
   system: { icon: "solar:stopwatch-linear", color: "text.secondary" },
 };

@@ -243,7 +243,7 @@ const RunBarChip = ({
       : []),
     {
       label: "Copy run ID",
-      icon: "basil:copy-outline",
+      icon: "solar:copy-linear",
       onClick: () => {
         copyToClipboard(run.run_id);
         enqueueSnackbar(`${run.label} run ID copied`, { variant: "success" });
