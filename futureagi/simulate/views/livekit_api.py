@@ -1577,9 +1577,7 @@ async def _handle_room_started(event) -> None:
         )
 
 
-def _room_finished_already_recorded(
-    livekit_data: object, event_room_sid: str
-) -> bool:
+def _room_finished_already_recorded(livekit_data: object, event_room_sid: str) -> bool:
     if not isinstance(livekit_data, dict):
         return False
     if not livekit_data.get("room_finished_recorded"):
