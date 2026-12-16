@@ -2807,6 +2807,8 @@ export const AgentccAPIKeyApiStatus = {
   active: "active",
   revoked: "revoked",
   expired: "expired",
+  pending: "pending",
+  failed: "failed",
 } as const;
 
 export type AgentccAPIKeyApiAllowedModels = { [key: string]: unknown };

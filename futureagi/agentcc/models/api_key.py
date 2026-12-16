@@ -4,6 +4,7 @@ from django.db import models
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
+from agentcc.models.api_key_ownership import unlink_deleted_key_user
 from tfc.utils.base_model import BaseModel
 
 
@@ -11,11 +12,15 @@ class AgentccAPIKey(BaseModel):
     ACTIVE = "active"
     REVOKED = "revoked"
     EXPIRED = "expired"
+    PENDING = "pending"
+    FAILED = "failed"
 
     STATUS_CHOICES = [
         (ACTIVE, "Active"),
         (REVOKED, "Revoked"),
         (EXPIRED, "Expired"),
+        (PENDING, "Pending"),
+        (FAILED, "Failed"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -42,7 +47,7 @@ class AgentccAPIKey(BaseModel):
     )
     user = models.ForeignKey(
         User,
-        on_delete=models.SET_NULL,
+        on_delete=unlink_deleted_key_user,
         related_name="agentcc_api_keys",
         null=True,
         blank=True,

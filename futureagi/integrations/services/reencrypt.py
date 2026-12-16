@@ -14,6 +14,9 @@ Covers every store sharing this key set across installed apps:
 - ``enc::``-prefixed ``TextField`` columns encrypted via
   ``agentcc.services.credential_manager.encrypt_token``:
   - ``simulate.ProviderCredentials.api_key`` and ``api_secret``
+  - the agentcc managed upstream key, MCP credential, MCP OAuth signing key,
+    MCP connect state, MCP vendor binding/connection/cleanup and SIEM
+    destination ``encrypted_*`` columns
   - ``simulate.HarnessCredentialFile.encrypted_content``
   - ``simulate.HarnessEnvironmentCredentials.encrypted_environment``
   - ``simulate.HostedHarnessSecret.encrypted_value``
@@ -56,7 +59,17 @@ from agentcc.models.account_pool import (
 )
 from agentcc.models.email_alert import AgentccEmailAlert
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
+from agentcc.models.managed_upstream_key import AgentccManagedUpstreamKey
+from agentcc.models.mcp_credential import AgentccMCPCredential
+from agentcc.models.mcp_oauth import AgentccMCPOAuthSigningKey
+from agentcc.models.mcp_upstream_oauth import AgentccMCPConnectState
+from agentcc.models.mcp_vendor import (
+    AgentccMCPVendorBinding,
+    AgentccMCPVendorCleanup,
+    AgentccMCPVendorConnection,
+)
 from agentcc.models.provider_credential import AgentccProviderCredential
+from agentcc.models.siem import AgentccSIEMDestination
 from integrations.models import IntegrationConnection
 from integrations.services.credentials import (
     CredentialManager,
@@ -98,6 +111,14 @@ COLUMNS: tuple[tuple[type[models.Model], tuple[str, ...]], ...] = (
     (BulkExportJob, ("encrypted_credentials",)),
     (ExportSchedule, ("encrypted_credentials",)),
     (ProjectOtlpForwarding, ("headers_encrypted",)),
+    (AgentccManagedUpstreamKey, ("encrypted_key",)),
+    (AgentccMCPCredential, ("encrypted_secret", "encrypted_refresh")),
+    (AgentccMCPOAuthSigningKey, ("encrypted_private",)),
+    (AgentccMCPConnectState, ("encrypted_verifier",)),
+    (AgentccMCPVendorBinding, ("encrypted_bearer",)),
+    (AgentccMCPVendorConnection, ("encrypted_session", "encrypted_endpoint")),
+    (AgentccMCPVendorCleanup, ("encrypted_session",)),
+    (AgentccSIEMDestination, ("encrypted_secret",)),
 )
 
 # Optional EE/feature-gated models whose columns hold ``enc::`` ciphertexts.

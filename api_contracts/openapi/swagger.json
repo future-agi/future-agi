@@ -140095,7 +140095,9 @@
                     "enum": [
                         "active",
                         "revoked",
-                        "expired"
+                        "expired",
+                        "pending",
+                        "failed"
                     ],
                     "readOnly": true
                 },

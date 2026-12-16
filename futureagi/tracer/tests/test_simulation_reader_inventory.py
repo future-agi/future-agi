@@ -4519,6 +4519,10 @@ SOFT_PROJECT_COLUMNS = {
         "the project of a session a user bookmarks or renames; written by the "
         "session view"
     ),
+    "prism.AgentccMCPVendorBinding.project_id": (
+        "the vendor's own project id that a Pipedream MCP binding sends to "
+        "Pipedream, not a tracer project; written by the vendor bindings view"
+    ),
 }
 
 

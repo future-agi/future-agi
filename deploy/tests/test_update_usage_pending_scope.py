@@ -284,7 +284,9 @@ def scope_environment(state):
         if remote=='self': return app,model_name.lower()
         if '.' in remote:
             app,remote=remote.split('.',1)
-        return app,remote.lower()
+        # Models live under their migration directory here: a "prism.*"
+        # relation (agentcc's app label) is the agentcc/ directory's model.
+        return ('agentcc' if app=='prism' else app),remote.lower()
     env=dict(ast=ast,re=re,migrations=operation_types(),models=SimpleNamespace(CharField=CharField),
         schemas={'postgres':'public','clickhouse':'default'},
         resolve_relation=resolve,strip_quotes=lambda s:s.replace('"',''),truncate_name=lambda s,length:s[:length])
@@ -620,8 +622,11 @@ class CompleteUsagePendingIntersectionTests(unittest.TestCase):
                 selected=p.select_reference_registry(registry,scopes,plan=plan)
                 self.assertEqual({row['table'] for row in selected},expected)
                 self.assertTrue(all(row['database']=='postgres' for row in selected))
-                self.assertFalse(any(row.get('app_label')=='prism' or row.get('model') in ('UsageEventLog','UsageSummary')
-                    for row in selected))
+                self.assertFalse(any(row.get('model') in ('UsageEventLog','UsageSummary') for row in selected))
+                # The only gateway table selected is the request log, which the
+                # agentcc request-log migrations reach and declare.
+                self.assertTrue(all(row.get('table')=='agentcc_request_log'
+                    for row in selected if row.get('app_label')=='prism'))
                 usage=next(row for row in scopes if (row['app_label'],row['name'])==('usage','0030_add_jev_evaluator_call_type'))
                 self.assertEqual({row['table'] for row in usage['tables']},
                     {'public.usage_apicalltype','public.usage_apicalllog','public.usage_pricing','public.usage_ratelimit'})
