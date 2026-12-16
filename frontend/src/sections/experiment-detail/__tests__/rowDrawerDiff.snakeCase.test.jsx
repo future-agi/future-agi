@@ -30,7 +30,7 @@ vi.mock(
   () => ({ default: () => null }),
 );
 
-import ExperimentDetailDrawerContent from "../../experiment-detail-classic/ExperimentData/ExperimentDetailDrawerContent";
+import ExperimentDetailDrawerContent from "../ExperimentData/ExperimentDetailDrawerContent";
 
 const renderContent = (row, columnConfig) =>
   render(

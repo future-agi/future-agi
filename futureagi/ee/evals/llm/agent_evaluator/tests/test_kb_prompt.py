@@ -55,6 +55,7 @@ def test_dataset_runner_passes_user_eval_metric_kb_id_to_eval_instance():
     from types import SimpleNamespace
 
     import pytest
+
     from model_hub.views.eval_runner import EvaluationRunner
 
     runner = EvaluationRunner.__new__(EvaluationRunner)
@@ -107,6 +108,10 @@ def test_sdk_run_eval_passes_kb_id_to_unified_engine(monkeypatch):
         evaluations, "_log_and_deduct_cost_for_standalone_eval", fake_log
     )
     monkeypatch.setattr("evaluations.engine.run_eval", fake_run_eval)
+    monkeypatch.setattr(
+        "model_hub.services.knowledge_base_scope.validate_scoped_knowledge_bases",
+        lambda *args, **kwargs: [],
+    )
 
     template = SimpleNamespace(
         id="template-id",
@@ -123,6 +128,7 @@ def test_sdk_run_eval_passes_kb_id_to_unified_engine(monkeypatch):
         user=user,
         workspace=workspace,
         eval_config={"kb_id": "sdk-kb-id"},
+        organization=user.organization,
     )
 
     assert captured["logged_kb_id"] == "sdk-kb-id"

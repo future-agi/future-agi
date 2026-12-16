@@ -248,12 +248,14 @@ class TestFindPii:
         )
         old_results = find_pii([old_base36_ask, old_hex_ask])
         assert old_results is not None
-        assert any(
+        # Reference-ID suppression now prevents the PERSON false positive on
+        # the base-36 suffix while still redacting the email address.
+        assert not any(
             f.entity == "PERSON" and f.value == "mx96y18z" for f in old_results[0]
         )
-        assert "e2e-sim55-refund-0-mx96y18z" not in redact(
-            old_base36_ask, old_results[0]
-        )
+        redacted_base36 = redact(old_base36_ask, old_results[0])
+        assert "e2e-sim55-refund-0-mx96y18z" in redacted_base36
+        assert "e2e-sim55-0-mx96y18z@example.com" not in redacted_base36
         assert any(
             f.entity == "PHONE_NUMBER" and f.value == "0-19987654321"
             for f in old_results[1]

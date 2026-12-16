@@ -49,8 +49,8 @@ vi.mock(
   () => ({ default: () => null }),
 );
 
-import ExperimentDetailDrawerContent from "../../experiment-detail-classic/ExperimentData/ExperimentDetailDrawerContent";
-import ExperimentDetailDrawer from "../../experiment-detail-classic/ExperimentData/ExperimentDetailDrawer";
+import ExperimentDetailDrawerContent from "../ExperimentData/ExperimentDetailDrawerContent";
+import ExperimentDetailDrawer from "../ExperimentData/ExperimentDetailDrawer";
 
 // A grid-origin row exactly as AG Grid hands it to the drawer: the rows
 // endpoint's table entry (views/experiments.py:1585-1603, keyed by `row_id`)

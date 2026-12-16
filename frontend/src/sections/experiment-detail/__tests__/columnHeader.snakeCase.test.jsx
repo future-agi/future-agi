@@ -13,8 +13,8 @@ vi.mock("src/components/iconify", () => ({
   default: ({ icon }) => <span data-testid="type-icon" data-icon={icon} />,
 }));
 
-import CustomExperimentColumnHeader from "../../experiment-detail-classic/ExperimentData/CustomExperimentColumnHeader";
-import { useRerunColumnInExperimentStoreShallow } from "../../experiment-detail-classic/ExperimentData/states";
+import CustomExperimentColumnHeader from "../ExperimentData/CustomExperimentColumnHeader";
+import { useRerunColumnInExperimentStoreShallow } from "../ExperimentData/states";
 
 const SelectedSourceProbe = () => {
   const selected = useRerunColumnInExperimentStoreShallow(
@@ -24,7 +24,7 @@ const SelectedSourceProbe = () => {
 };
 
 describe("Experiment column header reads the rows column_config's snake_case keys", () => {
-  it("D7: keeps column Re run hidden for an experiment output and never selects its source_id; shows the dataset type icon", () => {
+  it("D7: renders 'Re run' for an experiment output column and passes its source_id; shows the type icon for a dataset column", () => {
     // views/experiments.py:1450-1468 sends origin_type / data_type / source_id
     const outputCol = llmColumnConfig.find((c) => c.id === OUTPUT_A_COLUMN_ID);
 
@@ -41,14 +41,10 @@ describe("Experiment column header reads the rows column_config's snake_case key
         <SelectedSourceProbe />
       </>,
     );
-    // L3's accepted launch contract hides this action even on hover; it must
-    // not expose an inert button or change the selected source behind it.
-    expect(outputCol.source_id).toBe(EDT_A_ID);
-    fireEvent.mouseOver(screen.getByText(outputCol.name));
-    expect(screen.queryByText("Re run")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Re run", hidden: true })).toBeNull();
-    expect(screen.getByLabelText("rerun source")).toHaveTextContent(/^$/);
-    expect(screen.getByLabelText("rerun source")).not.toHaveTextContent(EDT_A_ID);
+    // The button is display:none until the header is hovered, so it is found
+    // by its text rather than by accessible role.
+    fireEvent.click(screen.getByText("Re run").closest("button"));
+    expect(screen.getByLabelText("rerun source")).toHaveTextContent(EDT_A_ID);
     unmount();
 
     // views/experiments.py:1187-1206: a dataset column, origin_type "OTHERS",
@@ -63,7 +59,7 @@ describe("Experiment column header reads the rows column_config's snake_case key
     );
     expect(screen.getByTestId("type-icon")).toHaveAttribute(
       "data-icon",
-      "material-symbols:notes",
+      "solar:notes-linear",
     );
     expect(screen.queryByText("Re run")).toBeNull();
   });

@@ -13,12 +13,17 @@ from accounts.models.organization import Organization
 from agentic_eval.core.embeddings.serving_client import ServingUnavailableError
 from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSetupError,
+    MediaNotAccessibleError,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.formatting import MissingEvalResult, extract_raw_result
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
@@ -61,15 +66,26 @@ PLAYGROUND_CALL_ID_LOG_KEY = "playground_call_id"
 # reply, so it is never recorded or logged; the log names the error class.
 EVALUATION_FAILED_REASON = "Evaluation could not be completed. Please retry."
 
+try:
+    from ee.evals.llm.agent_evaluator.evaluator import ManagedGatewayRequiredError
+except ImportError:
+    ManagedGatewayRequiredError = None  # type: ignore[assignment,misc]
+
 # Setup errors whose text is always the backend's own and says what to change
 # (the views show it as it is), so a failed run records that text.
-_SETUP_ERRORS = (
+_SETUP_ERRORS: tuple[type[BaseException], ...] = (
     EvalConfigError,
     CodeEvalSetupError,
     UnavailableModelError,
     MissingProviderKeyError,
     ProviderKeyRejectedError,
     ServingUnavailableError,
+    MediaNotAccessibleError,
+    *(
+        (ManagedGatewayRequiredError,)
+        if ManagedGatewayRequiredError is not None
+        else ()
+    ),
 )
 
 # The agent evaluator refuses a mapping that lacks a required input with a
@@ -645,14 +661,17 @@ def run_eval_func(
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
 
+        # An empty or unreadable result raises MissingEvalResult here, before
+        # anything is formatted as a pass or any usage is emitted.
+        raw_result = extract_raw_result(eval_result, template)
         response = {
-            "data": eval_result.eval_results[0].get("data"),
-            "failure": eval_result.eval_results[0].get("failure"),
-            "reason": eval_result.eval_results[0].get("reason"),
-            "runtime": eval_result.eval_results[0].get("runtime"),
-            "model": eval_result.eval_results[0].get("model"),
-            "metrics": eval_result.eval_results[0].get("metrics"),
-            "metadata": eval_result.eval_results[0].get("metadata"),
+            "data": raw_result["data"],
+            "failure": raw_result["failure"],
+            "reason": raw_result["reason"],
+            "runtime": raw_result["runtime"],
+            "model": raw_result["model"],
+            "metrics": raw_result["metrics"],
+            "metadata": raw_result["metadata"],
             "start_time": start_time,
             "end_time": end_time,
             "duration": end_time - start_time,
@@ -869,6 +888,10 @@ def run_eval_func(
         # The ledger already records RATE_LIMITED with no charge.
         raise
     except Exception as e:
+        if isinstance(e, MissingEvalResult):
+            # No result: record the error and reverse the reservation, so
+            # nothing is charged for an evaluation that produced no verdict.
+            record_eval_call_error(api_call_log_row, e)
         try:
             if api_call_log_row:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
