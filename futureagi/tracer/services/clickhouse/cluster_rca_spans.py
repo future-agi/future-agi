@@ -535,9 +535,7 @@ def _rca_text_search(
             f"AND {_RCA_TRACE_SCOPE} "
             f"AND ({logical[0]} OR {logical[1]} OR {_RCA_NAME_STATUS_MATCH})",
             "trace_id, start_time",
-            lambda query, params: _execute_logical_read(
-                query, params, surface=surface
-            ),
+            lambda query, params: _execute_logical_read(query, params, surface=surface),
             lambda query, params: _execute_logical_read(
                 query,
                 params,
