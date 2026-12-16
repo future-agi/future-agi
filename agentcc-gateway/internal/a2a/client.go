@@ -18,6 +18,30 @@ import (
 var errUnparseableAgentURL = errors.New("create request: the agent URL does not parse")
 
 // Client sends A2A messages to external agents.
+// httpStatusError records a non-200 HTTP response from a remote A2A agent.
+type httpStatusError struct {
+	statusCode int
+	body       string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("a2a http %d: %s", e.statusCode, e.body)
+}
+
+// rpcFailureError records a JSON-RPC error returned by a remote A2A agent.
+type rpcFailureError struct {
+	code     int
+	withCode bool
+	message  string
+}
+
+func (e *rpcFailureError) Error() string {
+	if e.withCode {
+		return fmt.Sprintf("a2a error %d: %s", e.code, e.message)
+	}
+	return fmt.Sprintf("a2a error: %s", e.message)
+}
+
 type Client struct {
 	httpClient *http.Client
 	agent      *Agent
@@ -77,7 +101,7 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, readErrorBody(resp.Body))
+		return nil, &httpStatusError{statusCode: resp.StatusCode, body: readErrorBody(resp.Body)}
 	}
 
 	// Parse JSON-RPC response.
@@ -87,7 +111,11 @@ func (c *Client) SendMessage(ctx context.Context, msg *Message) (*Task, error) {
 	}
 
 	if rpcResp.Error != nil {
-		return nil, fmt.Errorf("a2a error %d: %s", rpcResp.Error.Code, models.RedactForCaller(rpcResp.Error.Message))
+		return nil, &rpcFailureError{
+			code:     rpcResp.Error.Code,
+			withCode: true,
+			message:  models.RedactForCaller(rpcResp.Error.Message),
+		}
 	}
 
 	var task Task
@@ -128,7 +156,7 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("a2a http %d: %s", resp.StatusCode, readErrorBody(resp.Body))
+		return nil, &httpStatusError{statusCode: resp.StatusCode, body: readErrorBody(resp.Body)}
 	}
 
 	var rpcResp mcp.Message
@@ -136,7 +164,10 @@ func (c *Client) GetTask(ctx context.Context, taskID string) (*Task, error) {
 		return nil, err
 	}
 	if rpcResp.Error != nil {
-		return nil, fmt.Errorf("a2a error: %s", models.RedactForCaller(rpcResp.Error.Message))
+		return nil, &rpcFailureError{
+			code:    rpcResp.Error.Code,
+			message: models.RedactForCaller(rpcResp.Error.Message),
+		}
 	}
 
 	var task Task

@@ -3,6 +3,7 @@ import { Alert, Box, Button, Chip, Typography, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
+  useContext,
   useEffect,
   useRef,
   forwardRef,
@@ -12,6 +13,8 @@ import React, {
   useState,
 } from "react";
 import { useNavigate } from "react-router";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
@@ -86,6 +89,12 @@ const ObserveListView = forwardRef(
     const navigate = useNavigate();
     const theme = useTheme();
     const sdkUrls = useSdkUrls();
+    const role = useContext(AuthContext)?.role;
+    const canEditProject = role
+      ? Boolean(
+          RolePermission.OBSERVABILITY[PERMISSIONS.CREATE_EDIT_PROJECT][role],
+        )
+      : true;
 
     const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
     const [pageSize, setPageSize] = useState(
@@ -239,6 +248,7 @@ const ObserveListView = forwardRef(
               variant="list"
               listRefreshFailed={isError}
               onRetryList={() => refetch()}
+              readOnly={!canEditProject}
             />
           ),
         },
@@ -287,7 +297,7 @@ const ObserveListView = forwardRef(
           },
         },
       ],
-      [theme, isError, refetch],
+      [canEditProject, theme, isError, refetch],
     );
 
     /* Nothing traced yet — not a search or filter that matched nothing. */

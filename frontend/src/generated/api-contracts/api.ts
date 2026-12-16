@@ -89815,6 +89815,11 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -89822,7 +89827,7 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseSuccess =
@@ -89832,6 +89837,7 @@ export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseSuccess =
 export type simulateApiAlkSimulateRunTestsProvisionRunTestResponseError = (
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse400
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse404
+  | simulateApiAlkSimulateRunTestsProvisionRunTestResponse409
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponse500
   | simulateApiAlkSimulateRunTestsProvisionRunTestResponseDefault
 ) & {
@@ -89881,6 +89887,11 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse404 = {
   status: 404;
 };
 
+export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse409 = {
+  data: ApiTextErrorResponseApi;
+  status: 409;
+};
+
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
   data: ApiTextErrorResponseApi;
   status: 500;
@@ -89888,7 +89899,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponse500 = {
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 409 | 500>;
 };
 
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
@@ -89898,6 +89909,7 @@ export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseSuccess =
 export type simulateApiAlkSimulateRunTestsStartTestExecutionResponseError = (
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse400
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse404
+  | simulateApiAlkSimulateRunTestsStartTestExecutionResponse409
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponse500
   | simulateApiAlkSimulateRunTestsStartTestExecutionResponseDefault
 ) & {

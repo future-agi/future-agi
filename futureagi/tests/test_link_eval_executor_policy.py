@@ -109,11 +109,9 @@ def test_nsjail_does_not_forward_retired_link_setting_or_other_environment(tmp_p
         executor = load_executor()
         with (
             mock.patch.object(executor, "RUN_BASE_DIR", str(tmp_path)),
-            mock.patch.object(executor.subprocess, "run") as run,
+            mock.patch.object(executor, "_run_nsjail_bounded") as run,
         ):
-            run.return_value = types.SimpleNamespace(
-                stdout='{"status":"success","data":1}', stderr="", returncode=0
-            )
+            run.return_value = ('{"status":"success","data":1}', "", 0, False)
             executor._execute_python_nsjail(
                 "def evaluate(**kw): return 1", {"allowed_hosts": ["other.example"]}, 10
             )

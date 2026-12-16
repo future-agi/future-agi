@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "onfido"
-version: "1.0.0"
+version: "1.0.1"
 name: "Entrust Onfido"
 description: "AI-powered identity verification API for document checks, facial biometrics, and Studio workflows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://documentation.onfido.com/api/latest/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://documentation.onfido.com/api/latest/"

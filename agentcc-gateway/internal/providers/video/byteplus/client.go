@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/models"
 	"github.com/futureagi/agentcc-gateway/internal/netguard"
 	video "github.com/futureagi/agentcc-gateway/internal/providers/video"
 )
@@ -79,7 +80,8 @@ func (a *Adapter) call(ctx context.Context, method, id string, query url.Values,
 		return nil, resp.Header, &video.SchemaError{Field: "response.size"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, resp.Header, upstreamError(resp, raw, method == http.MethodPost)
+		redacted := []byte(models.RedactSecrets(string(raw), a.cfg.Provider.APIKey))
+		return nil, resp.Header, upstreamError(resp, redacted, method == http.MethodPost)
 	}
 	if out != nil {
 		if e = json.Unmarshal(raw, out); e != nil {
