@@ -106270,14 +106270,6 @@
                         "required": false,
                         "type": "string",
                         "format": "uuid"
-                    },
-                    {
-                        "name": "workspace_id",
-                        "in": "query",
-                        "description": "Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace.",
-                        "required": false,
-                        "type": "string",
-                        "format": "uuid"
                     }
                 ],
                 "responses": {
@@ -280862,8 +280854,7 @@
                 "turns",
                 "model",
                 "input_tokens",
-                "output_tokens",
-                "cost"
+                "output_tokens"
             ],
             "type": "object",
             "properties": {
@@ -280896,11 +280887,6 @@
                 "output_tokens": {
                     "title": "Output tokens",
                     "type": "integer",
-                    "x-nullable": true
-                },
-                "cost": {
-                    "title": "Cost",
-                    "type": "number",
                     "x-nullable": true
                 }
             }
@@ -281240,12 +281226,6 @@
                     "title": "Trace id",
                     "type": "string",
                     "minLength": 1
-                },
-                "code": {
-                    "title": "Code",
-                    "type": "string",
-                    "minLength": 1,
-                    "x-nullable": true
                 },
                 "root_causes": {
                     "type": "array",

@@ -57337,7 +57337,6 @@ export interface TraceSummaryApi {
   model: string;
   input_tokens: number;
   output_tokens: number;
-  cost: number;
 }
 
 export type TraceEvidenceApiFailReelItem = { [key: string]: string };
@@ -57440,8 +57439,6 @@ export interface DeepAnalysisResponseApi {
   status: string;
   /** @minLength 1 */
   trace_id: string;
-  /** @minLength 1 */
-  code?: string;
   root_causes: RootCauseApi[];
   recommendations: RecommendationApi[];
   /** @minLength 1 */
@@ -74422,10 +74419,6 @@ export type TracerFeedIssuesStatsListParams = {
 
 export type TracerFeedIssuesReadParams = {
   project_id?: string;
-  /**
-   * Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace.
-   */
-  workspace_id?: string;
 };
 
 export type TracerFeedIssuesOverviewListParams = {
