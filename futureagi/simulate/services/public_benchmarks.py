@@ -512,7 +512,11 @@ def _private_spec_from_listing(row: HarnessPrivateBenchmarkListing) -> Benchmark
             "Listed · Needs access"
             if (row.access_status or BenchmarkAccessStatus.NEEDS_ACCESS)
             == BenchmarkAccessStatus.NEEDS_ACCESS
-            else "Available"
+            else (
+                "Coming soon"
+                if row.access_status == BenchmarkAccessStatus.COMING_SOON
+                else "Available"
+            )
         ),
         access_note=row.access_note
         or "Private repository benchmark. Connect repository access before importing.",
@@ -701,8 +705,10 @@ def _catalog_entry_for_spec(
     entry = spec.as_catalog_dict()
     entry["source_mode"] = _default_source_mode(spec)
     entry["world_runtime"] = _default_world_runtime(spec)
+    is_builtin = spec.family != "private"
     catalog_meta = rl_catalog_seed.lookup_catalog_metadata(
         name=spec.id,
+        is_system=is_builtin,
         by_name=catalog_by_name,
         by_suite_digest=catalog_by_suite_digest,
     )
@@ -716,12 +722,10 @@ def _catalog_entry_for_spec(
         entry["attribution"] = catalog_meta["attribution"]
     else:
         spdx = str(spec.license or "").strip()
-        commercial_use = spdx in rl_catalog_seed.HOSTABLE_CORPUS_LICENSES
+        # Never infer commercial_use=True from a bare SPDX string without the catalog legal gate.
         entry["license_spdx"] = spdx or None
-        entry["license_label"] = (
-            rl_catalog_seed.license_label_for(spdx, commercial_use) if spdx else None
-        )
-        entry["commercial_use"] = commercial_use
+        entry["license_label"] = None
+        entry["commercial_use"] = None
         entry["backed_task_count"] = None
         entry["evaluation_only"] = bool(spec.test_only)
         entry["module"] = None

@@ -30,7 +30,7 @@ from typing import Any, cast
 import structlog
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Avg, Count, Exists, F, OuterRef, Q
+from django.db.models import Count, Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from simulate.models import HostedHarnessJob, HostedHarnessSecret, RlEvaluation
@@ -826,6 +826,7 @@ class Counts:
     passed: int = 0
     failed: int = 0
     reward_sum: float = 0.0
+    reward_count: int = 0
     ungraded_by: Counter = field(default_factory=Counter)
     per_task: dict[str, TaskCounts] = field(default_factory=dict)
     harness_episodes: list[dict[str, Any]] = field(default_factory=list)
@@ -853,6 +854,7 @@ class Counts:
             self.ungraded_by[code or "not_graded"] += 1
             return
         self.graded += 1
+        self.reward_count += 1
         self.reward_sum += float(reward)
         if reward >= 1.0:
             self.passed += 1
@@ -1136,6 +1138,7 @@ def _counts_of(evaluation: RlEvaluation) -> Counts:
             passed=evaluation.passed,
             failed=evaluation.failed,
             reward_sum=live.reward_sum,
+            reward_count=live.reward_count,
             ungraded_by=Counter(evaluation.ungraded_by or {}),
             per_task=live.per_task,
             harness_episodes=live.harness_episodes,
@@ -1173,17 +1176,9 @@ def _in_flight_of(evaluation: RlEvaluation) -> tuple[int, int]:
 def _mean_reward(
     evaluation: RlEvaluation, counts: Counts, *, rated: bool
 ) -> float | None:
-    if not rated or counts.graded <= 0:
+    if not rated or counts.graded <= 0 or counts.reward_count <= 0:
         return None
-    if evaluation.mode == POLICY_ONLY:
-        from simulate.models import RlEvaluationTrial
-
-        avg = evaluation.trial_rows.filter(
-            state=RlEvaluationTrial.State.GRADED,
-            reward__isnull=False,
-        ).aggregate(avg=Avg("reward"))["avg"]
-        return round(float(avg), 4) if avg is not None else None
-    return round(counts.reward_sum / counts.graded, 4)
+    return round(counts.reward_sum / counts.reward_count, 4)
 
 
 def evaluation_view(evaluation: RlEvaluation) -> dict[str, Any]:

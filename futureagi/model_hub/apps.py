@@ -97,6 +97,7 @@ OPERATOR_STARTUP_MUTATION_COMMANDS = frozenset(
         "update_usage_entries",
         "seed_system_personas",
         "seed_ready_environments",
+        "seed_rl_catalog",
         "purge_sql_results",
         "erase_metric_data",
         # Cloud receiver only: records one telemetry activation step.

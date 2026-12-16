@@ -881,6 +881,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
     }
     assert "change_vs_previous" not in row["held_out"]
 
@@ -926,6 +928,8 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
     }
 
     # 3. Held-out list + run filter + detail shape.
@@ -954,6 +958,9 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "pass_rate",
         "ci95",
         "coverage_too_low",
+        "harnesses",
+        "per_harness",
+        "mean_reward",
         "started_at",
         "ended_at",
     }

@@ -292,3 +292,184 @@ def test_withhold_call_detail_strips_all_four_phase2_replay_panels() -> None:
     assert isinstance(ve_after, dict)
     for key in ("document_grade", "geo_replay", "proof_trace", "aesthetic_verdict"):
         assert key not in ve_after
+
+
+def test_surface_summary_safe_float_not_shadowed_by_phase2_helper() -> None:
+    """Regression for G3-P0-1: two-arg _safe_float(raw_reset, -1.0) must never be shadowed."""
+    summary = browser_surface.surface_summary_from_metadata(
+        {
+            "surface": "browser",
+            "simulated_sites": [
+                {
+                    "name": "shop",
+                    "url": "http://127.0.0.1:8000",
+                    "reset_seconds": 4.5,
+                }
+            ],
+        }
+    )
+    assert summary is not None
+
+
+@pytest.mark.parametrize("is_terminal_value", [None, False, "missing"])
+def test_geo_replay_truth_gate_fails_closed_when_not_explicitly_terminal(
+    is_terminal_value: object,
+) -> None:
+    geo_payload: dict[str, object] = {
+        "minimap": {
+            "object_key": "geo/step1.png",
+            "reveal_truth": True,
+            "png_base64": "iVBORw0KGgo=",
+        },
+        "pins": [
+            {"lat": 35.6762, "lon": 139.6503, "label": "Guess Pin"},
+            {"lat": 35.68, "lon": 139.65, "label": "Ground Truth"},
+            {"lat": 35.681, "lon": 139.651, "label": "TRUTH_MARKER"},
+        ],
+        "truth": {"lat": 35.68, "lon": 139.65, "country": "Japan"},
+        "distance_km": 0.4,
+        "country_hit": True,
+        "region_hit": True,
+        "cost_ledger": {
+            "n_looks": 2,
+            "truth_lat": 35.68,
+            "referenceProof": "secret",
+        },
+        "attribution": {
+            "creator_username": "street_mapper",
+            "licence": "CC-BY-SA-4.0",
+            "source": "Mapillary",
+        },
+    }
+    if is_terminal_value != "missing":
+        geo_payload["is_terminal"] = is_terminal_value
+
+    call = SimpleNamespace(call_metadata={"alk_visual_artifacts": {"geo_replay": geo_payload}})
+    with patch.object(
+        browser_surface, "_resolve_media_url", side_effect=_resolve_passthrough
+    ):
+        evidence = browser_surface.build_visual_evidence(call)
+
+    assert evidence is not None
+    geo = evidence["geo_replay"]
+    assert geo["truth"] is None
+    assert geo["distance_km"] is None
+    assert geo["country_hit"] is None
+    assert geo["region_hit"] is None
+    assert geo["minimap"] is None
+    assert [p["label"] for p in geo["pins"]] == ["Guess Pin"]
+    assert geo["cost_ledger"] == {"n_looks": 2}
+
+
+def test_geo_replay_reveals_truth_only_when_is_terminal_is_true() -> None:
+    call = SimpleNamespace(
+        call_metadata={
+            "alk_visual_artifacts": {
+                "geo_replay": {
+                    "is_terminal": True,
+                    "pins": [
+                        {"lat": 35.6762, "lon": 139.6503, "label": "Guess"},
+                        {"lat": 35.68, "lon": 139.65, "label": "Truth"},
+                    ],
+                    "truth": {"lat": 35.68, "lon": 139.65, "country": "Japan"},
+                    "distance_km": 0.4,
+                    "country_hit": True,
+                }
+            }
+        }
+    )
+    evidence = browser_surface.build_visual_evidence(call)
+    assert evidence is not None
+    geo = evidence["geo_replay"]
+    assert geo["truth"] == {
+        "lat": 35.68,
+        "lon": 139.65,
+        "country": "Japan",
+        "subregion": None,
+    }
+    assert len(geo["pins"]) == 2
+    assert geo["distance_km"] == 0.4
+
+
+@pytest.mark.parametrize("held_out_value", ["missing", None, True])
+def test_proof_trace_omits_challenge_unless_held_out_is_explicitly_false(
+    held_out_value: object,
+) -> None:
+    payload: dict[str, object] = {
+        "verdict_line": "ok",
+        "challenge": "theorem blind_problem : 1 = 1 := by sorry",
+    }
+    if held_out_value != "missing":
+        payload["held_out"] = held_out_value
+    call = SimpleNamespace(call_metadata={"alk_visual_artifacts": {"proof_trace": payload}})
+    evidence = browser_surface.build_visual_evidence(call)
+    assert evidence is not None
+    assert "challenge" not in evidence["proof_trace"]
+
+
+def test_proof_trace_emits_challenge_when_held_out_is_false() -> None:
+    call = SimpleNamespace(
+        call_metadata={
+            "alk_visual_artifacts": {
+                "proof_trace": {
+                    "verdict_line": "ok",
+                    "held_out": False,
+                    "challenge": "theorem train_problem : 1 = 1 := by sorry",
+                }
+            }
+        }
+    )
+    evidence = browser_surface.build_visual_evidence(call)
+    assert evidence is not None
+    assert evidence["proof_trace"]["challenge"] == "theorem train_problem : 1 = 1 := by sorry"
+
+
+def test_aesthetic_verdict_and_strip_forbidden_keys_recurse_lists_tuples_and_mixed_case() -> None:
+    call = SimpleNamespace(
+        call_metadata={
+            "alk_visual_artifacts": {
+                "aesthetic_verdict": {
+                    "render_url": "https://cdn.example.com/art.png",
+                    "admissible": True,
+                    "breakdown": {
+                        "composition": 0.9,
+                        "reference_render": "gs://secret/ref.png",
+                        "referenceRender": "gs://secret/ref2.png",
+                        "Reference-Solution": "SECRET_SOL",
+                        "TRUTH": "SECRET_TRUTH",
+                        "Expected": "SECRET_EXP",
+                        "Gold": "SECRET_GOLD",
+                        "answer": "SECRET_ANS",
+                        "nested_list": [
+                            {"score": 0.8, "referenceProof": "SECRET_PROOF"},
+                        ],
+                        "nested_tuple": (
+                            {"score": 0.7, "goldProof": "SECRET_GOLD_PROOF", "marking_scheme": "SECRET_MS"},
+                        ),
+                    },
+                }
+            }
+        }
+    )
+    with patch.object(
+        browser_surface, "_resolve_media_url", side_effect=_resolve_passthrough
+    ):
+        evidence = browser_surface.build_visual_evidence(call)
+
+    assert evidence is not None
+    breakdown = evidence["aesthetic_verdict"]["breakdown"]
+    assert breakdown["composition"] == 0.9
+    assert breakdown["nested_list"] == [{"score": 0.8}]
+    assert breakdown["nested_tuple"] == ({"score": 0.7},)
+    serialized = str(breakdown)
+    for leaked in (
+        "gs://secret",
+        "SECRET_SOL",
+        "SECRET_TRUTH",
+        "SECRET_EXP",
+        "SECRET_GOLD",
+        "SECRET_ANS",
+        "SECRET_PROOF",
+        "SECRET_MS",
+    ):
+        assert leaked not in serialized

@@ -610,19 +610,18 @@ def _serialize_release_entry(
     catalog_meta = rl_catalog_seed.lookup_catalog_metadata(
         name=raw_name,
         suite_digest=base_suite_digest or None,
+        is_system=is_system,
         by_name=catalog_by_name,
         by_suite_digest=catalog_by_suite_digest,
     )
     if catalog_meta is None and benchmark_release:
         bench_spdx = str(benchmark_release.get("license") or "").strip()
         if bench_spdx:
-            bench_commercial = bench_spdx in rl_catalog_seed.HOSTABLE_CORPUS_LICENSES
+            # Never infer commercial_use=True from a bare SPDX string without the catalog legal gate.
             catalog_meta = {
                 "license_spdx": bench_spdx,
-                "license_label": rl_catalog_seed.license_label_for(
-                    bench_spdx, bench_commercial
-                ),
-                "commercial_use": bench_commercial,
+                "license_label": None,
+                "commercial_use": None,
                 "backed_task_count": tasks_count,
                 "upstream_total_tasks": benchmark_release.get("upstream_total_tasks"),
                 "evaluation_only": bool(benchmark_release.get("test_only", False)),

@@ -49,6 +49,7 @@ from simulate.models import (
     HostedHarnessSecret,
 )
 from simulate.models.harness_versioning import TaskSplit
+from simulate.models.rl_catalog import HOSTABLE_CORPUS_LICENSES
 from simulate.services.hosted_harness import HostedHarnessError
 from tfc.utils.ssrf_guard import BodyTooLarge, SsrfBlocked, safe_fetch
 
@@ -59,15 +60,6 @@ CORPUS_DOCUMENT_SCHEMA = "futureagi.corpus.v1"
 CORPUS_LOCK_SCHEMA = "futureagi.corpus-release-lock.v1"
 CORPUS_PROOF_ENGINE = "corpus_index"
 
-HOSTABLE_CORPUS_LICENSES: frozenset[str] = frozenset(
-    {
-        "CC0-1.0",
-        "CC-BY-4.0",
-        "CC-BY-SA-4.0",
-        "Apache-2.0",
-        "MIT",
-    }
-)
 BYO_ONLY_CORPUS_LICENSES: frozenset[str] = frozenset({"CC-BY-NC-4.0"})
 
 MAX_CORPUS_SOURCES = 5_000

@@ -15,7 +15,9 @@ export const HOSTABLE_CORPUS_LICENSES = new Set([
  */
 export function isCommerciallyCleanHosted({ spdx, commercialUse }) {
   const cleaned = typeof spdx === "string" ? spdx.trim() : "";
-  return Boolean(commercialUse && cleaned && HOSTABLE_CORPUS_LICENSES.has(cleaned));
+  return Boolean(
+    commercialUse === true && cleaned && HOSTABLE_CORPUS_LICENSES.has(cleaned),
+  );
 }
 
 /**

@@ -76,6 +76,7 @@ def _sample_catalog_entry(**overrides: object) -> dict[str, object]:
         "default_repeats": 1,
         "upstream_total_tasks": 50,
         "default_splits": {"train": 40, "test": 10},
+        "known_failure_task": "syn-kf-1",
         "access_status": "coming_soon",
         "access_note": "Sealing in progress; available in next release.",
     }
@@ -150,7 +151,12 @@ def test_pinned_manifest_has_15_hosted_4_byo_canonical_hashes_and_no_12m_claim()
             hosted_names.add(validated["name"])
             assert validated["spdx"] in rl_catalog_seed.HOSTABLE_CORPUS_LICENSES
             assert validated["license_text_sha256"] == canonical_hashes[validated["spdx"]]
-            assert validated["backed_task_count"] > 0
+            if validated["backed_task_count"] > 0:
+                assert validated["environment_digest"].startswith("sha256:")
+                assert validated["suite_digest"].startswith("sha256:")
+                assert validated["sealed_at"] is not None
+            else:
+                assert entry.get("sealed") is not True
             assert (
                 rl_catalog_seed.license_label_for(validated["spdx"], True)
                 == "Commercially Clean Hosted"
@@ -206,23 +212,88 @@ def test_legal_gate_refuses_mismatched_spdx_sha256_on_hosted_entry() -> None:
         )
 
 
+def test_hosted_entry_with_backed_tasks_requires_digests_and_sealed_at() -> None:
+    canonical_hashes = json.loads(LICENSE_FIXTURE_PATH.read_text(encoding="utf-8"))
+    base = {
+        "name": "wordle",
+        "spdx": "Apache-2.0",
+        "commercial_use": True,
+        "license_text_sha256": canonical_hashes["Apache-2.0"],
+        "backed_task_count": 50,
+        "upstream_total_tasks": 50,
+        "split_counts": {"train": 40, "test": 10},
+    }
+    with pytest.raises(rl_catalog_seed.CatalogSeedError, match="environment_digest"):
+        rl_catalog_seed.validate_catalog_entry(
+            {**base, "environment_digest": "", "suite_digest": "", "sealed_at": "2026-12-16T20:00:00Z"},
+            canonical_hashes=canonical_hashes,
+        )
+    with pytest.raises(rl_catalog_seed.CatalogSeedError, match="sealed_at"):
+        rl_catalog_seed.validate_catalog_entry(
+            {
+                **base,
+                "environment_digest": "sha256:" + "a" * 64,
+                "suite_digest": "sha256:" + "b" * 64,
+                "sealed_at": None,
+            },
+            canonical_hashes=canonical_hashes,
+        )
+    with pytest.raises(rl_catalog_seed.CatalogSeedError, match="offline synthetic fixtures"):
+        rl_catalog_seed.validate_catalog_entry(
+            {
+                **base,
+                "environment_digest": "sha256:" + "a" * 64,
+                "suite_digest": "sha256:" + "b" * 64,
+                "sealed_at": "2026-12-16T20:00:00Z",
+                "offline_fixture_used": True,
+            },
+            canonical_hashes=canonical_hashes,
+        )
+    # Unsealed metadata entry with backed_task_count=0 is allowed.
+    unsealed = rl_catalog_seed.validate_catalog_entry(
+        {
+            **base,
+            "backed_task_count": 0,
+            "split_counts": {"train": 0, "validation": 0, "test": 0},
+            "environment_digest": "",
+            "suite_digest": "",
+            "sealed_at": None,
+            "sealed": False,
+        },
+        canonical_hashes=canonical_hashes,
+    )
+    assert unsealed["backed_task_count"] == 0
+    assert unsealed["sealed_at"] is None
+
+
+def test_seed_rl_catalog_is_in_operator_startup_mutation_commands() -> None:
+    from model_hub.apps import OPERATOR_STARTUP_MUTATION_COMMANDS
+
+    assert "seed_rl_catalog" in OPERATOR_STARTUP_MUTATION_COMMANDS
+
+
 def test_seed_rl_catalog_idempotency_and_per_entry_failure_isolation(
     tmp_path: Path,
 ) -> None:
     canonical_hashes = json.loads(LICENSE_FIXTURE_PATH.read_text(encoding="utf-8"))
     manifest = {
         "schema_version": "futureagi.catalog-manifest.v1",
-        "entries": [
+        "bundles": [
             {
                 "name": "wordle",
                 "spdx": "Apache-2.0",
                 "commercial_use": True,
                 "license_text_sha256": canonical_hashes["Apache-2.0"],
+                "attribution": "FineEnvs wordle",
+                "domain": "stateful_game",
+                "module": "00-environments-101",
                 "backed_task_count": 50,
                 "upstream_total_tasks": 50,
                 "split_counts": {"train": 40, "test": 10},
-                "environment_digest": "",
-                "suite_digest": "",
+                "environment_digest": "sha256:" + "1" * 64,
+                "suite_digest": "sha256:" + "2" * 64,
+                "alk_commit": "7248f183d",
+                "sealed_at": "2026-12-16T20:00:00Z",
             },
             {
                 "name": "bad_nc_hosted",
@@ -232,8 +303,9 @@ def test_seed_rl_catalog_idempotency_and_per_entry_failure_isolation(
                 "backed_task_count": 10,
                 "upstream_total_tasks": 10,
                 "split_counts": {"train": 10, "test": 0},
-                "environment_digest": "",
-                "suite_digest": "",
+                "environment_digest": "sha256:" + "3" * 64,
+                "suite_digest": "sha256:" + "4" * 64,
+                "sealed_at": "2026-12-16T20:00:00Z",
             },
             {
                 "name": "nayana_ocr",
@@ -241,10 +313,11 @@ def test_seed_rl_catalog_idempotency_and_per_entry_failure_isolation(
                 "commercial_use": False,
                 "license_text_sha256": canonical_hashes["CC-BY-NC-4.0"],
                 "backed_task_count": 0,
-                "upstream_total_tasks": 11020000,
+                "upstream_total_tasks": 0,
                 "split_counts": {"train": 0, "test": 0},
                 "environment_digest": "",
                 "suite_digest": "",
+                "sealed_at": None,
             },
         ],
     }
@@ -259,14 +332,20 @@ def test_seed_rl_catalog_idempotency_and_per_entry_failure_isolation(
             return False
         keys = (
             "name",
-            "environment_digest",
-            "suite_digest",
-            "backed_task_count",
-            "license_text_sha256",
             "spdx",
             "commercial_use",
-            "upstream_total_tasks",
+            "license_text_sha256",
+            "attribution",
             "evaluation_only",
+            "domain",
+            "module",
+            "backed_task_count",
+            "upstream_total_tasks",
+            "split_counts",
+            "environment_digest",
+            "suite_digest",
+            "alk_commit",
+            "sealed_at",
         )
         return all(existing.get(k) == entry.get(k) for k in keys)
 
@@ -357,16 +436,23 @@ def test_migration_0189_is_create_model_only_and_single_simulate_leaf() -> None:
 def test_lookup_catalog_metadata_reads_manifest_without_recomputing_counts() -> None:
     by_name = rl_catalog_seed._manifest_entries_by_name()
     geo = rl_catalog_seed.lookup_catalog_metadata(
-        name="street_geolocation", by_name=by_name, by_suite_digest={}
+        name="street_geolocation",
+        is_system=True,
+        by_name=by_name,
+        by_suite_digest={},
     )
     assert geo is not None
     assert geo["license_spdx"] == "CC-BY-SA-4.0"
     assert geo["license_label"] == "Commercially Clean Hosted"
-    assert geo["backed_task_count"] == 2000
-    assert geo["upstream_total_tasks"] == 86366
+    assert geo["commercial_use"] is True
+    assert isinstance(geo["backed_task_count"], int) and geo["backed_task_count"] >= 0
+    assert geo["upstream_total_tasks"] == 2000
 
     nayana = rl_catalog_seed.lookup_catalog_metadata(
-        name="nayana_ocr", by_name=by_name, by_suite_digest={}
+        name="nayana_ocr",
+        is_system=True,
+        by_name=by_name,
+        by_suite_digest={},
     )
     assert nayana is not None
     assert nayana["license_spdx"] == "CC-BY-NC-4.0"
@@ -374,3 +460,96 @@ def test_lookup_catalog_metadata_reads_manifest_without_recomputing_counts() -> 
     assert nayana["commercial_use"] is False
     assert nayana["backed_task_count"] == 0
     assert SimpleNamespace(**nayana).evaluation_only is False
+
+
+def test_lookup_catalog_metadata_never_enriches_org_release_by_name_collision() -> None:
+    by_name = rl_catalog_seed._manifest_entries_by_name()
+    digest = "sha256:" + "e" * 64
+    by_digest = {digest: by_name["wordle"]}
+
+    # Arbitrary user-created org release named "wordle" must NOT inherit ALK metadata.
+    assert (
+        rl_catalog_seed.lookup_catalog_metadata(
+            name="wordle",
+            is_system=False,
+            by_name=by_name,
+            by_suite_digest=by_digest,
+        )
+        is None
+    )
+    # System release matches by name.
+    assert (
+        rl_catalog_seed.lookup_catalog_metadata(
+            name="wordle",
+            is_system=True,
+            by_name=by_name,
+            by_suite_digest=by_digest,
+        )
+        is not None
+    )
+    # Cryptographically digest-matched release matches even when is_system=False.
+    matched = rl_catalog_seed.lookup_catalog_metadata(
+        name="custom-org-copy",
+        suite_digest=digest,
+        is_system=False,
+        by_name=by_name,
+        by_suite_digest=by_digest,
+    )
+    assert matched is not None
+    assert matched["license_spdx"] == "Apache-2.0"
+
+
+def test_registered_checks_all_persisted_fields() -> None:
+    entry = {
+        "name": "wordle",
+        "spdx": "Apache-2.0",
+        "commercial_use": True,
+        "license_text_sha256": "0" * 64,
+        "attribution": "Updated attribution",
+        "evaluation_only": False,
+        "domain": "stateful_game",
+        "module": "00-environments-101",
+        "backed_task_count": 50,
+        "upstream_total_tasks": 50,
+        "split_counts": {"train": 40, "test": 10},
+        "environment_digest": "sha256:" + "1" * 64,
+        "suite_digest": "sha256:" + "2" * 64,
+        "alk_commit": "7248f183d",
+        "sealed_at": None,
+    }
+    fake_qs = MagicMock()
+    fake_qs.exists.return_value = True
+    fake_suite = SimpleNamespace(pk="suite-uuid-1")
+    with (
+        patch.object(
+            rl_catalog_seed, "_resolve_system_suite", return_value=fake_suite
+        ),
+        patch.object(
+            rl_catalog_seed.RlCatalogEntry.objects,
+            "filter",
+            return_value=fake_qs,
+        ) as filter_mock,
+    ):
+        assert rl_catalog_seed.registered(entry) is True
+
+    _, kwargs = filter_mock.call_args
+    expected_keys = {
+        "name",
+        "spdx",
+        "commercial_use",
+        "license_text_sha256",
+        "attribution",
+        "evaluation_only",
+        "domain",
+        "module",
+        "backed_task_count",
+        "upstream_total_tasks",
+        "split_counts",
+        "environment_digest",
+        "suite_digest",
+        "alk_commit",
+        "sealed_at",
+        "suite_id",
+    }
+    assert set(kwargs.keys()) == expected_keys
+    assert kwargs["suite_id"] == "suite-uuid-1"

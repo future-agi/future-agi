@@ -1708,14 +1708,27 @@ def _extract_source_scenario_persona(
     return None
 
 
-_DOCUMENT_GRADE_FORBIDDEN_KEYS: frozenset[str] = frozenset(
+_COMMON_SECRET_FORBIDDEN_KEYS: frozenset[str] = frozenset(
+    {
+        "reference_proof",
+        "gold_proof",
+        "reference_solution",
+        "marking_scheme",
+        "reference_render",
+        "reference_render_path",
+        "truth",
+        "expected",
+        "gold",
+        "answer",
+    }
+)
+
+_DOCUMENT_GRADE_FORBIDDEN_KEYS: frozenset[str] = _COMMON_SECRET_FORBIDDEN_KEYS | frozenset(
     {
         "reference",
         "reference_document",
         "reference_text",
         "reference_path",
-        "reference_render",
-        "reference_render_path",
         "reference_png",
         "secret_path",
         "secret_paths",
@@ -1726,47 +1739,59 @@ _DOCUMENT_GRADE_FORBIDDEN_KEYS: frozenset[str] = frozenset(
     }
 )
 
-_PROOF_TRACE_FORBIDDEN_KEYS: frozenset[str] = frozenset(
+_PROOF_TRACE_FORBIDDEN_KEYS: frozenset[str] = _COMMON_SECRET_FORBIDDEN_KEYS | frozenset(
     {
-        "reference_proof",
-        "gold_proof",
-        "reference_solution",
         "ground_truth_solution",
-        "marking_scheme",
         "oai_reference_proof",
         "oai_proof",
         "gold_solution",
     }
 )
 
+_AESTHETIC_FORBIDDEN_KEYS: frozenset[str] = (
+    _DOCUMENT_GRADE_FORBIDDEN_KEYS | _PROOF_TRACE_FORBIDDEN_KEYS
+)
+
 _DESIGNWORLD_EDITORS: frozenset[str] = frozenset(
     {"figma", "canva", "photoshop", "powerpoint", "slides", "inkscape"}
 )
 
-_VISUAL_EVIDENCE_WITHHOLD_KEYS: tuple[str, ...] = (
+VISUAL_EVIDENCE_WITHHOLD_KEYS: tuple[str, ...] = (
     "document_grade",
     "geo_replay",
     "proof_trace",
     "aesthetic_verdict",
 )
 
+_CAMEL_BOUNDARY_1_RE = re.compile(r"(.)([A-Z][a-z]+)")
+_CAMEL_BOUNDARY_2_RE = re.compile(r"([a-z0-9])([A-Z])")
+
+
+def _normalize_forbidden_key(key: str) -> str:
+    """Normalize arbitrary key casing/separators (camelCase, kebab-case, UPPER) to snake_case."""
+    snake = _CAMEL_BOUNDARY_1_RE.sub(r"\1_\2", key)
+    snake = _CAMEL_BOUNDARY_2_RE.sub(r"\1_\2", snake)
+    return snake.lower().replace("-", "_").strip()
+
 
 def _strip_forbidden_keys(value: Any, forbidden: frozenset[str]) -> Any:
-    """Recursively remove any mapping key whose lowercase name is in ``forbidden``."""
+    """Recursively remove any mapping key whose normalized snake_case name is in ``forbidden``."""
     if isinstance(value, Mapping):
         cleaned: dict[str, Any] = {}
         for key, item in value.items():
             key_str = str(key)
-            if key_str.lower() in forbidden:
+            if _normalize_forbidden_key(key_str) in forbidden:
                 continue
             cleaned[key_str] = _strip_forbidden_keys(item, forbidden)
         return cleaned
     if isinstance(value, list):
         return [_strip_forbidden_keys(item, forbidden) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_strip_forbidden_keys(item, forbidden) for item in value)
     return value
 
 
-def _safe_float(value: Any) -> float | None:
+def _finite_float_or_none(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None
     try:
@@ -1799,10 +1824,10 @@ def _sanitize_document_grade(raw: Any) -> dict[str, Any] | None:
                     if item.get("matched_id") is not None
                     else None
                 ),
-                "score": _safe_float(item.get("score")),
-                "content": _safe_float(item.get("content")),
-                "geometry": _safe_float(item.get("geometry")),
-                "style": _safe_float(item.get("style")),
+                "score": _finite_float_or_none(item.get("score")),
+                "content": _finite_float_or_none(item.get("content")),
+                "geometry": _finite_float_or_none(item.get("geometry")),
+                "style": _finite_float_or_none(item.get("style")),
                 "note": str(item.get("note") or ""),
             }
             elements.append(elem)
@@ -1812,13 +1837,19 @@ def _sanitize_document_grade(raw: Any) -> dict[str, Any] | None:
 
     raw_terms = stripped.get("terms")
     terms_src = raw_terms if isinstance(raw_terms, Mapping) else stripped
-    structure = _safe_float(stripped.get("structure", terms_src.get("structure")))
-    visual = _safe_float(stripped.get("visual", terms_src.get("visual")))
-    order = _safe_float(stripped.get("order", terms_src.get("order")))
-    background = _safe_float(stripped.get("background", terms_src.get("background")))
-    coverage = _safe_float(stripped.get("coverage", terms_src.get("coverage")))
-    gate = _safe_float(stripped.get("gate"))
-    total = _safe_float(stripped.get("total", stripped.get("score")))
+    structure = _finite_float_or_none(
+        stripped.get("structure", terms_src.get("structure"))
+    )
+    visual = _finite_float_or_none(stripped.get("visual", terms_src.get("visual")))
+    order = _finite_float_or_none(stripped.get("order", terms_src.get("order")))
+    background = _finite_float_or_none(
+        stripped.get("background", terms_src.get("background"))
+    )
+    coverage = _finite_float_or_none(
+        stripped.get("coverage", terms_src.get("coverage"))
+    )
+    gate = _finite_float_or_none(stripped.get("gate"))
+    total = _finite_float_or_none(stripped.get("total", stripped.get("score")))
 
     out: dict[str, Any] = {
         "editor": editor,
@@ -1851,37 +1882,61 @@ def _sanitize_document_grade(raw: Any) -> dict[str, Any] | None:
     return out
 
 
+def _pin_mentions_truth(pin: Mapping[str, Any]) -> bool:
+    for field_name in ("label", "kind", "type", "role"):
+        raw_val = pin.get(field_name)
+        if raw_val is not None and "truth" in str(raw_val).lower():
+            return True
+    return False
+
+
 def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
-    """Sanitize GeoGuesser ``geo_replay`` payload with terminal-only truth and mandatory attribution."""
+    """Sanitize GeoGuesser ``geo_replay`` payload with fail-closed terminal-only truth and mandatory attribution."""
     if not isinstance(raw, Mapping):
         return None
 
     raw_minimap = raw.get("minimap")
+
+    # Fail-closed truth gate: reveal truth ONLY when is_terminal is explicitly True
+    # and neither the payload nor the minimap explicitly requests hiding truth.
+    reveal_truth = raw.get("is_terminal") is True
+    if raw.get("reveal_truth") is False:
+        reveal_truth = False
+    if isinstance(raw_minimap, Mapping) and raw_minimap.get("reveal_truth") is False:
+        reveal_truth = False
+
     minimap: dict[str, Any] | None = None
     if isinstance(raw_minimap, Mapping):
-        mm_key = raw_minimap.get("object_key")
-        mm_url = _resolve_media_url(
-            str(raw_minimap.get("url") or raw_minimap.get("render_url") or ""),
-            mm_key if isinstance(mm_key, str) else None,
-        )
-        minimap = {}
-        if mm_url:
-            minimap["url"] = mm_url
-        if raw_minimap.get("width") is not None:
-            minimap["width"] = _safe_int(raw_minimap.get("width"), 0, min_value=0)
-        if raw_minimap.get("height") is not None:
-            minimap["height"] = _safe_int(raw_minimap.get("height"), 0, min_value=0)
-        if isinstance(raw_minimap.get("mime_type"), str):
-            minimap["mime_type"] = raw_minimap["mime_type"]
-        if isinstance(raw_minimap.get("sha256"), str):
-            minimap["sha256"] = raw_minimap["sha256"]
-        if isinstance(raw_minimap.get("reveal_truth"), bool):
-            minimap["reveal_truth"] = raw_minimap["reveal_truth"]
-        if (
-            isinstance(raw_minimap.get("png_base64"), str)
-            and raw_minimap["png_base64"].strip()
-        ):
-            minimap["png_base64"] = raw_minimap["png_base64"].strip()
+        if not reveal_truth and raw_minimap.get("reveal_truth") is True:
+            # Minimap image itself was rendered with truth markers; withhold while non-terminal.
+            minimap = None
+        else:
+            mm_key = raw_minimap.get("object_key")
+            mm_url = _resolve_media_url(
+                str(raw_minimap.get("url") or raw_minimap.get("render_url") or ""),
+                mm_key if isinstance(mm_key, str) else None,
+            )
+            minimap = {}
+            if mm_url:
+                minimap["url"] = mm_url
+            if raw_minimap.get("width") is not None:
+                minimap["width"] = _safe_int(raw_minimap.get("width"), 0, min_value=0)
+            if raw_minimap.get("height") is not None:
+                minimap["height"] = _safe_int(raw_minimap.get("height"), 0, min_value=0)
+            if isinstance(raw_minimap.get("mime_type"), str):
+                minimap["mime_type"] = raw_minimap["mime_type"]
+            if isinstance(raw_minimap.get("sha256"), str):
+                minimap["sha256"] = raw_minimap["sha256"]
+            if isinstance(raw_minimap.get("reveal_truth"), bool):
+                minimap["reveal_truth"] = (
+                    raw_minimap["reveal_truth"] if reveal_truth else False
+                )
+            if (
+                reveal_truth
+                and isinstance(raw_minimap.get("png_base64"), str)
+                and raw_minimap["png_base64"].strip()
+            ):
+                minimap["png_base64"] = raw_minimap["png_base64"].strip()
     elif isinstance(raw.get("minimap_url"), str) or isinstance(
         raw.get("minimap_object_key"), str
     ):
@@ -1893,19 +1948,15 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
         if mm_url:
             minimap = {"url": mm_url}
 
-    reveal_truth = True
-    if raw.get("is_terminal") is False or raw.get("reveal_truth") is False:
-        reveal_truth = False
-    if isinstance(raw_minimap, Mapping) and raw_minimap.get("reveal_truth") is False:
-        reveal_truth = False
-
     pins: list[dict[str, Any]] = []
     if isinstance(raw.get("pins"), list):
         for pin in raw["pins"][:100]:
             if not isinstance(pin, Mapping):
                 continue
-            lat = _safe_float(pin.get("lat"))
-            lon = _safe_float(pin.get("lon"))
+            if not reveal_truth and _pin_mentions_truth(pin):
+                continue
+            lat = _finite_float_or_none(pin.get("lat"))
+            lon = _finite_float_or_none(pin.get("lon"))
             if lat is None or lon is None:
                 continue
             pin_out: dict[str, Any] = {"lat": lat, "lon": lon}
@@ -1917,19 +1968,20 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw.get("guess"), Mapping):
         g = raw["guess"]
         guess_out = {
-            "lat": _safe_float(g.get("lat")),
-            "lon": _safe_float(g.get("lon")),
+            "lat": _finite_float_or_none(g.get("lat")),
+            "lon": _finite_float_or_none(g.get("lon")),
             "country": str(g["country"]) if g.get("country") else None,
         }
-        if _safe_float(g.get("confidence")) is not None:
-            guess_out["confidence"] = _safe_float(g.get("confidence"))
+        confidence = _finite_float_or_none(g.get("confidence"))
+        if confidence is not None:
+            guess_out["confidence"] = confidence
 
     truth_out: dict[str, Any] | None = None
     raw_truth = raw.get("truth") or raw.get("truth_marker")
     if reveal_truth and isinstance(raw_truth, Mapping):
         truth_out = {
-            "lat": _safe_float(raw_truth.get("lat")),
-            "lon": _safe_float(raw_truth.get("lon")),
+            "lat": _finite_float_or_none(raw_truth.get("lat")),
+            "lon": _finite_float_or_none(raw_truth.get("lon")),
             "country": str(raw_truth["country"]) if raw_truth.get("country") else None,
             "subregion": (
                 str(raw_truth["subregion"]) if raw_truth.get("subregion") else None
@@ -1938,11 +1990,16 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
 
     cost_ledger: dict[str, Any] | None = None
     if isinstance(raw.get("cost_ledger"), Mapping):
-        cost_ledger = {
-            str(k): v
-            for k, v in raw["cost_ledger"].items()
-            if isinstance(v, (int, float, str, bool)) or v is None
-        }
+        sanitized_ledger = _strip_forbidden_keys(
+            raw["cost_ledger"], _COMMON_SECRET_FORBIDDEN_KEYS
+        )
+        if isinstance(sanitized_ledger, Mapping):
+            cost_ledger = {
+                str(k): v
+                for k, v in sanitized_ledger.items()
+                if (isinstance(v, (int, float, str, bool)) or v is None)
+                and (reveal_truth or "truth" not in _normalize_forbidden_key(str(k)))
+            }
 
     raw_attr = raw.get("attribution")
     attribution: dict[str, Any]
@@ -1986,19 +2043,21 @@ def _sanitize_geo_replay(raw: Any) -> dict[str, Any] | None:
         "pins": pins,
         "guess": guess_out,
         "truth": truth_out,
-        "distance_km": _safe_float(raw.get("distance_km")),
+        "distance_km": _finite_float_or_none(raw.get("distance_km")) if reveal_truth else None,
         "verdict": str(raw["verdict"]) if raw.get("verdict") else None,
         "country_hit": (
             bool(raw["country_hit"])
-            if isinstance(raw.get("country_hit"), bool)
+            if reveal_truth and isinstance(raw.get("country_hit"), bool)
             else None
         ),
         "region_hit": (
-            bool(raw["region_hit"]) if isinstance(raw.get("region_hit"), bool) else None
+            bool(raw["region_hit"])
+            if reveal_truth and isinstance(raw.get("region_hit"), bool)
+            else None
         ),
-        "base_score": _safe_float(raw.get("base_score")),
-        "action_cost": _safe_float(raw.get("action_cost")),
-        "reward": _safe_float(raw.get("reward")),
+        "base_score": _finite_float_or_none(raw.get("base_score")),
+        "action_cost": _finite_float_or_none(raw.get("action_cost")),
+        "reward": _finite_float_or_none(raw.get("reward")),
         "cost_ledger": cost_ledger,
         "attribution": attribution,
     }
@@ -2050,7 +2109,7 @@ def _sanitize_proof_trace(raw: Any) -> dict[str, Any] | None:
         "status": str(stripped["status"]) if stripped.get("status") else None,
         "outcome": str(stripped["outcome"]) if stripped.get("outcome") else None,
     }
-    if stripped.get("challenge") and not stripped.get("held_out"):
+    if stripped.get("challenge") and stripped.get("held_out") is False:
         out["challenge"] = str(stripped["challenge"])
     if isinstance(stripped.get("comparator_exit_code"), int) and not isinstance(
         stripped.get("comparator_exit_code"), bool
@@ -2108,13 +2167,17 @@ def _sanitize_aesthetic_verdict(raw: Any) -> dict[str, Any] | None:
         ),
         "admissible": admissible,
         "violations": violations,
-        "paint_fraction": _safe_float(raw.get("paint_fraction")),
+        "paint_fraction": _finite_float_or_none(raw.get("paint_fraction")),
         "judge_id": str(raw["judge_id"]) if raw.get("judge_id") else None,
         "judged": bool(raw.get("judged", False)),
         "quality_scored": bool(raw.get("quality_scored", False)),
     }
     if isinstance(raw.get("breakdown"), Mapping):
-        out["breakdown"] = dict(raw["breakdown"])
+        sanitized_breakdown = _strip_forbidden_keys(
+            raw["breakdown"], _AESTHETIC_FORBIDDEN_KEYS
+        )
+        if isinstance(sanitized_breakdown, dict):
+            out["breakdown"] = sanitized_breakdown
     return out
 
 

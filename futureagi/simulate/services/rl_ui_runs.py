@@ -492,18 +492,23 @@ def catalog_metadata_for_target(target: UiTarget) -> dict[str, Any]:
     """Read-only license and backed-count metadata for a resolved RL UI target.
 
     Reads ``RlCatalogEntry`` / pinned manifest without recomputing task counts or writing DB rows.
+    Only enriches system/builtin or digest-matched releases; arbitrary org-owned environments
+    never inherit ALK license badges or counts by name collision.
     """
     from simulate.services import rl_catalog_seed
 
-    suite_digest = getattr(target.suite_release, "digest", None) or None
+    suite = target.suite_release
+    suite_digest = getattr(suite, "digest", None) or None
+    is_system = suite is not None and getattr(suite, "organization_id", None) is None
     candidate_name = (
-        getattr(target.suite_release, "name", None)
-        or target.env_name
-        or None
+        (getattr(suite, "name", None) or target.env_name or None)
+        if is_system
+        else None
     )
     meta = rl_catalog_seed.lookup_catalog_metadata(
         name=candidate_name,
         suite_digest=suite_digest,
+        is_system=is_system,
     )
     if meta is not None:
         return meta

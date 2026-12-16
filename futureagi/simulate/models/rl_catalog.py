@@ -11,7 +11,7 @@ import uuid
 
 from django.db import models
 
-HOSTABLE_CATALOG_LICENSES: frozenset[str] = frozenset(
+HOSTABLE_CORPUS_LICENSES: frozenset[str] = frozenset(
     {
         "Apache-2.0",
         "MIT",
@@ -20,6 +20,7 @@ HOSTABLE_CATALOG_LICENSES: frozenset[str] = frozenset(
         "CC-BY-SA-4.0",
     }
 )
+HOSTABLE_CATALOG_LICENSES: frozenset[str] = HOSTABLE_CORPUS_LICENSES
 
 
 class RlCatalogEntry(models.Model):

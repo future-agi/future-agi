@@ -24,29 +24,17 @@ from django.db import DatabaseError, transaction
 from django.utils.dateparse import parse_datetime
 
 from simulate.models import HarnessSuiteRelease, RlCatalogEntry
+from simulate.models.rl_catalog import HOSTABLE_CORPUS_LICENSES
 
 logger = structlog.get_logger(__name__)
 
 PINNED_MANIFEST_PATH = Path(__file__).resolve().parents[1] / "rl_catalog_manifest.json"
 CANONICAL_SPDX_FIXTURE_PATH = (
-    Path(__file__).resolve().parents[1]
-    / "tests"
-    / "fixtures"
-    / "license_text_sha256.json"
+    Path(__file__).resolve().parents[1] / "data" / "license_text_sha256.json"
 )
 SCHEMA_VERSION = "futureagi.catalog-manifest.v1"
 
-HOSTABLE_CORPUS_LICENSES: frozenset[str] = frozenset(
-    {
-        "Apache-2.0",
-        "MIT",
-        "CC0-1.0",
-        "CC-BY-4.0",
-        "CC-BY-SA-4.0",
-    }
-)
-
-# Canonical SPDX license text SHA-256 digests (LF line endings, synced with ALK & test fixture).
+# Canonical SPDX license text SHA-256 digests (LF line endings, synced with ALK & data fixture).
 CANONICAL_SPDX_SHA256: dict[str, str] = {
     "Apache-2.0": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff",
     "CC-BY-4.0": "d557539df68e771cc1eedcc91d13f70fca930e508d11eedcafa4b15db49e3744",
@@ -95,8 +83,12 @@ def canonical_spdx_sha256_map(
             loaded = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict) and loaded:
                 return {str(k): str(v) for k, v in loaded.items()}
-        except (OSError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            logger.warning(
+                "rl_catalog_spdx_fixture_unreadable",
+                path=str(path),
+                error=str(exc) or type(exc).__name__,
+            )
     return dict(CANONICAL_SPDX_SHA256)
 
 
@@ -221,6 +213,24 @@ def validate_catalog_entry(
             f"{name}: BYO-only entry must have backed_task_count=0, got {backed_task_count}"
         )
 
+    sealed_at = _parse_sealed_at(entry.get("sealed_at"))
+    is_sealed = entry.get("sealed") is True
+    if commercial_use and (backed_task_count > 0 or is_sealed):
+        if not env_digest or not suite_digest:
+            raise CatalogSeedError(
+                f"{name}: hosted entry with backed_task_count={backed_task_count} "
+                f"requires non-empty environment_digest and suite_digest"
+            )
+        if sealed_at is None:
+            raise CatalogSeedError(
+                f"{name}: hosted entry with backed_task_count={backed_task_count} "
+                f"requires non-null sealed_at"
+            )
+        if entry.get("offline_fixture_used") is True:
+            raise CatalogSeedError(
+                f"{name}: hosted entry cannot be backed by offline synthetic fixtures"
+            )
+
     return {
         "name": name,
         "spdx": spdx,
@@ -236,7 +246,7 @@ def validate_catalog_entry(
         "environment_digest": env_digest,
         "suite_digest": suite_digest,
         "alk_commit": str(entry.get("alk_commit") or "").strip(),
-        "sealed_at": _parse_sealed_at(entry.get("sealed_at")),
+        "sealed_at": sealed_at,
     }
 
 
@@ -257,7 +267,7 @@ def load_catalog_manifest(
             f"{path.name} schema_version must be {SCHEMA_VERSION!r}, "
             f"got {document.get('schema_version')!r}"
         )
-    entries = document.get("entries")
+    entries = document.get("bundles") if "bundles" in document else document.get("entries")
     if not isinstance(entries, list):
         raise CatalogSeedError(f"{path.name} must contain a list of entries")
     seen: set[str] = set()
@@ -270,25 +280,36 @@ def load_catalog_manifest(
                         f"{path.name} lists duplicate entry {raw_name!r}"
                     )
                 seen.add(raw_name)
+    if "entries" not in document:
+        document = {**document, "entries": entries}
     return document
 
 
 def registered(entry: Mapping[str, Any]) -> bool:
     """Return True iff an identical ``RlCatalogEntry`` row is already stored in DB.
 
-    Keys on ``(name, environment_digest, suite_digest, backed_task_count, license_text_sha256)``
-    plus the queryable classification columns so unchanged re-runs perform zero DB writes.
+    Compares every persisted column (including ``suite_id``) so updated manifest fields
+    always converge while unchanged re-runs perform zero DB writes.
     """
+    suite_obj = _resolve_system_suite(str(entry.get("suite_digest") or ""))
+    expected_suite_id = getattr(suite_obj, "pk", None)
     return RlCatalogEntry.objects.filter(
         name=entry["name"],
-        environment_digest=entry["environment_digest"],
-        suite_digest=entry["suite_digest"],
-        backed_task_count=entry["backed_task_count"],
-        license_text_sha256=entry["license_text_sha256"],
         spdx=entry["spdx"],
         commercial_use=entry["commercial_use"],
-        upstream_total_tasks=entry["upstream_total_tasks"],
+        license_text_sha256=entry["license_text_sha256"],
+        attribution=entry["attribution"],
         evaluation_only=entry["evaluation_only"],
+        domain=entry["domain"],
+        module=entry["module"],
+        backed_task_count=entry["backed_task_count"],
+        upstream_total_tasks=entry["upstream_total_tasks"],
+        split_counts=entry["split_counts"],
+        environment_digest=entry["environment_digest"],
+        suite_digest=entry["suite_digest"],
+        alk_commit=entry["alk_commit"],
+        sealed_at=entry["sealed_at"],
+        suite_id=expected_suite_id,
     ).exists()
 
 
@@ -449,9 +470,12 @@ def catalog_metadata_index() -> tuple[dict[str, dict[str, Any]], dict[str, dict[
             by_name[row.name] = payload
             if row.suite_digest:
                 by_suite_digest[row.suite_digest] = payload
-    except DatabaseError:
+    except DatabaseError as exc:
         # Table may not exist yet in isolated unit-test environments without migrations.
-        pass
+        logger.warning(
+            "rl_catalog_metadata_index_db_unavailable",
+            error=str(exc) or type(exc).__name__,
+        )
     return by_name, by_suite_digest
 
 
@@ -470,15 +494,23 @@ def lookup_catalog_metadata(
     *,
     name: str | None = None,
     suite_digest: str | None = None,
+    is_system: bool = False,
     by_name: Mapping[str, dict[str, Any]] | None = None,
     by_suite_digest: Mapping[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any] | None:
-    """Resolve catalog license & backed-count metadata by suite digest or normalized name."""
+    """Resolve catalog license & backed-count metadata for system/builtin or digest-matched releases.
+
+    Name/alias lookup is permitted ONLY when ``is_system=True`` so an arbitrary org-owned
+    release named e.g. ``wordle`` cannot inherit ALK's license badge or task counts without
+    matching a seeded ``suite_digest``.
+    """
+    if not is_system and not suite_digest:
+        return None
     if by_name is None or by_suite_digest is None:
         by_name, by_suite_digest = catalog_metadata_index()
     if suite_digest and suite_digest in by_suite_digest:
         return dict(by_suite_digest[suite_digest])
-    if name:
+    if is_system and name:
         raw = str(name).strip()
         normalized = raw.lower().replace("-", "_")
         candidates = (raw, raw.lower(), normalized, _NAME_ALIASES.get(normalized, ""))

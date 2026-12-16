@@ -1662,14 +1662,6 @@ def _call_detail_recordings_kept(call: CallExecution, memo: dict) -> bool:
         return False
 
 
-_WITHHELD_VISUAL_EVIDENCE_KEYS: tuple[str, ...] = (
-    "document_grade",
-    "geo_replay",
-    "proof_trace",
-    "aesthetic_verdict",
-)
-
-
 def _withhold_call_detail(
     call: CallExecution,
     data: dict[str, Any],
@@ -1689,6 +1681,8 @@ def _withhold_call_detail(
     ``proof_trace``, ``aesthetic_verdict``) are stripped whenever recordings
     are withheld. Changes ``data`` in place.
     """
+    from simulate.services.browser_surface import VISUAL_EVIDENCE_WITHHOLD_KEYS
+
     source = {
         **call_recording_source(call),
         # Read from the prefetch both callers make.
@@ -1707,7 +1701,7 @@ def _withhold_call_detail(
             data[key] = without_urls(data[key])
     visual_evidence = data.get("visual_evidence")
     if isinstance(visual_evidence, dict):
-        for panel_key in _WITHHELD_VISUAL_EVIDENCE_KEYS:
+        for panel_key in VISUAL_EVIDENCE_WITHHOLD_KEYS:
             visual_evidence.pop(panel_key, None)
     if every_url:
         withhold_every_url(data)

@@ -61,6 +61,15 @@ describe("LicenseBadge & backed count formatting", () => {
     expect(
       isCommerciallyCleanHosted({ spdx: "Apache-2.0", commercialUse: false }),
     ).toBe(false);
+    expect(
+      isCommerciallyCleanHosted({ spdx: "Apache-2.0", commercialUse: null }),
+    ).toBe(false);
+    expect(
+      isCommerciallyCleanHosted({ spdx: "Apache-2.0", commercialUse: undefined }),
+    ).toBe(false);
+    expect(
+      isCommerciallyCleanHosted({ spdx: "Apache-2.0", commercialUse: "true" }),
+    ).toBe(false);
   });
 
   it("formats backed counts as 'N of M upstream' when backed < upstream", () => {

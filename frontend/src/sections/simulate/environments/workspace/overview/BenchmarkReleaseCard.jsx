@@ -17,7 +17,6 @@ import {
 import GraderDeterminismCallout from "../../benchmarks/GraderDeterminismCallout";
 import VerificationModeValue from "../../benchmarks/VerificationModeValue";
 import LicenseBadge, {
-  HOSTABLE_CORPUS_LICENSES,
   formatBackedTaskCount,
 } from "../../catalogue/LicenseBadge";
 
@@ -99,10 +98,8 @@ export default function BenchmarkReleaseCard({ release }) {
         : null);
 
   const resolvedSpdx = release.licenseSpdx || release.license || "";
-  const resolvedCommercialUse =
-    typeof release.commercialUse === "boolean"
-      ? release.commercialUse
-      : HOSTABLE_CORPUS_LICENSES.has(resolvedSpdx);
+  // Never infer Commercially Clean Hosted from a bare SPDX string without commercialUse === true.
+  const resolvedCommercialUse = release.commercialUse === true;
 
   return (
     <SectionCard

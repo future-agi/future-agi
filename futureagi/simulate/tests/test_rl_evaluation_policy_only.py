@@ -1778,6 +1778,7 @@ def test_dedupe_is_workspace_scoped_for_ready_environment(
         environment_release=env_rel,
         suite_release=suite_rel,
         roster={"t1": "test"},
+        test_tasks=lambda: ["t1"],
         release_record={
             "environment": {"name": "e", "digest": "d1"},
             "suite": {"name": "s", "digest": "s1"},
