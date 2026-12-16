@@ -377,6 +377,12 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// CacheBypass is set by a handler whose wire response cannot be rebuilt
+	// from a cached entry: the cache key does not cover the option that
+	// shapes it (native /v1/completions echo and best_of). The response cache
+	// neither looks up nor stores such a request, so it never gets edge cache
+	// headers either.
+	CacheBypass bool
 	// AnswerRefused is set when a guardrail refused an answer it was given:
 	// an output check withheld it, or the streaming checker stopped it. The
 	// refusal's error is on Errors, but whoever answered did not fail, so

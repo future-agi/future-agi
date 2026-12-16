@@ -20,6 +20,7 @@ import (
 	authpkg "github.com/futureagi/agentcc-gateway/internal/auth"
 	"github.com/futureagi/agentcc-gateway/internal/catalog"
 	"github.com/futureagi/agentcc-gateway/internal/config"
+	"github.com/futureagi/agentcc-gateway/internal/edge"
 	"github.com/futureagi/agentcc-gateway/internal/files"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails"
 	"github.com/futureagi/agentcc-gateway/internal/guardrails/policy"
@@ -220,6 +221,30 @@ func applyCacheHeaders(rc *models.RequestContext, r *http.Request) {
 	if v := r.Header.Get("Cache-Control"); v != "" {
 		rc.Metadata["cache_control"] = v
 	}
+	if v := r.Header.Get("x-agentcc-edge-region"); v != "" {
+		rc.Metadata["edge_region"] = v
+	}
+	if v := r.Header.Get(edge.WorkerVersionHeader); v != "" {
+		rc.Metadata["edge_worker_version"] = v
+	}
+	if r.Header.Get("x-agentcc-async") == "true" {
+		rc.Metadata["async_request"] = "true"
+		return
+	}
+	if r.Header.Get(edge.WorkerVersionHeader) == edge.WorkerVersion {
+		if v := r.Header.Get("If-None-Match"); v != "" {
+			rc.Metadata["if_none_match"] = v
+		}
+	}
+}
+
+func isConditionalCacheHit(rc *models.RequestContext) bool {
+	return rc.Flags.CacheHit && rc.Metadata["cache_status"] == "hit_conditional" && len(rc.Errors) == 0
+}
+
+func (h *Handlers) writeConditionalCacheHit(w http.ResponseWriter, rc *models.RequestContext) {
+	h.setAgentccHeadersForProvider(w, rc, nil)
+	w.WriteHeader(http.StatusNotModified)
 }
 
 func setAuthMetadataFromRequest(rc *models.RequestContext, r *http.Request) {
