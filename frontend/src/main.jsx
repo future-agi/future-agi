@@ -58,6 +58,10 @@ import {
   scrubBlockedUiBreadcrumb,
   withoutDocumentAddresses,
 } from "./utils/replay-link-events";
+import {
+  resolveSentryRelease,
+  scrubSentryUserPii,
+} from "./utils/sentry-privacy";
 import logger from "./utils/logger";
 import { settleOmegaConsoleSwitch } from "./sections/omega/shell/flags";
 import { GoogleReCaptchaProvider } from "react-google-recaptcha-v3";
@@ -141,7 +145,7 @@ Sentry.init({
   // (and scrubbed) by the logger where it is actually needed.
   sendDefaultPii: false,
   environment: CURRENT_ENVIRONMENT || "development",
-  release: import.meta.env.VITE_APP_VERSION || undefined,
+  release: resolveSentryRelease(),
   integrations: [
     // Router-aware tracing names page loads by route pattern
     // (/dashboard/observe/:id) instead of the raw URL, so each page
@@ -199,9 +203,11 @@ Sentry.init({
       withoutDocumentAddresses(scrubInsightsSpan(scrubSamlSpan(span))),
     ),
   beforeSendTransaction: (event) =>
-    sentryScrubEvent(
-      withoutDocumentAddresses(
-        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
       ),
     ),
   // Drop Vite dev-server dep-optimizer artifacts: when Vite re-bundles
@@ -228,9 +234,11 @@ Sentry.init({
       ),
     );
     if (fromSessionRecorder) return null;
-    return sentryScrubEvent(
-      withoutDocumentAddresses(
-        scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+    return scrubSentryUserPii(
+      sentryScrubEvent(
+        withoutDocumentAddresses(
+          scrubInsightsEvent(scrubSamlTelemetryEvent(event)),
+        ),
       ),
     );
   },
