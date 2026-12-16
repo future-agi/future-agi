@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/futureagi/agentcc-gateway/internal/privacy"
+	"github.com/futureagi/agentcc-gateway/internal/providers/common"
 	video "github.com/futureagi/agentcc-gateway/internal/providers/video"
 	"github.com/futureagi/agentcc-gateway/internal/video/capability"
 	"github.com/futureagi/agentcc-gateway/internal/video/media"
@@ -151,7 +153,10 @@ func (t taskResponse) observation() (video.Observation, error) {
 		obs.Usage = &video.Usage{Lines: []video.UsageLine{{Unit: video.VideoTokens, Quantity: float64(*t.Usage.CompletionTokens), Source: video.UsageProviderReported, TariffRevision: capability.BytePlusRevision}}}
 	}
 	if t.Error != nil {
-		obs.Error = &video.ProviderError{Code: t.Error.Code, Message: t.Error.Message}
+		obs.Error = &video.ProviderError{
+			Code:    t.Error.Code,
+			Message: privacy.RedactCredentials(t.Error.Message, common.ProviderRedacted),
+		}
 	}
 	if state == video.StateCompleted {
 		if t.Content.VideoURL == "" || media.ValidateURL(t.Content.VideoURL) != nil {

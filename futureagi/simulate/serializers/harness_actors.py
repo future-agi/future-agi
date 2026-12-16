@@ -39,22 +39,42 @@ TRIGGER_KINDS = (
 ACTOR_ID_MAX_CHARS = 64
 
 
+UNSTORABLE_TEXT_MESSAGE = "Actor text must be valid Unicode and cannot contain U+0000."
+
+
+def has_unstorable_text(value: object) -> bool:
+    """Whether any string in ``value``, a key or a value at any depth, holds a NUL or a lone surrogate: text the
+    database cannot keep in jsonb."""
+    pending = [value]
+    while pending:
+        one = pending.pop()
+        if isinstance(one, str):
+            if "\x00" in one:
+                return True
+            try:
+                one.encode("utf-8")
+            except UnicodeEncodeError:
+                return True
+        elif isinstance(one, dict):
+            pending.extend(one.keys())
+            pending.extend(one.values())
+        elif isinstance(one, (list, tuple)):
+            pending.extend(one)
+    return False
+
+
 class HarnessActorRecordField(JsonObjectRequestField):
     """One actor record, checked on write against its environment's sealed rules (`record_schemas`)."""
 
     def to_internal_value(self, data):
         value = super().to_internal_value(data)
+        if has_unstorable_text(value):
+            raise serializers.ValidationError(UNSTORABLE_TEXT_MESSAGE)
         text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
         if len(text) > ACTOR_RECORD_MAX_CHARS:
             raise serializers.ValidationError(
                 f"Keep an actor under {ACTOR_RECORD_MAX_CHARS} characters."
             )
-        try:
-            text.encode("utf-8")
-        except UnicodeEncodeError as exc:
-            raise serializers.ValidationError(
-                "Actor text must be valid Unicode."
-            ) from exc
         return value
 
 
@@ -473,6 +493,8 @@ class HarnessActorWriteSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Send the actor as a whole record (actor) or as changes, one of them."
             )
+        if "changes" in attrs and has_unstorable_text(attrs["changes"]):
+            raise serializers.ValidationError({"changes": UNSTORABLE_TEXT_MESSAGE})
         return attrs
 
 

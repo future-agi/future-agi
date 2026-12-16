@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bigid"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bigid/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "BigID API key"
+      help: "API credential from your BigID developer settings."
+      helpUrl: "https://api-docs.bigid.com/"
+  verify:
+    tool: "list_bigid_data_sources"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://api-docs.bigid.com/"
+    format: "openapi-3"
+    sha256: "870cbcbf37167c19b5197839e069983d8ec40d44cf9aae497e49a2065085bd81"
+    licence: "Vendor API specification at bigid.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://api-docs.bigid.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -27,6 +27,11 @@ describe("sessionReplayPolicy overrides", () => {
       "/custom",
       "/auth",
       "/shared",
+      "/mcp/authorize",
+      "/mcp/oauth",
+      "/saml2_auth",
+      "/sos",
+      "/integrations/slack/callback",
     ]);
     for (const [path, blocked] of [
       ["/auth/jwt/login", true],

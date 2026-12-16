@@ -20,6 +20,12 @@ from typing import Any
 
 import structlog
 
+from tracer.utils.skill_attributes import (
+    LANGFUSE_SKILLS,
+    NATIVE_AVAILABILITY,
+    READ_NAME,
+)
+
 logger = structlog.get_logger(__name__)
 
 # ---------------------------------------------------------------------------
@@ -206,6 +212,11 @@ _CONTENT_KEYS_EXACT = frozenset(
         "gen_ai.evaluation.explanation",
         "gen_ai.guardrail.result",
         "gen_ai.guardrail.modified_output",
+        # A skill name taken from a tool call's arguments, which are content.
+        READ_NAME,
+        # Native skill availability under the key it is sent with, which is how
+        # the single-span path stores it; see ``_scrub_skill_metadata``.
+        NATIVE_AVAILABILITY,
         # Names other conventions use for the attributes above.
         "llm.tools",
         "audio.transcript",
@@ -287,7 +298,10 @@ def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
     if not text or not _ensure_engines():
         return text
     try:
-        results = _analyzer.analyze(
+        # Ready engines (checked above) include the analyzer.
+        analyzer = _analyzer
+        assert analyzer is not None
+        results = analyzer.analyze(
             text=text,
             language="en",
             entities=list(_ENTITY_OPERATORS.keys()),
@@ -318,6 +332,57 @@ def scrub_pii_in_string(text: str, *, strict: bool = False) -> str:
         return text
 
 
+IdSigner = Callable[[str], str]
+
+
+def id_token(name: str, value: str, sign: IdSigner | None) -> str:
+    """Render an id token. Without a signer, it identifies only the entity."""
+    return f"<{name}>" if sign is None else f"<{name}:{sign(value)}>"
+
+
+def scrub_pii_in_id(text: str, sign: IdSigner | None) -> str:
+    """Replace findings in an id with plain or project-keyed entity tokens.
+
+    Strict, like ``scrub_pii_in_string(strict=True)``: text that can never be
+    scanned (too long, undecodable) becomes one token (``<UNSCANNABLE>``
+    in plain mode, ``<UNSCANNABLE:digest>`` when keyed),
+    and any other failure raises ``PIIScrubError``, as do unavailable engines.
+    Neither the log nor the error ever carries the value.
+    """
+    if not text:
+        return text
+    if not _ensure_engines():
+        raise PIIScrubError(
+            "PII redaction is enabled, but its engines are unavailable. "
+            "Rebuild the backend image with EXTRAS=pii."
+        )
+    try:
+        # Ready engines (checked above) include the analyzer.
+        analyzer = _analyzer
+        assert analyzer is not None
+        results = analyzer.analyze(
+            text=text,
+            language="en",
+            entities=list(_ENTITY_OPERATORS.keys()),
+        )
+        hits = [(r.entity_type, r.start, r.end, r.score) for r in results]
+    except Exception as exc:  # noqa: BLE001 - analyzer boundary, the value is refused
+        reason = _unscannable_reason(exc)
+        if reason is None:
+            # `from None`: the original exception's text can quote the value.
+            raise PIIScrubError(
+                f"PII redaction failed ({type(exc).__name__}); the value is not stored."
+            ) from None
+        logger.warning("pii_scrub_value_masked", reason=reason)
+        return id_token("UNSCANNABLE", text, sign)
+    # Replace merged findings from the end so earlier offsets remain valid.
+    for finding in reversed(_without_overlaps(text, hits)):
+        name = finding.replacement.strip("<>")
+        token = id_token(name, finding.value, sign)
+        text = text[: finding.start] + token + text[finding.end :]
+    return text
+
+
 # Names and places are personal data once a conversation becomes test text,
 # though ingestion's opt-in scrubbing leaves them in the trace.
 _FINDABLE_ENTITIES = (*_ENTITY_OPERATORS, "PERSON", "LOCATION")
@@ -331,8 +396,8 @@ REDACTION_TOKENS: dict[str, str] = {
 }
 
 # What find_pii_basic recognises when Presidio is not installed: values with a
-# fixed shape, earlier patterns winning an overlap. Names and addresses have no
-# fixed shape, so it cannot find them.
+# fixed shape, overlapping matches merged and named for the earlier pattern.
+# Names and addresses have no fixed shape, so it cannot find them.
 _BASIC_PATTERNS = (
     ("EMAIL_ADDRESS", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
     (
@@ -370,10 +435,11 @@ class PiiFinding:
 
 def find_pii(texts: Sequence[str]) -> list[list[PiiFinding]] | None:
     """The personal data Presidio finds in each of *texts*, in order and
-    without overlaps (the likelier reading of a span wins), analysed in one
-    batch. ``None`` when nothing could look: the engines are missing or the
-    analysis failed. Unlike the scrubbers, this does not fail open, so a caller
-    can tell "nothing found" from "not looked at"."""
+    without overlaps (overlapping hits merge into one finding named for the
+    likelier reading), analysed in one batch. ``None`` when nothing could look:
+    the engines are missing or the analysis failed. Unlike the scrubbers, this
+    does not fail open, so a caller can tell "nothing found" from "not looked
+    at"."""
     if not any(texts):
         return [[] for _ in texts]
     if not _ensure_engines():
@@ -455,22 +521,32 @@ def _luhn(number: str) -> bool:
 
 
 def _without_overlaps(text: str, hits) -> list[PiiFinding]:
-    """``(entity, start, end, score)`` hits as findings, the higher score
-    winning where two overlap."""
-    kept: list[PiiFinding] = []
-    for entity, start, end, _ in sorted(hits, key=lambda h: (-h[3], h[1], h[2])):
-        if any(start < f.end and f.start < end for f in kept):
-            continue
-        kept.append(
-            PiiFinding(
-                entity=entity,
-                start=start,
-                end=end,
-                value=text[start:end],
-                replacement=_TOKEN_NAMES.get(entity, f"<{entity}>"),
-            )
+    """``(entity, start, end, score)`` hits as findings, in order. Hits that
+    overlap, directly or through a chain of others, become one finding covering
+    all of them, so no part of any hit is left as it was; it takes the entity of
+    the highest-scoring hit, the earliest one on a tie. Hits that only touch stay
+    apart."""
+    # [start, end, rank of the best hit so far, its entity]; a lower rank is better.
+    groups: list[list] = []
+    for entity, start, end, score in sorted(hits, key=lambda h: (h[1], h[2])):
+        rank = (-score, start, end)
+        if groups and start < groups[-1][1]:
+            group = groups[-1]
+            group[1] = max(group[1], end)
+            if rank < group[2]:
+                group[2], group[3] = rank, entity
+        else:
+            groups.append([start, end, rank, entity])
+    return [
+        PiiFinding(
+            entity=entity,
+            start=start,
+            end=end,
+            value=text[start:end],
+            replacement=_TOKEN_NAMES.get(entity, f"<{entity}>"),
         )
-    return sorted(kept, key=lambda f: f.start)
+        for start, end, _, entity in groups
+    ]
 
 
 # Media sent inline: a base64 data URI of image, audio or video media or of
@@ -652,7 +728,8 @@ def _may_be_pii_number(number: int) -> bool:
 
 
 # Scrub results of one batch: (text, strict) to the scrubbed text.
-_ScrubCache = dict[tuple[str, bool], str]
+ScrubCache = dict[tuple[str, bool], str]
+_ScrubCache = ScrubCache
 
 
 def _scrub_text(text: str, strict: bool, cache: _ScrubCache | None) -> str:
@@ -695,6 +772,69 @@ def _dumps_json(value: Any) -> str:
     return text
 
 
+# How many layers of JSON encoding a single string value is decoded through
+# before a strict scrub treats deeper JSON encoding as unscannable.
+JSON_STRING_MAX_DEPTH = 4
+
+
+class _UnscannableJsonError(Exception):
+    """Raised internally when JSON text cannot be decoded or walked safely."""
+
+
+def _decode_json_layers(text: str) -> tuple[Any, int, bool] | None:
+    """Decode *text* through up to ``JSON_STRING_MAX_DEPTH`` JSON encodings.
+
+    Returns ``(decoded, layers, repeated_keys)`` when *text* is JSON (an
+    object, array, or JSON string literal), or ``None`` when *text* is not
+    JSON text. Raises ``_UnscannableJsonError`` when the parser refuses the
+    JSON or when a string remains JSON-encoded past ``JSON_STRING_MAX_DEPTH``
+    layers.
+    """
+    current: Any = text
+    layers = 0
+    repeated_keys = False
+    while isinstance(current, str):
+        stripped = current.lstrip()
+        if not stripped.startswith(("{", "[", '"')):
+            break
+        if layers >= JSON_STRING_MAX_DEPTH:
+            raise _UnscannableJsonError
+        try:
+            parsed, repeated = _loads_json(current)
+        except json.JSONDecodeError:
+            if layers == 0:
+                return None
+            break
+        except (ValueError, RecursionError) as exc:
+            raise _UnscannableJsonError from exc
+        repeated_keys = repeated_keys or repeated
+        layers += 1
+        current = parsed
+    if layers == 0:
+        return None
+    return current, layers, repeated_keys
+
+
+def _encode_json_layers(value: Any, layers: int) -> str:
+    """Encode *value* through *layers* JSON encodings, preserving UTF-8."""
+    encoded = _dumps_json(value)
+    for _ in range(layers - 1):
+        encoded = _dumps_json(encoded)
+    return encoded
+
+
+def _scrub_plain_string(text: str, strict: bool, cache: _ScrubCache | None) -> str:
+    """Scrub *text* as a string leaf (inline media prefix + text scan)."""
+    payload_start = _media_payload_start(text)
+    if payload_start is not None:
+        header = text[:payload_start]
+        scrubbed_header = _scrub_text(header, strict, cache)
+        if scrubbed_header == header:
+            return text
+        return scrubbed_header + text[payload_start:]
+    return _scrub_text(text, strict, cache)
+
+
 def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
     if isinstance(value, str):
         # Inline media: only a string that is wholly one base64 data URI whose
@@ -708,24 +848,35 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
             if scrubbed_header == header:
                 return value
             return scrubbed_header + value[payload_start:]
-        # Attempt JSON parse — attribute values are often JSON-encoded.
+        # Attempt JSON parse — attribute values are often JSON-encoded, and
+        # may be JSON-encoded multiple times as a JSON string literal.
         try:
-            parsed, repeated_keys = _loads_json(value)
-            if isinstance(parsed, (dict, list)):
-                scrubbed = _scrub_value(parsed, strict, cache)
+            decoded_layers = _decode_json_layers(value)
+        except _UnscannableJsonError:
+            # JSON the parser refuses (an integer past the digit limit, nesting
+            # past the recursion limit) or JSON encoded past
+            # ``JSON_STRING_MAX_DEPTH`` layers. Its leaves cannot be read, and
+            # a text scan misses values written with JSON escapes, so a strict
+            # scrub keeps none of it; a best-effort one scans the text.
+            if strict:
+                return UNSCANNABLE_VALUE
+            return _scrub_text(value, strict, cache)
+        if decoded_layers is not None:
+            parsed, layers, repeated_keys = decoded_layers
+            try:
+                if isinstance(parsed, dict | list):
+                    scrubbed = _scrub_value(parsed, strict, cache)
+                elif isinstance(parsed, str):
+                    scrubbed = _scrub_plain_string(parsed, strict, cache)
+                else:
+                    return _scrub_text(value, strict, cache)
                 if scrubbed == parsed and not repeated_keys:
                     # Nothing redacted: keep the text exactly as it came.
                     return value
-                return _dumps_json(scrubbed)
-        except (json.JSONDecodeError, TypeError):
-            pass  # not JSON: scan it as text
-        except (ValueError, RecursionError):
-            # JSON the parser refuses (an integer past the digit limit, nesting
-            # past the recursion limit). Its leaves cannot be read, and a text
-            # scan misses values written with JSON escapes, so a strict scrub
-            # keeps none of it; a best-effort one scans the text.
-            if strict:
-                return UNSCANNABLE_VALUE
+                return _encode_json_layers(scrubbed, layers)
+            except RecursionError:
+                if strict:
+                    return UNSCANNABLE_VALUE
         return _scrub_text(value, strict, cache)
     if isinstance(value, dict):
         scrubbed = {}
@@ -758,9 +909,56 @@ def _scrub_value(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
 # Attributes that hold only a phone number. The analyser may not recognise a
 # bare number, so any non-empty string is stored as the token.
 _PHONE_NUMBER_KEYS = frozenset({"gen_ai.voice.from_number", "gen_ai.voice.to_number"})
+# Attributes conversion stores as a span's or an end user's metadata. They hold
+# whatever the sender puts there, so their whole value is scrubbed, as the
+# metadata columns are.
+_METADATA_KEYS = frozenset({"metadata", "user.metadata"})
+# Attributes conversion reads a span's model, provider, operation name, request
+# parameters and tags from (``convert_otel_span_to_observation_span``), and the
+# copies the adapters keep of the provider and the request parameters. Those
+# columns are scrubbed whole, so these values are too, by the same rule: the
+# attribute then holds what its column holds. Matched by the whole name in any
+# letter case, also as the dotted path of nested keys.
+_COLUMN_SOURCE_KEYS = frozenset(
+    {
+        "llm.model_name",
+        "gen_ai.request.model",
+        "gen_ai.response.model",
+        "llm.request.model",
+        "gen_ai.provider.name",
+        "llm.system",
+        "gen_ai.system",
+        "llm.vendor",
+        "llm.provider",
+        "gen_ai.operation.name",
+        "gen_ai.request.parameters",
+        "llm.invocation_parameters",
+        "tag.tags",
+        "trace.name",
+        "langfuse.trace.name",
+        "langfuse.trace.tags",
+    }
+)
+# The same for the attributes the Langfuse adapter reads a span's model name and
+# request parameters from (``adapters/langfuse.py``), named by this prefix. The
+# paths that run no adapter store them under the key they were sent with.
+_COLUMN_SOURCE_KEY_PREFIXES = ("langfuse.observation.model.",)
+# Attributes whose whole value is scrubbed, with those named by
+# ``_COLUMN_SOURCE_KEY_PREFIXES``.
+_WHOLE_VALUE_KEYS = _METADATA_KEYS | _COLUMN_SOURCE_KEYS
 
 
-def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
+def _is_column_source_key(path: str) -> bool:
+    """Whether *path*, a key or the dotted path of nested keys, is one of
+    ``_COLUMN_SOURCE_KEYS`` or starts with ``_COLUMN_SOURCE_KEY_PREFIXES``, in any
+    letter case."""
+    lower = path.lower()
+    return lower in _COLUMN_SOURCE_KEYS or lower.startswith(_COLUMN_SOURCE_KEY_PREFIXES)
+
+
+def scrub_pii_in_value(
+    value: Any, *, strict: bool = False, cache: ScrubCache | None = None
+) -> Any:
     """Recursively scrub PII from *value*.
 
     Handles str (including JSON-encoded strings), dict, list, and integers
@@ -771,14 +969,234 @@ def scrub_pii_in_value(value: Any, *, strict: bool = False) -> Any:
     scanned (see ``_media_payload_start``). A JSON-encoded
     string with nothing to redact is returned as the same object; one with
     something redacted is encoded again, keeping non-ASCII characters.
-    *strict* is passed to ``scrub_pii_in_string``.
+    *strict* is passed to ``scrub_pii_in_string``. Results are kept in, and
+    taken from, *cache* when one is given (one per project and batch).
     """
-    return _scrub_value(value, strict, None)
+    return _scrub_value(value, strict, cache)
+
+
+# How many dicts and lists below an attribute's value the content-key rule is
+# applied through. A dict or list nested deeper is scrubbed whole.
+NESTED_KEY_MAX_DEPTH = 8
+
+
+def _scrub_nested_text(
+    path: str, text: str, strict: bool, cache: _ScrubCache | None, depth: int
+) -> str:
+    """*text*, sent under *path*, walked by ``_scrub_nested`` when it is the JSON
+    text of a dict or list, including JSON encoded as a JSON string literal up
+    to ``JSON_STRING_MAX_DEPTH`` layers; any other text, including text that is
+    not JSON, is kept. Text whose walk changed nothing, and that repeats no key,
+    is returned as it came. JSON the parser refuses (an integer past the digit
+    limit, nesting past the recursion limit) or JSON encoded past
+    ``JSON_STRING_MAX_DEPTH`` layers cannot be walked, so a strict scrub keeps
+    none of it (``UNSCANNABLE_VALUE``, as ``_scrub_value``). The same holds for
+    JSON the parser reads but that is nested too deep to walk, compare or write
+    back."""
+    try:
+        decoded_layers = _decode_json_layers(text)
+    except _UnscannableJsonError:
+        return UNSCANNABLE_VALUE if strict else text
+    if decoded_layers is None:
+        return text
+    parsed, layers, repeated_keys = decoded_layers
+    if not isinstance(parsed, dict | list):
+        return text
+    try:
+        scrubbed = _scrub_nested(path, parsed, strict, cache, depth)
+        if scrubbed == parsed and not repeated_keys:
+            return text
+        return _encode_json_layers(scrubbed, layers)
+    except RecursionError:
+        return UNSCANNABLE_VALUE if strict else text
+
+
+def _scrub_nested(
+    path: str, value: Any, strict: bool, cache: _ScrubCache | None, depth: int
+) -> Any:
+    """*value*, sent under *path* (a key that is not a content key, or the dotted
+    path of nested keys), with the value of every nested key that is a content
+    key scrubbed. A nested key matches by its own name or by its dotted path from
+    the attribute, so ``{"data": {"content": ...}}`` matches as
+    ``data.content``. A key whose dotted path is a column's source
+    (``_is_column_source_key``: ``{"gen_ai": {"request": {"model": ...}}}``,
+    which conversion reads as ``gen_ai.request.model``) is scrubbed whole too. Dicts, lists and the JSON
+    text of either are walked; keys, order and every other leaf are kept. A dict
+    or list nested past ``NESTED_KEY_MAX_DEPTH`` levels is scrubbed whole."""
+    if isinstance(value, str):
+        return _scrub_nested_text(path, value, strict, cache, depth)
+    if not isinstance(value, dict | list):
+        return value
+    if depth >= NESTED_KEY_MAX_DEPTH:
+        return _scrub_value(value, strict, cache)
+    if isinstance(value, list):
+        return [_scrub_nested(path, item, strict, cache, depth + 1) for item in value]
+    scrub_keys = path.lower() == "langfuse" or path.lower().startswith("langfuse.")
+    scrubbed: dict[Any, Any] = {}
+    next_suffix: dict[str, int] = {}
+    for key, item in value.items():
+        name = str(key)
+        nested = f"{path}.{name}"
+        out_key = key
+        if scrub_keys and isinstance(key, str):
+            scrubbed_key = scrub_langfuse_attribute_key(
+                f"langfuse.{key}", strict=strict, cache=cache
+            )
+            base = scrubbed_key[len("langfuse.") :]
+            out_key = _unique_scrubbed_key(base, key, value, scrubbed, next_suffix)
+        if (
+            _is_content_key(name)
+            or _is_content_key(nested)
+            or _is_column_source_key(nested)
+        ):
+            scrubbed[out_key] = _scrub_value(item, strict, cache)
+        else:
+            scrubbed[out_key] = _scrub_nested(nested, item, strict, cache, depth + 1)
+    return scrubbed
+
+
+# Opaque source ids kept as sent inside the retained skill metadata.
+_SKILL_METADATA_KEPT_KEYS = frozenset(
+    {"langfuse.project.id", "langfuse.trace.id", "langfuse.observation.id"}
+)
+
+
+def _scrub_skill_metadata(value: Any, strict: bool, cache: _ScrubCache | None) -> Any:
+    """The retained external skill metadata, scrubbed as ``metadata`` is.
+
+    Native skill availability is content wherever it is stored. Batch ingestion
+    keeps it inside this object, and the single-span path stores the object as
+    sent; both scrub it through ``_scrub_attributes``, so they share this rule.
+    Every retained value is scrubbed whole, as the same values under
+    ``metadata`` are. Only the opaque source ids (``_SKILL_METADATA_KEPT_KEYS``)
+    are kept as sent. A value that is not an object is scanned whole:
+    conversion decodes text into the same stored object.
+    """
+    if not isinstance(value, dict):
+        return _scrub_value(value, strict, cache)
+    kept = {
+        key: item for key, item in value.items() if key in _SKILL_METADATA_KEPT_KEYS
+    }
+    rest = {
+        key: item for key, item in value.items() if key not in _SKILL_METADATA_KEPT_KEYS
+    }
+    # The whole-object scrub covers the keys too, as it does for metadata.
+    return {**_scrub_value(rest, strict, cache), **kept}
+
+
+# Standard Langfuse OTel attribute names whose static namespace contains no
+# user text and must remain intact when PII redaction is enabled.
+_KNOWN_LANGFUSE_KEYS = frozenset(
+    {
+        "langfuse.environment",
+        "langfuse.observation.completion_start_time",
+        "langfuse.observation.cost_details",
+        "langfuse.observation.id",
+        "langfuse.observation.input",
+        "langfuse.observation.level",
+        "langfuse.observation.metadata",
+        "langfuse.observation.model.name",
+        "langfuse.observation.model.parameters",
+        "langfuse.observation.output",
+        "langfuse.observation.prompt.name",
+        "langfuse.observation.prompt.version",
+        "langfuse.observation.status_message",
+        "langfuse.observation.type",
+        "langfuse.observation.usage_details",
+        "langfuse.project.id",
+        "langfuse.release",
+        "langfuse.session.id",
+        "langfuse.trace.id",
+        "langfuse.trace.input",
+        "langfuse.trace.metadata",
+        "langfuse.trace.name",
+        "langfuse.trace.output",
+        "langfuse.trace.public",
+        "langfuse.trace.tags",
+        "langfuse.user.id",
+        "langfuse.version",
+    }
+)
+# Static Langfuse attribute prefixes whose namespace segment carries no user text.
+# Preserving the longest matching prefix keeps dot-accepting recognizers (such as
+# email) from absorbing the namespace into the replacement token.
+_LANGFUSE_KEY_PREFIXES = (
+    "langfuse.observation.metadata.",
+    "langfuse.trace.metadata.",
+    "langfuse.observation.",
+    "langfuse.trace.",
+    "langfuse.",
+)
+
+
+def _unique_scrubbed_key(
+    base: str,
+    original: str,
+    source: dict,
+    scrubbed: dict,
+    next_suffix: dict[str, int],
+) -> str:
+    """Return a collision-free key name for *base* when scrubbing *original*."""
+    name = base
+    if base != original:
+        suffix = next_suffix.get(base, 2)
+        while name in source or name in scrubbed:
+            name = f"{base}_{suffix}"
+            suffix += 1
+        next_suffix[base] = suffix
+    return name
+
+
+def scrub_langfuse_attribute_key(
+    key: str, *, strict: bool = True, cache: ScrubCache | None = None
+) -> str:
+    """Scrub PII from the non-namespace portion of a ``langfuse.*`` key name.
+
+    Known Langfuse keys contain no PII and are returned unchanged. Keys outside
+    the ``langfuse.`` prefix are returned unchanged.
+    """
+    lower = key.lower()
+    if lower in _KNOWN_LANGFUSE_KEYS:
+        return key
+    for prefix in _LANGFUSE_KEY_PREFIXES:
+        if lower.startswith(prefix):
+            tail = key[len(prefix) :]
+            if not tail:
+                return key
+            scrubbed_tail = _scrub_text(tail, strict, cache)
+            if scrubbed_tail == tail:
+                return key
+            return f"{key[: len(prefix)]}{scrubbed_tail}"
+    return key
+
+
+def _scrub_langfuse_key_names(
+    attributes: dict, strict: bool, cache: _ScrubCache | None
+) -> dict:
+    """Return *attributes* with PII scrubbed from any ``langfuse.*`` key name."""
+    if not any(
+        isinstance(k, str) and k.lower().startswith("langfuse.") for k in attributes
+    ):
+        return attributes
+    renamed: dict = {}
+    next_suffix: dict[str, int] = {}
+    for key, value in attributes.items():
+        out_key = key
+        if isinstance(key, str) and key.lower().startswith("langfuse."):
+            base = scrub_langfuse_attribute_key(key, strict=strict, cache=cache)
+            out_key = _unique_scrubbed_key(base, key, attributes, renamed, next_suffix)
+        renamed[out_key] = value
+    return renamed
 
 
 def _scrub_attributes(
     attributes: dict, strict: bool, cache: _ScrubCache | None
 ) -> dict:
+    """*attributes* with the values of content keys and of ``_WHOLE_VALUE_KEYS``
+    (metadata, and the sources of the model, provider, operation name, request
+    parameters and tags columns, ``_is_column_source_key``) scrubbed, and content
+    keys nested in the value of any other key (``_scrub_nested``)."""
+    attributes = _scrub_langfuse_key_names(attributes, strict, cache)
     scrubbed = {}
     for key, value in attributes.items():
         if (
@@ -788,16 +1206,56 @@ def _scrub_attributes(
             and value
         ):
             scrubbed[key] = _TOKEN_NAMES["PHONE_NUMBER"]
-        elif _is_content_key(key):
+        elif key == LANGFUSE_SKILLS:
+            scrubbed[key] = _scrub_skill_metadata(value, strict, cache)
+        elif (
+            _is_content_key(key)
+            or str(key).lower() in _WHOLE_VALUE_KEYS
+            or _is_column_source_key(str(key))
+        ):
             scrubbed[key] = _scrub_value(value, strict, cache)
         else:
-            scrubbed[key] = value
+            scrubbed[key] = _scrub_nested(str(key), value, strict, cache, 0)
     return scrubbed
 
 
-def scrub_span_attributes(attributes: dict, *, strict: bool = False) -> dict:
-    """Walk *attributes* dict and scrub content-bearing keys."""
-    return _scrub_attributes(attributes, strict, None)
+def scrub_column_source_values(
+    attributes: dict, *, cache: ScrubCache | None = None
+) -> dict:
+    """*attributes* with the value of each key a column is read from
+    (``_is_column_source_key``) scrubbed whole and strictly, as
+    ``scrub_span_attributes`` scrubs it, and every other value kept; the dict is
+    not edited. For attributes conversion may have written such a key into after
+    they were scrubbed. Results are kept in, and taken from, *cache* when one is
+    given."""
+    return {
+        key: (
+            _scrub_value(value, True, cache)
+            if isinstance(key, str) and _is_column_source_key(key)
+            else value
+        )
+        for key, value in attributes.items()
+    }
+
+
+def scrub_span_attributes(
+    attributes: dict, *, strict: bool = False, cache: ScrubCache | None = None
+) -> dict:
+    """Walk *attributes* dict and scrub content-bearing keys, including those
+    nested in the value of another key. Results are kept in, and taken from,
+    *cache* when one is given."""
+    return _scrub_attributes(attributes, strict, cache)
+
+
+def require_engines() -> None:
+    """Raise ``PIIScrubError`` unless the engines are ready. For a caller about to
+    scrub a redacting project's values one by one: without the engines, the
+    single-value scrubbers return a value unchanged."""
+    if not _ensure_engines():
+        raise PIIScrubError(
+            "PII redaction is enabled, but its engines are unavailable. "
+            "Rebuild the backend image with EXTRAS=pii."
+        )
 
 
 def _scrub_events(events: list, cache: _ScrubCache) -> list:
@@ -809,7 +1267,9 @@ def _scrub_events(events: list, cache: _ScrubCache) -> list:
     values of content keys. Attribute names, the event's name (a label such as
     ``gen_ai.choice`` or ``exception``, not content) and its other fields (time,
     dropped count) are kept as sent, as are the list's order, an event that is
-    not a dict and attributes that are not a dict.
+    not a dict and attributes that are not a dict. The OTLP single-span and bulk
+    create paths scrub those other values afterwards
+    (``create_otel_span._scrub_event``).
     """
     scrubbed = []
     for event in events:
@@ -826,6 +1286,7 @@ def _scrub_events(events: list, cache: _ScrubCache) -> list:
 def scrub_pii_in_span_batch(
     otel_data_list: list[dict],
     project_pii_settings: dict[str, bool],
+    caches: dict[str, ScrubCache] | None = None,
 ) -> None:
     """Scrub PII in-place across a batch of span dicts.
 
@@ -833,7 +1294,8 @@ def scrub_pii_in_span_batch(
     one of their raw values. A value that can never be scanned is replaced with
     ``UNSCANNABLE_VALUE`` and the batch goes on. Unavailable engines and any
     other scrub failure raise ``PIIScrubError``, so the caller stores nothing of
-    the batch and can retry it.
+    the batch and can retry it. *caches*, when given, holds the scrub results
+    of each project name, for the caller's later scrubs of the same batch.
     """
     pii_enabled = any(
         span_data.get("project_name")
@@ -846,10 +1308,11 @@ def scrub_pii_in_span_batch(
             "Rebuild the backend image with EXTRAS=pii."
         )
 
-    # Scrub results for this call only, one table per project: identical text
-    # is scanned once and always gets the same result, and different text never
-    # shares one. Nothing outlives the call.
-    caches: dict[str, _ScrubCache] = {}
+    # Scrub results for this call, or the caller's batch, one table per project:
+    # identical text is scanned once and always gets the same result, and
+    # different text never shares one. Nothing outlives the batch.
+    if caches is None:
+        caches = {}
     for span_data in otel_data_list:
         project_name = span_data.get("project_name")
         if not project_name or not project_pii_settings.get(project_name, False):

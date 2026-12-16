@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildStartTime,
+  designBuildStep,
+  designStartTime,
   keptLine,
   landedOf,
   phaseRows,
@@ -28,6 +30,12 @@ describe("stepOfStage", () => {
   it("starts a build that reads the agent at step 1 and an approved one at step 2", () => {
     expect(stepOfStage("queued").no).toBe(1);
     expect(stepOfStage("queued", { readsAgent: false }).no).toBe(2);
+    expect(
+      stepOfStage("awaiting_source_review", { readsAgent: false }).no,
+    ).toBe(2);
+    expect(
+      stepOfStage("source_review_dispatch_pending", { readsAgent: false }).no,
+    ).toBe(2);
   });
 
   it("gives the release checks and finalizing a step", () => {
@@ -48,7 +56,8 @@ describe("stoppedStep", () => {
     const failure = {
       code: "reading_job_invalid",
       stage: "understanding_agent",
-      person_message: "Check the LiveKit agent name and prompt (agent: value_error).",
+      person_message:
+        "Check the LiveKit agent name and prompt (agent: value_error).",
     };
     const status = { stage: "failed", failure };
     // With an approved design the stop lands on the environment step, where
@@ -73,6 +82,49 @@ describe("stoppedStep", () => {
     );
     expect(step.label).toBe("Generating scenarios");
   });
+
+  const hold = {
+    agent_check_hold: { agent_version_id: "v2", version_label: "v2" },
+  };
+
+  it("says a build stopped while held never started, and runs no phase", () => {
+    const step = stoppedStep({ stage: "canceled" }, { metadata: hold });
+    expect(step.held).toBe("canceled");
+    const rows = phaseRows(step, { stopped: true, readsAgent: true });
+    expect(rows[0]).toMatchObject({
+      state: "stopped",
+      note: "Stopped before it started, while the agent version was being checked",
+    });
+    expect(rows.slice(1).map((row) => row.note)).toEqual(
+      rows.slice(1).map(() => "Not run"),
+    );
+    const waits = Object.values(tabWaits(step, { stopped: true }));
+    expect(waits.length).toBeGreaterThan(0);
+    waits.forEach((wait) => expect(wait.held).toBe(true));
+  });
+
+  it("says a build whose held check failed never started", () => {
+    const step = stoppedStep({
+      stage: "failed",
+      failure: {
+        stage: "waiting_for_agent_check",
+        code: "credentials_rejected",
+      },
+    });
+    expect(step.held).toBe("failed");
+    expect(phaseRows(step, { stopped: true, readsAgent: true })[0].note).toBe(
+      "Never started: the agent version failed its check",
+    );
+  });
+
+  it("places a cancel after the hold was released as before", () => {
+    const step = stoppedStep(
+      { stage: "canceled" },
+      { outputs: [{ kind: "contract" }], metadata: {} },
+    );
+    expect(step.held).toBeUndefined();
+    expect(step.label).toBe("Generating environment");
+  });
 });
 
 describe("buildStartTime", () => {
@@ -87,6 +139,19 @@ describe("buildStartTime", () => {
         { events, approvedAt },
       ),
     ).toBe(attempt);
+  });
+
+  it("times a later attempt from its own start, and not while it queues", () => {
+    const retry = { attempt: 2, attempt_started_at: attempt };
+    expect(
+      buildStartTime(
+        { ...retry, stage: "generating_environment" },
+        { events, approvedAt },
+      ),
+    ).toBe(attempt);
+    expect(
+      buildStartTime({ ...retry, stage: "queued" }, { events, approvedAt }),
+    ).toBeNull();
   });
 
   it("ignores the attempt while queued, when it can still be the last one", () => {
@@ -172,6 +237,77 @@ describe("phaseRows", () => {
   });
 });
 
+describe("a design build", () => {
+  const built = (...tools) => ({
+    events: tools.map((tool) => ({ kind: "tool_result", payload: { tool } })),
+  });
+
+  it("steps through the design as its tools succeed", () => {
+    expect(
+      [
+        built(),
+        built("mcp__world__create_schema"),
+        built("create_schema", "save_world"),
+        built("save_world", "check_design"),
+        built("save_world", "check_design", "finish_design"),
+      ].map((conversation) => designBuildStep(conversation).label),
+    ).toEqual([
+      "Preparing your design",
+      "Building the world, tools and rules",
+      "Writing and proving scenarios",
+      "Sealing your environment",
+      "Sealing your environment",
+    ]);
+  });
+
+  it("counts a copy's first world edit as the approval, and a later step as the earlier ones", () => {
+    expect(designBuildStep(built("change_tool")).no).toBe(2);
+    expect(designBuildStep(built("check_design")).no).toBe(4);
+  });
+
+  it("starts a continued design past its approval, and past the world once it works on scenarios", () => {
+    expect(designBuildStep({ events: [] }, { resumed: true }).no).toBe(2);
+    const failedCheck = {
+      kind: "tool_result",
+      payload: { tool: "check_design", is_error: true },
+    };
+    expect(designBuildStep({ events: [failedCheck] }).no).toBe(3);
+  });
+
+  it("starts its clock when the first build tool succeeds, not when the chat opened", () => {
+    const events = [
+      {
+        kind: "tool_result",
+        payload: { tool: "read_source" },
+        emitted_at: "t1",
+      },
+      {
+        kind: "tool_result",
+        payload: { tool: "create_schema" },
+        emitted_at: "t2",
+      },
+    ];
+    expect(designStartTime({ events })).toBe("t2");
+    expect(designStartTime({ events: events.slice(0, 1) })).toBeNull();
+  });
+
+  it("shows its own phases, with no agent to read or release checks to run", () => {
+    const step = designBuildStep(built("save_world"));
+    expect(
+      phaseRows(step).map((row) => [row.label, row.range, row.state]),
+    ).toEqual([
+      ["Writing the world", "Steps 1–2", "done"],
+      ["Writing and checking scenarios", "Step 3", "now"],
+      ["Sealing your environment", "Step 4", "next"],
+    ]);
+    expect(
+      Object.keys(
+        tabWaits(step, { landed: { contract: true, versions: false } }),
+      ),
+    ).toEqual(["actors", "scenarios", "evals", "versions"]);
+  });
+});
+
 describe("the stopped build's words", () => {
   it("names the tool that failed certification", () => {
     const status = {
@@ -202,12 +338,64 @@ describe("the stopped build's words", () => {
     );
     const raw = failed({ message: "Retell has no agent with this ID" });
     expect(stopSentence(raw, stoppedStep(raw))).toBe(
-      "Retell has no agent with this ID",
+      "Couldn't read the agent.",
     );
     const bare = failed({});
     expect(stopSentence(bare, stoppedStep(bare))).toBe(
       "Couldn't read the agent.",
     );
+  });
+
+  it("prefers status.public_failure over status.failure", () => {
+    const status = {
+      stage: "failed",
+      public_failure: {
+        attribution: "outside_scope",
+        code: "language_unsupported",
+        title: "This agent isn't supported yet",
+        message:
+          "We can build Python and Node.js agents; this repo is Go. Changing the repo won't fix this today.",
+        actions: ["contact_support"],
+        incident_ref: null,
+        charge_waived: false,
+        retryable: false,
+      },
+      failure: {
+        stage: "understanding_agent",
+        domain: "agent",
+        message: "Traceback: fi.alk.harness sk-ant-api03-1234567890abcdefghij",
+      },
+    };
+    const step = stoppedStep(status);
+    expect(stopCase(status, step)).toBe("outside_scope");
+    expect(stopSentence(status, step)).toBe(status.public_failure.message);
+  });
+
+  it("never renders raw failure.message even when it contains tracebacks or secrets", () => {
+    const leakyMessage =
+      "Traceback (most recent call last): File /work/source/app.py sk-ant-api03-1234567890abcdefghij";
+    for (const stage of [
+      "understanding_agent",
+      "generating_environment",
+      "validating_environment",
+      "generating_scenarios",
+      "connecting_agent",
+      "grading",
+    ]) {
+      const status = {
+        stage: "failed",
+        failure: {
+          stage,
+          domain: "agent",
+          message: leakyMessage,
+        },
+      };
+      const sentence = stopSentence(status, stoppedStep(status));
+      expect(sentence).not.toContain("Traceback");
+      expect(sentence).not.toContain("sk-ant-api03");
+      expect(sentence).not.toContain("/work/source");
+      expect(sentence).toBeTruthy();
+    }
   });
 
   it("still blames us for an infrastructure stop while reading the agent", () => {
@@ -347,5 +535,35 @@ describe("tabWaits", () => {
     expect(stopSentence(status, step)).toBe(
       "Stopped: your agent started but returned no reply to the test message.",
     );
+  });
+
+  it("renders tool_not_bound wording instead of worldCheck during validating_environment", () => {
+    const step = stepOfStage("validating_environment");
+    const withPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+        person_message:
+          "We couldn't connect your agent's tools to the test world. verify_requester: factory-created",
+      },
+    };
+    expect(stopSentence(withPersonMessage, step)).toBe(
+      withPersonMessage.failure.person_message,
+    );
+    expect(stopSentence(withPersonMessage, step)).not.toContain(
+      "didn't answer truthfully",
+    );
+
+    const withoutPersonMessage = {
+      stage: "failed",
+      failure: {
+        code: "authoring_runtime_validation_failed",
+        cause: "tool_not_bound",
+      },
+    };
+    const fallback = stopSentence(withoutPersonMessage, step);
+    expect(fallback).toContain("connect your agent's tools to the test world");
+    expect(fallback).not.toContain("didn't answer truthfully");
   });
 });

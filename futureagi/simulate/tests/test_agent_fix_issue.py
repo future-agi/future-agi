@@ -26,6 +26,7 @@ from accounts.models import Organization, Workspace
 from integrations.services import github_app
 from model_hub.models.ai_model import AIModel
 from simulate.models import (
+    AgentFixCandidate,
     AgentFixIssueJob,
     AgentFixRun,
     EvidenceImport,
@@ -53,15 +54,24 @@ from simulate.selectors.agent_fix import (
 )
 from simulate.services import agent_fix_issue as jobs
 from simulate.services import harness_usage
-from simulate.services.evidence_drafts import _proposal, scenario_key_for
-from simulate.services.evidence_import import create_evidence_import
+from simulate.services.evidence_drafts import (
+    _proposal,
+    scenario_key_for,
+    start_next_batch,
+)
+from simulate.services.evidence_import import (
+    ErrorFeedPick,
+    create_error_feed_import,
+    create_evidence_import,
+)
 from simulate.services.harness_versioning import archives
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_conversation import ensure_conversation
+from simulate.services.phone_telephony import PLATFORM_TELEPHONY_PAUSED
 from simulate.tests.harness_validation import prove_pair
 from simulate.tests.test_agent_fix_api import BASE as RUNS
-from simulate.tests.test_agent_fix_api import _out_of_credits
+from simulate.tests.test_agent_fix_api import _connect_github, _out_of_credits
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
@@ -82,12 +92,14 @@ from simulate.tests.test_agent_fix_services import (  # noqa: F401 - fixtures
 )
 from simulate.tests.test_agent_fix_services import temporal as temporal
 from simulate.tests.test_agent_fix_services import versioning_on as versioning_on
+from simulate.tests.test_harness_agent_versions import _environment
 from simulate.tests.test_harness_amend_archive import NAMES
 from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fixture
     storage as storage,
 )
 from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.tests.test_hosted_harness_channels import _payload
+from simulate.tests.test_platform_telephony_pause import _with_connector
 from tfc.middleware.workspace_context import workspace_context
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
@@ -212,6 +224,39 @@ def _roots(by_trace, *, said=None):
 
 def _sdk(traces):
     return dict.fromkeys(traces, ("chain", None))
+
+
+def _watch_reads(reader, queries):
+    """Note, at each read of the stand-in reader's trace roots, whether the
+    environment's row had been locked by then; the notes, in the order of reads.
+    ``queries`` must capture from a point where the test holds no such lock."""
+    fetch = reader.return_value.roots_by_trace_ids
+    read = fetch.side_effect
+    locked_at_read = []
+
+    def traced(*args, **kwargs):
+        locked_at_read.append(
+            any(
+                "FOR UPDATE" in query["sql"]
+                and HostedHarnessJob._meta.db_table in query["sql"]
+                for query in queries.captured_queries
+            )
+        )
+        return read(*args, **kwargs)
+
+    fetch.side_effect = traced
+    return locked_at_read
+
+
+def _import_traces(environment, issue, user, traces):
+    """The import a person makes of ``traces`` of ``issue``'s project."""
+    return create_evidence_import(
+        environment=environment,
+        project=issue.project,
+        source_kind="trace",
+        source_ids=traces,
+        user=user,
+    )[0]
 
 
 def _import(
@@ -506,6 +551,53 @@ class TestPhase:
 
 
 class TestLinks:
+    def test_stored_source_and_reused_display_id_resolve_separately(
+        self, project, issue
+    ):
+        target = _issue(project, "target")
+        issue.deleted, issue.redirect_to = True, target
+        issue.save(update_fields=["deleted", "redirect_to"])
+        replacement = _issue(project, issue.cluster_id)
+        assert reads.live_issue(issue) == target
+        assert reads.requested_issue(issue.cluster_id, project) == replacement
+
+    def test_cross_project_redirect_is_not_followed_in_either_direction(
+        self, environment, project, issue
+    ):
+        other = Project.objects.create(
+            name="Other",
+            organization_id=project.organization_id,
+            workspace_id=project.workspace_id,
+            model_type=AIModel.ModelTypes.GENERATIVE_LLM,
+            trace_type="observe",
+        )
+        source = _issue(other, "retired", deleted=True, redirect_to=issue)
+        _job(environment, _import(environment, source, []))
+        assert reads.live_issue(source) is None
+        assert reads.jobs_of_issues([issue]) == {}
+        source.redirect_to = source
+        source.save(update_fields=["redirect_to"])
+        assert reads.live_issue(source) is None
+        source.redirect_to = None
+        source.save(update_fields=["redirect_to"])
+        assert reads.live_issue(source) is None
+
+    def test_reverse_and_forward_reads_share_the_depth_limit(
+        self, environment, project
+    ):
+        from tracer.queries.grouping_redirect import MAX_ISSUE_REDIRECT_EDGES
+
+        target = _issue(project, "live")
+        source = target
+        for depth in range(MAX_ISSUE_REDIRECT_EDGES):
+            source = _issue(project, f"old-{depth}", deleted=True, redirect_to=source)
+        allowed = _job(environment, _import(environment, source, []))
+        beyond = _issue(project, "beyond", deleted=True, redirect_to=source)
+        _job(environment, _import(environment, beyond, []))
+        assert reads.live_issue(source) == target
+        assert reads.live_issue(beyond) is None
+        assert reads.jobs_of_issues([target]) == {target.id: [allowed]}
+
     def test_a_retried_epoch_keeps_its_issue(self, environment, issue, source_run):
         first = _fix_run(source_run, state=AgentFixRun.State.FAILED)
         retry = _fix_run(source_run, retried_from=first)
@@ -746,6 +838,35 @@ class TestMergeLimit:
 
 
 class TestCreate:
+    def test_four_merges_preserve_an_older_open_job(self, environment, issue, user):
+        open_job, _ = _in_review(environment, issue, user)
+        for depth in range(4):
+            target = _issue(issue.project, f"merged-{depth}")
+            issue.deleted, issue.redirect_to = True, target
+            issue.save(update_fields=["deleted", "redirect_to"])
+            issue = target
+        assert reads.jobs_of_issues([issue]) == {issue.id: [open_job]}
+        status = reads.issue_status_page([issue], _mine(environment))[issue.pk]
+        assert status["id"] == open_job.id
+        assert status["issue"]["cluster_id"] == issue.cluster_id
+        newer = _job(environment, _import(environment, issue, []))
+        assert (
+            reads.issue_status_page([issue], _mine(environment))[issue.pk]["id"]
+            == newer.pk
+        )
+        traces = _members(issue, 2)
+        with _roots(_sdk(traces)), pytest.raises(HostedHarnessError) as refused:
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=traces,
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+        assert refused.value.code == "issue_epoch_open"
+        assert refused.value.details == {"job_id": str(open_job.id)}
+
     def test_evidence_read_precedes_environment_row_lock(
         self, environment, issue, user, boundaries
     ):
@@ -778,6 +899,153 @@ class TestCreate:
                 environments=_mine(environment),
             )
         assert locked_at_read == [False]
+
+    def test_a_repeat_is_read_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with _roots(_sdk([pick])) as reader, CaptureQueriesContext(connection) as seen:
+            locked_at_read = _watch_reads(reader, seen)
+            second = _import_traces(environment, issue, user, [pick])
+
+        # The pick's own read, then the read of the case it repeats: neither under
+        # the lock. A read made under it would be noted True.
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        repeat = second.cases.get()
+        assert (original.status, repeat.status) == ("pending", "duplicate")
+        assert repeat.duplicate_of_id == original.id
+
+    def test_a_changed_source_is_told_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with (
+            _roots(_sdk([pick]), said="Refund order apple bread") as reader,
+            CaptureQueriesContext(connection) as seen,
+        ):
+            locked_at_read = _watch_reads(reader, seen)
+            second = _import_traces(environment, issue, user, [pick])
+
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        retry = second.cases.get()
+        assert (original.status, retry.status) == ("discarded", "pending")
+        assert retry.duplicate_of_id is None
+
+    def test_a_repeat_that_cannot_be_read_counts_as_changed(
+        self, environment, issue, user
+    ):
+        # Keeps the best-effort read as it was; it holds with or without the read
+        # made before the lock, so it does not pin where the read is made.
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with (
+            _roots(_sdk([pick])),
+            patch(
+                "simulate.services.evidence_import.current_evidence",
+                side_effect=ConnectionError,
+            ),
+        ):
+            second = _import_traces(environment, issue, user, [pick])
+
+        assert first.cases.get().status == "pending"
+        retry = second.cases.get()
+        assert (retry.status, retry.duplicate_of_id) == ("pending", None)
+
+    def test_an_epoch_reads_the_cases_it_repeats_before_the_row_lock(
+        self, environment, issue, user, boundaries
+    ):
+        # Another source of the same conversation, waiting in an import: the pick
+        # repeats it, so the epoch is refused, but only after the repeat is read.
+        elsewhere = str(uuid.uuid4())
+        (pick,) = _members(issue, 1)
+        said = "Refund order apple bread"
+        with _roots(_sdk([elsewhere, pick]), said=said):
+            _import_traces(environment, issue, user, [elsewhere])
+
+        with (
+            _roots(_sdk([elsewhere, pick]), said=said) as reader,
+            CaptureQueriesContext(connection) as seen,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            locked_at_read = _watch_reads(reader, seen)
+            jobs.create_issue_job(
+                issue,
+                environment=environment,
+                member_ids=[pick],
+                user=user,
+                endpoint_base_url="https://platform.test",
+                environments=_mine(environment),
+            )
+
+        assert refused.value.code == "issue_epoch_picks_in_review"
+        assert locked_at_read == [False, False]
+        boundaries.drafting.assert_not_called()
+
+    def test_an_error_feed_import_reads_a_repeat_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        (pick,) = _members(issue, 1)
+        with _roots(_sdk([pick])):
+            first = _import_traces(environment, issue, user, [pick])
+
+        with _roots(_sdk([pick])) as reader, CaptureQueriesContext(connection) as seen:
+            locked_at_read = _watch_reads(reader, seen)
+            second, _evidence = create_error_feed_import(
+                environment=environment,
+                project=issue.project,
+                picks=[
+                    ErrorFeedPick(
+                        cluster_id=issue.cluster_id, source_id=pick, unit="trace"
+                    )
+                ],
+                user=user,
+            )
+
+        # The pick's own read, then the read of the trace import it repeats: neither
+        # under the lock. Without the read made ahead the second is made under it
+        # and noted True.
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        repeat = second.cases.get()
+        assert (original.status, repeat.status) == ("pending", "duplicate")
+        assert repeat.duplicate_of_id == original.id
+
+    def test_a_queued_source_reads_a_repeat_before_the_environment_row_lock(
+        self, environment, issue, user
+    ):
+        # Another source of the same conversation, waiting in an import: the queued
+        # case of a second import repeats it once its source is read.
+        elsewhere, queued = str(uuid.uuid4()), str(uuid.uuid4())
+        said = "Refund order apple bread"
+        with _roots(_sdk([elsewhere, queued]), said=said):
+            first = _import_traces(environment, issue, user, [elsewhere])
+        waiting = _import(environment, issue, [queued], status="queued")
+
+        with (
+            _roots(_sdk([elsewhere, queued]), said=said) as reader,
+            CaptureQueriesContext(connection) as seen,
+        ):
+            locked_at_read = _watch_reads(reader, seen)
+            start_next_batch(str(waiting.id))
+
+        # The queued source's read, then the read of the case it repeats: neither
+        # under the lock. Without the read made ahead the second is made under it
+        # (True), or, with the empty reads the batch is given instead, not made.
+        assert locked_at_read == [False, False]
+        original = first.cases.get()
+        repeat = waiting.cases.get()
+        assert (original.status, repeat.status) == ("pending", "duplicate")
+        assert repeat.duplicate_of_id == original.id
 
     def test_the_picks_are_imported_and_drafted(
         self, environment, issue, user, boundaries
@@ -1495,6 +1763,33 @@ class TestRunEpoch:
         ]
         assert HostedHarnessJob.no_workspace_objects.count() == runs
 
+    def test_while_telephony_is_paused_a_launch_is_refused_before_the_suite_changes(
+        self, environment, issue, user, settings
+    ):
+        job, case = _in_review(environment, issue, user)
+        _with_connector(environment, "vapi")
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        suite = environment.suite_version_id
+        members = HarnessSuiteMember.no_workspace_objects.filter(suite_version_id=suite)
+        before = list(members.values_list("id", flat=True))
+
+        with (
+            patch.object(jobs, "add_to_suite") as added,
+            patch.object(jobs, "discard_open_cases") as discarded,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        # Without the early refusal the baseline's own refusal comes after both.
+        assert refused.value.code == PLATFORM_TELEPHONY_PAUSED
+        assert refused.value.status_code == 503
+        added.assert_not_called()
+        discarded.assert_not_called()
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite
+        assert list(members.values_list("id", flat=True)) == before
+        assert EvidenceImportCase.objects.get(id=case.id).status == "drafted"
+
     def test_the_drafts_join_the_suite_and_the_epoch_starts_from_the_baseline(
         self,
         environment,
@@ -1674,6 +1969,49 @@ class TestRunEpoch:
         ).count()
         # One of the two can fail while the other passes: variations of that one.
         assert job.launch["max_minutes"] == suite + VARIATIONS_PER_CASE
+
+    def test_room_and_time_limit_use_worst_case_oversampled_count_below_floor(
+        self, environment, issue, user, settings, django_capture_on_commit_callbacks
+    ):
+        # At floor 12 with 6 drafted scenarios, 5 failing adds 20 variations (total 25),
+        # which exceeds 6 failing adding 18 variations (total 24).
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        job, _case = _in_review(environment, issue, user, drafts=6)
+        held = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).count()
+
+        # Room for 19 variations (enough for 6 failing -> 18) must refuse because 5 failing needs 20.
+        with (
+            patch(
+                "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+                held + 6 + 19,
+            ),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=_kept(job), launch=LAUNCH, user=user)
+        assert refused.value.code == "scenario_limit_exceeded"
+
+        with (
+            patch(
+                "simulate.services.agent_fix_issue.default_max_minutes",
+                side_effect=lambda cases: cases,
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            jobs.run_issue_job(
+                job,
+                case_ids=_kept(job),
+                launch=IssueLaunch(surfaces=["prompt"], budget_credits=500),
+                user=user,
+            )
+
+        job.refresh_from_db()
+        environment.refresh_from_db()
+        suite = HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version_id=environment.suite_version_id
+        ).count()
+        assert job.launch["max_minutes"] == suite + 20
 
     def test_fewer_scenarios_than_an_epoch_starts_from_are_refused_first(
         self, environment, issue, user, settings
@@ -2160,6 +2498,77 @@ class TestStop:
 
 
 class TestApi:
+    @pytest.mark.parametrize("size", [1, 100])
+    def test_launched_page_reads_only_the_latest_visible_jobs(
+        self,
+        size,
+        environment,
+        project,
+        source_run,
+        auth_client,
+        django_assert_max_num_queries,
+        record_property,
+    ):
+        expected = {}
+        for index in range(size):
+            issue = _issue(project, f"page-{index}")
+            source = _issue(
+                project, f"retired-{index}", deleted=True, redirect_to=issue
+            )
+            _job(environment, _import(environment, issue, []))
+            first = _fix_run(source_run, state=AgentFixRun.State.FAILED)
+            retry = _fix_run(
+                source_run, state=AgentFixRun.State.FAILED, retried_from=first
+            )
+            job = _job(environment, _import(environment, source, []), fix_run=first)
+            url = f"https://example.test/pulls/{index}"
+            AgentFixCandidate.objects.create(
+                fix_run=retry,
+                attempt=1,
+                agent_version_id=retry.base_agent_version_id,
+                outcome=AgentFixCandidate.Outcome.WINNER,
+                pull_request_url=url,
+            )
+            expected[issue.cluster_id] = (
+                str(job.id),
+                str(retry.id),
+                (index + 1) * 2,
+                url,
+            )
+
+        with patch.object(
+            AgentFixIssueJob, "from_db", wraps=AgentFixIssueJob.from_db
+        ) as load:
+            with django_assert_max_num_queries(9) as queries:
+                response = auth_client.get(
+                    f"{ISSUES}/", {"cluster_ids": ",".join(expected)}
+                )
+        assert response.status_code == 200, response.content
+        assert {
+            r["cluster_id"]: (
+                r["job"]["id"],
+                r["job"]["epoch"]["id"],
+                r["job"]["epoch"]["number"],
+                r["job"]["epoch"]["pull_request_url"],
+            )
+            for r in response.json()["results"]
+        } == expected
+        record_property("status_page_queries", len(queries))
+        assert load.call_count == size
+
+    def test_newer_job_outside_the_visible_environments_does_not_hide_a_visible_job(
+        self, environment, issue, user, workspace, storage
+    ):
+        visible = _job(environment, _import(environment, issue, []))
+        other = _environment(user, workspace, "other-environment", storage)
+        _job(other, _import(other, issue, []))
+        page = reads.issue_status_page([issue], _mine(environment))
+        assert page[issue.id]["id"] == visible.id
+        HostedHarnessJob.no_workspace_objects.filter(pk=environment.pk).update(
+            deleted=True
+        )
+        assert reads.issue_status_page([issue], _mine(environment)) == {}
+
     def test_the_first_plan_names_no_environment(self, auth_client, environment, issue):
         traces = _members(issue, 3)
 
@@ -2259,6 +2668,9 @@ class TestApi:
             source={"repository": "acme/agent", "ref": "refs/heads/main"},
             agent_payload={"source_access": {"installation_id": "42"}},
         )
+        connection = _connect_github(
+            environment.organization_id, environment.workspace_id, "42"
+        )
 
         with _roots(_sdk(traces)):
             body = auth_client.get(
@@ -2272,6 +2684,21 @@ class TestApi:
 
         # No run has checked a commit out yet, so none is asked for.
         assert body["ship"] == {"path": "pull_request", "blocked": None}
+
+        connection.delete()
+        with _roots(_sdk(traces)):
+            after = auth_client.get(
+                f"{ISSUES}/plan/",
+                {
+                    "cluster_id": issue.cluster_id,
+                    "project_id": str(issue.project_id),
+                    "environment_id": str(environment.id),
+                },
+            ).json()
+
+        assert after["ship"]["path"] == "pull_request"
+        assert after["ship"]["blocked"]["code"] == "github_installation_not_connected"
+        assert "download the patch instead" not in after["ship"]["blocked"]["message"]
 
     def _plan(self, auth_client, issue, environment=None):
         traces = _members(issue, 3)

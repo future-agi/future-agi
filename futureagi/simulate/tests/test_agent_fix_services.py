@@ -27,6 +27,7 @@ from urllib3.exceptions import HTTPError
 from integrations.services import github_app
 from simulate.models import (
     AgentFixCandidate,
+    AgentFixEvalTopUp,
     AgentFixRun,
     AgentVersion,
     CallExecution,
@@ -65,9 +66,11 @@ from simulate.pydantic_schemas.agent_fix import (
 from simulate.selectors.agent_fix import (
     HELD_BACK_MIN_CASES,
     TRANSCRIPT_CHARS,
+    VARIATIONS_LABEL,
     VERDICT_TIERS,
     _record,
     check_failure,
+    check_run_parallelism,
     check_run_status,
     committed_usd,
     engine_brief,
@@ -112,6 +115,7 @@ from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     canonical_digest,
+    clamp_parallelism,
     create_selected_harness_run,
     hash_secret,
     register_attempt,
@@ -184,16 +188,24 @@ def temporal():
     with (
         patch(f"{runs}.start_agent_fix_workflow") as start,
         patch(f"{runs}.cancel_agent_fix_workflow") as cancel,
+        patch(f"{runs}.signal_agent_fix_ended") as ended,
         patch(f"{runs}.cancel_hosted_harness_gateway_workflow") as cancel_run,
         patch(f"{fix_engine}.start_hosted_harness_gateway_workflow") as start_run,
         patch(f"{fix_engine}.require_harness_call_usage") as usage,
+        patch("simulate.services.agent_fix_sandbox.signal_agent_fix_admitted") as admit,
+        patch(
+            "simulate.services.agent_fix_sweep.signal_agent_fix_admitted"
+        ) as sweep_admit,
     ):
         yield SimpleNamespace(
             start=start,
             cancel=cancel,
+            ended=ended,
             cancel_run=cancel_run,
             start_run=start_run,
             usage=usage,
+            admit=admit,
+            sweep_admit=sweep_admit,
         )
 
 
@@ -367,23 +379,30 @@ def _measured_by_the_sandbox(source_run, instrumentation="none"):
     ensure_simulation_project(agent_of_run(execution))
 
 
-def _tree(files=AGENT):
+def _tree(files=AGENT, *, links=None):
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz") as archive:
         for path, data in files.items():
             member = tarfile.TarInfo(f"source/{path}")
             member.size = len(data)
             archive.addfile(member, io.BytesIO(data))
+        for path, target in (links or {}).items():
+            member = tarfile.TarInfo(f"source/{path}")
+            member.type = tarfile.SYMTYPE
+            member.linkname = target
+            archive.addfile(member)
     return out.getvalue()
 
 
-def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT):
+def _candidate(fix_run, attempt=1, *, tree=None, base=BASE_AGENT, base_links=None):
     """A candidate added the engine's way on ``base``, with a preflight that passes."""
     with ExitStack() as stack:
         for one in _passing():
             stack.enter_context(one)
         stack.enter_context(
-            patch.object(engine, "source_archive", return_value=_tree(base))
+            patch.object(
+                engine, "source_archive", return_value=_tree(base, links=base_links)
+            )
         )
         return engine.add_candidate(
             fix_run, attempt=attempt, summary=f"attempt {attempt}", tree=tree or _tree()
@@ -476,9 +495,24 @@ def _check(
         )
 
 
-def _degraded(run, *, to):
+def _complete_check(*runs, held=None):
+    """Mark check runs completed with valid judged receipts on every trial."""
+    outcome = held if held is not None else {"refunded": True}
+    for run in runs:
+        for execution in _executions(run):
+            _receipt(
+                execution.call_execution,
+                execution.source_scenario.scenario_key,
+                outcome,
+            )
+    HostedHarnessJob.no_workspace_objects.filter(
+        id__in=[run.id for run in runs]
+    ).update(state="completed")
+
+
+def _degraded(run, *, to, snapshot_digest=None):
     """Finish a check run that really ran at parallelism ``to``."""
-    HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(state="completed")
+    _complete_check(run)
     HostedHarnessAttempt.no_workspace_objects.create(
         job=run,
         attempt_number=1,
@@ -486,6 +520,7 @@ def _degraded(run, *, to):
         fence_hash=hash_secret("b"),
         expires_at=timezone.now(),
         effective_parallelism=to,
+        snapshot_digest=snapshot_digest,
     )
 
 
@@ -598,13 +633,18 @@ class TestHeldBackSplit:
 def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
     from itertools import product
 
+    from simulate.pydantic_schemas.agent_fix import (
+        VARIATIONS_PER_CASE_MAX,
+        variations_per_case_for,
+    )
     from simulate.selectors.agent_fix import verified_cases_min
 
-    def most_held_cases(count):
+    def most_held_cases(count, *, cap=None):
         """The most distinct cases any split holds back, over every way the count's
         cases can keep their variations, at the default floor of twelve."""
         best = 0
-        for kept in product(range(4), repeat=count):
+        per_case = cap if cap is not None else variations_per_case_for(count, 12)
+        for kept in product(range(per_case + 1), repeat=count):
             failing, parents = {}, {}
             for case, variations in enumerate(kept):
                 failing[f"s{case}"] = ["refunded"]
@@ -619,7 +659,7 @@ def test_fewer_cases_than_the_verified_minimum_can_never_hold_back_four():
         return best
 
     assert verified_cases_min() == 6
-    assert most_held_cases(5) < 4
+    assert most_held_cases(5, cap=VARIATIONS_PER_CASE_MAX) < 4
     assert most_held_cases(6) == 4
 
 
@@ -1278,6 +1318,27 @@ class TestLaunchTreeLimits:
         assert fix_run.state == State.QUEUED
         github.archive.assert_not_called()
 
+    def test_linked_tree_at_the_byte_cap_launches_and_accepts_a_same_size_edit(
+        self, source_run, user, settings
+    ):
+        base = {"agent.py": b"answer = 1\n"}
+        edited = {"agent.py": b"answer = 2\n"}
+        links = {"alias.py": "agent.py"}
+        settings.AGENT_FIX_MAX_TREE_BYTES = len(base["agent.py"])
+        _pin_github(source_run)
+        with _github_lists(
+            _listing(1, size=len(base["agent.py"]), links=1),
+            stored=_tree(base, links=links),
+        ) as github:
+            fix_run = _launch(source_run, user)
+
+        github.archive.assert_called_once()
+        assert fix_run.state == State.QUEUED
+        fix_run.state = State.RUNNING
+        fix_run.save(update_fields=["state"])
+        candidate = _candidate(fix_run, tree=_tree(edited), base=base, base_links=links)
+        assert engine._checked_tree(candidate) == engine.ArchiveTree(edited, links)
+
     def test_a_tree_at_the_entry_cap_with_its_source_folder_launches(
         self, source_run, user, settings
     ):
@@ -1913,6 +1974,7 @@ class TestRetry:
             State.READY,
             State.NO_IMPROVEMENT,
             State.OUT_OF_BUDGET,
+            State.OUT_OF_TIME,
             State.STOPPED,
         ],
     )
@@ -1934,9 +1996,7 @@ class TestRetry:
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
         cut_short = _check(failed, label="c1-target")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         # Closing cancels the check run still going.
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
@@ -1965,9 +2025,7 @@ class TestRetry:
     ):
         failed = _fix_run(source_run, token_hash=hash_secret("t"))
         baseline = _check(failed, label="baseline")
-        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
-            state="completed"
-        )
+        _complete_check(baseline)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -2008,9 +2066,7 @@ class TestRetry:
         lost = _check(failed, label="baseline-r1")
         again = _check(failed, label="baseline-r1-again")
         HostedHarnessJob.no_workspace_objects.filter(id=lost.id).update(state="failed")
-        HostedHarnessJob.no_workspace_objects.filter(id=again.id).update(
-            state="completed"
-        )
+        _complete_check(again)
         close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
         with django_capture_on_commit_callbacks(execute=True):
             retried = retry_fix_run(
@@ -2025,6 +2081,182 @@ class TestRetry:
         assert not HostedHarnessJob.no_workspace_objects.filter(
             fix_run=retried
         ).exists()
+
+    @pytest.mark.parametrize(
+        ("errored_count", "reused"),
+        [
+            pytest.param(1, True, id="at-25-percent-floor"),
+            pytest.param(2, False, id="above-25-percent-floor"),
+            pytest.param(4, False, id="all-errored"),
+        ],
+    )
+    def test_a_retry_skips_a_completed_baseline_when_over_a_quarter_of_trials_errored(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        errored_count,
+        reused,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=2)
+        executions = list(_executions(baseline).order_by("execution_key"))
+        assert len(executions) == 4
+        for idx, execution in enumerate(executions):
+            key = execution.source_scenario.scenario_key
+            if idx < errored_count:
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": {
+                        "scenario_key": key,
+                        "status": "errored",
+                        "failure": {
+                            "domain": "harness",
+                            "code": "sealed_without_door",
+                            "message": "pre-door bundle",
+                        },
+                        "sub_goals": [],
+                    },
+                }
+                call.save(update_fields=["call_metadata"])
+            else:
+                _receipt(execution.call_execution, key, {"refunded": False})
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        got = _check(retried, label="baseline-r1", keys=KEYS, trials=2)
+        assert (got.id == baseline.id) is reused
+
+    @pytest.mark.parametrize(
+        "receipt_payload",
+        [
+            pytest.param(None, id="missing-receipt"),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "failed",
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="unmeasured-sub-goal",
+            ),
+            pytest.param(
+                {
+                    "scenario_key": KEYS[0],
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "verdict": "unmeasured"}],
+                },
+                id="agent-failure-with-unmeasured-sub-goal",
+            ),
+        ],
+    )
+    def test_a_retry_skips_completed_baseline_with_unmeasured_or_missing_receipts(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        receipt_payload,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        if receipt_payload is not None:
+            for execution in _executions(baseline):
+                call = execution.call_execution
+                call.call_metadata = {
+                    **(call.call_metadata or {}),
+                    "hosted_harness_receipt": receipt_payload,
+                }
+                call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id != baseline.id
+
+    def test_a_retry_reuses_a_completed_baseline_with_agent_domain_failures(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1")
+        for execution in _executions(baseline):
+            call = execution.call_execution
+            call.call_metadata = {
+                **(call.call_metadata or {}),
+                "hosted_harness_receipt": {
+                    "scenario_key": execution.source_scenario.scenario_key,
+                    "status": "errored",
+                    "failure": {"domain": "agent", "code": "agent_crashed"},
+                    "sub_goals": [{"name": "refunded", "held": None}],
+                },
+            }
+            call.save(update_fields=["call_metadata"])
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            state="completed"
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert _check(retried, label="baseline-r1").id == baseline.id
+
+    def test_a_retry_ignores_errored_baseline_parallelism_and_uses_default(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.AGENT_FIX_CHECK_RUN_PARALLELISM = 4
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        errored = _check(failed, label="baseline-r1")
+        HostedHarnessJob.no_workspace_objects.filter(id=errored.id).update(
+            state="completed"
+        )
+        HostedHarnessAttempt.no_workspace_objects.create(
+            job=errored,
+            attempt_number=1,
+            token_hash=hash_secret("a"),
+            fence_hash=hash_secret("b"),
+            expires_at=timezone.now(),
+            effective_parallelism=1,
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        rerun = _check(retried, label="baseline-r1")
+        assert rerun.id != errored.id
+        assert rerun.payload["runtime"]["parallelism"] == 4
 
 
 class TestAddCandidate:
@@ -2067,6 +2299,73 @@ class TestAddCandidate:
         ]
         assert _read(source) == {"source/agent.py": AGENT["agent.py"]}
 
+    @pytest.mark.parametrize(
+        "include_link", [True, False], ids=["linked", "files-only"]
+    )
+    def test_checked_archive_preserves_unchanged_github_symlink(
+        self, source_run, storage, include_link
+    ):
+        fix_run = _fix_run(source_run)
+        links = {"active.py": "./agent.py"}
+        candidate = _candidate(
+            fix_run, tree=_tree(links=links if include_link else {}), base_links=links
+        )
+
+        runtime = _runtime(candidate.agent_version_id)
+        source = storage.objects[
+            _source_object_key(
+                fix_run.organization_id, runtime.source["archive_artifact_id"]
+            )
+        ]
+        with tarfile.open(fileobj=io.BytesIO(source), mode="r:gz") as archive:
+            alias = archive.getmember("source/active.py")
+            assert alias.issym()
+            assert alias.linkname == "./agent.py"
+            assert archive.extractfile("source/agent.py").read() == AGENT["agent.py"]
+        assert storage.objects[candidate.patch_object_key] == PATCH
+        digest = hashlib.sha256()
+        for name, data in (
+            (b"active.py", b"\0symlink\0./agent.py"),
+            (b"agent.py", AGENT["agent.py"]),
+        ):
+            digest.update(len(name).to_bytes(8, "big"))
+            digest.update(name)
+            digest.update(data)
+        assert runtime.source_fingerprint == digest.hexdigest()
+
+    @pytest.mark.parametrize(
+        ("base_links", "tree"),
+        [
+            ({}, _tree(links={"alias": "agent.py"})),
+            ({"alias": "agent.py"}, _tree(links={"alias": "other.py"})),
+            ({"alias": "../agent.py"}, _tree()),
+            ({"alias": "/agent.py"}, _tree()),
+            ({"alias": "agent.py"}, _tree({**AGENT, "alias": b"replacement"})),
+            ({"alias": "pkg"}, _tree({**AGENT, "alias/file": b"replacement"})),
+            ({"pkg/alias": "../agent.py"}, _tree({**AGENT, "pkg": b"replacement"})),
+            ({"pkg/up": "..", "alias": "pkg/up/../agent.py"}, _tree()),
+        ],
+        ids=["new", "edit", "escape", "absolute", "file", "child", "parent", "chain"],
+    )
+    def test_refuses_changed_or_unsafe_symlinks(self, source_run, base_links, tree):
+        fix_run = _fix_run(source_run)
+        assert _refusal(_candidate, fix_run, tree=tree, base_links=base_links) == (
+            "fix_tree_invalid",
+            400,
+        )
+        assert not fix_run.candidates.exists()
+
+    def test_inherited_links_count_toward_the_candidate_entry_limit(
+        self, source_run, settings
+    ):
+        settings.AGENT_FIX_MAX_TREE_FILES = 2
+        assert _refusal(
+            _candidate,
+            _fix_run(source_run),
+            tree=_tree({**AGENT, "new.py": b""}),
+            base_links=dict.fromkeys(["one", "two", "three"], "agent.py"),
+        ) == ("fix_tree_too_large", 413)
+
     def test_candidate_binds_the_checked_patch_to_its_content(
         self, source_run, storage
     ):
@@ -2083,8 +2382,27 @@ class TestAddCandidate:
         assert _candidate(fix_run).id == first.id
         assert AgentVersion.no_workspace_objects.count() == versions
 
+    def test_digest_replay_requires_the_pinned_links(self, source_run):
+        fix_run = _fix_run(source_run)
+        links = {"alias.py": "agent.py"}
+        # Earlier writers stored a regular-file digest but omitted the pinned links.
+        linkless = _candidate(fix_run)
+        assert hashlib.sha256(PATCH).hexdigest() in linkless.patch_object_key
+        assert _refusal(_candidate, fix_run, base_links=links) == (
+            "fix_candidate_conflict",
+            409,
+        )
+
+        linked = _candidate(fix_run, attempt=2, base_links=links)
+        assert _candidate(fix_run, attempt=2, base_links=links).id == linked.id
+
+    @pytest.mark.parametrize(
+        ("tree", "base_links"),
+        [(_tree({"other.py": b"sample\n"}), None), (_tree(), {"alias.py": "agent.py"})],
+        ids=["different-patch", "missing-link"],
+    )
     def test_stale_candidate_lookup_rechecks_the_winning_patch_under_lock(
-        self, source_run, storage
+        self, source_run, storage, tree, base_links
     ):
         fix_run = _fix_run(source_run)
         winner = _candidate(fix_run)
@@ -2100,9 +2418,7 @@ class TestAddCandidate:
             return rows.none() if reads == 1 else rows
 
         with patch.object(manager, "filter", filter_attempt):
-            refusal = _refusal(
-                _candidate, fix_run, tree=_tree({"other.py": b"sample\n"})
-            )
+            refusal = _refusal(_candidate, fix_run, tree=tree, base_links=base_links)
 
         assert refusal == ("fix_candidate_conflict", 409)
         assert storage.objects[winner.patch_object_key] == PATCH
@@ -2534,6 +2850,542 @@ class TestCheckRunSeeds:
 
         assert _check(retried, label="baseline").id == baseline.id
 
+    def test_default_check_run_parallelism_is_six_and_respects_clamp(self, settings):
+        assert django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM == 6
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-certified"]
+        settings.HARNESS_MAX_WORLD_SLOTS = 8
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-certified"
+        ) == (6, False)
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-uncertified"
+        ) == (1, True)
+        settings.HARNESS_MAX_WORLD_SLOTS = 4
+        assert clamp_parallelism(
+            django_settings.AGENT_FIX_CHECK_RUN_PARALLELISM, "build-certified"
+        ) == (4, True)
+
+    def test_clamped_variations_run_does_not_poison_baseline_candidate_or_verify(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+
+        # Variations requests configured parallelism (6) and is clamped to 1 on uncertified digest.
+        var_run = _check(fix_run, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        assert var_run.payload["runtime"]["parallelism"] == 6
+        cap = register_attempt(
+            var_run.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(var_run)
+        var_run.refresh_from_db()
+        assert ran_at(var_run) == 1
+
+        # Even before digest upgrades (and after), variations never anchors baseline/candidate/verify.
+        assert check_run_parallelism(fix_run) == 6
+
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+
+        baseline = _check(fix_run, label="baseline-r1", keys=KEYS, trials=3)
+        assert baseline.payload["runtime"]["parallelism"] == 6
+        base_cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-new",
+            snapshot_digest="build-new",
+        )
+        assert base_cap.admitted_parallelism == 6
+        _complete_check(baseline)
+
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        verify = _check(
+            fix_run,
+            label="c1-finalist-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 6
+        assert verify.payload["runtime"]["parallelism"] == 6
+
+    def test_variations_run_is_admitted_at_configured_parallelism_on_certified_digest(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+
+        var_run = _check(fix_run, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        cap = register_attempt(
+            var_run.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-cert",
+            snapshot_digest="build-cert",
+        )
+
+        assert var_run.payload["runtime"]["parallelism"] == 6
+        assert cap.admitted_parallelism == 6
+
+    def test_retry_reuses_clamped_variations_without_poisoning_baseline(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        var_run = _check(failed, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        _degraded(var_run, to=1)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        reused = _check(retried, label=VARIATIONS_LABEL, keys=KEYS, trials=3)
+        baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+
+        assert reused.id == var_run.id
+        assert baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_pre_upgrade_clamped_baseline_does_not_poison_retry_after_digest_upgrade(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            old_baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(old_baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Certified snapshot rolls out before retry.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh_baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+        assert fresh_baseline.id != old_baseline.id
+        assert fresh_baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_pre_cert_clamped_baseline_unlocks_retry_when_same_digest_is_certified(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-1"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = []
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            old_baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-1",
+            snapshot_digest="build-1",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(old_baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Digest stays build-1, now added to the certified allowlist.
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-1"]
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh_baseline = _check(retried, label="baseline-r1", keys=KEYS, trials=3)
+        assert fresh_baseline.id != old_baseline.id
+        assert fresh_baseline.payload["runtime"]["parallelism"] == 6
+
+    def test_genuine_degraded_baseline_on_same_digest_still_anchors_retry_and_candidates(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        _degraded(baseline, to=2, snapshot_digest="build-cert")
+
+        # Same fix's candidate matches the degraded baseline at 2.
+        candidate = _candidate(failed)
+        screen = _check(
+            failed,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 2
+
+        # Retry on the SAME digest anchors to 2 and reuses the paid-for baseline.
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 2
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3).id == baseline.id
+        )
+
+    def test_in_flight_fix_keeps_matching_its_own_baseline_across_mid_run_digest_upgrade(
+        self, source_run, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        fix_run = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(fix_run, label="baseline-r1", keys=KEYS, trials=3)
+        register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-old",
+            snapshot_digest="build-old",
+        )
+        _complete_check(baseline)
+
+        # Mid-epoch deploy upgrades active digest while this fix's engine already latched 1.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+        candidate = _candidate(fix_run)
+        screen = _check(
+            fix_run,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 1
+
+    def test_capacity_clamped_baseline_still_reuses_on_retry_when_capacity_unchanged(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-4cpu"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-4cpu"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-4cpu"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-4cpu",
+            snapshot_digest="build-4cpu",
+        )
+        assert cap.admitted_parallelism == 4
+        _complete_check(baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 4
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3).id == baseline.id
+        )
+
+    def test_retry_latches_reused_baseline_parallelism_across_mid_run_digest_upgrade(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-old"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-old"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-new"]
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        old_r1 = _check(failed, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        old_r2 = _check(failed, label="baseline-r2", keys=KEYS, trials=3, repeat=2)
+        for run in (old_r1, old_r2):
+            cap = register_attempt(
+                run.id,
+                endpoint_base_url="https://platform.example.test",
+                snapshot_name="alk-hosted:build-old",
+                snapshot_digest="build-old",
+            )
+            assert cap.admitted_parallelism == 1
+        _complete_check(old_r1, old_r2)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        # Retry R2 starts on build-old and reuses R1's baseline-r1 at parallelism 1.
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+        assert (
+            _check(retried, label="baseline-r1", keys=KEYS, trials=3, repeat=1).id
+            == old_r1.id
+        )
+
+        # Mid-run deploy switches to certified build-new while R2 is still running.
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-new"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-new"
+
+        # R2 keeps matching its latched reused baseline (1) for baseline-r2 and candidates.
+        stale_handle = AgentFixRun.no_workspace_objects.get(id=retried.id)
+        stale_handle.engine_notes = None
+        assert check_run_parallelism(stale_handle) == 1
+        assert (
+            _check(retried, label="baseline-r2", keys=KEYS, trials=3, repeat=2).id
+            == old_r2.id
+        )
+        candidate = _candidate(retried)
+        screen = _check(
+            retried,
+            label="c1-target-r1",
+            version_id=candidate.agent_version_id,
+            keys=KEYS,
+            trials=3,
+        )
+        assert screen.payload["runtime"]["parallelism"] == 1
+
+        # A subsequent retry R3 does not inherit R2's latch and unlocks to 6.
+        close_fix_run(retried.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            third = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=retried.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=third.id).update(state=State.RUNNING)
+        third.refresh_from_db()
+        assert check_run_parallelism(third) == 6
+        fresh = _check(third, label="baseline-r1", keys=KEYS, trials=3, repeat=1)
+        assert fresh.id != old_r1.id
+        assert fresh.payload["runtime"]["parallelism"] == 6
+
+    def test_small_suite_degraded_baseline_still_anchors_and_reuses_on_retry(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-cert"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-cert"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-cert"]
+        env = source_run.environment
+        env.payload = {
+            **env.payload,
+            "runtime": {**env.payload["runtime"], "cpu_units": 8, "memory_mb": 16384},
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=env.id).update(
+            payload=env.payload
+        )
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        # 3 executions (< configured 6): register_attempt records parallelism_clamped={6, 3}.
+        baseline = _check(failed, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-cert",
+            snapshot_digest="build-cert",
+        )
+        assert cap.admitted_parallelism == 3
+        HostedHarnessAttempt.no_workspace_objects.filter(id=cap.attempt.id).update(
+            effective_parallelism=1
+        )
+        _complete_check(baseline)
+        baseline.refresh_from_db()
+        assert baseline.payload["metadata"]["parallelism_clamped"] == {
+            "requested": 6,
+            "admitted": 3,
+        }
+        assert ran_at(baseline) == 1
+
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 1
+        assert (
+            _check(retried, label="baseline-r1", keys=(KEYS[0],), trials=3).id
+            == baseline.id
+        )
+
+    def test_small_suite_uncertified_baseline_unlocks_retry_when_certified(
+        self, source_run, user, temporal, django_capture_on_commit_callbacks, settings
+    ):
+        settings.HOSTED_SANDBOX_PROVIDER = "e2b"
+        settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted:build-1"
+        settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-1"
+        settings.ALK_E2B_TEMPLATE_CPU_UNITS = 8
+        settings.ALK_E2B_TEMPLATE_MEMORY_MB = 16384
+        settings.ALK_E2B_MAX_TTL_SECONDS = 36000
+        settings.HARNESS_PARALLELISM_ENABLED = True
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = []
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        cap = register_attempt(
+            baseline.id,
+            endpoint_base_url="https://platform.example.test",
+            snapshot_name="alk-hosted:build-1",
+            snapshot_digest="build-1",
+        )
+        assert cap.admitted_parallelism == 1
+        _complete_check(baseline)
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+
+        settings.HARNESS_PARALLEL_SNAPSHOT_DIGESTS = ["build-1"]
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) == 6
+        fresh = _check(retried, label="baseline-r1", keys=(KEYS[0],), trials=3)
+        assert fresh.id != baseline.id
+        assert fresh.payload["runtime"]["parallelism"] == 6
+
+    @pytest.mark.parametrize("raw_admitted", ["invalid", True])
+    def test_malformed_parallelism_clamped_metadata_does_not_raise(
+        self,
+        source_run,
+        user,
+        temporal,
+        django_capture_on_commit_callbacks,
+        settings,
+        raw_admitted,
+    ):
+        failed = _fix_run(source_run, token_hash=hash_secret("t"))
+        baseline = _check(failed, label="baseline-r1", keys=KEYS, trials=3)
+        _degraded(baseline, to=1)
+        baseline.refresh_from_db()
+        payload = {
+            **baseline.payload,
+            "metadata": {
+                **baseline.payload["metadata"],
+                "parallelism_clamped": {"requested": 6, "admitted": raw_admitted},
+            },
+        }
+        HostedHarnessJob.no_workspace_objects.filter(id=baseline.id).update(
+            payload=payload
+        )
+        close_fix_run(failed.id, State.FAILED, failure={"code": "x", "message": "m"})
+        with django_capture_on_commit_callbacks(execute=True):
+            retried = retry_fix_run(
+                AgentFixRun.no_workspace_objects.get(id=failed.id), user=user
+            )
+        AgentFixRun.no_workspace_objects.filter(id=retried.id).update(
+            state=State.RUNNING
+        )
+        retried.refresh_from_db()
+
+        assert check_run_parallelism(retried) in (1, 6)
+
 
 class TestCheckRunStatus:
     def test_a_trial_says_how_long_its_conversation_took(self, source_run):
@@ -2737,39 +3589,58 @@ class TestCheckRunStatus:
         assert check_failure(None) is None
 
     @pytest.mark.parametrize(
-        ("cause", "owner"),
+        ("cause", "detail", "owner"),
         [
             (
+                "chat_target_timeout",
                 "chat_target_failed: HTTPCallFailure: The read operation timed out",
                 FailureOwner.OURS,
             ),
-            ("chat_target_failed: ReadTimeout: ", FailureOwner.OURS),
-            ("chat_target_failed: ReadTimeout: timed out", FailureOwner.OURS),
-            ("chat_target_failed: ConnectTimeout: timed out", FailureOwner.USER),
             (
+                "chat_target_timeout",
+                "chat_target_failed: ReadTimeout: ",
+                FailureOwner.OURS,
+            ),
+            (
+                "chat_target_timeout",
+                "chat_target_failed: ReadTimeout: timed out",
+                FailureOwner.OURS,
+            ),
+            (
+                "chat_target_refused",
+                "chat_target_failed: ConnectTimeout: timed out",
+                FailureOwner.USER,
+            ),
+            (
+                "dependency_not_ready_in_time",
                 "depends_on/depends_on_timeout (agent): agent: started_check did not "
                 "pass within 180.0s; last output",
                 FailureOwner.OURS,
             ),
             (
+                "agent_failed",
                 "chat_target_failed: HTTPCallFailure: Completed tool evidence "
                 "collection failed: invalid or duplicate tool event identity",
                 FailureOwner.USER,
             ),
             (
+                "agent_failed",
                 "chat_target_failed: HTTPCallFailure: Error code: 400 - Function call "
                 "is missing a thought_signature in functionCall parts.",
                 FailureOwner.USER,
             ),
             (
+                "chat_target_refused",
                 "chat_target_failed: HTTPCallFailure: [Errno 111] Connection refused",
                 FailureOwner.USER,
             ),
             (
+                "chat_target_refused",
                 "chat_target_failed: HTTPCallFailure: [Errno 110] Connection timed out",
                 FailureOwner.USER,
             ),
             (
+                "unknown",
                 "BundleAuthorError: target_runtime_configuration_missing: "
                 "environment:LIVEKIT_URL",
                 FailureOwner.USER,
@@ -2788,16 +3659,19 @@ class TestCheckRunStatus:
             "setup-missing",
         ],
     )
-    def test_a_certification_that_ran_out_of_time_is_ours(self, cause, owner):
+    def test_a_certification_that_ran_out_of_time_is_ours(self, cause, detail, owner):
         failure = {
             "domain": "environment",
             "code": "authoring_runtime_validation_failed",
+            "cause": cause,
             "message": "Generated environment failed real-runtime validation after "
-            f"bounded repair: {cause}",
+            f"bounded repair: {detail}",
         }
 
         assert check_failure(failure).owner == owner
-        # The same words on another of the environment's failures stay the user's.
+        # The message alone (with an agent or unknown cause) never moves ownership to us.
+        assert check_failure({**failure, "cause": "unknown"}).owner == FailureOwner.USER
+        # The same cause on another of the environment's failures stays the user's.
         assert (
             check_failure({**failure, "code": "provider_credentials_invalid"}).owner
             == FailureOwner.USER
@@ -3241,6 +4115,7 @@ class TestReport:
             (Ending.NO_IMPROVEMENT, State.NO_IMPROVEMENT),
             (Ending.NOT_REPRODUCED, State.NOT_REPRODUCED),
             (Ending.OUT_OF_BUDGET, State.OUT_OF_BUDGET),
+            (Ending.OUT_OF_TIME, State.OUT_OF_TIME),
             (Ending.FAILED, State.FAILED),
         ],
     )
@@ -3417,10 +4292,20 @@ class TestClose:
             AgentFixRun.no_workspace_objects.get(id=fix_run.id).state == State.STOPPED
         )
 
-    def test_a_cancel_that_fails_does_not_stop_the_close(self, source_run, temporal):
+    def test_a_cancel_that_fails_does_not_stop_the_close(
+        self, source_run, temporal, monkeypatch
+    ):
         fix_run = _fix_run(source_run)
         open_run = _check(fix_run)
         temporal.cancel_run.side_effect = RuntimeError("temporal is down")
+
+        def _gateway_cancel_fails(*_args, **_kwargs):
+            raise RuntimeError("gateway is down")
+
+        monkeypatch.setattr(
+            "simulate.services.agent_fix_runs.HostedHarnessGateway.cancel",
+            _gateway_cancel_fails,
+        )
 
         closed = close_fix_run(
             fix_run.id,
@@ -3470,6 +4355,89 @@ class TestStop:
             assert request_stop(fix_run).state == State.READY
 
         temporal.cancel.assert_not_called()
+
+    @pytest.mark.parametrize("state", [State.QUEUED, State.RUNNING])
+    def test_deleting_the_environment_stops_its_active_fix(
+        self, source_run, temporal, django_capture_on_commit_callbacks, state
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=state)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.STOPPING
+        temporal.cancel.assert_called_once_with(str(fix_run.id))
+
+    def test_deleting_the_environment_leaves_an_ended_fix_as_it_is(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.READY)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.READY
+        temporal.cancel.assert_not_called()
+
+    def test_a_refused_delete_leaves_an_active_fix_running(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import delete_environment
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+
+        with (
+            patch(
+                "simulate.services.harness_versioning.locked_versions.require_no_locked_version",
+                side_effect=HostedHarnessError(
+                    "environment_has_locked_version", "locked", status_code=409
+                ),
+            ),
+            django_capture_on_commit_callbacks(execute=True),
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            delete_environment(source_run.environment)
+
+        assert refused.value.code == "environment_has_locked_version"
+        fix_run.refresh_from_db()
+        assert fix_run.state == State.RUNNING
+        temporal.cancel.assert_not_called()
+
+    def test_closing_the_stopped_fix_preserves_delete_reason_on_its_check_run(
+        self, source_run, temporal, django_capture_on_commit_callbacks
+    ):
+        from simulate.services.hosted_harness import (
+            DELETE_CANCEL_REASON,
+            delete_environment,
+            finish_deferred_delete,
+        )
+
+        fix_run = _fix_run(source_run, state=State.RUNNING)
+        check_run = _check(fix_run)
+
+        with (
+            patch("simulate.temporal.client.cancel_hosted_harness_gateway_workflow"),
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            delete_environment(source_run.environment)
+            close_fix_run(fix_run.id, State.STOPPED)
+
+        check_run.refresh_from_db()
+        assert check_run.cancel_reason == DELETE_CANCEL_REASON
+        assert finish_deferred_delete(check_run) == ["deleted", "deleted_at"]
+        assert check_run.deleted is True
 
 
 class TestMakeDefault:
@@ -4043,11 +5011,20 @@ def _finished_and_sealed(run):
     for execution in _executions(run):
         call = execution.call_execution
         call.status = CallExecution.CallStatus.COMPLETED
-        call.call_metadata = {
+        metadata = {
             **(call.call_metadata or {}),
             "eval_started": True,
             "eval_completed": True,
         }
+        if "hosted_harness_receipt" not in metadata:
+            metadata["hosted_harness_receipt"] = {
+                "scenario_key": execution.source_scenario.scenario_key,
+                "status": "passed",
+                "sub_goals": [
+                    {"name": "refunded", "held": True, "reason": "refunded?"}
+                ],
+            }
+        call.call_metadata = metadata
         call.save(update_fields=["status", "call_metadata"])
     HostedHarnessJob.no_workspace_objects.filter(id=run.id).update(
         fix_cost_usd=Decimal("0.01")
@@ -4447,6 +5424,39 @@ class TestRetryGrading:
         )
         assert now[retried.id] - spent[retried.id] == Decimal("0.25")
         assert now[failed.id] == spent[failed.id]
+
+    def test_a_top_up_of_a_run_a_retry_adopted_is_its_payer_s_spend_alone(
+        self, source_run, user, temporal
+    ):
+        """A later winner's top-up of a baseline a retry adopted bills that winner only:
+        the adopter keeps what its own grading billed, and the failed fix nothing."""
+        _mapped_eval(source_run)
+        failed, retried, finished = self._retry(source_run, user)
+        _check(retried, label="baseline-r1")
+        run = finished["baseline-r1"]
+        run.refresh_from_db()
+        assert run.graded_for_id == retried.id
+        later = _fix_run(source_run, state=State.READY)
+        AgentFixEvalTopUp.no_workspace_objects.create(fix_run=later, run=run)
+        ids = [failed.id, retried.id, later.id]
+
+        def spent():
+            return dict(
+                with_spend(
+                    AgentFixRun.no_workspace_objects.filter(id__in=ids)
+                ).values_list("id", "fix_spent_usd")
+            )
+
+        before = spent()
+        accrue_run_eval_cost(run.test_execution_id, 25)
+        accrue_run_eval_cost(run.test_execution_id, 100, top_up_for=str(later.id))
+        now = spent()
+
+        assert {one: now[one] - before[one] for one in ids} == {
+            failed.id: 0,
+            retried.id: Decimal("0.25"),
+            later.id: Decimal("1.00"),
+        }
 
     def test_the_same_baseline_asked_for_twice_at_once_is_adopted_once(
         self, source_run, user, settings, temporal
@@ -5259,22 +6269,24 @@ class TestPullRequestDescription:
         )
 
         assert title == "Epoch: fix 2 diagnosed causes in 3 files"
-        # The fix page's headline: the pass rates and the must-pass cases it broke.
-        # A normal result carries no strength label.
+        # The pull request never writes held-back pass rates into repository text;
+        # a normal result carries no strength label.
         assert (
-            "Held-back pass rate 25% → 75%. No must-pass scenario broke."
+            "Target pass rate 0% → 63%. No must-pass scenario broke."
             "\n\n### Verdict\n\n| Check |" in body
         )
+        assert "Held-back pass rate" not in body
+        assert "25%" not in body and "75%" not in body
         assert "Verified" not in title and "Verified" not in body
         # The engine's own reason is not product text: the checks say it in words.
         assert "passed every tier" not in body
-        # The fix page's words for each check, from the verdict's own numbers.
+        # The fix page's words for each check, from the filtered verdict.
         table, decided = body.split("<details><summary>How it was decided</summary>")
         for row in (
             "| Change is valid | Passed | Applies cleanly and edits only allowed files. |",
             "| Target scenarios | Passed | 0% → 63%, a clear gain. |",
-            "| Held-back scenarios | Passed | 25% → 75% on scenarios the epoch never"
-            " saw, a clear gain. |",
+            "| Held-back scenarios | Passed | A clear gain on scenarios the epoch never"
+            " saw. |",
             "| Must-pass scenarios | Passed | None of the 6 must-pass scenarios broke,"
             " including the 2 you protected. |",
             "| Holds over repeats | Passed | Held up over the repeat runs. |",
@@ -5285,9 +6297,11 @@ class TestPullRequestDescription:
         assert "| target |" not in body and "| passed |" not in body
         # The engine's statistics are folded below, never in the table.
         assert "0/8 → 5/8" not in table
-        # The engine's words stay text: its pipe is escaped, so it reads as written.
+        # The engine's feedback-tier words stay text: its pipe is escaped.
         assert "- Target scenarios: 0/8 → 5/8 \\| 2 repeats" in decided
-        assert "The held-back pass rate above comes from the repeat runs." in decided
+        assert (
+            "The held-back pass rate above comes from the repeat runs." not in decided
+        )
         # The platform did not measure the calls itself, so nothing says how it does.
         assert "Measured automatically" not in body
         # The feature is Epoch wherever the user reads it.
@@ -5448,16 +6462,15 @@ class TestPullRequestDescription:
 
         assert title == "Epoch: fix 6 diagnosed causes in instructions.md"
         table, decided = body.split("<details><summary>How it was decided</summary>")
-        # The headline and its row quote the verdict's one held-back rate.
+        # The headline and table never write held-back pass rates into the repository.
         assert table.startswith(
-            "Held-back pass rate 0% → 56%. No must-pass scenario broke."
+            "Target pass rate 3% → 58%. No must-pass scenario broke."
         )
-        assert table.count("0% → 56%") == 2
         assert (
-            "| Held-back scenarios | Passed | 0% → 56% on scenarios the epoch never saw,"
-            " a clear gain. |" in table
+            "| Held-back scenarios | Passed | A clear gain on scenarios the epoch never"
+            " saw. |" in table
         )
-        assert "50%" not in table
+        assert "0% → 56%" not in body and "50%" not in body
         # An unmetered agent's cost was never measured: it never reads passed.
         assert (
             "| Reply time and cost | Couldn't measure |  |\n"
@@ -5467,10 +6480,17 @@ class TestPullRequestDescription:
             " Python SDK on its own. For other agents, add traceAI tracing. |" in table
         )
         assert "Measured automatically" not in body
-        # The statistics stay folded, with the engine's numbers as it sent them.
-        assert "p < 0.001" not in table and "chance predicts" not in table
-        assert "- Held-back scenarios: 50% pass vs baseline 0%" in decided
-        assert "The held-back pass rate above comes from the repeat runs." in decided
+        # Only feedback-tier statistics stay folded; non-feedback tiers stay out.
+        assert "p < 0.001" not in table and "chance predicts" not in body
+        assert "- Change is valid: 6 checks passed, no model call" in decided
+        assert "- Target scenarios: 58% pass vs baseline 3%" in decided
+        for hidden_tier in (
+            "- Held-back scenarios:",
+            "- Must-pass scenarios:",
+            "- Holds over repeats:",
+            "The held-back pass rate above comes from the repeat runs.",
+        ):
+            assert hidden_tier not in decided
 
     def test_the_measured_line_shows_only_when_the_platform_measured_the_calls(
         self, source_run
@@ -5605,11 +6625,10 @@ class TestPullRequestDescription:
             "| Model unchanged | Couldn't measure | This agent sends no traces. The"
             " change names no new model. |" in body
         )
-        # The engine's own words for each part stay folded below.
-        assert (
-            "- Reply time and cost: Cost not measured.\n  - Reply time: 1.2 s of 1.5 s"
-            in body
-        )
+        # Feedback-tier details stay folded; non-feedback tiers are omitted.
+        assert "- Target scenarios: 0/8 → 5/8 \\| 2 repeats" in body
+        assert "- Reply time and cost:" not in body
+        assert "1.2 s of 1.5 s" not in body
         # No cost was measured, so nothing says how one is.
         assert "Measured automatically" not in body
         # A protected scenario reads once, by its name; one without a name is only
@@ -5675,7 +6694,8 @@ class TestPullRequestDescription:
         assert "Target pass rate 0% → 63%. 1 must-pass scenario broke." in body
         assert "### Verdict: Known regression" in body
         assert "| Must-pass scenarios | Failed | 1 must-pass scenario broke. |" in body
-        assert "- Must-pass scenarios: 1 of 6 regressed." in body
+        assert "- Must-pass scenarios:" not in body
+        assert "1 of 6 regressed." not in body
         assert (
             "- A must-pass scenario passed less often, within normal noise, so it was"
             " not counted." in body
@@ -5804,3 +6824,138 @@ def test_a_suite_private_to_a_fix_is_never_reused_as_a_saved_twin(source_run):
         active_twin(HarnessSuiteVersion, environment, suite.hash, suite.hash_kind).id
         == suite.id
     )
+
+
+def test_relaunched_candidates_use_sequential_display_numbers_in_notes_and_refusals(
+    source_run,
+):
+    from simulate.selectors.agent_fix import (
+        candidate_display_number,
+        candidate_display_numbers,
+    )
+    from simulate.services.agent_fix_runs import refuse_outside_the_epoch
+
+    fix_run = _fix_run(source_run)
+    c1 = _candidate(fix_run, attempt=1)
+    c2 = _candidate(fix_run, attempt=102)
+    c3 = _candidate(fix_run, attempt=104)
+
+    AgentFixRun.no_workspace_objects.filter(id=fix_run.id).update(
+        state=AgentFixRun.State.READY
+    )
+    AgentFixCandidate.no_workspace_objects.filter(id=c2.id).update(
+        summary="Tighten refund check before confirming.",
+        outcome=AgentFixCandidate.Outcome.REJECTED,
+    )
+    AgentFixCandidate.no_workspace_objects.filter(id=c3.id).update(
+        outcome=AgentFixCandidate.Outcome.WINNER
+    )
+    c2.refresh_from_db()
+    c3.refresh_from_db()
+
+    assert candidate_display_numbers([c3, c1, c2]) == {
+        c1.id: 1,
+        c2.id: 2,
+        c3.id: 3,
+    }
+    assert candidate_display_number(c2) == 2
+    assert candidate_display_number(c3) == 3
+
+    notes = agent_fix_github._notes_section(c2)
+    assert (
+        "<details><summary>Notes from Epoch on the last change of Candidate 2</summary>"
+        in notes
+    )
+    assert "Candidate 102" not in notes
+
+    with pytest.raises(HostedHarnessError) as exc:
+        refuse_outside_the_epoch(
+            organization_id=source_run.organization_id,
+            agent_version_id=c2.agent_version_id,
+        )
+    assert "This version is Candidate 2 of Epoch 1" in exc.value.message
+    assert "Candidate 102" not in exc.value.message
+
+
+class TestDynamicVariationOversampling:
+    @pytest.mark.parametrize(
+        ("failing_cases", "floor", "expected"),
+        [
+            (-1, 12, 0),
+            (0, 12, 0),
+            (1, 12, 6),
+            (2, 12, 6),
+            (3, 12, 6),
+            (4, 12, 5),
+            (5, 12, 4),
+            (6, 12, 3),
+            (7, 12, 3),
+            (8, 12, 3),
+            (9, 12, 3),
+            (10, 12, 3),
+            (11, 12, 3),
+            (12, 12, 0),
+            (15, 12, 0),
+            (1, 4, 6),
+            (2, 4, 3),
+            (3, 4, 3),
+            (4, 4, 0),
+            (1, 2, 3),
+            (1, 1, 0),
+        ],
+    )
+    def test_variations_per_case_for_formula(self, failing_cases, floor, expected):
+        from simulate.pydantic_schemas.agent_fix import variations_per_case_for
+
+        assert variations_per_case_for(failing_cases, floor) == expected
+
+    def test_scenarios_min_and_verified_min_remain_unchanged_at_default_floor(
+        self, settings
+    ):
+        from simulate.selectors.agent_fix import (
+            fewest_failing_cases,
+            verified_cases_min,
+        )
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        assert fewest_failing_cases() == 3
+        assert verified_cases_min() == 6
+
+    @pytest.mark.parametrize(
+        ("failing_cases", "expected_added", "expected_total"),
+        [
+            (3, 18, 21),
+            (4, 20, 24),
+            (5, 20, 25),
+            (6, 18, 24),
+        ],
+    )
+    def test_require_variation_room_accounts_for_oversampling(
+        self, settings, failing_cases, expected_added, expected_total
+    ):
+        from simulate.services.agent_fix_runs import require_variation_room
+
+        settings.AGENT_FIX_MIN_FAILING_CASES = 12
+        settings.HARNESS_MAX_EXECUTIONS_PER_RUN = expected_total
+        largest = 10
+
+        with (
+            patch(
+                "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+                largest + expected_added - 1,
+            ),
+            pytest.raises(HostedHarnessError) as too_many,
+        ):
+            require_variation_room(largest, failing_cases)
+        assert too_many.value.code == "scenario_limit_exceeded"
+
+        with patch(
+            "simulate.services.agent_fix_runs.CHAT_CHECKPOINT_MAX_SCENARIOS",
+            largest + expected_added,
+        ):
+            require_variation_room(largest, failing_cases)
+
+            settings.HARNESS_MAX_EXECUTIONS_PER_RUN = expected_total - 1
+            with pytest.raises(HostedHarnessError) as too_large:
+                require_variation_room(largest, failing_cases)
+            assert too_large.value.code == "run_too_large"

@@ -30,7 +30,8 @@ import { SCORING_STATUS } from "../runs.constants";
 import {
   LIVE_CALL_STATUSES,
   REQUIRED_EVAL_COPY,
-  runOutcome,
+  callRowOutcome,
+  isCallNotStarted,
 } from "./trace/traceTable.constants";
 import AgentLogsPane from "./AgentLogsPane";
 import ChatTranscriptPane from "./ChatTranscriptPane";
@@ -116,6 +117,8 @@ export default function ChatCallDrawer({
   onOpenTrial,
   openingId = null,
   wide = false,
+  runLive = false,
+  runCompletedAt,
 }) {
   const [shareOpen, setShareOpen] = useState(false);
   useEffect(() => {
@@ -263,7 +266,13 @@ export default function ChatCallDrawer({
     callDetail?.durationS != null
       ? callDetail.durationS * 1000
       : task.durationMs;
-  const turnCount = stats.turnCount ?? task.turns;
+  const rawTurnCount = stats.turnCount ?? task.turns;
+  const turnCount =
+    rawTurnCount > 0
+      ? rawTurnCount
+      : rawTurnCount === 0 && turns.length > 0
+        ? turns.length
+        : null;
   const tokens = callDetail?.tokens ?? task.tokens;
   const talkRatio =
     stats.aiPct != null && stats.userPct != null
@@ -282,7 +291,10 @@ export default function ChatCallDrawer({
   const cuaActionCount = visualEvidence?.step_count ?? cuaSteps.length;
   const cuaGuards = visualEvidence?.cua_guards || {};
   const cuaBlockedAttempts = Math.max(
-    (cuaGuards.cdp_blocked_count || 0) + (cuaGuards.egress_blocked_count || 0),
+    (cuaGuards.cdp_blocked_count || 0) +
+      (cuaGuards.egress_blocked_count || 0) +
+      (cuaGuards.write_blocked_count || 0) +
+      (cuaGuards.ssrf_blocked_count || 0),
     Array.isArray(cuaGuards.blocked_actions)
       ? cuaGuards.blocked_actions.length
       : 0,
@@ -511,6 +523,8 @@ export default function ChatCallDrawer({
                 focusLineId={logFocus}
                 loading={Boolean(trialLogQuery?.isLoading)}
                 error={trialLogQuery?.error ?? null}
+                onRetry={trialLogQuery?.refetch}
+                retrying={Boolean(trialLogQuery?.isFetching)}
                 onDownload={trialLog ? trialLogQuery?.download : undefined}
                 onLoadMore={
                   trialLogQuery?.hasMore ? trialLogQuery.loadMore : undefined
@@ -549,10 +563,14 @@ export default function ChatCallDrawer({
                   traces={callTraces.traces}
                   projectId={callTraces.projectId}
                   testExecutionId={executionId}
+                  callExecutionId={task.id}
+                  isCallLive={!attempt && (isTrialLive || runLive)}
+                  runCompletedAt={attempt ? undefined : runCompletedAt}
                   isError={callTraces.isError}
                   isLoading={callTraces.isLoading}
                   isFetching={callTraces.isFetching}
                   onRetry={callTraces.refetch}
+                  onPoll={callTraces.pollRefetch}
                   onMountedChange={onTracePanelMountedChange}
                   openTrace={openStep}
                 />
@@ -590,7 +608,7 @@ export default function ChatCallDrawer({
                 label="Type"
                 value={hasVisualReplay ? surfaceTypeLabel : "Chat"}
               />
-              <Meta label="Status" value={runOutcome(task.status).label} />
+              <Meta label="Status" value={callRowOutcome(task).label} />
               {task.requiredEvalsFailed?.length > 0 && (
                 <Meta
                   label={REQUIRED_EVAL_COPY.label}
@@ -605,7 +623,11 @@ export default function ChatCallDrawer({
               )}
               <Meta
                 label="Provider"
-                value={callDetail?.provider || task.provider || "-"}
+                value={
+                  (callDetail && "provider" in callDetail
+                    ? callDetail.provider
+                    : task.provider) || "-"
+                }
               />
             </Stack>
           </Box>
@@ -614,7 +636,9 @@ export default function ChatCallDrawer({
             <Box sx={{ mx: 2, mb: 1.5 }}>
               <SideNote note={sideNoteOf(task)} reason={task.outcomeReason} />
             </Box>
-          ) : task.status === "error" && task.outcomeReason ? (
+          ) : task.status === "error" &&
+            task.outcomeReason &&
+            !isCallNotStarted(task) ? (
             <Stack
               role="alert"
               direction="row"
@@ -848,7 +872,7 @@ export default function ChatCallDrawer({
               <Stack>
                 <Attr label="scenario" value={task.scenario} />
                 <Attr label="persona" value={task.persona} />
-                <Attr label="status" value={runOutcome(task.status).label} />
+                <Attr label="status" value={callRowOutcome(task).label} />
               </Stack>
             )}
           </Box>
@@ -897,4 +921,6 @@ ChatCallDrawer.propTypes = {
   hasNext: PropTypes.bool,
   traceOpen: PropTypes.bool,
   onTracePanelMountedChange: PropTypes.func,
+  runLive: PropTypes.bool,
+  runCompletedAt: PropTypes.string,
 };

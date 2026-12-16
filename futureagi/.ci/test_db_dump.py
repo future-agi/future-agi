@@ -454,6 +454,8 @@ class KeyTest(Workspace):
             "futureagi/.ci/migrated_db.py",
             "futureagi/pyproject.toml",
             "futureagi/pytest.ini",
+            "futureagi/tfc/apps.py",
+            "futureagi/tfc/db/fast_migrate.py",
             "futureagi/tfc/ee_loader.py",
             # Data a migration reads before post_migrate.
             "futureagi/ee/falcon_ai/builtin_skills/cluster-rca.yaml",

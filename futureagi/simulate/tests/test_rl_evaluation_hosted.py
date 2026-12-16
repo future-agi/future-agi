@@ -12,8 +12,9 @@ from simulate.models import (
     HostedHarnessJob,
     HostedHarnessSecret,
     RlEvaluation,
+    RlEvaluationTrial,
 )
-from simulate.services import rl_evaluations, rl_runs
+from simulate.services import rl_built, rl_evaluations, rl_runs
 from simulate.services.hosted_harness import HostedHarnessError, register_attempt
 from simulate.tests.test_rl_front_door import BASE, ENV
 from simulate.tests.test_rl_path_b import _receipt
@@ -95,12 +96,15 @@ def test_an_evaluation_is_one_test_run_of_the_whole_split(trainer, chat_agent, s
 
 
 def test_no_task_appears_in_the_answer(trainer, chat_agent, started):
+    """Response exposes only aggregate counts while running and opaque task_id rows once terminal."""
     response = _start(trainer)
 
     text = response.content.decode()
     for task in _test_tasks(chat_agent):
         assert task not in text
-    assert set(response.json()) == {
+    body = response.json()
+    assert body["per_task"] == []
+    assert set(body) == {
         "evaluation_id",
         "env_name",
         "checkpoint_id",
@@ -118,6 +122,7 @@ def test_no_task_appears_in_the_answer(trainer, chat_agent, started):
         "running",
         "waiting",
         "ungraded_by",
+        "per_task",
         "pass_rate",
         "pass_rate_wilson_95",
         "coverage_too_low",
@@ -572,3 +577,183 @@ def test_forget_ended_policy_keys_sweeps_terminal_evaluations(
     ).exists()
     evaluation.refresh_from_db()
     assert evaluation.policy_secret == ""
+
+
+def test_hosted_evaluation_returns_per_task_counts_for_held_out_tasks_only(
+    trainer, chat_agent, started
+):
+    from simulate.services.hosted_harness import PLATFORM_FAILURE_DOMAINS
+
+    evaluation, run = _run_of(_start(trainer, {"trials": 3}))
+    attempt = register_attempt(run.id, endpoint_base_url="https://p.example").attempt
+
+    by_task: dict[str, list] = {}
+    for execution in run.scenario_executions.select_related("source_scenario").order_by(
+        "source_scenario__scenario_key", "trial_index"
+    ):
+        by_task.setdefault(execution.source_scenario.scenario_key, []).append(execution)
+
+    task_keys = sorted(by_task)
+    assert len(task_keys) >= 3
+    train_keys = set(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=chat_agent, split="train"
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+    assert set(task_keys).isdisjoint(train_keys)
+
+    platform_domain = next(iter(PLATFORM_FAILURE_DOMAINS))
+    # Task 0: 2 passed, 1 failed
+    _receipt(run, attempt, by_task[task_keys[0]][0], "passed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[0]][1], "passed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[0]][2], "failed", policy_calls=2)
+    # Task 1: 1 passed, 1 failed, 1 ungraded (policy_not_called)
+    _receipt(run, attempt, by_task[task_keys[1]][0], "passed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[1]][1], "failed", policy_calls=2)
+    _receipt(run, attempt, by_task[task_keys[1]][2], "passed", policy_calls=0)
+    # Task 2: 1 passed, 1 platform failure (excluded while live, ungraded once finished), 1 ungraded (reward_definition_mismatch)
+    _receipt(run, attempt, by_task[task_keys[2]][0], "passed", policy_calls=2)
+    _receipt(
+        run,
+        attempt,
+        by_task[task_keys[2]][1],
+        "failed",
+        policy_calls=0,
+        failure={"domain": platform_domain, "message": "sandbox died"},
+    )
+    _receipt(
+        run,
+        attempt,
+        by_task[task_keys[2]][2],
+        "passed",
+        policy_calls=2,
+        reward_definition="wrong.v0",
+    )
+
+    # While running: top-level passed/failed stay None and per_task stays empty (no live leak).
+    live_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert live_body["passed"] is None
+    assert live_body["failed"] is None
+    assert live_body["graded"] == 6
+    assert live_body["ungraded"] == 2
+    assert live_body["per_task"] == []
+
+    # Drop one task's executions to verify unplayed tasks (task_unservable) still appear in per_task.
+    unplayed_key = task_keys[-1]
+    run.scenario_executions.filter(source_scenario__scenario_key=unplayed_key).delete()
+
+    _finish(run)
+    rl_evaluations.advance_one(evaluation.id)
+    final_body = trainer.get(f"{BASE}/evaluations/{evaluation.id}").json()
+    assert final_body["state"] == RlEvaluation.State.COMPLETED
+    assert final_body["graded"] == 6
+    assert final_body["passed"] == 4
+    assert final_body["failed"] == 2
+    assert final_body["ungraded"] == final_body["total"] - 6
+    assert final_body["ungraded_by"]["task_unservable"] == 3
+    per_task_text = json.dumps(final_body["per_task"])
+    for key in [*task_keys, *train_keys]:
+        assert key not in per_task_text
+    assert [row["task_id"] for row in final_body["per_task"]] == sorted(
+        row["task_id"] for row in final_body["per_task"]
+    )
+    assert all(
+        row["trials"] == row["passed"] + row["failed"] + row["ungraded"]
+        for row in final_body["per_task"]
+    )
+    assert sum(row["trials"] for row in final_body["per_task"]) == final_body["total"]
+    assert sum(row["passed"] for row in final_body["per_task"]) == final_body["passed"]
+    assert sum(row["failed"] for row in final_body["per_task"]) == final_body["failed"]
+    assert (
+        sum(row["ungraded"] for row in final_body["per_task"]) == final_body["ungraded"]
+    )
+    by_id = {row["task_id"]: row for row in final_body["per_task"]}
+
+    def id_of(key):
+        return rl_evaluations._opaque_task_id(evaluation, key)
+
+    assert by_id[id_of(task_keys[0])] == {
+        "task_id": id_of(task_keys[0]),
+        "trials": 3,
+        "passed": 2,
+        "failed": 1,
+        "ungraded": 0,
+    }
+    assert by_id[id_of(task_keys[1])] == {
+        "task_id": id_of(task_keys[1]),
+        "trials": 3,
+        "passed": 1,
+        "failed": 1,
+        "ungraded": 1,
+    }
+    assert by_id[id_of(task_keys[2])] == {
+        "task_id": id_of(task_keys[2]),
+        "trials": 3,
+        "passed": 1,
+        "failed": 0,
+        "ungraded": 2,
+    }
+    assert by_id[id_of(unplayed_key)] == {
+        "task_id": id_of(unplayed_key),
+        "trials": 3,
+        "passed": 0,
+        "failed": 0,
+        "ungraded": 3,
+    }
+
+    # A second evaluation on the same lock emits the exact same opaque task_id set for pairing.
+    eval2, run2 = _run_of(
+        _start(trainer, {"checkpoint_id": "ckpt-pair-2", "trials": 3})
+    )
+    _finish(run2)
+    rl_evaluations.advance_one(eval2.id)
+    body2 = trainer.get(f"{BASE}/evaluations/{eval2.id}").json()
+    assert [row["task_id"] for row in body2["per_task"]] == [
+        row["task_id"] for row in final_body["per_task"]
+    ]
+
+
+def test_path_a_unserved_cache_does_not_block_hosted_agent_evaluation(
+    trainer, chat_agent, started, settings, monkeypatch
+):
+    settings.RL_TEST_EVALUATION_AUTHORED_POLICY_ONLY = True
+    monkeypatch.setattr(rl_built, "refusal", lambda lock: None)
+    test_tasks = _test_tasks(chat_agent)
+    assert test_tasks
+    all_tasks = list(
+        HarnessLockedVersionMember.no_workspace_objects.filter(
+            locked_version=chat_agent
+        ).values_list("scenario__scenario_key", flat=True)
+    )
+    rl_built.remember_unserved(
+        chat_agent, dict.fromkeys(all_tasks, "tools run in-process")
+    )
+
+    hosted_res = _start(trainer, {"checkpoint_id": "ckpt-hosted-unserved"})
+    assert hosted_res.status_code == 202, hosted_res.content
+    hosted_eval, hosted_run = _run_of(hosted_res)
+    assert hosted_eval.state == RlEvaluation.State.RUNNING
+    assert (
+        sorted(hosted_run.payload["metadata"]["selected_scenario_keys"]) == test_tasks
+    )
+
+    policy_res = _start(
+        trainer,
+        {
+            "checkpoint_id": "ckpt-policy-unserved",
+            "mode": "policy_only",
+            "policy": {**POLICY, "model": "my-policy"},
+        },
+    )
+    assert policy_res.status_code == 202, policy_res.content
+    trials = list(
+        RlEvaluationTrial.no_workspace_objects.filter(
+            evaluation_id=policy_res.json()["evaluation_id"]
+        )
+    )
+    assert len(trials) == len(test_tasks)
+    assert all(
+        trial.state == RlEvaluationTrial.State.UNGRADED
+        and trial.ungraded_code == "task_unservable"
+        for trial in trials
+    )

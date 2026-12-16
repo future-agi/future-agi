@@ -37,6 +37,7 @@ import { sourceLabel } from "src/sections/agent-playground/connected/connectedAg
 import {
   type ConnectedAgentRow,
   type LinkedAgentRef,
+  MANAGED_BY_ENVIRONMENT_REASON,
   isLinkableAgent,
   rankAgentsForProject,
 } from "./projectAgentMatch";
@@ -274,8 +275,9 @@ function LinkAgentPickerDialog({
                     ? "Linked to this project"
                     : `Linked to ${agent.observeProject.name}`
                   : "No tracing project yet";
-                const notLinkableReason =
-                  agent.agentKind === "hosted"
+                const notLinkableReason = agent.managedByEnvironment
+                  ? MANAGED_BY_ENVIRONMENT_REASON
+                  : agent.agentKind === "hosted"
                     ? "Hosted — turn on observability on its page"
                     : "Link from the agent's page";
                 const meta = linkable

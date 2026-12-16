@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, TypedDict, TypeGuard, cast
 
 from django.core.cache import cache
@@ -110,9 +110,11 @@ from simulate.services.run_results_v3_scoring import (
     NATIVE_FAILED,
     NATIVE_PASSED,
     QUEUED_CALL_STATUSES,
+    SKIPPED_EVAL_STATUSES,
     SKIPPED_HARNESS_STATUSES,
     UNMEASURED_EVAL_STATUSES,
     EvalScoringSpec,
+    LiveEval,
     LiveEvals,
     judged_by_required_evals,
     live_eval_specs,
@@ -126,6 +128,7 @@ from simulate.types import (
     CallActorDelivery,
     CallActorFacetValue,
 )
+from simulate.utils.processing_outcomes import REASON_INPUT_MISSING
 
 OUTCOMES = tuple(OUTCOME_LABELS)
 # Outcomes that judge the agent. Errored and inconclusive calls never ran to a verdict,
@@ -396,14 +399,26 @@ def _eval_measured_q(eval_id: str, field: str | Expression = "eval_outputs") -> 
     )
 
 
-def _eval_errored_q(eval_id: str) -> Q:
+def _eval_status_q(eval_id: str, statuses: Collection[str]) -> Q:
     status = Coalesce(
         _json_text("eval_outputs", eval_id, "status"),
         Value(""),
         output_field=TextField(),
     )
+    return Q(eval_outputs__has_key=eval_id) & Q(In(Lower(Trim(status)), list(statuses)))
+
+
+def _eval_errored_q(eval_id: str) -> Q:
+    return _eval_status_q(eval_id, ERRORED_EVAL_STATUSES)
+
+
+def _eval_skipped_q(eval_id: str) -> Q:
+    return _eval_status_q(eval_id, SKIPPED_EVAL_STATUSES)
+
+
+def _eval_input_missing_q(eval_id: str) -> Q:
     return Q(eval_outputs__has_key=eval_id) & Q(
-        In(Lower(Trim(status)), list(ERRORED_EVAL_STATUSES))
+        Exact(_json_text("eval_outputs", eval_id, "reason_code"), REASON_INPUT_MISSING)
     )
 
 
@@ -765,6 +780,7 @@ def _completed_outcome_whens(
     errored_eval: Q,
     failed_required_eval: Q,
     errored_required_eval: Q,
+    skipped_required_eval: Q,
     judged: Q,
 ) -> list[When]:
     harness_failed = When(
@@ -780,26 +796,29 @@ def _completed_outcome_whens(
         default=Value(False),
         output_field=BooleanField(),
     )
-    by_evals = [
-        When(failed_eval, then=Value("failed")),
-        When(
-            Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
-            & Q(Exact(eval_passed, Value(False))),
-            then=Value("no_score"),
-        ),
-        When(errored_eval, then=Value("inconclusive")),
-        When(
-            call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE),
-            then=Value("inconclusive"),
-        ),
-        When(
-            call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
-            then=Value("passed"),
-        ),
-        When(passed_eval, then=Value("passed")),
-    ]
+
+    def _by_evals(inconclusive: Q) -> list[When]:
+        return [
+            When(failed_eval, then=Value("failed")),
+            When(
+                Q(call_metadata__harness_outcome_status__in=list(HARNESS_NO_SCORE))
+                & Q(Exact(eval_passed, Value(False))),
+                then=Value("no_score"),
+            ),
+            When(inconclusive, then=Value("inconclusive")),
+            When(
+                call_metadata__harness_outcome_status__in=list(HARNESS_INCONCLUSIVE),
+                then=Value("inconclusive"),
+            ),
+            When(
+                call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                then=Value("passed"),
+            ),
+            When(passed_eval, then=Value("passed")),
+        ]
+
     if not required_eval_rule_on():
-        return [harness_failed, *by_evals]
+        return [harness_failed, *_by_evals(errored_eval)]
     return [
         harness_failed,
         When(
@@ -827,34 +846,37 @@ def _completed_outcome_whens(
         When(
             judged
             & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED))
-            & errored_required_eval,
+            & (errored_required_eval | skipped_required_eval),
             then=Value("inconclusive"),
         ),
         When(
             judged & Q(call_metadata__harness_outcome_status__in=list(HARNESS_PASSED)),
             then=Value("passed"),
         ),
-        *by_evals,
+        *_by_evals(errored_eval | (judged & skipped_required_eval)),
     ]
 
 
-def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q]:
+def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q, Q]:
     live_evals.warn_invalid_thresholds()
     failed_eval = Q(pk__in=[])
     passed_eval = Q(pk__in=[])
     errored_eval = Q(pk__in=[])
     failed_required_eval = Q(pk__in=[])
     errored_required_eval = Q(pk__in=[])
+    skipped_required_eval = Q(pk__in=[])
     required_ids = live_evals.required_ids()
     for eval_id, live in live_evals.items():
         _, passed_q, failed_q = _configured_eval_verdict(
             eval_id, live.config, live.spec
         )
-        errored_q = _eval_errored_q(eval_id)
+        # An eval whose input was empty never ran: the call is not scored without it.
+        errored_q = _eval_errored_q(eval_id) | _eval_input_missing_q(eval_id)
         failed_eval |= failed_q
         if eval_id in required_ids:
             failed_required_eval |= failed_q
             errored_required_eval |= errored_q
+            skipped_required_eval |= _eval_skipped_q(eval_id)
         passed_eval |= passed_q
         errored_eval |= errored_q
 
@@ -868,6 +890,7 @@ def _eval_verdicts(live_evals: LiveEvals) -> tuple[Q, Q, Q, Q, Q, Q]:
         errored_eval,
         failed_required_eval,
         errored_required_eval,
+        skipped_required_eval,
         Q(pk__isnull=False) if judged_by_required_evals(required_ids) else Q(pk__in=[]),
     )
 
@@ -914,6 +937,7 @@ def _call_outcome(
     errored_eval: Q,
     failed_required_eval: Q,
     errored_required_eval: Q,
+    skipped_required_eval: Q,
     judged: Q,
 ) -> Case:
     harness_error, agent_harness_error = _harness_error_conditions()
@@ -938,6 +962,7 @@ def _call_outcome(
             errored_eval,
             failed_required_eval,
             errored_required_eval,
+            skipped_required_eval,
             judged,
         ),
         default=Value("inconclusive"),
@@ -991,6 +1016,7 @@ def run_calls_queryset(
             errored_eval,
             failed_required_eval,
             errored_required_eval,
+            skipped_required_eval,
             judged,
         ) = _eval_verdicts(live_evals)
     else:
@@ -1000,6 +1026,7 @@ def run_calls_queryset(
         errored_eval = Q(pk__in=[])
         failed_required_eval = Q(pk__in=[])
         errored_required_eval = Q(pk__in=[])
+        skipped_required_eval = Q(pk__in=[])
         judged = Q(pk__in=[])
         for run_test_id, evals in live_evals_by_run_test.items():
             own = Q(test_execution__run_test_id=run_test_id)
@@ -1009,6 +1036,7 @@ def run_calls_queryset(
                 errored_q,
                 failed_required_q,
                 errored_required_q,
+                skipped_required_q,
                 judged_q,
             ) = _eval_verdicts(evals)
             failed_eval |= own & failed_q
@@ -1016,6 +1044,7 @@ def run_calls_queryset(
             errored_eval |= own & errored_q
             failed_required_eval |= own & failed_required_q
             errored_required_eval |= own & errored_required_q
+            skipped_required_eval |= own & skipped_required_q
             judged |= own & judged_q
 
     # The common hosted-harness fields live in JSONB today. These annotations
@@ -1237,6 +1266,7 @@ def run_calls_queryset(
             errored_eval,
             failed_required_eval,
             errored_required_eval,
+            skipped_required_eval,
             judged,
         ),
         result_required_rule=Case(
@@ -2029,6 +2059,29 @@ def _run_pairs(
     }
 
 
+def cell_expressions(eval_id: str, live: LiveEval | None) -> tuple[Any, Q, Q, Q]:
+    """One evaluation cell's score, pass, fail and measured expressions.
+
+    These are the expressions the run's per-evaluation figures use: a live
+    config grades by its binding settings, and any other key by the config-less
+    rule. Analytics surfaces aggregate them so they grade each cell the same way.
+    """
+    if live is None:
+        score = _eval_score(eval_id)
+        passed_q = _eval_verdict_q(
+            {eval_id}, [True, "true", "pass", "passed", "success", "successful"]
+        )
+        failed_q = _eval_verdict_q(
+            {eval_id},
+            [False, "false", "fail", "failed", "failure", "unsuccessful"],
+        )
+    else:
+        score, passed_q, failed_q = _configured_eval_verdict(
+            eval_id, live.config, live.spec
+        )
+    return score, passed_q, failed_q, _eval_measured_q(eval_id)
+
+
 def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
     return build_reliability(
         run_calls_queryset(execution), execution.trials, ended=run_ended(execution)
@@ -2036,6 +2089,9 @@ def build_run_reliability(execution: TestExecution) -> dict[str, Any]:
 
 
 def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
+    from simulate.services.hosted_harness_ingestion import (
+        live_web_run_metrics_from_rows,
+    )
     from simulate.services.run_dashboard_v3 import (
         build_run_dashboard,
         dashboard_call_rows,
@@ -2081,20 +2137,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
     evaluation_expressions = {}
     for config in configs:
         eval_id = config["id"]
-        live = live_evals.get(eval_id)
-        if live is None:
-            score = _eval_score(eval_id)
-            passed_q = _eval_verdict_q(
-                {eval_id}, [True, "true", "pass", "passed", "success", "successful"]
-            )
-            failed_q = _eval_verdict_q(
-                {eval_id},
-                [False, "false", "fail", "failed", "failure", "unsuccessful"],
-            )
-        else:
-            score, passed_q, failed_q = _configured_eval_verdict(
-                eval_id, live.config, live.spec
-            )
+        score, passed_q, failed_q, _ = cell_expressions(
+            eval_id, live_evals.get(eval_id)
+        )
         evaluation_expressions[f"passed_{eval_id}"] = Count("id", filter=passed_q)
         evaluation_expressions[f"failed_{eval_id}"] = Count("id", filter=failed_q)
         evaluation_expressions[f"present_{eval_id}"] = Count(
@@ -2102,6 +2147,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
         )
         evaluation_expressions[f"errored_{eval_id}"] = Count(
             "id", filter=_eval_errored_q(eval_id)
+        )
+        evaluation_expressions[f"input_missing_{eval_id}"] = Count(
+            "id", filter=_eval_input_missing_q(eval_id)
         )
         evaluation_expressions[f"score_{eval_id}"] = Avg(score)
     cost_fields = {
@@ -2137,6 +2185,8 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
                 "measured": measured,
                 # The evaluator ran but could not produce a verdict; not a fail.
                 "errored": evaluation_values.get(f"errored_{eval_id}") or 0,
+                # Stored, but not graded: an input was empty on the call.
+                "input_missing": evaluation_values.get(f"input_missing_{eval_id}") or 0,
                 "missing": summary["total"] - present,
                 "pass_rate": round(passed / measured * 100, 2) if measured else None,
                 "average_score": evaluation_values.get(f"score_{eval_id}"),
@@ -2244,6 +2294,9 @@ def build_run_analytics(execution: TestExecution) -> dict[str, Any]:
                     environment_errors=evaluation_values["environment_errors"],
                 ),
             )["outcome_status"],
+            "live_web_metrics": live_web_run_metrics_from_rows(
+                call_rows, only_if_present=True
+            ),
         },
         "scenario_risk": risk,
         "reliability": reliability,

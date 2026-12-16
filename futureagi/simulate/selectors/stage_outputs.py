@@ -13,6 +13,7 @@ def stage_output(job: HostedHarnessJob, kind: str) -> Any:
         HostedHarnessStageOutput.no_workspace_objects.filter(
             job=job, kind=kind, deleted=False
         )
+        .order_by("-created_at", "-id")
         .values_list("data", flat=True)
         .first()
     )

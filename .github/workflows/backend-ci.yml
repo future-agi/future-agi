@@ -159,7 +159,7 @@ jobs:
     name: Scope policy fixtures
     needs: queue-pool
     if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 8
     permissions:
       contents: read
@@ -189,13 +189,15 @@ jobs:
         run: python3 -I .github/scripts/test_merge_group_forks.py
       - name: GCE shard routing and watchdog on constructed API payloads
         run: python3 -I .github/scripts/test_gce_route.py
+      - name: E2E image handoff on a fake docker and gh
+        run: python3 -I .github/scripts/test_e2e_images.py
       - name: Test CI asset verification and failure paths
         run: python3 -I -m unittest discover -s futureagi/.ci -p 'test_*.py' -v
 
   changes:
     needs: queue-pool
     if: ${{ !cancelled() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -408,7 +410,7 @@ jobs:
     name: OSS migrations and unattended update safety
     needs: [changes, queue-pool]
     if: ${{ !cancelled() && needs.changes.result == 'success' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.update_safety == 'true') }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 15
     defaults:
       run:
@@ -485,7 +487,7 @@ jobs:
     permissions:
       contents: read
       actions: read # read the dev timing and database dump artifacts
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-24.04' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-24.04"')) }}
     # Room for the bounded Temporal (180 s) and lock wheel (11 min step cap,
     # with the hdbscan build) fetches on a cold cache when GitHub is failing
     # (19 minutes before),
@@ -747,12 +749,14 @@ jobs:
           SHARDS: ${{ needs.changes.outputs.shards }}
           DB_ARTIFACT: ${{ steps.saved-db.outputs.artifact || steps.seeded-db.outputs.artifact }}
           DB_RECIPE: ${{ steps.saved-db.outputs.recipe || steps.seeded-db.outputs.recipe }}
+          PYTEST_WORKERS: ${{ needs.changes.outputs.pytest_workers }}
         run: |
           set -euo pipefail
           plan="$RUNNER_TEMP/shard-plan"
           mkdir -p "$plan/backend-lock-wheels" "$plan/temporal-test-server" "$plan/test-durations-plan"
           jq -n --arg shards "$SHARDS" --arg db_artifact "$DB_ARTIFACT" --arg db_recipe "$DB_RECIPE" \
-            '{shards: $shards, db_artifact: $db_artifact, db_recipe: $db_recipe}' > "$plan/plan.json"
+            --arg pytest_workers "$PYTEST_WORKERS" \
+            '{shards: $shards, db_artifact: $db_artifact, db_recipe: $db_recipe, pytest_workers: $pytest_workers}' > "$plan/plan.json"
           cp "$RUNNER_TEMP"/lock-wheels/*.whl "$plan/backend-lock-wheels/"
           cp "$RUNNER_TEMP"/temporal-archive/*.tar.gz "$plan/temporal-test-server/"
           cp futureagi/.test_durations "$plan/test-durations-plan/.test_durations"
@@ -808,6 +812,9 @@ jobs:
     # every shard, for the full list of failures.
     strategy:
       fail-fast: ${{ github.event_name == 'merge_group' }}
+      # Cap per-PR shard fan-out via vars.PR_MATRIX_MAX_PARALLEL without dropping
+      # legs or capping merge-group, push, dispatch, base=main, or release-PR runs.
+      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
       matrix: ${{ fromJSON(needs.changes.outputs.shards) }}
     defaults:
       run:
@@ -884,12 +891,13 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: &ee_checkout
           token: ${{ secrets.EE_REPO_READ_TOKEN }}
           branch: ${{ env.EE_REPO_BRANCH }}
           base-ref: ${{ env.EE_BASE_REF }}
           release-pointer: ${{ steps.release-pointer.outputs.pointer }}
+          sha: ${{ vars.EE_SHA }}
 
       - name: Prefetch service images in the background
         # Pull-only on purpose: compose has no cross-invocation locking, so a
@@ -917,6 +925,7 @@ jobs:
           profile: ${{ inputs.backend_setup || 'tuned' }}
           services: ${{ matrix.suite == 'metrics' && 'test-db test-redis test-clickhouse' || '' }}
           install-apt: ${{ matrix.suite != 'metrics' && 'true' || 'false' }}
+          include-torch: ${{ matrix.suite == 'agentic_eval' && 'true' || 'false' }}
           # The same setup steps on either pool. Off the hosted pool (the guard
           # above ran) the uv cache is off, neither restored nor saved, and the
           # apt packages cache under an mq-bs- key that no hosted, dev, main,
@@ -1011,6 +1020,13 @@ jobs:
         if: matrix.group == 1 && matrix.suite == 'agentic_eval'
         run: uv run --no-sync python -I .ci/test_collected_ids.py PluginProtocolTest RecordTest ImpactRecorderTest
 
+      - name: Exercise API response recording with the installed shard pytest
+        # The plan job's bare python3 skips this class (no Django or pytest);
+        # here a real Django test client writes a templated, redacted record.
+        if: matrix.group == 1 && matrix.suite == 'main'
+        timeout-minutes: 3
+        run: uv run --no-sync python -I .ci/test_contract_record.py PluginProtocolTest
+
       - name: Check capability fixtures before the legacy EE decorator (one process)
         if: matrix.group == 1 && matrix.suite == 'agentic_eval'
         run: |
@@ -1100,6 +1116,9 @@ jobs:
           # pytest.ini adds -v; -q restores compact module progress. Verbose
           # auto-generated parameter IDs can exceed 1 MiB and stall Actions log
           # processing after the tests have passed. Keep full JUnit results.
+          # Responses are recorded on dev pushes only (the report-only drift
+          # job's input); PRs, the merge queue and Retarget proof record
+          # nothing. Without the option the contract_record plugin is inert.
           status=0
           uv run pytest -q -ra --ignore=tests/stress -p collected_ids ${xdist:+-n "$xdist" --max-worker-restart=0 --dist worksteal} \
             --ci-suite="$SUITE" \
@@ -1110,6 +1129,8 @@ jobs:
             --ci-test-timeout=${{ matrix.suite == 'metrics' && 1500 || 600 }} \
             --ci-test-timeout-overrides=.ci/test_timeout_overrides.json \
             --ci-hang-dump="$RUNNER_TEMP/shard-receipt/hang-traceback.txt" \
+            -p contract_record \
+            ${{ github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && '--ci-contract-record="$RUNNER_TEMP/contract-record/contract-responses-$SUITE-$GROUP.jsonl"' || '' }} \
             -m "($PYTEST_MARKERS) and $SUITE_MARKERS" \
             --splits "$SUITE_SPLITS" --group "${{ matrix.group }}" \
             --splitting-algorithm least_duration \
@@ -1188,6 +1209,27 @@ jobs:
           overwrite: true
           if-no-files-found: error
 
+      - name: Upload the recorded API responses (report-only drift job)
+        # .ci/contract_record.py's JSON test-client responses, for "API
+        # response drift (report)". Kept out of shard-receipt, which the
+        # required collection jobs download whole. The repository is
+        # public, so the recorder writes no raw value: paths are templated
+        # to contract route words and {seg}, every body string is redacted
+        # to its shape, and a record any secret pattern matches is dropped
+        # (ruling gilfoyle-1205-drift-artifacts-r2). Still kept one day, dev
+        # pushes only (not PRs, the merge queue or Retarget proof); the
+        # drift job reads it in the same run. A missing file is ignored;
+        # the step carries no error override, which test_db_dump.py forbids
+        # in the shard job.
+        if: ${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && steps.run-shard.conclusion != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contract-responses-${{ matrix.suite }}-${{ matrix.group }}
+          path: ${{ runner.temp }}/contract-record
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
+
       - name: Upload timing data (dev pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -1251,6 +1293,8 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: ${{ needs.queue-pool.outputs.pool != 'blacksmith' }}
+          prune-cache: false
+          cache-suffix: no-torch-v2
           cache-dependency-glob: futureagi/uv.lock
 
       - uses: ./.github/actions/backend-test-packages
@@ -1266,8 +1310,13 @@ jobs:
             docker compose -f docker-compose.test.yml -p futureagi-test up -d --pull never --wait --wait-timeout 180 test-db test-redis test-clickhouse
           ) > "$RUNNER_TEMP/saml-services.log" 2>&1 &
           service_pid=$!
+          torch_pkgs=$(python3 -I .ci/lock_wheels.py skip-torch-cuda uv.lock)
+          torch_skip_flags=()
+          while IFS= read -r pkg; do
+            [[ -n $pkg ]] && torch_skip_flags+=(--no-install-package "$pkg")
+          done <<< "$torch_pkgs"
           sync_status=0
-          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink || sync_status=$?
+          uv sync --frozen --all-extras --no-install-package en-core-web-sm --no-install-package hdbscan --no-compile-bytecode --link-mode hardlink ${torch_skip_flags[@]+"${torch_skip_flags[@]}"} || sync_status=$?
           service_status=0
           wait "$service_pid" || service_status=$?
           cat "$RUNNER_TEMP/saml-services.log"
@@ -1314,9 +1363,17 @@ jobs:
 
       - name: Run the races against two workers
         run: |
+          saml_lic=$(mktemp /tmp/saml-license.XXXXXXXX.env)
+          .venv/bin/python -I ../e2e/scripts/create-error-feed-license.py --output "$saml_lic"
+          set -a
+          # shellcheck disable=SC1090
+          source "$saml_lic"
+          set +a
+          rm -f "$saml_lic"
           : > "$RUNNER_TEMP/saml-worker.pids"
           for port in 38001 38002; do
             DJANGO_SETTINGS_MODULE=tfc.settings.test PG_DB=test_tfc_test \
+            CLOUD_DEPLOYMENT=DEV \
             BASE_URL=http://127.0.0.1:38001 APP_URL=127.0.0.1:38001 \
             SAML_TX_B_BARRIERS_ENABLED=1 \
               .venv/bin/granian --interface asgi --host 127.0.0.1 --port "$port" \
@@ -1416,7 +1473,7 @@ jobs:
 
       - name: Checkout EE package (internal runs only)
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
 
       - uses: ./.github/actions/backend-test-packages/database
@@ -1561,7 +1618,7 @@ jobs:
 
       - name: Check out the extended overlay
         if: env.IS_INTERNAL_RUN == 'true'
-        uses: future-agi/future-agi/.github/actions/checkout-ee@6e68eb2e584790252b18ab085e14c9c95cb7c55a
+        uses: future-agi/future-agi/.github/actions/checkout-ee@d584e357103a21cfbac17bff744857e5d8756f5c
         with: *ee_checkout
       - uses: ./.github/actions/backend-test-packages/environment
         with:
@@ -1688,6 +1745,12 @@ jobs:
               drift=1
             fi
           done
+          for locked_file in requirements.txt ee/requirements.txt uv.lock; do
+            if grep -iEq '(^|name = ")python-jose([^a-z0-9_-]|$)' "$locked_file"; then
+              echo "::error file=futureagi/${locked_file}::banned package python-jose found in ${locked_file}"
+              drift=1
+            fi
+          done
           if [ "$drift" -ne 0 ]; then
             echo "Regenerate from futureagi/:"
             echo "  uv export --frozen --no-dev --no-hashes --no-emit-project -o requirements.txt"
@@ -1725,6 +1788,18 @@ jobs:
           path: ${{ runner.temp }}/dependency-lock.patch
           if-no-files-found: ignore
           retention-days: 7
+
+      - name: Audit ee/requirements.txt for fixable CRITICAL/HIGH CVEs (pip-audit)
+        # Fails on any new fixable CRITICAL/HIGH CVE in ee/requirements.txt or
+        # any occurrence of banned python-jose (OME-1919 AC3). Unfixed upstream
+        # pins (e.g. chromadb) warn without blocking; explicitly documented
+        # upstream-blocked legacy pins live in ee/pip-audit-exceptions.json.
+        run: |
+          set -euo pipefail
+          python3 scripts/check_ee_pip_audit.py \
+            --requirements ee/requirements.txt \
+            --exceptions ee/pip-audit-exceptions.json \
+            --pip-audit-bin "uvx pip-audit"
 
       - name: Boot Django, load URLconf and temporal registry
         run: |
@@ -1839,7 +1914,7 @@ jobs:
     name: GCE shards
     needs: [changes, plan]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.plan.result == 'success' && needs.changes.outputs.backend == 'true' && inputs.shard_runner == 'gce' && github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && (github.event.merge_group.base_ref == 'refs/heads/dev' || github.event.merge_group.base_ref == 'refs/heads/main') }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     # The script decides within GCE_PICKUP_TIMEOUT_MIN + 15 minutes of its
     # start (28 at most); this is only a backstop. A failure here fails
     # Backend Tests Pass; it never skips a shard.
@@ -1890,7 +1965,7 @@ jobs:
     name: GCE shard results
     needs: [changes, gce]
     if: ${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.run_id != '' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     # The pool leg waits up to 80 minutes for the run to end (shards stop at
     # 60 at most, GitHub may take 15 more to fail a lost runner's job, then
     # the 5-minute merge-records job); after a fallback, 15 minutes for its pickup
@@ -1994,7 +2069,7 @@ jobs:
     name: GCE shard records
     needs: [gce, gce-result]
     if: ${{ !cancelled() && needs.gce.result == 'success' && needs.gce.outputs.leg == 'gce' && needs.gce.outputs.run_id != '' && inputs.shard_runner == 'gce' && github.event_name == 'merge_group' }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || '"ubuntu-latest"') }}
     timeout-minutes: 5
     permissions:
       actions: read # the GCE shard run's records
@@ -2218,7 +2293,7 @@ jobs:
     # (fail-fast leaves the siblings without records): the gate is red
     # anyway, and the entry leaves the queue sooner.
     if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 5
     # No permissions block: the workflow default (contents: read), as before
     # the GCE route. Every download here reads this run's own artifacts with
@@ -2281,7 +2356,7 @@ jobs:
     needs: [changes, test, queue-pool, gce, gce-result, gce-rerun]
     # As collection: not in a merge group whose hosted shards are red.
     if: ${{ !cancelled() && (needs.test.result != 'skipped' || needs.gce.outputs.leg == 'gce') && (github.event_name != 'merge_group' || needs.test.result == 'success' || needs.test.result == 'skipped') }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     # Usually about 15 s. Room for the listings to catch up (90 s of pauses)
     # while API reads are also being retried, so a run that still lacks a
     # producer fails naming it rather than on this timeout. A read is retried
@@ -2337,6 +2412,78 @@ jobs:
           overwrite: true
           # An early qualification error (e.g. listing artifacts failed) has no report.
           if-no-files-found: ${{ steps.qualification.outcome == 'success' && 'error' || 'ignore' }}
+
+  contract-drift:
+    # Report-only, step 1 of the API response drift gate. Each shard records
+    # the shape of the JSON responses its tests received, redacted and with
+    # templated paths (.ci/contract_record.py); this
+    # job replays them through the frontend's own validateContractedResponse
+    # against the committed contract and summarises the mismatches. Drift
+    # never fails it, and it is not a dependency of "Backend Tests Pass".
+    # Every step carries continue-on-error and its own timeout, and the job's
+    # timeout sits above their sum: a broken step (exit 2: no records,
+    # validator not loadable; a yarn flake) shows as a failed step and an
+    # annotation while the job's check run still ends success. A job-level
+    # continue-on-error would leave the check run failed, which the batch
+    # train reads as red (statusCheckRollup) and the base-health breaker
+    # counts. Dev pushes only: a pending report on every PR would delay
+    # batch-train admission, and the baseline only needs dev.
+    name: API response drift (report)
+    needs: [changes, test]
+    if: ${{ !cancelled() && github.workflow == 'Backend CI' && github.event_name == 'push' && github.ref == 'refs/heads/dev' && needs.test.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    # Step budgets sum to 22 minutes; the rest covers job setup and post steps
+    # (setup-node's cache save). The job holds the head's check rollup
+    # PENDING while it runs, so keep these tight.
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: frontend
+        continue-on-error: true
+        timeout-minutes: 2
+      - name: Fetch the shards' recorded responses
+        # A shard that never reached pytest uploaded none; the replay reads
+        # whatever arrived and exits 2 when nothing did.
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: contract-responses-*
+          path: ${{ runner.temp }}/contract-responses
+      - name: Setup Node.js
+        continue-on-error: true
+        timeout-minutes: 3
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.18"
+          cache: "yarn"
+          cache-dependency-path: frontend/yarn.lock
+      - name: Install frontend dependencies (the validator imports zod)
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: frontend
+        run: yarn install --frozen-lockfile --ignore-scripts
+      - name: Replay the responses through the frontend validator (report-only)
+        continue-on-error: true
+        timeout-minutes: 4
+        working-directory: frontend
+        run: |
+          node scripts/contract-drift-replay.mjs \
+            --report "$RUNNER_TEMP/contract-drift-report.json" \
+            "$RUNNER_TEMP/contract-responses"
+      - name: Upload the drift report
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: contract-drift-report
+          path: ${{ runner.temp }}/contract-drift-report.json
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
 
   candidate-receipt:
     # Not part of the required check: records which merge candidate this run
@@ -2417,7 +2564,7 @@ jobs:
     # as passing for every pull request on this head commit. On a draft the
     # suites skipped, so the last step fails the gate.
     if: ${{ always() }}
-    runs-on: ${{ (needs.queue-pool.outputs.pool == 'blacksmith') && 'blacksmith-4vcpu-ubuntu-2404' || 'ubuntu-latest' }}
+    runs-on: ${{ fromJSON(github.event_name == 'merge_group' && github.repository == 'future-agi/future-agi' && vars.MQ_FAST_RUNNER == 'gce' && '["self-hosted", "fagi-mq-fast"]' || (needs.queue-pool.outputs.pool == 'blacksmith' && '"blacksmith-4vcpu-ubuntu-2404"' || '"ubuntu-latest"')) }}
     timeout-minutes: 5
     outputs:
       verdict: ${{ steps.verdict.outcome }}

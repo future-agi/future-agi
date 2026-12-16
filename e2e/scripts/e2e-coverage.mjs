@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -353,26 +353,60 @@ const SEGMENT_RE = (seg) =>
 
 export function detectHits(index, fileDiffs) {
   const hits = [];
+  const seen = new Set();
   const add = (id, via) => {
-    if (!hits.some((h) => h.id === id && h.via === via)) hits.push({ id, via });
+    const key = `${id}\0${via}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    hits.push({ id, via });
   };
+  const tableGroups = new Map();
+  const textGroups = new Map();
+  for (const e of index) {
+    if (e.kind === "table") {
+      let g = tableGroups.get(e.literal);
+      if (!g) {
+        g = {
+          literal: e.literal,
+          re: new RegExp(`\\b${escapeRe(e.literal)}\\b`),
+          flows: [],
+        };
+        tableGroups.set(e.literal, g);
+      }
+      g.flows.push(e.flow);
+    } else {
+      const key = `${e.kind}\0${e.literal}`;
+      let g = textGroups.get(key);
+      if (!g) {
+        g = {
+          literal: e.literal,
+          re: e.kind === "segment" ? SEGMENT_RE(e.literal) : null,
+          flows: [],
+        };
+        textGroups.set(key, g);
+      }
+      g.flows.push(e.flow);
+    }
+  }
+  const tables = [...tableGroups.values()];
+  const texts = [...textGroups.values()];
   for (const [file, d] of Object.entries(fileDiffs)) {
     const { cls } = classifyPath(file);
     if (NON_SURFACE_CLASSES.has(cls)) continue;
     const lines = [...d.added, ...d.removed];
-    for (const line of lines) {
-      for (const e of index) {
-        if (e.kind === "table") {
-          if (
-            SQLISH_RE.test(line) &&
-            new RegExp(`\\b${escapeRe(e.literal)}\\b`).test(line)
-          )
-            add(e.flow, `${file}: table ${e.literal}`);
-        } else if (e.kind === "segment") {
-          if (SEGMENT_RE(e.literal).test(line))
-            add(e.flow, `${file}: ${e.literal}`);
-        } else if (line.includes(e.literal))
-          add(e.flow, `${file}: ${e.literal}`);
+    if (!lines.length) continue;
+    const joined = lines.join("\n");
+    for (const g of texts) {
+      if (!joined.includes(g.literal)) continue;
+      if (g.re && !g.re.test(joined)) continue;
+      for (const flow of g.flows) add(flow, `${file}: ${g.literal}`);
+    }
+    if (tables.length && SQLISH_RE.test(joined)) {
+      const sqlJoined = lines.filter((l) => SQLISH_RE.test(l)).join("\n");
+      for (const g of tables) {
+        if (!sqlJoined.includes(g.literal)) continue;
+        if (!g.re.test(sqlJoined)) continue;
+        for (const flow of g.flows) add(flow, `${file}: table ${g.literal}`);
       }
     }
   }
@@ -389,8 +423,15 @@ export function detectNewSurface(fileDiffs, titleType, areasWithoutFlows) {
   const entries = Object.entries(fileDiffs).filter(
     ([f]) => !NON_SURFACE_CLASSES.has(classifyPath(f).cls),
   );
-  const hasSerializer = entries.some(
-    ([f]) => /serializers?(\/|\.py$)/.test(f) && f.startsWith("futureagi/"),
+  const serializerApps = new Set(
+    entries
+      .map(
+        ([f]) =>
+          f.match(
+            /^futureagi\/(ee\/[^/]+|[^/]+)\/(?:.*\/)?serializers?(?:\/|\.py$)/,
+          )?.[1],
+      )
+      .filter(Boolean),
   );
   for (const [file, d] of entries) {
     if (
@@ -425,10 +466,13 @@ export function detectNewSurface(fileDiffs, titleType, areasWithoutFlows) {
       d.added.some((l) => /HandleFunc\(|\.Handle\(/.test(l))
     )
       signals.push(`new collector handler in ${file}`);
+    const migApp = file.match(
+      /^futureagi\/(ee\/[^/]+|[^/]+)\/migrations\/\d+_.*\.py$/,
+    )?.[1];
     if (
       d.status === "A" &&
-      /\/migrations\/\d+_.*\.py$/.test(file) &&
-      hasSerializer &&
+      migApp &&
+      serializerApps.has(migApp) &&
       d.added.some((l) => /CreateModel\(|AddField\(/.test(l))
     )
       signals.push(`schema change surfaced by a serializer: ${file}`);
@@ -658,6 +702,130 @@ function git(args) {
   });
 }
 
+const DEFAULT_MAX_TEXT_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_STREAM_BYTES = 512 * 1024 * 1024;
+const DEFAULT_MAX_LINE_BYTES = 16 * 1024 * 1024;
+const DEFAULT_MAX_COLLECTED_BYTES = 128 * 1024 * 1024;
+
+function limitError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+function gitStream(
+  args,
+  onChunk,
+  { cwd = REPO_ROOT, maxBytes = DEFAULT_MAX_STREAM_BYTES } = {},
+) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    let totalBytes = 0;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      if (settled) return;
+      totalBytes += Buffer.byteLength(chunk, "utf8");
+      if (totalBytes > maxBytes) {
+        child.kill();
+        fail(
+          limitError(
+            "EMAXBYTES",
+            `git ${args[0] ?? ""} output exceeded ${maxBytes} bytes`,
+          ),
+        );
+        return;
+      }
+      try {
+        onChunk(chunk);
+      } catch (err) {
+        child.kill();
+        fail(err);
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      if (stderr.length < 64 * 1024) stderr += chunk;
+    });
+    child.on("error", fail);
+    child.on("close", (code, signal) => {
+      if (settled) return;
+      settled = true;
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const err = new Error(
+        `git ${args[0] ?? ""} failed (code=${code}, signal=${signal})${stderr ? `: ${stderr.trim()}` : ""}`,
+      );
+      err.status = code;
+      err.signal = signal;
+      err.stderr = stderr;
+      reject(err);
+    });
+  });
+}
+
+export async function gitText(
+  args,
+  { cwd = REPO_ROOT, maxBytes = DEFAULT_MAX_TEXT_BYTES } = {},
+) {
+  const chunks = [];
+  await gitStream(args, (chunk) => chunks.push(chunk), { cwd, maxBytes });
+  return chunks.join("");
+}
+
+export async function gitLines(
+  args,
+  onLine,
+  {
+    cwd = REPO_ROOT,
+    maxBytes = DEFAULT_MAX_STREAM_BYTES,
+    maxLineBytes = DEFAULT_MAX_LINE_BYTES,
+  } = {},
+) {
+  let remainder = "";
+  const checkLineLength = (line) => {
+    if (Buffer.byteLength(line, "utf8") > maxLineBytes) {
+      throw limitError(
+        "EMAXLINEBYTES",
+        `git ${args[0] ?? ""} line exceeded ${maxLineBytes} bytes`,
+      );
+    }
+  };
+  await gitStream(
+    args,
+    (chunk) => {
+      if (!chunk.includes("\n")) {
+        remainder += chunk;
+        checkLineLength(remainder);
+        return;
+      }
+      const parts = (remainder + chunk).split("\n");
+      remainder = parts.pop();
+      for (const line of parts) {
+        checkLineLength(line);
+        onLine(line);
+      }
+      checkLineLength(remainder);
+    },
+    { cwd, maxBytes },
+  );
+  if (remainder) {
+    checkLineLength(remainder);
+    onLine(remainder);
+  }
+}
+
 const VALUE_FLAGS = ["base", "head", "pr", "body", "title"];
 
 export function parseArgs(argv) {
@@ -688,7 +856,13 @@ export function resolveBase({ base, prBase }) {
   return "origin/dev";
 }
 
-export function parseDiff(nameStatus, full) {
+export function createDiffParser(
+  nameStatus,
+  {
+    collectLines = () => true,
+    maxCollectedBytes = DEFAULT_MAX_COLLECTED_BYTES,
+  } = {},
+) {
   const fileDiffs = {};
   for (const line of nameStatus.trim().split("\n").filter(Boolean)) {
     const [code, ...paths] = line.split("\t");
@@ -701,34 +875,70 @@ export function parseDiff(nameStatus, full) {
   // `--- a/x` and `+++ b/x` only mean "header" between `diff --git` and the first `@@`; further
   // down they are content, and a Python `-- note` or a C-ish `++i` line must reach the hit scan.
   let current = null;
+  let collectCurrent = false;
   let inHeader = false;
-  for (const line of full.split("\n")) {
-    const m = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
-    if (m) {
-      current =
-        fileDiffs[m[2]] ??
-        (fileDiffs[m[2]] = { status: "M", added: [], removed: [] });
-      inHeader = true;
-      continue;
-    }
-    if (!current) continue;
-    if (line.startsWith("@@")) inHeader = false;
-    else if (!inHeader) {
-      if (line.startsWith("+")) current.added.push(line.slice(1));
-      else if (line.startsWith("-")) current.removed.push(line.slice(1));
-    }
-  }
-  return fileDiffs;
+  let collectedBytes = 0;
+  return {
+    fileDiffs,
+    pushLine(line) {
+      const m = line.match(/^diff --git a\/(.+?) b\/(.+)$/);
+      if (m) {
+        const file = m[2];
+        current =
+          fileDiffs[file] ??
+          (fileDiffs[file] = { status: "M", added: [], removed: [] });
+        collectCurrent = collectLines(file);
+        inHeader = true;
+        return;
+      }
+      if (!current || !collectCurrent) return;
+      if (line.startsWith("@@")) inHeader = false;
+      else if (!inHeader) {
+        if (line.startsWith("+") || line.startsWith("-")) {
+          const content = line.slice(1);
+          collectedBytes += Buffer.byteLength(content, "utf8");
+          if (collectedBytes > maxCollectedBytes) {
+            throw limitError(
+              "EMAXCOLLECTEDBYTES",
+              `collected diff exceeded ${maxCollectedBytes} bytes`,
+            );
+          }
+          if (line.startsWith("+")) current.added.push(content);
+          else current.removed.push(content);
+        }
+      }
+    },
+  };
 }
 
-function readFileDiffs(base, head) {
+export function parseDiff(nameStatus, full) {
+  const parser = createDiffParser(nameStatus);
+  for (const line of full.split("\n")) parser.pushLine(line);
+  return parser.fileDiffs;
+}
+
+async function readFileDiffs(base, head) {
   // Rules, catalog and spec paths are relative to the application root above.
   // When the app is nested below the git root (e.g. under core/), report both
   // streams relative to it, or user-visible changes fall through to E9.
-  return parseDiff(
-    git(["diff", "--relative", "--name-status", "-M", `${base}...${head}`]),
-    git(["diff", "--relative", `${base}...${head}`]),
+  // Stream the unified diff line-by-line so release-sized PR diffs never hit
+  // execFileSync's maxBuffer (ENOBUFS), and skip line buffering for non-surface
+  // classes (E0-E3) whose diff bodies are never consulted.
+  const nameStatus = await gitText([
+    "diff",
+    "--relative",
+    "--name-status",
+    "-M",
+    `${base}...${head}`,
+  ]);
+  const parser = createDiffParser(nameStatus, {
+    collectLines: (file) => !NON_SURFACE_CLASSES.has(classifyPath(file).cls),
+  });
+  await gitLines(
+    ["diff", "--relative", "--unified=0", `${base}...${head}`],
+    (line) => parser.pushLine(line),
   );
+  return parser.fileDiffs;
 }
 
 // Flow ids and areas in the specs at a commit, from the same literals the
@@ -803,7 +1013,7 @@ export function renderHuman(result) {
   return lines;
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
   let body = args.body ? readFileSync(args.body, "utf8") : null;
   let title = args.title;
@@ -825,7 +1035,7 @@ function main() {
     title?.match(
       /^(feat|fix|chore|docs|refactor|test|perf|ci|revert)(\(|:|!)/,
     )?.[1] ?? null;
-  const fileDiffs = readFileDiffs(args.base, args.head);
+  const fileDiffs = await readFileDiffs(args.base, args.head);
   // Read at --head, not the working tree: a flow on disk but not committed at
   // the head must not prove `E2E: new`.
   const flowCatalog = flowIdsAt(args.head);
@@ -850,7 +1060,11 @@ function main() {
     body,
     changedFlowFiles,
   });
-  const commits = git(["log", `${args.base}..${args.head}`, "--format=%s%n%b"]);
+  const commits = await gitText([
+    "log",
+    `${args.base}..${args.head}`,
+    "--format=%s%n%b",
+  ]);
   const branch = git(["rev-parse", "--abbrev-ref", args.head]).trim();
   result.tickets = [
     ...new Set(
@@ -869,11 +1083,14 @@ function main() {
   process.exit(result.verdict === "pass" ? 0 : 1);
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (
+  process.argv[1] &&
+  realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))
+) {
   try {
-    main();
+    await main();
   } catch (err) {
-    if (!/^unknown flag: /.test(err.message)) throw err;
+    if (!/^unknown flag: /.test(err?.message)) throw err;
     console.error(err.message);
     process.exit(2);
   }

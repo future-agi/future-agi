@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nylas"
+version: "1.0.0"
+name: "Nylas"
+description: "Unified communications API connecting Gmail, Outlook, IMAP mailboxes, threads, and calendars."
+vendor:
+  name: "Nylas"
+  domains:
+    - "nylas.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "email-api"
+  - "calendar-api"
+  - "communications"
+tags:
+  - "unified-email"
+  - "imap"
+  - "threads"
+  - "scheduling"
+docsUrl: "https://developer.nylas.com/docs/api/v3/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.nylas.com/docs/api/v3/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

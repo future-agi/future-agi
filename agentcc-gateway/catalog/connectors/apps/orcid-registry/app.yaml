@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "orcid-registry"
+version: "1.0.0"
+name: "ORCID Registry"
+description: "Query verified researcher ORCID iDs, academic affiliations, funding grants, and peer reviews."
+vendor:
+  name: "ORCID"
+  domains:
+    - "orcid.org"
+eeCategory: "research"
+group: "other"
+categories:
+  - "academic"
+  - "researcher-ids"
+  - "public-data"
+tags:
+  - "orcid"
+  - "affiliations"
+  - "publications"
+  - "grants"
+docsUrl: "https://info.orcid.org/documentation/api-tutorials/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://info.orcid.org/documentation/api-tutorials/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

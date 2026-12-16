@@ -141,7 +141,9 @@ def test_images_with_single_item_normalises_to_image(
     assert result.selected_key == "pic"
     assert result.skip_reason is None
     # normalised to image. patch creator called with the unwrapped URL.
-    mock_patches.assert_called_once_with("http://example.com/a.jpg")
+    mock_patches.assert_called_once_with(
+        "http://example.com/a.jpg", organization_id=None
+    )
 
 
 @pytest.mark.unit

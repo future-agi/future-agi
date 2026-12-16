@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "ivalua"
+version: "1.0.0"
+name: "Ivalua"
+description: "Unified enterprise Source-to-Pay suite for strategic sourcing, supplier risk, and procurement ops."
+vendor:
+  name: "Ivalua"
+  domains:
+    - "ivalua.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "procurement"
+  - "sourcing"
+  - "enterprise"
+tags:
+  - "ivalua"
+  - "s2p"
+  - "supplier-risk"
+  - "contracts"
+docsUrl: "https://docs.ivalua.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.ivalua.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

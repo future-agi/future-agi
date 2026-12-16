@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "caspio"
+version: "1.0.0"
+name: "Caspio"
+description: "No-code cloud database application platform with scheduled tasks and triggers."
+vendor:
+  name: "Caspio"
+  domains:
+    - "caspio.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "no-code"
+  - "database-apps"
+  - "triggered-actions"
+tags:
+  - "caspio"
+  - "datapages"
+  - "tasks"
+  - "no-code"
+docsUrl: "https://howto.caspio.com"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://howto.caspio.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

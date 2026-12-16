@@ -14,13 +14,12 @@ Run with: pytest ee/voice/tests/test_vapi_migration_wiring.py -v
 
 import uuid
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, Mock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
 from ee.voice.services.types.voice import PersistAudioInput
-from ee.voice.services.vapi_service import _update_recording_payload
-from ee.voice.services.vapi_service import VapiService
+from ee.voice.services.vapi_service import VapiService, _update_recording_payload
 
 
 @pytest.fixture
@@ -287,10 +286,11 @@ class TestExtractAndPersistRecordings:
             "stereoUrl": "s3://stereo_recording",
         }
         first_event = emit.call_args_list[0].args[0]
+        # The event id carries the stored payload's provider call id.
         assert first_event.event_id == str(
             uuid.uuid5(
                 uuid.NAMESPACE_URL,
-                "futureagi:simulate-recording:call-123:recording",
+                "futureagi:simulate-recording:call-123:vapi-call-123:recording",
             )
         )
 

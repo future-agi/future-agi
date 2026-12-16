@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "dooly"
+version: "1.0.0"
+name: "Dooly"
+description: "Connected sales workspace syncing rep call notes, playbooks, and deal updates straight to CRM."
+vendor:
+  name: "Dooly"
+  domains:
+    - "dooly.ai"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-workspace"
+  - "crm-sync"
+  - "sales"
+tags:
+  - "sales-notes"
+  - "playbooks"
+  - "pipeline"
+  - "crm"
+docsUrl: "https://docs.dooly.ai/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.dooly.ai/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -58,12 +58,15 @@ const RETAIL_PRESET_LABEL = '40-task quick subset';
 const AIRLINE_NAME = 'τ-bench · Airline';
 const TAU2_NAME = 'τ²-bench';
 
-// Copy, pinned from frontend/src/sections/simulate/environments/benchmarks/benchmarkCopy.js.
+// Copy, pinned from frontend/src/sections/simulate/environments/benchmarks/benchmarkCopy.js
+// (BENCHMARK_COPY, parityProgressCopyOf('queued'), BENCHMARK_JOB_STATUS_LABELS.queued)
+// and ParityCheckStep.jsx (ParityProgress).
 const IMPORT_BUTTON = 'Import benchmark';
 const DIALOG_TITLE = 'Import public benchmark';
 const SUBSET_WARNING =
   `${RETAIL_PRESET_LABEL} — scores are for this subset, not the full benchmark`;
-const PARITY_QUEUED_E2B = 'Waiting for a sandbox…';
+const PARITY_QUEUED_E2B = 'Step 1 of 4 · Adapting tasks…';
+const PARITY_QUEUED_BADGE = 'Queued';
 
 // Distributed parity outcome, pinned from
 // futureagi/simulate/services/hosted_harness_gateway.py:4035-4041 (see header).
@@ -132,7 +135,7 @@ test(
       browserChecks: [
         'the catalog lists τ-bench · Retail, τ-bench · Airline, and τ²-bench, and Continue stays disabled until a benchmark is selected',
         'switching to Subset of tasks displays the explicit warning that scores are for this subset, not the full benchmark',
-        'Distributed: Step 3 shows "sandbox failed before the guest entrypoint started" with an enabled Retry check button and Continue to lock disabled, and Close dismisses the dialog',
+        'Distributed: Step 3 shows "sandbox failed before the guest entrypoint started" with an enabled Retry check button and Lock release disabled, and Close dismisses the dialog',
         'Standalone: Step 3 renders the queued E2B status indicator with Checking… disabled while Close remains enabled and dismisses the dialog',
       ],
       backendChecks: [
@@ -323,6 +326,7 @@ test(
         const statusIndicator = dialog.getByRole('status');
         await expect(statusIndicator).toBeVisible({ timeout: UI_READY });
         await expect(statusIndicator).toContainText(PARITY_QUEUED_E2B);
+        await expect(statusIndicator).toContainText(PARITY_QUEUED_BADGE);
         await expect(
           dialog.getByRole('button', { name: 'Checking…', exact: true }),
         ).toBeDisabled({ timeout: UI_READY });
@@ -439,7 +443,7 @@ test(
         failureAlert.getByRole('button', { name: 'Retry check', exact: true }),
       ).toBeEnabled({ timeout: UI_READY });
       await expect(
-        dialog.getByRole('button', { name: 'Continue to lock', exact: true }),
+        dialog.getByRole('button', { name: 'Lock release', exact: true }),
       ).toBeDisabled({ timeout: UI_READY });
 
       const closeBtn = dialog.getByRole('button', {

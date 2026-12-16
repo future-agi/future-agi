@@ -7,10 +7,12 @@ import json
 from dataclasses import dataclass
 from itertools import islice
 from typing import Any, cast
-from urllib.parse import quote, unquote, urlencode
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 from uuid import UUID
 
 from asgiref.sync import async_to_sync, sync_to_async
+from django.conf import settings
+from django.http.request import validate_host
 from django.urls import Resolver404, get_resolver, resolve
 from jsonschema.exceptions import ValidationError
 from rest_framework.exceptions import APIException, PermissionDenied
@@ -27,11 +29,13 @@ from tfc.middleware.workspace_context import (
     get_current_organization,
     get_current_user,
     get_current_workspace,
+    no_workspace_access_bound,
     restored_workspace_context,
     restores_workspace_context,
     set_workspace_context,
     workspace_context,
 )
+from tfc.routers import force_primary
 
 
 def ensure_urlconf_loaded() -> None:
@@ -42,8 +46,9 @@ def ensure_urlconf_loaded() -> None:
     during that import. Django's HTTP path clears the workspace context before
     resolving; the MCP path binds the caller's workspace first, so a cold worker
     whose first request is an MCP call would pin those querysets to one tenant.
+    A context marked ``no_workspace_access`` would pin them to no rows.
     """
-    if get_current_workspace() is not None:
+    if get_current_workspace() is not None or no_workspace_access_bound():
         raise RuntimeError("URLconf must be loaded before a workspace is bound")
     # Accessing the patterns imports the root URLconf and every included module.
     _ = get_resolver().url_patterns
@@ -55,15 +60,188 @@ def load_urlconf_outside_workspace() -> None:
     In-process callers such as Falcon bind the caller's workspace before each
     tool call, so they cannot use ``ensure_urlconf_loaded`` directly.
     """
-    saved = (get_current_workspace(), get_current_organization(), get_current_user())
-    if saved[0] is None:
+    saved = (
+        get_current_workspace(),
+        get_current_organization(),
+        get_current_user(),
+        no_workspace_access_bound(),
+    )
+    if saved[0] is None and not saved[3]:
         ensure_urlconf_loaded()
         return
     clear_workspace_context()
     try:
         ensure_urlconf_loaded()
     finally:
-        set_workspace_context(workspace=saved[0], organization=saved[1], user=saved[2])
+        set_workspace_context(
+            workspace=saved[0],
+            organization=saved[1],
+            user=saved[2],
+            no_workspace_access=saved[3],
+        )
+
+
+def _internal_host() -> str:
+    """A host the deployment accepts, for the requests the executor builds.
+
+    ``APIRequestFactory`` defaults to the host ``testserver``. Building an
+    absolute URL (as DRF pagination does for ``next`` and ``previous``) checks
+    the host against ``ALLOWED_HOSTS``, so a deployment that restricts it
+    refused the request with ``DisallowedHost``. Use the host of the public
+    URL (``BASE_URL``) when ``ALLOWED_HOSTS`` accepts it, else the first
+    configured host; a wildcard or an empty list falls back to ``localhost``.
+    """
+    allowed = list(settings.ALLOWED_HOSTS)
+    if not allowed and settings.DEBUG:
+        allowed = [".localhost", "127.0.0.1", "[::1]"]
+    candidates = []
+    try:
+        public_host = urlsplit(str(getattr(settings, "BASE_URL", "") or "")).hostname
+    except ValueError:
+        public_host = None
+    if public_host:
+        candidates.append(f"[{public_host}]" if ":" in public_host else public_host)
+    candidates += [
+        host.lstrip(".")
+        for host in allowed
+        if host and host != "*" and host.lstrip(".")
+    ]
+    candidates.append("localhost")
+    for candidate in candidates:
+        if validate_host(candidate, allowed):
+            return candidate
+    return "localhost"
+
+
+_PAGE_LINK_KEYS = ("next", "previous")
+
+
+def _is_page_link(value: Any) -> bool:
+    return value is None or (
+        isinstance(value, str) and value.startswith(("http://", "https://"))
+    )
+
+
+# The link parameters that move between pages. Everything else a link carries
+# is the call's own arguments, which are kept as the caller sent them.
+_PAGE_POSITION_PARAMS = ("page", "cursor", "offset")
+_PAGE_SIZE_PARAMS = ("limit", "page_size")
+
+
+def _schema_type(schema: dict[str, Any]) -> str | None:
+    kind = schema.get("type")
+    if kind is None:
+        for branch in (*schema.get("anyOf", ()), *schema.get("oneOf", ())):
+            branch_type = branch.get("type") if isinstance(branch, dict) else None
+            if branch_type not in (None, "null"):
+                kind = branch_type
+                break
+    if isinstance(kind, list):
+        kind = next((item for item in kind if item != "null"), None)
+    return kind if isinstance(kind, str) else None
+
+
+def _coerce_query_value(value: str, schema: dict[str, Any]) -> Any:
+    """A query-string value as the type the tool schema declares.
+
+    Raises ``ValueError`` for a value that is not of that type.
+    """
+    kind = _schema_type(schema)
+    if kind == "integer":
+        return int(value)
+    if kind == "number":
+        try:
+            return int(value)
+        except ValueError:
+            return float(value)
+    if kind == "boolean":
+        lowered = value.lower()
+        if lowered in ("true", "1"):
+            return True
+        if lowered in ("false", "0"):
+            return False
+        raise ValueError(value)
+    return value
+
+
+def _link_arguments(
+    tool: GeneratedTool,
+    link: str,
+    arguments: dict[str, Any] | None,
+    *,
+    previous: bool,
+) -> dict[str, Any] | None:
+    """The complete tool arguments that select the page a link points to.
+
+    They are the call's own arguments, as the caller sent them (path
+    parameters, filters and body fields keep their types), with only the page
+    position and page size taken from the link and typed by the tool schema.
+    Returns None when the tool has no argument that selects a page, because
+    arguments that return the same page again would only make a caller loop.
+    """
+    properties = tool.input_schema.get("properties", {})
+    found: dict[str, Any] = {}
+    for name, value in parse_qsl(urlsplit(link).query, keep_blank_values=False):
+        if name not in (*_PAGE_POSITION_PARAMS, *_PAGE_SIZE_PARAMS):
+            continue
+        if name not in properties:
+            continue
+        try:
+            found[name] = _coerce_query_value(value, properties[name])
+        except ValueError:
+            continue
+    # DRF leaves the position out of the link to the first page.
+    if previous:
+        if "page" in properties and "page" not in found:
+            found["page"] = 1
+        if "offset" in properties and "offset" not in found:
+            found["offset"] = 0
+    if not any(name in found for name in _PAGE_POSITION_PARAMS):
+        return None
+    return {**(arguments or {}), **found}
+
+
+def _mcp_pagination(
+    tool: GeneratedTool, data: Any, arguments: dict[str, Any] | None = None
+) -> Any:
+    """Give a paginated result page arguments instead of absolute URLs.
+
+    A DRF page carries ``next`` and ``previous`` links built from the internal
+    request, which an MCP client cannot follow. They are replaced by
+    ``has_more`` and, when there is another page, ``next_arguments`` (and
+    ``previous_arguments``): the call's arguments with the ones that select
+    that page. A tool with no such argument reports ``has_more`` and
+    ``more_results_unreachable`` instead.
+    """
+    if not isinstance(data, dict):
+        return data
+    targets = [data]
+    if isinstance(data.get("result"), dict):
+        targets.append(data["result"])
+    for target in targets:
+        if (
+            not isinstance(target.get("results"), list)
+            or not all(key in target for key in _PAGE_LINK_KEYS)
+            or not all(_is_page_link(target[key]) for key in _PAGE_LINK_KEYS)
+        ):
+            continue
+        next_link = target.pop("next")
+        previous_link = target.pop("previous")
+        target["has_more"] = next_link is not None
+        if next_link is not None:
+            next_arguments = _link_arguments(tool, next_link, arguments, previous=False)
+            if next_arguments is None:
+                # The tool has no argument that reaches the next page.
+                target["more_results_unreachable"] = True
+            else:
+                target["next_arguments"] = next_arguments
+        if previous_link is not None:
+            previous_arguments = _link_arguments(
+                tool, previous_link, arguments, previous=True
+            )
+            if previous_arguments is not None:
+                target["previous_arguments"] = previous_arguments
+    return data
 
 
 _NAME_ONLY_VALIDATORS = frozenset(
@@ -231,6 +409,7 @@ class DjangoAPIExecutor:
             workspace=get_current_workspace(),
             organization=get_current_organization(),
             user=get_current_user(),
+            no_workspace_access=no_workspace_access_bound(),
         ):
             return await sync_to_async(self.execute_sync, thread_sensitive=True)(
                 tool, arguments, context
@@ -279,6 +458,7 @@ class DjangoAPIExecutor:
             request_path = f"{path}?{urlencode(query, doseq=True)}"
 
         request_kwargs: dict[str, Any] = {
+            "SERVER_NAME": _internal_host(),
             "HTTP_X_ORGANIZATION_ID": str(context.organization.id),
         }
         if context.workspace is not None:
@@ -312,18 +492,36 @@ class DjangoAPIExecutor:
                 request_path,
                 **request_kwargs,
             )
+        if context.organization is not None:
+            try:
+                from ee.usage.middleware.rate_limit import check_org_api_rate_limit
+            except ImportError:
+                denied = None
+            else:
+                denied = check_org_api_rate_limit(request, context.organization)
+            if denied is not None:
+                raise APIExecutionError(
+                    denied.reason or "Rate limit exceeded",
+                    status_code=429,
+                    data={
+                        "code": "RATE_LIMITED",
+                        "retry_after": denied.retry_after,
+                    },
+                )
+        resolved_path = request.path_info
+        # Resolve the decoded path the request gate inspects, while rejecting
+        # any parameter value that decodes into extra path segments.
+        if resolved_path.count("/") != path.count("/"):
+            raise APIExecutionError(
+                f"Invalid path parameter for route: {method} {tool.request['path']}",
+                status_code=400,
+            )
         try:
-            match = resolve(path)
+            match = resolve(resolved_path)
         except Resolver404 as exc:
             raise APIExecutionError(
-                f"Generated API route no longer resolves: {method} {path}"
+                f"Generated API route no longer resolves: {method} {resolved_path}"
             ) from exc
-        # Match encoded segments first, then give the view their original text.
-        # A slash in a value is data, not a separator selecting another route.
-        match.kwargs = {
-            name: unquote(value) if isinstance(value, str) else value
-            for name, value in match.kwargs.items()
-        }
         request.resolver_match = match
         request.mcp_response = True
         # The tool groups an OAuth token was granted (None for any other credential):
@@ -343,30 +541,47 @@ class DjangoAPIExecutor:
         if context.api_key is not None:
             cast(Any, request).org_api_key = context.api_key
         try:
-            self._require_tenant_access(context)
-            authentication = APIKeyAuthentication()
-            authentication._set_workspace_context(request, context.user)
-            self._require_authenticated_tenant(request, context)
-            # Some legacy GET APIs create a workbench draft. Their catalog
-            # write classification must not bypass Django's write-role check.
-            if (
-                method in {"GET", "HEAD", "OPTIONS"}
-                and not tool.annotations["readOnlyHint"]
-                # This view checks write access itself, only where it would
-                # create the first draft, so viewers can open saved templates.
-                and tool.name != "get_prompt_template"
-                and request.workspace
-                and not authentication._can_write_to_workspace(
-                    context.user, request.workspace
-                )
-                and not (
-                    read_detail and self._is_queue_member_for_item(context, arguments)
-                )
-            ):
-                raise workspace_write_denied(request)
+            with force_primary():
+                self._require_tenant_access(context)
+                authentication = APIKeyAuthentication()
+                authentication._set_workspace_context(request, context.user)
+                self._require_authenticated_tenant(request, context)
+                # Some legacy GET APIs create a workbench draft. Django's
+                # write-role check applies to them whatever their catalog
+                # write classification says.
+                if (
+                    method in {"GET", "HEAD", "OPTIONS"}
+                    and not tool.annotations["readOnlyHint"]
+                    # This view checks write access itself, only where it would
+                    # create the first draft, so viewers can open saved templates.
+                    and tool.name != "get_prompt_template"
+                    and request.workspace
+                    and not authentication._can_write_to_workspace(
+                        context.user, request.workspace
+                    )
+                    and not (
+                        read_detail
+                        and self._is_queue_member_for_item(context, arguments)
+                    )
+                ):
+                    raise workspace_write_denied(request)
         except APIException as exc:
             raise APIExecutionError(
                 str(exc.detail), status_code=exc.status_code, data=exc.detail
+            ) from exc
+
+        from accounts.middleware.require_2fa import enforce_org_2fa_for_request
+
+        try:
+            enforce_org_2fa_for_request(
+                context.user,
+                request.organization,
+                request=request,
+                api_key=context.api_key,
+            )
+        except APIException as exc:
+            raise APIExecutionError(
+                "2FA required", status_code=exc.status_code, data=exc.detail
             ) from exc
         force_authenticate(request, user=context.user)
 
@@ -383,7 +598,7 @@ class DjangoAPIExecutor:
 
                 response = async_to_sync(await_response)()
 
-        result = self._normalize_response(tool, response)
+        result = self._normalize_response(tool, response, arguments)
         try:
             return bounded_response(result)
         except ResponseTooLargeError as exc:
@@ -475,7 +690,9 @@ class DjangoAPIExecutor:
         return path
 
     @staticmethod
-    def _normalize_response(tool: GeneratedTool, response: Any) -> Any:
+    def _normalize_response(
+        tool: GeneratedTool, response: Any, arguments: dict[str, Any] | None = None
+    ) -> Any:
         if isinstance(response, Response):
             data = response.data
             status_code = response.status_code
@@ -508,7 +725,7 @@ class DjangoAPIExecutor:
             data = data[unwrap]
         for dotted in tool.response.get("omit", []):
             _omit_path(data, dotted.split("."))
-        return data
+        return _mcp_pagination(tool, data, arguments)
 
 
 def _omit_path(target: Any, parts: list[str]) -> None:
