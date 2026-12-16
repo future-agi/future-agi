@@ -1238,6 +1238,7 @@ def answer_build_question(
     """Answer an open **non-secret** typed build question (warm upload or parked resume)."""
     from simulate.services.harness_build_retry import (
         _parked_attempt_stopping,
+        _refuse_while_workflow_exits,
         resume_parked_build,
     )
 
@@ -1296,6 +1297,10 @@ def answer_build_question(
             )
 
         canonical_value, message_text = _validate_build_answer_value(admitted, value)
+        if is_parked:
+            # Asked before the answer is stored: while the previous gateway workflow
+            # is still returning, the question stays open and nothing is written.
+            _refuse_while_workflow_exits(locked_job)
 
         build_inputs[question_id] = {
             "type": str(admitted["type"]),
@@ -1403,6 +1408,7 @@ def answer_build_secret(
     from simulate.services.harness_agent_versions import change_credentials
     from simulate.services.harness_build_retry import (
         _parked_attempt_stopping,
+        _refuse_while_workflow_exits,
         resume_parked_build,
     )
     from simulate.services.harness_credentials import mint_secret_refs
@@ -1481,6 +1487,10 @@ def answer_build_secret(
                 "This build question has already been answered.",
                 status_code=409,
             )
+        if is_parked:
+            # Asked before any secret or agent version is made: while the previous
+            # gateway workflow is still returning, nothing of the answer is kept.
+            _refuse_while_workflow_exits(locked_job)
 
         env_name = str(admitted["subject"])
         created_keys: list[str] = []

@@ -12877,7 +12877,9 @@ class HostedHarnessGateway:
             and harness_build_questions.has_pending_answer_for_question(job, open_qid)
         ):
             try:
-                return resume_parked_build(job)
+                # Resumed from inside this build's own gateway workflow, the one still
+                # running: asking Temporal whether it has returned would always refuse.
+                return resume_parked_build(job, from_workflow=True)
             except Exception:  # noqa: BLE001 - never strand a parked build with a stale answer
                 logger.warning(
                     "hosted_exit76_auto_resume_failed job=%s question_id=%s",
