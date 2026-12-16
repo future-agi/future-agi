@@ -216,8 +216,12 @@ class MCPToolWrapper(BaseTool):
         model_name = f"MCPInput_{self.name}"
         try:
             self.input_model = _build_pydantic_model(model_name, input_schema)
-        except Exception:
-            logger.warning("Failed to build input model for %s", self.name)
+        except Exception as e:  # noqa: BLE001 - best-effort schema fallback
+            logger.warning(
+                "Failed to build input model for %s (%s)",
+                self.name,
+                type(e).__name__,
+            )
             self.input_model = type(model_name, (PydanticBaseModel,), {})
 
     @property
@@ -228,10 +232,14 @@ class MCPToolWrapper(BaseTool):
             return {"type": "object", "properties": {}}
         return schema
 
-    def _check_attempt(self, context: ToolContext) -> None:
-        """Recheck connector/workspace/background authorization before each attempt."""
+    def _check_attempt(self, context: ToolContext):
+        """Recheck connector/workspace/background authorization before each attempt.
+
+        Returns the refreshed connector so retries pick up rotated credentials,
+        and evicts any cached sessions if the connector is no longer available.
+        """
         from ee.falcon_ai._compat import background_tool_denial
-        from ee.falcon_ai.mcp_proxy import AttemptRefused
+        from ee.falcon_ai.mcp_proxy import AttemptRefused, MCPConnectorProxy
 
         refusal = ToolResult.background_refusal(context)
         if refusal is not None:
@@ -246,9 +254,11 @@ class MCPToolWrapper(BaseTool):
             self._connector.pk, self._remote_tool_name, context
         )
         if connector is None:
+            MCPConnectorProxy.evict_sessions(self._connector.pk)
             raise AttemptRefused(
                 f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
             )
+        return connector
 
     def execute(self, params: PydanticBaseModel, context: ToolContext) -> ToolResult:
         """Execute by calling the MCP server synchronously (fallback)."""
@@ -296,6 +306,7 @@ class MCPToolWrapper(BaseTool):
             self._connector.pk, self._remote_tool_name, context
         )
         if connector is None:
+            MCPConnectorProxy.evict_sessions(self._connector.pk)
             return ToolResult.permission_denied(
                 f"Tool '{self._remote_tool_name}' is no longer available in this workspace."
             )
@@ -308,7 +319,7 @@ class MCPToolWrapper(BaseTool):
         async def before_send():
             if guard is not None:
                 await guard.checkpoint()
-            await database_sync_to_async(self._check_attempt)(context)
+            return await database_sync_to_async(self._check_attempt)(context)
 
         result = await proxy.execute_tool(
             connector, self._remote_tool_name, raw_params, before_send=before_send
@@ -337,6 +348,7 @@ class MCPToolWrapper(BaseTool):
             self._connector.pk, self._remote_tool_name, context
         )
         if connector is None:
+            MCPConnectorProxy.evict_sessions(self._connector.pk)
             return {
                 "content": f"Tool '{self._remote_tool_name}' is no longer available in this workspace.",
                 "is_error": True,
@@ -399,10 +411,10 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
                     tools.append(wrapper)
                 except Exception as e:
                     logger.warning(
-                        "Failed to wrap MCP tool %s from %s: %s",
+                        "Failed to wrap MCP tool %s from connector %s (%s)",
                         tool_name,
-                        connector.name,
-                        e,
+                        getattr(connector, "id", None),
+                        type(e).__name__,
                     )
 
         name_counts: dict[str, int] = {}
@@ -425,5 +437,5 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
         return tools
 
     except Exception as e:
-        logger.error("Failed to load MCP tools: %s", e)
+        logger.error("Failed to load MCP tools (%s)", type(e).__name__)
         return []
