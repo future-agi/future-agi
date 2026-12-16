@@ -521,6 +521,7 @@ export const endpoints = {
       withQuery(apiPath("/saml2_auth/idp-login/"), { email }),
     logout: apiPath("/accounts/logout/"),
     refreshToken: apiPath("/accounts/token/refresh/"),
+    handoffRedeem: apiPath("/accounts/handoff/redeem/"),
     awsSignUp: apiPath("/accounts/aws-marketplace/signup/"),
     awsLaunchClaim: apiPath("/accounts/aws-marketplace/launch-claim/"),
     gcpSignUp: apiPath("/accounts/gcp-marketplace/signup/"),

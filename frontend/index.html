@@ -106,7 +106,7 @@
         // ONE_TIME_PARAM_PREFIXES in src/utils/analytics-url.js, which a test
         // compares. Names are compared in lower case. A marketplace sign-up
         // name (onboarding_* / aws_link_code) also needs a fresh document.
-        var oneTimeParams = ["sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "aws_link_code", "code_challenge", "connect", "t", "samlresponse", "samlrequest", "relaystate"];
+        var oneTimeParams = ["sso_code", "sso_token", "access_token", "refresh_token", "id_token", "is_new_user", "saml_code", "oauth_code", "onboarding_token", "onboarding_gcp_token", "aws_link_code", "code_challenge", "connect", "t", "samlresponse", "samlrequest", "relaystate"];
         var oneTimePrefixes = ["onboarding_"];
         // Names that keep tags off on every page as well: a copy of
         // TAG_MANAGER_PARAMS in analytics-url.js, which a test compares.
@@ -210,7 +210,7 @@
     </script>
     <script id="saml-initial-marker-guard">
       (function () {
-        var reserved = ["saml_code", "oauth_code", "oauth_provider", "sso_token", "access_token", "refresh_token", "auth"];
+        var reserved = ["saml_code", "oauth_code", "oauth_provider", "sso_code", "sso_token", "access_token", "refresh_token", "auth"];
         function scrubCodeUrl(url) {
           var fragment = new URL("https://saml.invalid/?" + url.hash.slice(1)).searchParams;
           if (!url.searchParams.has("saml_code") && !fragment.has("saml_code")) return false;

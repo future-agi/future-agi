@@ -1,15 +1,17 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import AuthGuard from "../auth-guard";
 
 const mocks = vi.hoisted(() => {
   const replace = vi.fn();
   const push = vi.fn();
   const initialize = vi.fn();
+  const post = vi.fn();
   return {
     replace,
     initialize,
+    post,
     router: { replace, push },
   };
 });
@@ -56,9 +58,12 @@ vi.mock("src/components/snackbar", () => ({
   useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
 }));
 vi.mock("src/utils/axios", () => ({
-  default: { post: vi.fn() },
+  default: { post: mocks.post, defaults: { headers: { common: {} } } },
   endpoints: {
-    auth: { awsLaunchClaim: "/accounts/aws-marketplace/launch-claim/" },
+    auth: {
+      awsLaunchClaim: "/accounts/aws-marketplace/launch-claim/",
+      handoffRedeem: "/accounts/handoff/redeem/",
+    },
   },
 }));
 
@@ -77,10 +82,10 @@ function stubLocation() {
     protocol: new URL(origin).protocol,
     host: new URL(origin).host,
     pathname: CURRENT_PATH,
-    search: "?sso_token=token-value",
+    search: "?sso_code=handoff-code",
     hash: "",
     get href() {
-      return `${origin}${CURRENT_PATH}?sso_token=token-value`;
+      return `${origin}${CURRENT_PATH}?sso_code=handoff-code`;
     },
     set href(value) {
       assigned.push(value);
@@ -106,6 +111,9 @@ describe("auth guard stored return path after single sign-on", () => {
     sessionStorage.clear();
     origin = window.location.origin;
     stubLocation();
+    mocks.post.mockResolvedValue({
+      data: { access: "token-value", refresh: null },
+    });
   });
 
   afterEach(() => {
@@ -114,32 +122,38 @@ describe("auth guard stored return path after single sign-on", () => {
 
   it.each(["/\\\\h", "/\\h", "/\t/h", "//h", "https://h"])(
     "keeps the navigation target an in-app path (stored=%j)",
-    (stored) => {
+    async (stored) => {
       localStorage.setItem("redirectUrl", stored);
 
       renderGuard();
 
-      // The single sign-on branch ran: the token was kept and the stored
-      // value was consumed.
+      // The single sign-on branch redeemed the code and consumed redirectUrl.
+      await waitFor(() => expect(assigned).toEqual([CURRENT_PATH]));
+      expect(mocks.post).toHaveBeenCalledWith(
+        "/accounts/handoff/redeem/",
+        { code: "handoff-code", kind: "sso" },
+        { withCredentials: true, headers: { Authorization: "" } },
+      );
       expect(localStorage.getItem("accessToken")).toBe("token-value");
       expect(localStorage.getItem("redirectUrl")).toBeNull();
       expect(localStorage.getItem("initial-render")).toBeNull();
       expect(mocks.replace).not.toHaveBeenCalled();
 
       // It reloaded the current in-app path instead of the stored value.
-      expect(assigned).toEqual([CURRENT_PATH]);
       const target = new URL(assigned[0], origin);
       expect(target.origin).toBe(origin);
       expect(assigned[0]).toBe(target.pathname);
     },
   );
 
-  it("returns to a stored in-app path", () => {
+  it("returns to a stored in-app path", async () => {
     localStorage.setItem("redirectUrl", "/dashboard/observe?tab=runs");
 
     renderGuard();
 
-    expect(assigned).toEqual(["/dashboard/observe?tab=runs"]);
+    await waitFor(() =>
+      expect(assigned).toEqual(["/dashboard/observe?tab=runs"]),
+    );
     expect(localStorage.getItem("initial-render")).toBe("done");
     expect(localStorage.getItem("redirectUrl")).toBeNull();
     expect(localStorage.getItem("accessToken")).toBe("token-value");

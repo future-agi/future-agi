@@ -20,7 +20,7 @@ import { usePostLoginPath } from "src/hooks/useDeploymentMode";
 import { useSnackbar } from "src/components/snackbar";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { claimPendingAwsMarketplaceLink } from "../aws-marketplace-link";
-import { clearRefreshCredential } from "../context/jwt/refresh-credential";
+import { redeemSsoHandoff } from "../saml-bootstrap";
 
 // ----------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ const loginPaths = {
   jwt: paths.auth.jwt.login,
 };
 
-const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token"];
+const LEGACY_TOKEN_PARAMS = ["access_token", "refresh_token", "sso_token", "sso_code"];
 
 // ----------------------------------------------------------------------
 
@@ -53,6 +53,7 @@ function Container({ children }) {
 
   const [checked, setChecked] = useState(false);
   const hydrateAttempted = useRef(false);
+  const handoffAttempted = useRef(false);
 
   const {
     currentOrganizationName,
@@ -64,34 +65,44 @@ function Container({ children }) {
     const queryParams = new URLSearchParams(location.search);
     // AWS Marketplace launches no longer put access/refresh tokens in the
     // URL; they arrive at sign-in with a link code (see aws-marketplace-link).
-    const sso_token = queryParams.get("sso_token");
+    const ssoCode = queryParams.get("sso_code");
+    const handoffKind = queryParams.get("auth") === "saml" ? "saml" : "sso";
     const isNewOAuthUser = queryParams.get("is_new_user") === "true";
     const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
     if (!authenticated) {
-      if (sso_token) {
-        localStorage.setItem("accessToken", sso_token);
-        // An SSO session has no refresh token: a cookie left by an earlier
-        // sign-in must not renew it.
-        clearRefreshCredential();
-
-        if (isNewOAuthUser) {
-          localStorage.setItem("isNewOAuthSignup", "1");
-          localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
-        }
-        // if (newOrg) {
-        //   // redirect to onboarding page
-        //   window.location.href = "/auth/jwt/setup-org";
-        // } else {
-        if (returnTo) {
-          localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
-          window.location.href = returnTo;
-        } else {
-          localStorage.removeItem("redirectUrl");
-          window.location.href = window.location.pathname;
-        }
-        // }
+      if (ssoCode) {
+        if (handoffAttempted.current) return;
+        handoffAttempted.current = true;
+        redeemSsoHandoff(ssoCode, handoffKind)
+          .then(() => {
+            if (isNewOAuthUser) {
+              localStorage.setItem("isNewOAuthSignup", "1");
+              localStorage.setItem("isNewOAuthSignupAt", String(Date.now()));
+            }
+            if (returnTo) {
+              localStorage.setItem("initial-render", "done");
+              localStorage.removeItem("redirectUrl");
+              window.location.href = returnTo;
+            } else {
+              localStorage.removeItem("redirectUrl");
+              window.location.href = window.location.pathname;
+            }
+          })
+          .catch(() => {
+            localStorage.removeItem("redirectUrl");
+            const fallbackParams = new URLSearchParams(window.location.search);
+            ["auth", "next", "is_new_user", ...LEGACY_TOKEN_PARAMS].forEach(
+              (name) => fallbackParams.delete(name),
+            );
+            const rest = fallbackParams.toString();
+            const returnPath =
+              window.location.pathname + (rest ? `?${rest}` : "");
+            const searchParams = new URLSearchParams({
+              returnTo: returnPath,
+            }).toString();
+            router.replace(`${loginPaths[method]}?${searchParams}`);
+          });
         return;
       }
 
@@ -127,6 +138,16 @@ function Container({ children }) {
         const samlNext = safeInAppPath(storedSamlNext);
         if (samlNext) {
           router.replace(samlNext);
+          return;
+        }
+      }
+      const hasOAuthHandoff = sessionStorage.getItem("fai_oauth_handoff");
+      if (hasOAuthHandoff !== null) {
+        sessionStorage.removeItem("fai_oauth_handoff");
+        localStorage.removeItem("redirectUrl");
+        if (returnTo) {
+          localStorage.setItem("initial-render", "done");
+          router.replace(returnTo);
           return;
         }
       }

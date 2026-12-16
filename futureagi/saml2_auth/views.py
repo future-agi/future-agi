@@ -13,7 +13,7 @@ from django.conf import settings
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse, HttpResponseRedirect
+from django.http import HttpResponseRedirect
 from django.utils import timezone
 from django.utils.http import urlsafe_base64_encode
 from drf_yasg import openapi
@@ -39,8 +39,17 @@ from accounts.models.auth_token import (
 )
 from accounts.models.user import User
 from accounts.permissions import RefusesSupportSession, RequiresUserSignIn
+from accounts.services.handoff_exchange import (
+    KIND_SAML,
+    KIND_SSO,
+    new_binder,
+)
+from accounts.services.handoff_exchange import (
+    issue as issue_handoff,
+)
 from accounts.services.token_service import record_last_login
 from accounts.utils import WorkEmailRequired, first_signup, get_request_organization
+from accounts.views.handoff_exchange import set_binder_cookie
 from analytics.utils import (
     MixpanelEvents,
     MixpanelModes,
@@ -230,6 +239,45 @@ def _sso_two_factor_redirect(user, *, next_path=None, auth=None):
     if auth:
         params["auth"] = auth
     return HttpResponseRedirect(f"{default_next_url}?{urlencode(params)}")
+
+
+def _issue_sso_handoff_redirect(
+    *,
+    kind: str,
+    target_url: str,
+    access_token: str,
+    params: dict[str, str],
+    new_org: str | None = None,
+) -> HttpResponseRedirect:
+    """Issue a one-time browser-bound handoff code instead of a query token."""
+    binder = new_binder()
+    code = issue_handoff(
+        kind,
+        {"access": str(access_token), "refresh": None},
+        binder=binder,
+    )
+    redirect_url = f"{target_url}?{urlencode({'sso_code': code, **params})}"
+    response = HttpResponseRedirect(redirect_url)
+    if new_org is not None:
+        response["new_org"] = new_org
+    set_binder_cookie(response, code, binder)
+    return response
+
+
+def _oauth_handoff_redirect(
+    request, *, next_url: str, access_token: str, new_org: str
+) -> HttpResponseRedirect:
+    params = {"is_new_user": new_org}
+    login_next_url = request.session.pop("login_next_url", None)
+    if login_next_url:
+        params["next"] = login_next_url
+    return _issue_sso_handoff_redirect(
+        kind=KIND_SSO,
+        target_url=next_url,
+        access_token=access_token,
+        params=params,
+        new_org=new_org,
+    )
 
 
 def _saml_denial_redirect(reason):
@@ -638,8 +686,11 @@ class CompleteView(APIView):
                     org_id=str(idp.organization_id),
                     user_id=str(user.id),
                 )
-                response = HttpResponseRedirect(
-                    f"{default_next_url}?{urlencode({'sso_token': token, 'next': attempt.next_path, 'auth': 'saml'})}"
+                response = _issue_sso_handoff_redirect(
+                    kind=KIND_SAML,
+                    target_url=default_next_url,
+                    access_token=token,
+                    params={"next": attempt.next_path, "auth": "saml"},
                 )
         except SamlDenied as exc:
             if claimed_attempt_id:
@@ -1337,17 +1388,12 @@ class Auth0CallbackView(APIView):
                     timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
                 )
 
-                next_url += (
-                    f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
+                return _oauth_handoff_redirect(
+                    request,
+                    next_url=next_url,
+                    access_token=str(access_token_encrypted),
+                    new_org=new_org,
                 )
-                login_next_url = request.session.get("login_next_url", None)
-                if login_next_url:
-                    next_url += f"&next={login_next_url}"
-                    del request.session["login_next_url"]
-                response = HttpResponse(status=302)
-                response["Location"] = next_url
-                response["new_org"] = new_org
-                return response
 
             # A 200 from the token endpoint without an ID token used to end
             # here with no log line at all.
@@ -1510,17 +1556,12 @@ class GithubCallbackView(APIView):
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 
-            next_url += (
-                f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
+            return _oauth_handoff_redirect(
+                request,
+                next_url=next_url,
+                access_token=str(access_token_encrypted),
+                new_org=new_org,
             )
-            login_next_url = request.session.get("login_next_url", None)
-            if login_next_url:
-                next_url += f"&next={login_next_url}"
-                del request.session["login_next_url"]
-            response = HttpResponse(status=302)
-            response["Location"] = next_url
-            response["new_org"] = new_org
-            return response
 
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("github", exc)
@@ -1906,17 +1947,12 @@ class MicrosoftCallbackView(APIView):
                 timeout=AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
             )
 
-            next_url += (
-                f"?sso_token={str(access_token_encrypted)}&is_new_user={new_org}"
+            return _oauth_handoff_redirect(
+                request,
+                next_url=next_url,
+                access_token=str(access_token_encrypted),
+                new_org=new_org,
             )
-            login_next_url = request.session.get("login_next_url", None)
-            if login_next_url:
-                next_url += f"&next={login_next_url}"
-                del request.session["login_next_url"]
-            response = HttpResponse(status=302)
-            response["Location"] = next_url
-            response["new_org"] = new_org
-            return response
 
         except WorkEmailRequired as exc:
             return _work_email_required_redirect("microsoft", exc)

@@ -250,7 +250,8 @@ def _signed_in(response):
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
     assert "denied" not in query
-    assert query["sso_token"]
+    assert query["sso_code"]
+    assert "sso_token" not in query
     return query
 
 
@@ -259,6 +260,7 @@ def _assert_refused(response):
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
     assert urlsafe_base64_decode(query["reason"][0]) == GENERIC
+    assert "sso_code" not in query
     assert "sso_token" not in query
 
 

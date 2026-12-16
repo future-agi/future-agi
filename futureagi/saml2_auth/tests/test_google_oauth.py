@@ -266,6 +266,7 @@ def _assert_denied(client, response, before):
     assert (
         urlsafe_base64_decode(query["reason"][0]) == b"Unable to process OAuth callback"
     )
+    assert "sso_code" not in query
     assert "sso_token" not in query
     assert "_auth_user_id" not in client.session
     assert AuthToken.objects.count() == before
@@ -283,7 +284,8 @@ def test_google_callback_signs_in_with_google_issuer(
     _, response = _callback()
     query = parse_qs(urlparse(response["Location"]).query)
     assert response.status_code == 302
-    assert query["sso_token"]
+    assert query["sso_code"]
+    assert "sso_token" not in query
     assert query["is_new_user"] == ["false"]
     assert (
         AuthToken.objects.filter(user=google_user, is_active=True).count() == before + 1
@@ -326,7 +328,10 @@ def test_google_callback_keeps_secrets_out_of_logs(
     before = AuthToken.objects.count()
     client, response = _callback()
     if exchange_status == 200:
-        assert "sso_token=" in response["Location"]
+        assert (
+            "sso_code=" in response["Location"]
+            and "sso_token=" not in response["Location"]
+        )
         request = identity_server["requests"][-1]
         assert request[1] == "/userinfo?alt=json"
         assert request[2]["Authorization"] == f"Bearer {ACCESS_TOKEN}"
@@ -348,19 +353,26 @@ def test_google_keys_are_cached_and_refetched_on_rotation(
 ):
     for _ in range(2):
         _, response = _callback()
-        assert "sso_token=" in response["Location"]
+        assert (
+            "sso_code=" in response["Location"]
+            and "sso_token=" not in response["Location"]
+        )
     assert sum(r[1] == "/certs" for r in identity_server["requests"]) == 1
     identity_server["keys"] = [signing_keys[1][1]]
     identity_server["issue"](key=1)
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert (
+        "sso_code=" in response["Location"] and "sso_token=" not in response["Location"]
+    )
     assert sum(r[1] == "/certs" for r in identity_server["requests"]) == 2
 
 
 @pytest.mark.django_db
 def test_google_unknown_key_refetches_once_then_denies(identity_server, google_user):
     _, response = _callback()
-    assert "sso_token=" in response["Location"]
+    assert (
+        "sso_code=" in response["Location"] and "sso_token=" not in response["Location"]
+    )
     identity_server["issue"](key=1)
     before = AuthToken.objects.count()
     client, response = _callback()
@@ -468,6 +480,7 @@ def test_personal_email_signup_redirects_with_work_email_message(
     reason = urlsafe_base64_decode(query["reason"][0])
     assert reason == WORK_EMAIL_REQUIRED_MESSAGE.encode()
     assert query["reason_code"] == ["work_email_required"]
+    assert "sso_code" not in query
     assert "sso_token" not in query
     assert AuthToken.objects.count() == before
     assert User.objects.count() == users
@@ -491,7 +504,8 @@ def test_google_login_includes_select_account_prompt_when_requested(identity_ser
 def _assert_signed_in(response, user, before):
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
-    assert query["sso_token"]
+    assert query["sso_code"]
+    assert "sso_token" not in query
     assert "denied" not in query
     assert AuthToken.objects.filter(user=user, is_active=True).count() == before + 1
 
@@ -678,7 +692,10 @@ def test_other_oauth_callbacks_do_not_log_secrets(
     if failure:
         _assert_denied(client, response, before)
     else:
-        assert "sso_token=" in response["Location"]
+        assert (
+            "sso_code=" in response["Location"]
+            and "sso_token=" not in response["Location"]
+        )
         assert AuthToken.objects.filter(user=google_user).count() == before + 1
     for marker in (
         CODE,
@@ -730,7 +747,8 @@ def test_google_marketplace_callback_preserves_organization(
     )
     if valid:
         query = parse_qs(urlparse(response["Location"]).query)
-        assert query["sso_token"]
+        assert query["sso_code"]
+        assert "sso_token" not in query
         assert query["is_new_user"] == ["true"]
         user = User.objects.get(email=EMAIL)
         assert user.organization_id == org.id
@@ -818,7 +836,10 @@ def test_production_callback_logging_redacts_query_and_signed_claims(
         file_log = (tmp_path / "logs" / "wsgi.log").read_text()
     if valid:
         assert response.status_code == 302
-        assert "sso_token=" in response["Location"]
+        assert (
+            "sso_code=" in response["Location"]
+            and "sso_token=" not in response["Location"]
+        )
         assert AuthToken.objects.filter(user=google_user).count() == before + 1
     else:
         _assert_denied(client, response, before)
@@ -891,6 +912,7 @@ def _denial_message(response):
     assert response.status_code == 302
     query = parse_qs(urlparse(response["Location"]).query)
     assert query["denied"] == ["true"]
+    assert "sso_code" not in query
     assert "sso_token" not in query
     return urlsafe_base64_decode(query["reason"][0]).decode()
 
@@ -1078,6 +1100,7 @@ def _onboarding_redirect(response, token):
     query = parse_qs(urlparse(location).query)
     assert query["onboarding_gcp_token"] == [token]
     assert query["denied"] == ["true"]
+    assert "sso_code" not in query
     assert "sso_token" not in query
     return query
 
@@ -1451,5 +1474,7 @@ def test_github_callback_prefers_verified_primary_email_over_profile_email(
     state = start_oauth_login(client, "github")["state"]
     before = AuthToken.objects.count()
     response = client.get(reverse("github-callback"), {"code": CODE, "state": state})
-    assert "sso_token=" in response["Location"]
+    assert (
+        "sso_code=" in response["Location"] and "sso_token=" not in response["Location"]
+    )
     assert AuthToken.objects.filter(user=google_user).count() == before + 1
