@@ -19,7 +19,6 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from model_hub.models.dataset_optimization_trial_item import (
-    DatasetOptimizationItemEvaluation,
     DatasetOptimizationTrialItem,
 )
 from model_hub.models.develop_dataset import Column, Dataset
@@ -458,8 +457,14 @@ def test_direct_evaluator_execution_failure_persists_neutral_not_measured_over_h
 @pytest.mark.parametrize(
     ("failure", "expected_reason"),
     [
-        ("provider", "provider credentials rejected"),
-        ("function", "evaluation failed"),
+        (
+            "provider",
+            "Not measured: Relevance (Judge unavailable: organization judge credential failed)",
+        ),
+        (
+            "function",
+            "Not measured: Relevance (Judge unavailable: organization judge call failed)",
+        ),
     ],
 )
 def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http(
@@ -515,7 +520,8 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
     ):
         results = evaluator.evaluate([{"agent_prompt": PROMPT, "input": {"q": "hi"}}])
 
-    assert results[0].measured is True
+    fallback_eval.assert_not_called()
+    assert results[0].measured is False
     assert results[0].reason == expected_reason
     assert SYNTHETIC_ARN not in results[0].reason
     assert SYNTHETIC_ARN not in repr(results[0].metadata)
@@ -533,27 +539,19 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
         user_eval_metrics=[dataset_run_case.metric],
     )
 
-    item = DatasetOptimizationTrialItem.objects.get(trial=trial, row_id="row-1")
-    assert item.reason == expected_reason
-    assert SYNTHETIC_ARN not in (item.reason or "")
-    assert SYNTHETIC_ARN not in repr(item.metadata)
-
-    item_eval = DatasetOptimizationItemEvaluation.objects.get(
-        trial_item=item,
-        eval_metric=dataset_run_case.metric,
-    )
-    assert item_eval.score == 0.0
-    assert item_eval.reason == expected_reason
-    assert SYNTHETIC_ARN not in (item_eval.reason or "")
+    assert not DatasetOptimizationTrialItem.objects.filter(
+        trial=trial, row_id="row-1"
+    ).exists()
+    stored_rows = trial.metadata["not_measured_rows"]["row-1"]
+    assert len(stored_rows) == 1
+    assert stored_rows[0]["reason"] in expected_reason
+    assert SYNTHETIC_ARN not in repr(trial.metadata)
 
     scenarios_resp = jwt_client.get(
         f"/model-hub/dataset-optimization/{dataset_run_case.run.id}/"
         f"trial/{trial.id}/scenarios/"
     )
     assert scenarios_resp.status_code == status.HTTP_200_OK
-    scenarios_result = scenarios_resp.data["result"]
-    assert [row["id"] for row in scenarios_result["table"]] == [str(item.id)]
-    assert scenarios_result["table"][0][str(dataset_run_case.metric.id)] == 0.0
     assert SYNTHETIC_ARN not in scenarios_resp.content.decode("utf-8")
 
     evals_resp = jwt_client.get(
@@ -561,9 +559,6 @@ def test_direct_evaluator_fallback_error_persists_neutral_reason_and_serves_http
         f"trial/{trial.id}/evaluations/"
     )
     assert evals_resp.status_code == status.HTTP_200_OK
-    eval_table = evals_resp.data["result"]["table"]
-    assert eval_table[0]["id"] == str(dataset_run_case.metric.id)
-    assert eval_table[0]["score"] == 0.0
     assert SYNTHETIC_ARN not in evals_resp.content.decode("utf-8")
 
 

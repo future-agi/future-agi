@@ -349,12 +349,24 @@ class WorkspaceManagementView(APIView):
         # Apply ordering
         workspaces = workspaces.order_by("-created_at")
 
+        workspace_list = list(workspaces)
+        workspace_ids = [ws.id for ws in workspace_list]
+        member_counts: dict = {}
+        if workspace_ids:
+            all_seats = WorkspaceMembership.no_workspace_objects.filter(
+                workspace_id__in=workspace_ids, is_active=True
+            ).select_related("user", "organization_membership")
+            valid_seats = _filter_non_deactivated_seats(
+                seats_still_in_organization(all_seats, organization)
+            )
+            for seat in valid_seats:
+                member_counts[seat.workspace_id] = (
+                    member_counts.get(seat.workspace_id, 0) + 1
+                )
+
         workspace_data = []
-        for workspace in workspaces:
-            # Get member count for each workspace
-            member_count = WorkspaceMembership.no_workspace_objects.filter(
-                workspace=workspace, is_active=True
-            ).count()
+        for workspace in workspace_list:
+            member_count = member_counts.get(workspace.id, 0)
 
             workspace_data.append(
                 {
@@ -387,7 +399,11 @@ class WorkspaceManagementView(APIView):
     )
     @transaction.atomic
     def post(self, request, *args, **kwargs):
-        """Create a new workspace"""
+        """Create a new workspace.
+
+        Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+        role in the resolved organization fails closed with HTTP 403.
+        """
         if kwargs.get("workspace_id"):
             return self._gm.bad_request(
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
@@ -504,6 +520,21 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+            # Lock every user row found by requested email (including accounts
+            # in other organizations) in canonical pk order before the org lock.
+            normalized_emails = sorted(
+                {e.strip().lower() for e in emails if isinstance(e, str) and e.strip()}
+            )
+            if normalized_emails:
+                email_q = Q()
+                for normalized_email in normalized_emails:
+                    email_q |= Q(email__iexact=normalized_email)
+                list(
+                    User.objects.select_for_update(no_key=True)
+                    .filter(email_q)
+                    .order_by("pk")
+                )
+
             # Create new workspace under a per-org row lock so concurrent
             # requests cannot race past the active workspace plan limit.
             with transaction.atomic():
@@ -540,9 +571,13 @@ class WorkspaceManagementView(APIView):
             failed_users = []
             other_org_users: list[dict[str, str]] = []
             pending_emails: list[tuple[str, str, dict, list[str], str]] = []
+            seen_emails: set[str] = set()
             for email in emails:
                 # Addresses are stored lower-case, as the other invite paths do.
                 email = email.strip().lower()
+                if email in seen_emails:
+                    continue
+                seen_emails.add(email)
                 try:
                     # Find user by email in the organization. Two accounts
                     # that differ only by case are never resolved by picking
@@ -1028,6 +1063,76 @@ class WorkspaceManagementView(APIView):
         return self._gm.success_response({"message": "Workspace deleted successfully"})
 
 
+def _deactivated_user_ids(users) -> set:
+    inactive_ids = [u.id for u in users if u is not None and not u.is_active]
+    if not inactive_ids:
+        return set()
+    return set(
+        User.objects.filter(id__in=inactive_ids)
+        .filter(User.ever_activated_q())
+        .values_list("id", flat=True)
+    )
+
+
+def _filter_non_deactivated_seats(seats):
+    deactivated_ids = _deactivated_user_ids([seat.user for seat in seats])
+    if not deactivated_ids:
+        return seats
+    return [seat for seat in seats if seat.user_id not in deactivated_ids]
+
+
+def _active_org_inviter_ids(seats, organization) -> set:
+    inviters = {
+        seat.invited_by_id: seat.invited_by
+        for seat in seats
+        if seat.invited_by_id is not None
+    }
+    if not inviters:
+        return set()
+
+    inviter_ids = list(inviters)
+    active_member_ids = set(
+        OrganizationMembership.objects.filter(
+            organization=organization,
+            user_id__in=inviter_ids,
+            is_active=True,
+            deleted=False,
+        ).values_list("user_id", flat=True)
+    )
+    legacy_candidates = [
+        uid
+        for uid, inviter in inviters.items()
+        if uid not in active_member_ids and inviter.organization_id == organization.id
+    ]
+    if legacy_candidates:
+        users_with_any_row = set(
+            OrganizationMembership._base_manager.filter(
+                organization=organization, user_id__in=legacy_candidates
+            ).values_list("user_id", flat=True)
+        )
+        active_member_ids.update(
+            uid for uid in legacy_candidates if uid not in users_with_any_row
+        )
+
+    deactivated = _deactivated_user_ids(
+        [inviters[uid] for uid in active_member_ids if uid in inviters]
+    )
+    return active_member_ids - deactivated
+
+
+def _has_removed_org_membership(target_user, organization) -> bool:
+    if OrganizationMembership.objects.filter(
+        user=target_user,
+        organization=organization,
+        is_active=True,
+        deleted=False,
+    ).exists():
+        return False
+    return OrganizationMembership._base_manager.filter(
+        user=target_user, organization=organization
+    ).exists()
+
+
 class WorkspaceMembershipView(APIView):
     authentication_classes = [MemberWorkspaceAuthentication]
     permission_classes = [IsAuthenticated, MemberWorkspaceScope, RefuseOrgApiKeyChanges]
@@ -1086,15 +1191,24 @@ class WorkspaceMembershipView(APIView):
         # organization is neither listed nor found, as in the other member list.
         memberships = WorkspaceMembership.no_workspace_objects.filter(
             workspace=workspace, is_active=True
-        ).select_related("user", "organization_membership")
+        ).select_related("user", "organization_membership", "invited_by")
         if member_id:
             memberships = memberships.filter(user_id=member_id)
-        seats = seats_still_in_organization(memberships, organization)
+        seats = _filter_non_deactivated_seats(
+            seats_still_in_organization(memberships, organization)
+        )
         if member_id and not seats:
             return self._gm.not_found("User not found in workspace")
 
+        active_inviters = _active_org_inviter_ids(seats, organization)
         members_data = []
         for membership in seats:
+            inviter_name = (
+                membership.invited_by.name
+                if membership.invited_by_id in active_inviters
+                and membership.invited_by is not None
+                else None
+            )
             members_data.append(
                 {
                     "user_id": str(membership.user.id),
@@ -1102,9 +1216,7 @@ class WorkspaceMembershipView(APIView):
                     "name": membership.user.name,
                     "role": membership.role,
                     "joined_at": membership.created_at.strftime("%Y-%m-%d"),
-                    "invited_by": (
-                        membership.invited_by.name if membership.invited_by else None
-                    ),
+                    "invited_by": inviter_name,
                 }
             )
 
@@ -1244,6 +1356,17 @@ class WorkspaceMembershipView(APIView):
                 target_user = User.objects.filter(
                     email=user_email, organization=organization
                 ).first()
+
+                if target_user and _has_removed_org_membership(
+                    target_user, organization
+                ):
+                    errors.append(
+                        {
+                            "email": user_email,
+                            "error": "User does not have an active organization membership",
+                        }
+                    )
+                    continue
 
                 if not target_user:
                     # Check if user is invited to organization

@@ -354,12 +354,13 @@ def test_process_dataset_from_file_skips_media_dispatch_for_text_only_csv(
     csv_path = tmp_path / "text-only.csv"
     csv_path.write_text("input,output\nhello,world\n", encoding="utf-8")
     media_calls = []
+    download_organizations = []
 
-    monkeypatch.setattr(
-        file_upload,
-        "download_file_from_minio",
-        lambda file_url, original_filename=None: str(csv_path),
-    )
+    def download(file_url, original_filename=None, *, organization_id):
+        download_organizations.append(organization_id)
+        return str(csv_path)
+
+    monkeypatch.setattr(file_upload, "download_file_from_minio", download)
     monkeypatch.setattr(
         file_upload.process_media_uploads,
         "delay",
@@ -373,6 +374,8 @@ def test_process_dataset_from_file_skips_media_dispatch_for_text_only_csv(
     )
 
     dataset.refresh_from_db()
+    # The file is read for the dataset's own organization.
+    assert download_organizations == [organization.id]
     assert dataset.dataset_config["file_processing_status"] == "completed"
     assert dataset.dataset_config["completed_columns"] == 2
     assert dataset.dataset_config["error_columns"] == 0
@@ -1090,6 +1093,7 @@ def test_synthetic_config_rejects_other_workspace_before_usage_or_mutation(
 def test_update_synthetic_invalid_regenerate_does_not_mutate_dataset(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     original_config = _synthetic_create_payload("Active Synthetic Dataset")
     dataset = Dataset.objects.create(
         name="Active Synthetic Dataset",
@@ -1143,6 +1147,7 @@ def test_update_synthetic_invalid_regenerate_does_not_mutate_dataset(
 def test_update_synthetic_row_limit_refusal_does_not_mutate_dataset(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     original_config = _synthetic_create_payload(
         "Limited Synthetic Dataset",
         columns=[
@@ -1252,6 +1257,7 @@ def test_update_synthetic_row_limit_refusal_does_not_mutate_dataset(
 def test_add_synthetic_data_accepts_columns_without_skip_or_is_new(
     auth_client, organization, workspace, user, monkeypatch
 ):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-synthetic-openai-key")
     dataset = Dataset.objects.create(
         name="Minimal Column Payload Dataset",
         organization=organization,
