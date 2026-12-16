@@ -1839,14 +1839,14 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.hostedMcpQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted MCP, managed servers, and connector triggers [AGENTCC_HOSTED_MCP_QUALIFICATION]. Empty keeps those hosted surfaces fail-closed. |
 | `agentccGateway.hostedToolsQualification` | `""` | Optional 64-hex SHA-256 digest of a sealed security qualification record authorizing hosted gateway tools [AGENTCC_HOSTED_TOOLS_QUALIFICATION]. Empty keeps hosted tools fail-closed. |
 | `agentccGateway.deploymentEnvironment` | `""` | Optional typed deployment environment (for example `staging` or `production`) paired with hosted qualification digests [AGENTCC_DEPLOYMENT_ENVIRONMENT]. Empty leaves it unset. |
-| `agentccGateway.redis.enabled` | `"auto"` | Keep rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on when the gateway runs more than one replica (`replicas` above 1 or autoscaling), off with `redis.external.tls` (the gateway has no Redis TLS): give it a Redis without TLS with AGENTCC_REDIS_ADDRESS in `extraEnv` instead (examples/cloud/aks.yaml). The chart refuses more than one replica without either. |
+| `agentccGateway.redis.enabled` | `"auto"` | Keep Connected Accounts, rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on whenever `redis.external.tls` is off (so single-replica and multi-replica deploys alike store Connected Accounts durably in Redis); with `redis.external.tls` (the gateway has no Redis TLS), point AGENTCC_REDIS_ADDRESS in `extraEnv` at a non-TLS Redis or enable `agentccGateway.poolStore.persistence` for single-replica PVC durability. |
 | `agentccGateway.redis.db` | `4` | [AGENTCC_REDIS_DB] Redis database of the gateway, apart from the app's 0-3. |
 | `agentccGateway.gcpCredentials.existingSecret` | `""` | Existing Secret with a GCP service-account JSON for Vertex AI, mounted read-only [GOOGLE_APPLICATION_CREDENTIALS]. |
 | `agentccGateway.gcpCredentials.key` | `"credentials.json"` | Key of the JSON in `existingSecret`. |
 | `agentccGateway.service.type` | `"ClusterIP"` | Service type of the gateway. Keep it internal unless your apps call the gateway directly. |
 | `agentccGateway.service.port` | `8080` | Service port of the gateway. |
 | `agentccGateway.service.annotations` | `{}` | Service annotations. |
-| `agentccGateway.goMemLimit` | `"450MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. |
+| `agentccGateway.goMemLimit` | `"768MiB"` | [GOMEMLIMIT] soft memory limit; keep it below the memory limit. Sized for the embedded connector catalog working set. |
 | `agentccGateway.resources` | see values.yaml | Resources of each gateway pod. |
 | `agentccGateway.autoscaling.enabled` | `false` | HorizontalPodAutoscaler for the gateway. |
 | `agentccGateway.autoscaling.minReplicas` | `2` | Minimum replicas. |
@@ -1856,7 +1856,13 @@ the [configuration reference](https://docs.futureagi.com/docs/self-hosting/confi
 | `agentccGateway.autoscaling.behavior` | `{}` | HorizontalPodAutoscaler `behavior` (autoscaling/v2), e.g. `{scaleDown: {stabilizationWindowSeconds: 300}}`. Empty: the Kubernetes defaults. |
 | `agentccGateway.pdb.enabled` | `true` | PodDisruptionBudget for the gateway. |
 | `agentccGateway.pdb.maxUnavailable` | `1` | At most this many gateway pods down during voluntary disruptions. |
-| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration. |
+| `agentccGateway.poolStorePath` | `"/tmp/account-pools.json"` | [GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts file store when Redis is not used. When `poolStore.persistence.enabled` is true (or `existingClaim` is set) and this value is left at `/tmp/account-pools.json`, the chart points it at `<poolStore.persistence.mountPath>/account-pools.json`. |
+| `agentccGateway.poolStore.persistence.enabled` | `false` | Mount a PersistentVolumeClaim for the gateway Connected Accounts file store (durable across pod restarts when Redis is unavailable). |
+| `agentccGateway.poolStore.persistence.existingClaim` | `""` | Existing PersistentVolumeClaim name to mount for the Connected Accounts file store instead of creating one. |
+| `agentccGateway.poolStore.persistence.storageClass` | `""` | StorageClass for the Connected Accounts file store PVC. Empty: cluster default. |
+| `agentccGateway.poolStore.persistence.accessMode` | `"ReadWriteOnce"` | Access mode of the Connected Accounts file store PVC (`ReadWriteOnce` for one replica, `ReadWriteMany` for multiple replicas). |
+| `agentccGateway.poolStore.persistence.size` | `"1Gi"` | Size of the Connected Accounts file store PVC. |
+| `agentccGateway.poolStore.persistence.mountPath` | `"/var/lib/agentcc-gateway"` | Mount path of the durable Connected Accounts store inside the gateway container. |
 | `agentccGateway.extraEnv` | `{}` | Extra environment variables (AGENTCC_* and provider keys referenced by `config`), as `NAME: value`. |
 | `agentccGateway.extraEnvFrom` | `[]` | Extra `envFrom` sources, e.g. a Secret with more provider keys. |
 | `agentccGateway.podAnnotations` | `{}` | Pod annotations. |

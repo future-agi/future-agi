@@ -28,6 +28,7 @@ from agentcc.services.connector_catalog_filter import (
     resolve_app_alias,
     search_and_paginate_catalog,
 )
+from agentcc.services.gateway_client import GatewayClientError, get_gateway_client
 from tfc.constants.levels import Level
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
@@ -141,14 +142,57 @@ def _load_catalog_bundle() -> dict[str, Any]:
     return bundle
 
 
-def _connected_app_ids(
-    organization, apps_by_id: dict[str, dict[str, Any]] | None = None
-) -> set[str]:
-    """Return app IDs connected in the organization's active MCP config.
+def _parse_catalog_ref(catalog_ref: Any) -> tuple[str, str]:
+    """Extract (app_id, provider_id) from a string or dict catalog_ref."""
+    if isinstance(catalog_ref, dict):
+        app_ref = str(catalog_ref.get("app") or catalog_ref.get("app_id") or "").strip()
+        prov_ref = str(
+            catalog_ref.get("provider") or catalog_ref.get("provider_id") or ""
+        ).strip()
+        return app_ref, prov_ref
+    if isinstance(catalog_ref, str):
+        raw = catalog_ref.strip()
+        if "/" in raw:
+            app_part, rest = raw.split("/", 1)
+            prov_part = rest.split("@", 1)[0].strip()
+            return app_part.strip(), prov_part
+        if raw:
+            return raw, ""
+    return "", ""
 
-    With ``apps_by_id``, a connection made under a retired app id (a sunset
-    twin such as ``grafana-mcp``) also marks the app that replaced it
-    (``grafana``) as connected, so the product's card shows the connection.
+
+def _live_mcp_server_status(organization) -> dict[str, dict[str, Any]]:
+    """Fetch live per-server MCP reachability and tool counts from the gateway."""
+    org_id = getattr(organization, "id", None)
+    if not org_id:
+        return {}
+    try:
+        payload = get_gateway_client().mcp_status(org_id=str(org_id))
+    except (GatewayClientError, Exception):  # noqa: BLE001 - catalog degrades cleanly when gateway unreachable
+        return {}
+    if not isinstance(payload, dict):
+        return {}
+    servers = payload.get("servers")
+    if not isinstance(servers, list):
+        return {}
+    by_id: dict[str, dict[str, Any]] = {}
+    for row in servers:
+        if not isinstance(row, dict):
+            continue
+        sid = row.get("server_id") or row.get("id")
+        if isinstance(sid, str) and sid:
+            by_id[sid] = row
+    return by_id
+
+
+def _org_catalog_servers_by_app(
+    organization, apps_by_id: dict[str, dict[str, Any]] | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    """Return per-app configured MCP server cards enriched with live discovery status.
+
+    With ``apps_by_id``, a server saved under a retired app id (a sunset twin
+    such as ``grafana-mcp``) is also listed under the app that replaced it
+    (``grafana``), so the product's card shows the connection.
     """
     try:
         config_row = (
@@ -159,29 +203,102 @@ def _connected_app_ids(
             .first()
         )
     except Exception:  # noqa: BLE001 - best-effort org config lookup; catalog falls back to unconnected
-        return set()
+        return {}
     if config_row is None or not isinstance(config_row.mcp, dict):
-        return set()
-    mcp_cfg = config_row.mcp
-    servers = mcp_cfg.get("servers")
-    if not isinstance(servers, dict):
-        return set()
-    connected: set[str] = set()
+        return {}
+    servers = config_row.mcp.get("servers")
+    if not isinstance(servers, dict) or not servers:
+        return {}
+
+    live_by_id = _live_mcp_server_status(organization)
+    by_app: dict[str, list[dict[str, Any]]] = {}
     for server_key, server_cfg in servers.items():
-        if isinstance(server_key, str) and server_key:
-            connected.add(server_key)
-        if isinstance(server_cfg, dict):
-            catalog_ref = server_cfg.get("catalog_ref")
-            if isinstance(catalog_ref, dict):
-                app_ref = catalog_ref.get("app") or catalog_ref.get("app_id")
-                if isinstance(app_ref, str) and app_ref:
-                    connected.add(app_ref)
-    if apps_by_id:
-        for app_id in list(connected):
-            resolved, chain = resolve_app_alias(app_id, apps_by_id)
-            if chain and resolved is not None:
-                connected.add(str(resolved.get("id") or ""))
-        connected.discard("")
+        if not isinstance(server_key, str) or not server_key:
+            continue
+        cfg = server_cfg if isinstance(server_cfg, dict) else {}
+        enabled = cfg.get("enabled", True) is not False
+        catalog_ref = cfg.get("catalog_ref")
+        app_ref, prov_ref = _parse_catalog_ref(catalog_ref)
+        target_app = app_ref or server_key
+
+        live = live_by_id.get(server_key)
+        healthy: bool | None = None
+        reachable: bool | None = None
+        tool_count = 0
+        discovered = False
+        last_discovered_at: str | None = None
+        status = "disabled" if not enabled else "configured"
+
+        if isinstance(live, dict):
+            raw_healthy = live.get("healthy")
+            raw_error = str(live.get("last_error") or "").strip()
+            raw_tools = live.get("tool_count")
+            if isinstance(raw_tools, int) and raw_tools >= 0:
+                tool_count = raw_tools
+            refreshed_at = live.get("last_refreshed_at")
+            if raw_healthy is True:
+                healthy = True
+                reachable = True
+                discovered = tool_count > 0 or bool(refreshed_at)
+                if discovered and isinstance(refreshed_at, str) and refreshed_at:
+                    last_discovered_at = refreshed_at
+                status = "healthy" if enabled else "disabled"
+            elif raw_healthy is False or raw_error:
+                healthy = False
+                reachable = False
+                discovered = False
+                status = "unreachable" if enabled else "disabled"
+
+        card = {
+            "server_id": server_key,
+            "catalog_ref": catalog_ref,
+            "provider": prov_ref or str(cfg.get("provider") or ""),
+            "credential_mode": str(cfg.get("credential_mode") or ""),
+            "enabled": enabled,
+            "connected": bool(enabled and reachable is not False),
+            "reachable": reachable,
+            "healthy": healthy,
+            "discovered": discovered,
+            "tool_count": tool_count,
+            "status": status,
+            "last_discovered_at": last_discovered_at,
+        }
+        keys = [target_app]
+        if server_key != target_app:
+            keys.append(server_key)
+        if apps_by_id:
+            for key in list(keys):
+                resolved, chain = resolve_app_alias(key, apps_by_id)
+                resolved_id = str((resolved or {}).get("id") or "")
+                if chain and resolved_id and resolved_id not in keys:
+                    keys.append(resolved_id)
+        for key in keys:
+            by_app.setdefault(key, []).append(card)
+    return by_app
+
+
+def _connected_app_ids(
+    organization,
+    apps_by_id: dict[str, dict[str, Any]] | None = None,
+    servers_by_app: dict[str, list[dict[str, Any]]] | None = None,
+) -> set[str]:
+    """Return app IDs with an enabled, reachable server in active MCP config.
+
+    A server the gateway reports unreachable does not count; one it has not
+    reported on yet still does. Pass ``servers_by_app`` to reuse the cards a
+    view already built (one gateway status call per request).
+    """
+    by_app = (
+        servers_by_app
+        if servers_by_app is not None
+        else _org_catalog_servers_by_app(organization, apps_by_id)
+    )
+    connected: set[str] = set()
+    for app_id, server_cards in by_app.items():
+        if any(
+            s.get("enabled") and s.get("reachable") is not False for s in server_cards
+        ):
+            connected.add(app_id)
     return connected
 
 
@@ -245,11 +362,17 @@ class ConnectorCatalogListView(_ConnectorCatalogBaseView):
 
         bundle = _load_catalog_bundle()
         apps_by_id = {app["id"]: app for app in bundle["apps"]}
-        connected_ids = _connected_app_ids(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         apps = [
             {
                 **app,
                 "connected": app["id"] in connected_ids,
+                **(
+                    {"servers": servers_by_app[app["id"]]}
+                    if app["id"] in servers_by_app
+                    else {}
+                ),
             }
             for app in bundle["apps"]
         ]
@@ -333,10 +456,16 @@ class ConnectorCatalogAppView(_ConnectorCatalogBaseView):
         app, chain = resolve_app_alias(app_id, apps_by_id)
         if app is None:
             return self.gm.not_found(f"Connector app '{app_id}' not found.")
-        connected_ids = _connected_app_ids(org, apps_by_id)
+        servers_by_app = _org_catalog_servers_by_app(org, apps_by_id)
+        connected_ids = _connected_app_ids(org, apps_by_id, servers_by_app)
         result = {
             **app,
             "connected": app["id"] in connected_ids,
+            **(
+                {"servers": servers_by_app[app["id"]]}
+                if app["id"] in servers_by_app
+                else {}
+            ),
         }
         if chain:
             result["resolved_from"] = app_id

@@ -2633,7 +2633,7 @@
                   ]
                 }
               ],
-              "description": "Keep rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on when the gateway runs more than one replica (`replicas` above 1 or autoscaling), off with `redis.external.tls` (the gateway has no Redis TLS): give it a Redis without TLS with AGENTCC_REDIS_ADDRESS in `extraEnv` instead (examples/cloud/aks.yaml). The chart refuses more than one replica without either."
+              "description": "Keep Connected Accounts, rate limits, budgets and other shared gateway state in the release's Redis [AGENTCC_REDIS_ADDRESS, AGENTCC_REDIS_PASSWORD, AGENTCC_REDIS_DB]. `auto`: on whenever `redis.external.tls` is off (so single-replica and multi-replica deploys alike store Connected Accounts durably in Redis); with `redis.external.tls` (the gateway has no Redis TLS), point AGENTCC_REDIS_ADDRESS in `extraEnv` at a non-TLS Redis or enable `agentccGateway.poolStore.persistence` for single-replica PVC durability."
             },
             "db": {
               "type": "integer",
@@ -2686,7 +2686,7 @@
         },
         "goMemLimit": {
           "type": "string",
-          "description": "[GOMEMLIMIT] soft memory limit; keep it below the memory limit."
+          "description": "[GOMEMLIMIT] soft memory limit; keep it below the memory limit. Sized for the embedded connector catalog working set."
         },
         "resources": {
           "type": "object",
@@ -2761,7 +2761,47 @@
         },
         "poolStorePath": {
           "type": "string",
-          "description": "[GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts store. Defaults to `/tmp/account-pools.json` (writable on the read-only rootfs); point to a mounted persistent volume for pod-local durability alongside Postgres rehydration."
+          "description": "[GATEWAY_POOL_STORE_PATH] path inside the gateway pod for the encrypted Connected Accounts file store when Redis is not used. When `poolStore.persistence.enabled` is true (or `existingClaim` is set) and this value is left at `/tmp/account-pools.json`, the chart points it at `<poolStore.persistence.mountPath>/account-pools.json`."
+        },
+        "poolStore": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "persistence": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "description": "Mount a PersistentVolumeClaim for the gateway Connected Accounts file store (durable across pod restarts when Redis is unavailable)."
+                },
+                "existingClaim": {
+                  "type": "string",
+                  "description": "Existing PersistentVolumeClaim name to mount for the Connected Accounts file store instead of creating one."
+                },
+                "storageClass": {
+                  "type": "string",
+                  "description": "StorageClass for the Connected Accounts file store PVC. Empty: cluster default."
+                },
+                "accessMode": {
+                  "type": "string",
+                  "enum": [
+                    "ReadWriteOnce",
+                    "ReadWriteMany"
+                  ],
+                  "description": "Access mode of the Connected Accounts file store PVC (`ReadWriteOnce` for one replica, `ReadWriteMany` for multiple replicas)."
+                },
+                "size": {
+                  "type": "string",
+                  "description": "Size of the Connected Accounts file store PVC."
+                },
+                "mountPath": {
+                  "type": "string",
+                  "description": "Mount path of the durable Connected Accounts store inside the gateway container."
+                }
+              }
+            }
+          }
         },
         "extraEnv": {
           "type": "object",

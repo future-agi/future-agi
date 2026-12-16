@@ -2522,9 +2522,9 @@ database, override `PG_HOST`, `PGBOUNCER_HOST` or `CH_HOST` in a
 
     [[part.section.row]]
     keys = ["GATEWAY_POOL_STORE_PATH"]
-    default = "`/tmp/account-pools.json` (Helm: `agentccGateway.poolStorePath`)"
+    default = "`/tmp/account-pools.json` (Standalone: `/data/account-pools.json`; Helm: Redis via `agentccGateway.redis.enabled=auto` or PVC via `agentccGateway.poolStore.persistence.enabled=true` -> `/var/lib/agentcc-gateway/account-pools.json`)"
     setups = ["S", "D", "H"]
-    text = "Path inside the gateway container where the encrypted Connected Accounts vault file is written. Must be on a writable filesystem; point it at a persistent volume when you want pod-local durability in addition to Postgres rehydration."
+    text = "Path inside the gateway container where the encrypted Connected Accounts vault file is written when Redis (`AGENTCC_REDIS_ADDRESS`) is not configured. In hosted/cloud mode, configure Redis or mount a persistent volume (Helm: `agentccGateway.poolStore.persistence`) so accounts survive pod restarts."
 
     [[part.section.row]]
     keys = ["APP_VERSION"]

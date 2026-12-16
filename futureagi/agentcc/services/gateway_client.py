@@ -313,9 +313,10 @@ class GatewayClient:
 
     # --- MCP ---
 
-    def mcp_status(self):
+    def mcp_status(self, org_id=None):
         """Get MCP gateway status: enabled, sessions, tools, servers."""
-        return self._request("GET", "/-/mcp/status")
+        params = {"org_id": str(org_id)} if org_id else None
+        return self._request("GET", "/-/mcp/status", params=params)
 
     def mcp_tools(self):
         """Get all registered MCP tools with stats."""

@@ -87,6 +87,10 @@ RULES: list[tuple[str, dict]] = [
     ("*Port", PORT),
     ("*.service.port", PORT),
     ("agentccGateway.tls.minVersion", {"enum": ["1.2", "1.3"]}),
+    (
+        "agentccGateway.poolStore.persistence.accessMode",
+        {"enum": ["ReadWriteOnce", "ReadWriteMany"]},
+    ),
     ("frontend.tls.reloadInterval", {"type": "integer", "minimum": 1, "maximum": 60}),
     # A Go duration (time.ParseDuration); validate.yaml checks the range.
     (
