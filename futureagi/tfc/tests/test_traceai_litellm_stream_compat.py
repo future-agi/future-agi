@@ -15,6 +15,7 @@ import pytest
 
 traceai_litellm = pytest.importorskip("traceai_litellm")
 
+import litellm  # noqa: E402
 from litellm.types.utils import (  # noqa: E402
     Delta,
     ModelResponseStream,
@@ -146,3 +147,60 @@ class TestStreamingWrapperEmptyChoices:
         )
 
         assert list(wrapper)[-1] is usage_chunk
+
+
+@pytest.mark.usefixtures("litellm_instrumented")
+class TestCompletionAttrsAndAsyncExitCompat:
+    def test_completion_attrs_handles_unserializable_invocation_param(self):
+        span, span_cm = _span()
+        try:
+            traceai_litellm._instrument_func_type_completion(
+                span,
+                {
+                    "model": "gpt-4o",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "retry_strategy": object(),
+                },
+            )
+        finally:
+            span_cm.__exit__(None, None, None)
+
+    def test_acompletion_streaming_error_propagates_original_exception(self):
+        original = traceai_litellm.LiteLLMInstrumentor.original_litellm_funcs[
+            "acompletion"
+        ]
+
+        async def _failing_acompletion(*args, **kwargs):
+            raise RuntimeError("upstream provider error")
+
+        traceai_litellm.LiteLLMInstrumentor.original_litellm_funcs["acompletion"] = (
+            _failing_acompletion
+        )
+        try:
+            with pytest.raises(RuntimeError, match="upstream provider error"):
+                asyncio.run(
+                    litellm.acompletion(
+                        model="gpt-4o",
+                        messages=[{"role": "user", "content": "hi"}],
+                        stream=True,
+                    )
+                )
+        finally:
+            traceai_litellm.LiteLLMInstrumentor.original_litellm_funcs[
+                "acompletion"
+            ] = original
+
+    def test_instrumenting_twice_keeps_compat_patches(self):
+        assert instrument_litellm() is True
+        span, span_cm = _span()
+        try:
+            traceai_litellm._instrument_func_type_completion(
+                span,
+                {
+                    "model": "gpt-4o",
+                    "messages": [{"role": "user", "content": "hi"}],
+                    "retry_strategy": object(),
+                },
+            )
+        finally:
+            span_cm.__exit__(None, None, None)
