@@ -33,7 +33,7 @@ def purge(
     raises: a gateway that is down, or predates the route, keeps a cached
     token at most until the expiry it was given; the caller keeps the
     obligation and retries a failed revocation."""
-    body = {"org_id": org_id, "server_id": server_id}
+    body: dict[str, str | int] = {"org_id": org_id, "server_id": server_id}
     if user_id:
         body["user_id"] = user_id
     if end_user_id:

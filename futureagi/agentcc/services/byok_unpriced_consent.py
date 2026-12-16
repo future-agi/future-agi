@@ -6,6 +6,7 @@ from accounts.models.audit_log import AuditScope
 from agentcc.contracts.gateway_admin import AgentsConfig
 from agentcc.permissions import require_gateway_admin
 from agentcc.services.config_push import OrgConfigRejected
+from agentcc.services.contract_aliases import normalize_input_aliases
 from tfc.utils import audit
 
 AUDIT_ACTION = "agentcc.byok_unpriced_under_cap_changed"
@@ -18,7 +19,7 @@ def _value(routing):
         return None  # The whole-config contract rejects malformed containers.
     # Match the value the gateway receives, including canonical-name precedence
     # when a legacy row supplies both spellings. Never audit a shadowed alias.
-    agents = AgentsConfig._normalize_input_aliases(agents)
+    agents = normalize_input_aliases(AgentsConfig, agents)
     value = agents.get(FIELD)
     if value is not None and (
         not isinstance(value, str) or value not in ("reject", "allow")

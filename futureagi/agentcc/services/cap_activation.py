@@ -13,10 +13,11 @@ from django.db.models import Max
 from agentcc.contracts.gateway_admin import AdmissionCapConfig, BudgetsConfig
 from agentcc.models.cap_activation import AgentccCapActivation, AgentccCapPolicyRevision
 from agentcc.models.org_config import AgentccOrgConfig
+from agentcc.services.contract_aliases import normalize_input_aliases
 
 
 def stamp_cap_activation(config, *, advance_revision=True):
-    budgets = BudgetsConfig._normalize_input_aliases(deepcopy(config.budgets or {}))
+    budgets = normalize_input_aliases(BudgetsConfig, deepcopy(config.budgets or {}))
     enabled = budgets.get("admission_caps_enabled") is True
     row = AgentccCapPolicyRevision.objects.filter(
         organization_id=config.organization_id
@@ -44,21 +45,23 @@ def stamp_cap_activation(config, *, advance_revision=True):
     for name, prefix in (("agents", "agent:"), ("key_ids", "key_id:")):
         for identity, cap in (budgets.get(name) or {}).items():
             # Neither an updater nor a client may select or reset activation.
-            cap = AdmissionCapConfig._normalize_input_aliases(cap)
+            cap = normalize_input_aliases(AdmissionCapConfig, cap)
             budgets[name][identity] = cap
             cap.pop("activated_at", None)
             if enabled:
-                row, _ = AgentccCapActivation.objects.get_or_create(
+                activation, _ = AgentccCapActivation.objects.get_or_create(
                     organization_id=config.organization_id, level=prefix + identity
                 )
                 cap["activated_at"] = (
-                    row.activated_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+                    activation.activated_at.astimezone(UTC)
+                    .isoformat()
+                    .replace("+00:00", "Z")
                 )
     config.budgets = budgets
 
 
 def cap_accounting(budgets):
-    budgets = BudgetsConfig._normalize_input_aliases(budgets or {})
+    budgets = normalize_input_aliases(BudgetsConfig, budgets or {})
     policies = {}
     for name, prefix in (("agents", "agent:"), ("key_ids", "key_id:")):
         for identity, cap in (budgets.get(name) or {}).items():

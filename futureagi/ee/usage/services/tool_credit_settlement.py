@@ -27,17 +27,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from accounts.models.organization import Organization
-
-try:
-    from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
-except ImportError:
-
-    def resolve_managed_tool_rate(*args: Any, **kwargs: Any) -> Any:
-        raise RuntimeError(
-            "Managed tool pricing service is unavailable; refusing to settle at $0."
-        )
-
-
+from agentcc.services.managed_tool_pricing import resolve_managed_tool_rate
 from ee.usage.models.managed_credits import ManagedCreditAccount, ManagedCreditEntry
 from ee.usage.services import managed_credits
 from ee.usage.services.scoped_credits import consume_scoped_credits

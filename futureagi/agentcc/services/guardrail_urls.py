@@ -1,8 +1,8 @@
-"""URL well-formedness for the callbacks an org guardrail or alert config names.
+"""URL well-formedness for the callbacks an org guardrail config names.
 
 A guardrail webhook
-or external-provider check (``url``, ``endpoint``, ``base_url``) and an alert
-channel (``url``) are dialled by the gateway. Two layers protect them:
+or external-provider check (``url``, ``endpoint``, ``base_url``) is dialled
+by the gateway. Two layers protect it:
 
 - the gateway's guarded egress dialer refuses a loopback, private, link-local
   or cloud-metadata **address** at dial time (that is the real SSRF guard);
@@ -20,6 +20,7 @@ takes the provider default, so it is not a URL to validate.
 """
 
 from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlsplit
 
 from agentcc.services.config_push import OrgConfigRejected
@@ -56,19 +57,6 @@ class BadGuardrailURL(OrgConfigRejected):
     """A guardrail check names a malformed callback URL."""
 
     code = "guardrail_bad_url"
-
-    def __init__(self, path):
-        self.param = path
-        super().__init__(
-            f"{path} must be an absolute http or https URL with a host and no "
-            "user, password or control characters."
-        )
-
-
-class BadAlertingURL(OrgConfigRejected):
-    """An alert channel names a malformed URL."""
-
-    code = "alerting_bad_url"
 
     def __init__(self, path):
         self.param = path
@@ -117,12 +105,12 @@ def _check_url_items(check_path, name, cfg):
 
 def _held_by_name(items):
     """Every stored URL under each key, for the changed-only checks: ``items``
-    yields ``(key, url)``, the key built from a check's or a channel's name.
+    yields ``(key, url)``, the key built from a check's name and field.
     Two entries may share a name (the console does not stop it), so a key
     holds every URL stored under it, not one: with one URL per name, the last
     same-named entry's URL hid the others' and an unchanged malformed one read
     as new."""
-    held = {}
+    held: dict[Any, list[Any]] = {}
     for key, url in items:
         held.setdefault(key, []).append(url)
     return held
@@ -176,75 +164,3 @@ def reject_bad_policy_check_urls(checks):
         ):
             if not is_http_url(value):
                 raise BadGuardrailURL(field_path)
-
-
-def _alert_url_as_sent(url):
-    """An alert channel's ``url`` as the gateway would get it. A URL that
-    carries a credential is stored encrypted (org_config_secrets, REL-FUP
-    item 3), so stored ciphertext is read as its clear value, an unreadable
-    token as no URL (the push drops it), and a read-back mask as no URL here:
-    the config writer resolves it to the stored value and checks that value
-    afterwards (``reject_changed_bad_alerting_urls`` runs after the secrets
-    are encrypted). Anything else is the value as sent."""
-    from agentcc.services.org_config_secrets import clear_url, is_mask
-
-    if is_mask(url):
-        return None
-    if not isinstance(url, str):
-        return url
-    return clear_url(url)
-
-
-def _alert_channel_items(alerting):
-    """Yield (field_path, name, url) for each alert channel, in both the list
-    and the name-keyed object shapes the UI writes (as config_push coerces
-    them), with the URL as the gateway would get it (``_alert_url_as_sent``).
-    A channel with no url (a log channel) yields nothing, nor does a read-back
-    mask (the config writer checks the value it keeps)."""
-    if not isinstance(alerting, Mapping):
-        return
-    channels = alerting.get("channels")
-    if isinstance(channels, list):
-        for i, ch in enumerate(channels):
-            if isinstance(ch, Mapping):
-                url = _alert_url_as_sent(ch.get("url"))
-                if url not in (None, ""):
-                    name = ch.get("name")
-                    key = name if name is not None else i
-                    yield f"alerting.channels[{i}].url", key, url
-    elif isinstance(channels, Mapping):
-        for name, ch in channels.items():
-            if isinstance(ch, Mapping):
-                url = _alert_url_as_sent(ch.get("url"))
-                if url not in (None, ""):
-                    yield f"alerting.channels.{name}.url", name, url
-
-
-def alerting_bad_url_path(alerting):
-    """The field path of the first malformed alert channel URL, or None."""
-    for field_path, _name, url in _alert_channel_items(alerting):
-        if not is_http_url(url):
-            return field_path
-    return None
-
-
-def reject_bad_alerting_urls(alerting):
-    """Refuse an alerting section whose channel names a malformed URL. Raises
-    BadAlertingURL naming the field."""
-    found = alerting_bad_url_path(alerting)
-    if found:
-        raise BadAlertingURL(found)
-
-
-def reject_changed_bad_alerting_urls(alerting, stored):
-    """Refuse a save that introduces or changes an alert channel URL to a
-    malformed one. A malformed URL already stored under the same channel name,
-    unchanged, does not block an unrelated save. Raises BadAlertingURL."""
-    held = _held_by_name(
-        (name, url) for _path, name, url in _alert_channel_items(stored)
-    )
-    for field_path, name, url in _alert_channel_items(alerting):
-        if url in held.get(name, ()):
-            continue
-        if not is_http_url(url):
-            raise BadAlertingURL(field_path)

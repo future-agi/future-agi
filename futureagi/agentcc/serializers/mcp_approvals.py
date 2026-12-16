@@ -97,7 +97,7 @@ class MCPApprovalCallSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=["fields"], required=False)
     # The fingerprint the fields were checked against: the approval's own.
     args_hash = serializers.CharField(required=False)
-    fields = MCPApprovalArgumentSerializer(many=True, required=False)
+    fields = MCPApprovalArgumentSerializer(many=True, required=False)  # type: ignore[assignment]  # the API field is named fields, as Serializer's own
     over_limit = serializers.BooleanField(required=False)
     approvable = serializers.BooleanField()
     # UTF-8 bytes of the fields' names and values together.

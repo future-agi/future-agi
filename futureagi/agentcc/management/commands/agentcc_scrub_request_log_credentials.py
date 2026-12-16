@@ -17,6 +17,7 @@ credential header, by header name. Dry run by default.
 import hashlib
 import uuid
 from collections import defaultdict
+from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
@@ -201,15 +202,17 @@ class _Report:
         self.masked = []
         self.masked_rows = 0
         # org -> (key org, key id, status) -> {"rows": set, "headers": set}
-        self.keys = defaultdict(
+        self.keys: defaultdict[Any, defaultdict[Any, dict[str, set]]] = defaultdict(
             lambda: defaultdict(lambda: {"rows": set(), "headers": set()})
         )
         # org -> request key id ("" for none) -> {"rows": set, "headers": set}
-        self.unnamed = defaultdict(
+        self.unnamed: defaultdict[Any, defaultdict[Any, dict[str, set]]] = defaultdict(
             lambda: defaultdict(lambda: {"rows": set(), "headers": set()})
         )
         # org -> header name -> rows
-        self.other = defaultdict(lambda: defaultdict(set))
+        self.other: defaultdict[Any, defaultdict[Any, set]] = defaultdict(
+            lambda: defaultdict(set)
+        )
 
     def add(self, pk, org_id, api_key_id, held, keys):
         self.rows += 1

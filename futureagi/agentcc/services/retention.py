@@ -16,6 +16,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from accounts.models.audit_log import AuditScope
+from accounts.models.organization import Organization
 from agentcc.models import (
     AgentccRequestAttempt,
     AgentccRequestLog,
@@ -44,7 +45,7 @@ class RetentionPolicy:
         return self.request_log_days is not None or self.attempt_days is not None
 
 
-def _days(value):
+def _days(value: object) -> int | None:
     """A TTL in whole days, or None for anything that is not a positive whole
     number. JSON Schema's ``integer`` accepts 30.0, so a whole float counts."""
     if isinstance(value, float) and value.is_integer():
@@ -54,7 +55,7 @@ def _days(value):
     return value
 
 
-def retention_policy(privacy):
+def retention_policy(privacy) -> RetentionPolicy:
     """The retention TTLs of an org config's ``privacy`` section."""
     retention = privacy.get("retention") if isinstance(privacy, dict) else None
     if not isinstance(retention, dict):
@@ -98,10 +99,10 @@ def effective_retention_policy(org, privacy) -> RetentionPolicy:
     )
 
 
-def _orgs_for_retention_purge() -> list[tuple[object, dict | None]]:
+def _orgs_for_retention_purge() -> list[tuple[Organization, dict | None]]:
     """Collect active AgentccOrgConfig orgs plus any org with a saved gateway_logs
     OrganizationRetentionPolicy even when no AgentccOrgConfig exists."""
-    by_org_id: dict[str, tuple[object, dict | None]] = {}
+    by_org_id: dict[str, tuple[Organization, dict | None]] = {}
     configs = AgentccOrgConfig.no_workspace_objects.filter(
         is_active=True
     ).select_related("organization")

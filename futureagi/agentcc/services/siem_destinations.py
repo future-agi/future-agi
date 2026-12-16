@@ -10,6 +10,7 @@ row lock while they count, so concurrent creates cannot pass the limit.
 """
 
 import re
+from typing import Any
 from urllib.parse import urlsplit
 
 from django.db import IntegrityError, transaction
@@ -286,7 +287,9 @@ def update(destination, actor, data):
         "streams": list(destination.streams),
         "auth_header": destination.auth_header,
     }
-    changes = {k: {"old": old[k], "new": new[k]} for k in old if old[k] != new[k]}
+    changes: dict[str, Any] = {
+        k: {"old": old[k], "new": new[k]} for k in old if old[k] != new[k]
+    }
     if value_changed:
         changes["auth_value"] = "changed"
     elif had_secret and not destination.encrypted_secret:

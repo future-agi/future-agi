@@ -67,7 +67,7 @@ def probe(
             status_code=response.status_code,
         )
     try:
-        result = response.json()
+        result: dict[str, Any] = response.json()
         MCPProbeResult.model_validate(result)
     except (ValueError, ValidationError) as e:
         # A ValidationError's text can quote the body; only its type is kept.

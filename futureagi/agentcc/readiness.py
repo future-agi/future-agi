@@ -4,7 +4,7 @@ No license/vendor requests, secret resolution, decrypts, writes or migrations.
 Liveness remains /health/. No cached success can survive a dependency outage.
 """
 
-from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from functools import lru_cache
 from threading import Lock
 
@@ -83,7 +83,7 @@ def shared_state_ready():
 # without spawning an unbounded set of abandoned threads during an outage.
 _probe_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="hosted-readiness")
 _probe_lock = Lock()
-_pending = None
+_pending: Future | None = None
 PROBE_DEADLINE_SECONDS = 4
 
 

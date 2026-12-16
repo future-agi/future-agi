@@ -13,7 +13,7 @@ class MCPServedIdentitySerializer(serializers.Serializer):
     platform = serializers.ChoiceField(choices=("composio", "pipedream", "other"))
     toolkit_slug = serializers.CharField(allow_blank=True, max_length=64)
     toolkit_name = serializers.CharField(allow_blank=True, max_length=96)
-    source = serializers.ChoiceField(
+    source = serializers.ChoiceField(  # type: ignore[assignment]  # the API field is named source, as Field's own
         choices=("from server configuration",), required=False
     )
 

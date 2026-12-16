@@ -140,7 +140,7 @@ class IsStaffOrAdminToken(BasePermission):
         return IsAdminToken().has_permission(request, view)
 
 
-class GatewayAdminActionsMixin:
+class GatewayAdminActionsMixin(_PermissionMixinBase):
     """Adds ``IsOrgGatewayAdmin`` to the ViewSet actions named in
     ``gateway_admin_actions``; every other action keeps the view's
     ``permission_classes``."""
@@ -148,7 +148,7 @@ class GatewayAdminActionsMixin:
     gateway_admin_actions: frozenset[str] = frozenset()
 
     def get_permissions(self):
-        permissions = super().get_permissions()
+        permissions = list(super().get_permissions())
         # Schema generation builds views without an action.
         if getattr(self, "action", None) in self.gateway_admin_actions:
             permissions.append(IsOrgGatewayAdmin())

@@ -12,7 +12,9 @@ minutes; the redirect carries ``code``, ``state`` and ``iss``.
 import hashlib
 import re
 import secrets
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from django.core.cache import cache
@@ -154,7 +156,7 @@ def redirect_url(redirect_uri: str, params: dict) -> str:
 
 
 def error_redirect(pending_or_params, error, description=None) -> str:
-    getter = (
+    getter: Callable[[str], Any] = (
         pending_or_params.get
         if isinstance(pending_or_params, dict)
         else lambda k: getattr(pending_or_params, k, None)
@@ -216,9 +218,10 @@ def decide(request_id, user, *, approve: bool, organization_id=None) -> str:
         if organization_id is None and len(orgs) == 1:
             org = orgs[0]
         else:
-            org = next((o for o in orgs if str(o.id) == str(organization_id)), None)
-        if org is None:
-            raise ValueError("Choose one of the organizations offered.")
+            chosen = next((o for o in orgs if str(o.id) == str(organization_id)), None)
+            if chosen is None:
+                raise ValueError("Choose one of the organizations offered.")
+            org = chosen
     if not cache.add(
         _REQUEST_DONE_KEY.format(request_id), 1, config.PENDING_REQUEST_SECONDS
     ):

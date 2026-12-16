@@ -421,6 +421,12 @@ def _is_row_expired(row: ManagedToolPriceRate, now: datetime) -> bool:
     return row.price_effective_until is not None and row.price_effective_until < now
 
 
+def _expiry_text(row: ManagedToolPriceRate) -> str:
+    """The row's expiry for a log line (set on every row _is_row_expired flags)."""
+    until = row.price_effective_until
+    return until.isoformat() if until is not None else ""
+
+
 def resolve_managed_tool_rate(
     app_id: str, tool_name: str = "", *, now: datetime | None = None
 ) -> ResolvedToolPrice | None:
@@ -458,7 +464,7 @@ def resolve_managed_tool_rate(
                             "managed_tool_rate_expired app_id=%s tool_name=%s effective_until=%s",
                             row.app_id,
                             row.tool_name,
-                            row.price_effective_until.isoformat(),
+                            _expiry_text(row),
                         )
                         continue
                     return _from_row(row, "db_tool_override")
@@ -468,7 +474,7 @@ def resolve_managed_tool_rate(
                     logger.warning(
                         "managed_tool_rate_expired app_id=%s tool_name='' effective_until=%s",
                         row.app_id,
-                        row.price_effective_until.isoformat(),
+                        _expiry_text(row),
                     )
                     continue
                 return _from_row(row, "db_default")
@@ -511,7 +517,7 @@ def build_tool_price_cards_payload(*, now: datetime | None = None) -> dict[str, 
                     "managed_tool_rate_expired app_id=%s tool_name=%s effective_until=%s",
                     row.app_id,
                     row.tool_name,
-                    row.price_effective_until.isoformat(),
+                    _expiry_text(row),
                 )
                 continue
             src = "db_tool_override" if row.tool_name else "db_default"
@@ -663,9 +669,10 @@ def sync_managed_tool_rates(
                     else raw.get("usd_per_unit", "0")
                 )
             )
+            markup_raw = raw.get("markup_bps")
             markup_bps = int(
-                raw.get("markup_bps")
-                if raw.get("markup_bps") is not None
+                markup_raw
+                if markup_raw is not None
                 else DEFAULT_MANAGED_TOOL_MARKUP_BPS
             )
             free_on_failure = bool(raw.get("free_on_failure", True))
@@ -676,7 +683,9 @@ def sync_managed_tool_rates(
             vendor_url = str(raw.get("vendor_pricing_url") or "")
             effective_until = _parse_optional_dt(raw.get("price_effective_until"))
             # Never fabricate a vendor verification date from sync wall-clock time
-            # when the feed omits `last_verified_at`.
+            # when the feed omits `last_verified_at`: an existing row keeps its
+            # stored date, and a new row takes the column's default (the column
+            # is not nullable on this schema).
             verified_at = _parse_optional_dt(raw.get("last_verified_at"))
             notes = str(raw.get("notes") or "")
             is_active = bool(raw.get("is_active", True))
@@ -696,12 +705,13 @@ def sync_managed_tool_rates(
                     free_on_failure=free_on_failure,
                     max_usd_per_call=max_usd,
                     vendor_pricing_url=vendor_url,
-                    last_verified_at=verified_at,
                     price_effective_until=effective_until,
                     is_active=is_active,
                     is_custom_override=False,
                     notes=notes,
                 )
+                if verified_at is not None:
+                    obj.last_verified_at = verified_at
                 obj.full_clean(validate_unique=False, validate_constraints=False)
                 obj.save()
                 created += 1
@@ -715,7 +725,8 @@ def sync_managed_tool_rates(
                 existing.free_on_failure = free_on_failure
                 existing.max_usd_per_call = max_usd
                 existing.vendor_pricing_url = vendor_url
-                existing.last_verified_at = verified_at
+                if verified_at is not None:
+                    existing.last_verified_at = verified_at
                 existing.price_effective_until = effective_until
                 existing.is_active = is_active
                 existing.notes = notes

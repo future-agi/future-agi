@@ -13,6 +13,7 @@ from rest_framework.response import Response
 from agentcc.contracts.gateway_admin import AgentsConfig, BudgetsConfig
 from agentcc.models.cap_activation import AgentccCapPolicyRevision
 from agentcc.services.config_push import OrgConfigRejected
+from agentcc.services.contract_aliases import normalize_input_aliases
 
 CAP_FIELDS = frozenset(
     {"admission_caps_enabled", "agents", "key_ids", "policy_revision"}
@@ -39,7 +40,7 @@ class CapPolicyRevisionConflict(OrgConfigRejected):
 def _routing_cap_patch(config, value, *, replace_sections):
     """Normalize both sides of an agent patch and detect explicit/implicit clears."""
     stored = config.routing or {}
-    stored_agents = AgentsConfig._normalize_input_aliases(stored.get("agents"))
+    stored_agents = normalize_input_aliases(AgentsConfig, stored.get("agents"))
     stored_fields = set(stored_agents) if isinstance(stored_agents, Mapping) else set()
     removes_caps = bool(stored_fields & ROUTING_CAP_FIELDS)
     if not isinstance(value, Mapping):
@@ -52,7 +53,7 @@ def _routing_cap_patch(config, value, *, replace_sections):
             # its merge base too: a canonical patch beside a legacy alias can
             # resurrect a deletion or shadow bindings that the patch must keep.
             config.routing = {**stored, "agents": stored_agents}
-        agents = AgentsConfig._normalize_input_aliases(value["agents"])
+        agents = normalize_input_aliases(AgentsConfig, value["agents"])
         value["agents"] = agents
         if isinstance(agents, Mapping):
             touches_caps |= bool(set(agents) & ROUTING_CAP_FIELDS)
@@ -70,9 +71,9 @@ def cap_patch_under_lock(config, patch, *, replace_sections):
     while disabled. Other fields retain their merge behavior without a revision.
     """
     checked = dict(patch)
-    stored = BudgetsConfig._normalize_input_aliases(config.budgets or {})
+    stored = normalize_input_aliases(BudgetsConfig, config.budgets or {})
     value = patch.get("budgets")
-    incoming = BudgetsConfig._normalize_input_aliases(value)
+    incoming = normalize_input_aliases(BudgetsConfig, value)
     fields = set(incoming) if isinstance(incoming, Mapping) else set()
     touches_caps = "budgets" in patch and (
         bool(fields & CAP_FIELDS)

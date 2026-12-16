@@ -24,9 +24,10 @@ def _normal_policy(config):
         BudgetsConfig,
         RoutingConfig,
     )
+    from agentcc.services.contract_aliases import normalize_input_aliases
 
-    budgets = BudgetsConfig._normalize_input_aliases(config["budgets"])
-    routing = RoutingConfig._normalize_input_aliases(config["routing"])
+    budgets = normalize_input_aliases(BudgetsConfig, config["budgets"])
+    routing = normalize_input_aliases(RoutingConfig, config["routing"])
     if not isinstance(budgets, dict) or not isinstance(routing, dict):
         raise AuthorityUnavailable()
     for name in ("agents", "key_ids"):
@@ -35,21 +36,21 @@ def _normal_policy(config):
             if not isinstance(levels, dict):
                 raise AuthorityUnavailable()
             budgets[name] = {
-                key: AdmissionCapConfig._normalize_input_aliases(cap)
+                key: normalize_input_aliases(AdmissionCapConfig, cap)
                 for key, cap in levels.items()
             }
     if "agents" in routing:
-        routing["agents"] = AgentsConfig._normalize_input_aliases(routing["agents"])
+        routing["agents"] = normalize_input_aliases(AgentsConfig, routing["agents"])
     rollout = routing.get("rollout")
     if rollout:
         if not isinstance(rollout, dict):
             raise AuthorityUnavailable()
-        candidate = RoutingConfig._normalize_input_aliases(rollout.get("routing"))
+        candidate = normalize_input_aliases(RoutingConfig, rollout.get("routing"))
         if not isinstance(candidate, dict):
             raise AuthorityUnavailable()
         if "agents" in candidate:
-            candidate["agents"] = AgentsConfig._normalize_input_aliases(
-                candidate["agents"]
+            candidate["agents"] = normalize_input_aliases(
+                AgentsConfig, candidate["agents"]
             )
         routing["rollout"] = {**rollout, "routing": candidate}
     return budgets, routing

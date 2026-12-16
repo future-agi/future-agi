@@ -12,7 +12,9 @@ clients such as VS Code and Claude Code listen on a port picked at sign-in.
 
 import hashlib
 import hmac
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 from agentcc.mcp_oauth import config
@@ -54,7 +56,7 @@ class Client:
 
 def from_row(row: AgentccMCPOAuthClient, **overrides) -> Client:
     metadata = row.metadata if isinstance(row.metadata, dict) else {}
-    values = {
+    values: dict[str, Any] = {
         "row": row,
         "name": str(metadata.get("client_name") or row.client_id)[:200],
         "redirect_uris": [u for u in row.redirect_uris or [] if isinstance(u, str)],
@@ -113,7 +115,7 @@ def _metadata_document(client_id: str) -> Client | None:
 
 
 # Self-registration resolvers, tried after the stored clients (M24x).
-RESOLVERS: list = [_metadata_document]
+RESOLVERS: list[Callable[[str], Client | None]] = [_metadata_document]
 
 
 def resolve(client_id) -> Client | None:
