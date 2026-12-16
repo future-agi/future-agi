@@ -34,6 +34,10 @@ logger = structlog.get_logger(__name__)
 
 SELF_CORRECTION_THRESHOLD = 3  # inject hint after this many consecutive errors
 REPETITION_THRESHOLD = 3  # warn if same tool called this many times
+TURN_BUDGET_NOTICE = (
+    "I stopped here because this reply reached its per-turn token limit. "
+    "Ask me to continue and I will pick up from what I have so far."
+)
 _DATASET_APPEND_NAMESPACE = uuid.UUID("7f3b5c1e-8d9a-4b2c-9e1f-0a6d4c2b8e11")
 
 _UUID = r"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})"
@@ -59,6 +63,23 @@ def _is_destructive_tool(tool: Any) -> bool:
     if isinstance(annotations, dict) and annotations.get("destructiveHint") is True:
         return True
     return getattr(tool, "destructive", False) is True
+
+
+def _is_connector_write_tool(tool: Any) -> bool:
+    """Return True when an external MCP connector tool is not explicitly read-only."""
+    if tool is None or getattr(tool, "category", "") != "mcp_external":
+        return False
+    annotations = getattr(tool, "annotations", None)
+    if isinstance(annotations, dict) and annotations.get("readOnlyHint") is True:
+        return annotations.get("destructiveHint") is True
+    return True
+
+
+def _requires_turn_confirmation(tool: Any, *, outside_content: bool) -> bool:
+    """Return True when a tool call requires explicit user confirmation."""
+    return _is_destructive_tool(tool) or (
+        outside_content and _is_connector_write_tool(tool)
+    )
 
 
 def _canonical_tool_args(args: Any) -> str:
@@ -133,9 +154,9 @@ def _parse_tool_arguments(raw_arguments: object) -> dict[str, Any]:
 
 class AgentLoop:
     # Pure safety circuit breaker — should never be hit.
-    # The token budget warning (at 80% of MAX_TURN_TOKENS) is the real stopping mechanism.
     MAX_ITERATIONS = 200
-    # Token budget per turn — warn model when approaching this
+    # Token budget per turn (input + output). The model is warned at 80%; at
+    # 100% the loop stops before another model call or tool batch.
     MAX_TURN_TOKENS = 500000
 
     def __init__(
@@ -173,9 +194,28 @@ class AgentLoop:
         self.final_turn_content = ""
         self.partial_tool_calls = []
         self.assistant_message_id = None
+        self.conversation_deleted = False
         self._pending_dataset_appends: dict[str, dict[str, Any]] = {}
         self._confirmed_destructive_calls: set[tuple[str, str]] = set()
         self._pending_destructive_confirmations: list[dict[str, Any]] = []
+
+    async def _conversation_deleted(self):
+        """Whether the chat was deleted while this turn ran (sticky once seen)."""
+        from ee.falcon_ai.models import Conversation
+
+        if self.conversation_deleted:
+            return True
+        if not isinstance(self.conversation, Conversation):
+            return False  # evaluation callers pass a stand-in, never deleted
+        # Read the row, not this instance: DELETE may run in another worker.
+        rows = Conversation._base_manager.filter(pk=self.conversation.pk, deleted=True)
+        self.conversation_deleted = await database_sync_to_async(rows.exists)()
+        return self.conversation_deleted
+
+    def _turn_budget_reached(self):
+        """True once this turn's input + output tokens reach MAX_TURN_TOKENS."""
+        turn_tokens = self.total_input_tokens + self.total_output_tokens
+        return bool(self.MAX_TURN_TOKENS) and turn_tokens >= self.MAX_TURN_TOKENS
 
     def _read_pending_destructive_confirmations(self) -> list[dict[str, Any]]:
         if self.conversation is None:
@@ -377,6 +417,7 @@ class AgentLoop:
 
         # Evaluate any pending destructive-tool confirmation strictly from this
         # explicit user message (never from tool-role results appended mid-loop).
+        turn_has_outside_content = bool(file_images or precontent_blocks)
         pending_confirmations = self._read_pending_destructive_confirmations()
         self._confirmed_destructive_calls = set()
         if pending_confirmations:
@@ -544,6 +585,7 @@ class AgentLoop:
                 workspace_name=workspace_name,
                 user_email=user_email,
                 memory_char_budget=memory_char_budget,
+                user_id=getattr(self.tool_context.user, "id", None),
             )
 
         # 3. Context compaction — multi-tier: light strip or full LLM summarization
@@ -602,9 +644,18 @@ class AgentLoop:
         model_used = ""
         tool_call_counter = 0
         consecutive_errors = 0
+        budget_exhausted = False
+        repetition_warned = set()
 
         finish_reason = None
         for iteration in range(self.MAX_ITERATIONS):
+            # Hard stop: no new model request once the turn budget is spent.
+            if self._turn_budget_reached():
+                budget_exhausted = True
+                break
+            # A deleted chat starts no further model calls.
+            if iteration and await self._conversation_deleted():
+                break
             if iteration > 0 and self.usage_check is not None:
                 check = await self.usage_check()
                 if check is not None and not getattr(check, "allowed", True):
@@ -851,6 +902,15 @@ class AgentLoop:
             if not tool_calls_accumulator:
                 break
 
+            # Usage is drained: the call that reached the budget keeps its
+            # text and billing, but its tool calls are not dispatched.
+            if self._turn_budget_reached():
+                budget_exhausted = True
+                break
+            # Nor any tool calls, if the chat was deleted during the model call.
+            if await self._conversation_deleted():
+                break
+
             # Build assistant message with tool calls for conversation.
             # rstrip: some upstreams reject trailing whitespace in history.
             _content = current_content.rstrip() if current_content else ""
@@ -1025,12 +1085,15 @@ class AgentLoop:
                     }
                 )
 
-            # Server-side confirmation gate for destructive tools: suspend
+            # Server-side confirmation gate for destructive tools and connector
+            # write tools in turns carrying attached or fetched content: suspend
             # execution and persist the exact proposed call until a subsequent
             # user turn explicitly confirms the same tool and arguments.
             suspended_destructive_calls: list[dict[str, Any]] = []
             for exec_info in tool_executions:
-                if not _is_destructive_tool(exec_info["tool"]):
+                if not _requires_turn_confirmation(
+                    exec_info["tool"], outside_content=turn_has_outside_content
+                ):
                     continue
                 canonical_args = _canonical_tool_args(exec_info["args"])
                 call_key = (exec_info["tool_name"], canonical_args)
@@ -1162,6 +1225,11 @@ class AgentLoop:
                 )
 
             # Process results and send tool_call_result events
+            if any(
+                not ei.get("requires_confirmation") and ei.get("tool") is not None
+                for ei in tool_executions
+            ):
+                turn_has_outside_content = True
             for exec_info, result in zip(tool_executions, results, strict=False):
                 if isinstance(result, Exception):
                     logger.error(
@@ -1390,7 +1458,10 @@ class AgentLoop:
                 tn = log_entry["tool_name"]
                 tool_name_counts[tn] = tool_name_counts.get(tn, 0) + 1
             for tn, count in tool_name_counts.items():
-                if count == REPETITION_THRESHOLD:
+                # Once per tool, the first time its count reaches the threshold
+                # (a parallel batch can jump past it).
+                if count >= REPETITION_THRESHOLD and tn not in repetition_warned:
+                    repetition_warned.add(tn)
                     messages.append(
                         {
                             "role": "system",
@@ -1413,8 +1484,29 @@ class AgentLoop:
                 )
                 break
 
+        if budget_exhausted:
+            logger.warning(
+                "falcon_ai_turn_token_budget_reached",
+                conversation_id=str(getattr(self.conversation, "id", "")),
+                turn_tokens=self.total_input_tokens + self.total_output_tokens,
+            )
+            # Keep the completed work and tell the user why the reply ended.
+            notice = ("\n\n" if full_content else "") + TURN_BUDGET_NOTICE
+            full_content += notice
+            self.partial_content = full_content
+            await send_callback(
+                {
+                    "type": "text_delta",
+                    "data": {"delta": notice, "message_id": assistant_message_id},
+                }
+            )
+
         # Send completion card if we have one
-        if completion_card and not self.workspace_ended:
+        if (
+            completion_card
+            and not self.workspace_ended
+            and not self.conversation_deleted
+        ):
             await send_callback(
                 {
                     "type": "completion",
@@ -1426,9 +1518,15 @@ class AgentLoop:
             )
 
         # Auto-generate title for new conversations. A title is a model call,
-        # so none once the workspace check or credit budget pause has ended the reply.
+        # so none once the workspace check, turn token budget, credit budget
+        # pause, or chat deletion has ended the reply.
         title = None
-        if not self.workspace_ended and not self._budget_paused:
+        if (
+            not self.workspace_ended
+            and not self._budget_paused
+            and not self._turn_budget_reached()
+            and not self.conversation_deleted
+        ):
             title_allowed = True
             if self.usage_check is not None:
                 title_check = await self.usage_check()
@@ -1478,6 +1576,8 @@ class AgentLoop:
         """Generate a short title for new conversations (title == 'New conversation')."""
         if self.conversation.title != "New conversation":
             return None
+        if await self._conversation_deleted():
+            return None
 
         try:
             title_messages = [
@@ -1517,7 +1617,9 @@ class AgentLoop:
                 if pending_updates is not None:
                     pending_updates["title"] = title
                     return title
-                await self._save_conversation_title(title)
+                if not await self._save_conversation_title(title):
+                    # The stored title was changed meanwhile; keep it.
+                    return None
                 await send_callback(
                     {
                         "type": "title_generated",
@@ -1534,9 +1636,18 @@ class AgentLoop:
 
     @database_sync_to_async
     def _save_conversation_title(self, title):
-        """Save the generated title to the conversation."""
-        self.conversation.title = title
-        self.conversation.save(update_fields=["title", "updated_at"])
+        """Save the generated title unless the stored title is no longer the
+        default. Returns whether it was saved."""
+        from django.utils import timezone
+
+        from ee.falcon_ai.models import Conversation
+
+        saved = Conversation.no_workspace_objects.filter(
+            pk=self.conversation.pk, title="New conversation"
+        ).update(title=title, updated_at=timezone.now())
+        if saved:
+            self.conversation.title = title
+        return bool(saved)
 
     def _find_similar_tools(self, name, max_results=3):
         """Find tools with similar names to help LLM self-correct."""
