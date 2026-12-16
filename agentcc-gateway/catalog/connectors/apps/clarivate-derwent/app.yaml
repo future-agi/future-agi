@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "clarivate-derwent"
+version: "1.0.0"
+name: "Clarivate Derwent"
+description: "Global Derwent Innovation patent intelligence, prior-art analytics, and IP lifecycle search."
+vendor:
+  name: "Clarivate"
+  domains:
+    - "clarivate.com"
+eeCategory: "research"
+group: "other"
+categories:
+  - "ip-management"
+  - "patents"
+  - "research"
+tags:
+  - "clarivate"
+  - "derwent"
+  - "prior-art"
+  - "patent-intel"
+docsUrl: "https://developer.clarivate.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.clarivate.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

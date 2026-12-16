@@ -1,5 +1,7 @@
 """Opt-in Context authentication. Never delegates to a synthetic user."""
 
+import uuid
+
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import BasePermission
 
@@ -9,6 +11,21 @@ from model_hub.services.skills_hub.v12.credentials import (
     require_active_credential,
 )
 from model_hub.services.skills_hub.v12.types import ContextCredentialPrincipal
+
+
+def _scope_id_matches(supplied: str, expected: object) -> bool:
+    """Compare a caller-supplied scope UUID against the credential's expected UUID.
+
+    Accepts alternate canonical UUID spellings (uppercase hex, braces, urn:uuid:,
+    or 32 hex digits without hyphens) while rejecting malformed strings or any
+    different UUID.
+    """
+    if supplied == str(expected):
+        return True
+    try:
+        return uuid.UUID(supplied) == uuid.UUID(str(expected))
+    except (ValueError, AttributeError, TypeError):
+        return False
 
 
 class ContextCredentialAuthentication(BaseAuthentication):
@@ -42,7 +59,7 @@ class ContextCredentialAuthentication(BaseAuthentication):
             ("X-Organization-Id", principal.scope.organization_id),
         ):
             supplied = request.headers.get(field)
-            if supplied and supplied != str(expected):
+            if supplied and not _scope_id_matches(supplied, expected):
                 raise SkillsHubError(
                     "invalid_credential_scope",
                     "The scope header conflicts with this credential.",
@@ -53,7 +70,7 @@ class ContextCredentialAuthentication(BaseAuthentication):
             ("organization_id", principal.scope.organization_id),
         ):
             supplied = request.query_params.get(field)
-            if supplied and supplied != str(expected):
+            if supplied and not _scope_id_matches(supplied, expected):
                 raise SkillsHubError(
                     "invalid_credential_scope",
                     "The requested scope conflicts with this credential.",

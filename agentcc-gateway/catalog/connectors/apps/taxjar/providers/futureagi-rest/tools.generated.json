@@ -1,0 +1,669 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.taxjar.com/api/reference/",
+    "sha256": "de1fd33153ac3cf0e58754fe28850111cce4f5e109e54ec2ad71335657e42a67"
+  },
+  "tools": [
+    {
+      "name": "list_tj_order_txns",
+      "title": "List TaxJar tj order txns",
+      "description": "Retrieve a paginated list of tj order txns from TaxJar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transactions/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tj order txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tj_order_txn",
+      "title": "Get TaxJar tj order txn",
+      "description": "Fetch full details for one TaxJar tj order txn by tj_order_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transactions/orders/{tj_order_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "tj_order_txn_id": {
+            "type": "string",
+            "description": "TaxJar tj order txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "tj_order_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tj_order_txn",
+      "title": "Create TaxJar tj order txn",
+      "description": "Create a new tj order txn record in TaxJar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/transactions/orders"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "transaction_id": {
+            "type": "string",
+            "description": "Order transaction ID"
+          },
+          "transaction_date": {
+            "type": "string",
+            "description": "ISO date"
+          },
+          "to_state": {
+            "type": "string",
+            "description": "Destination state"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Order subtotal"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "transaction_id",
+          "transaction_date",
+          "to_state",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tj_order_txn",
+      "title": "Delete TaxJar tj order txn",
+      "description": "Permanently delete a tj order txn from TaxJar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/transactions/orders/{tj_order_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "tj_order_txn_id": {
+            "type": "string",
+            "description": "TaxJar tj order txn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "tj_order_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tj_refund_txns",
+      "title": "List TaxJar tj refund txns",
+      "description": "Retrieve a paginated list of tj refund txns from TaxJar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transactions/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tj refund txns per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tj_refund_txn",
+      "title": "Get TaxJar tj refund txn",
+      "description": "Fetch full details for one TaxJar tj refund txn by tj_refund_txn_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/transactions/refunds/{tj_refund_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "tj_refund_txn_id": {
+            "type": "string",
+            "description": "TaxJar tj refund txn identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "tj_refund_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tj_refund_txn",
+      "title": "Create TaxJar tj refund txn",
+      "description": "Create a new tj refund txn record in TaxJar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/transactions/refunds"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "transaction_id": {
+            "type": "string",
+            "description": "Refund ID"
+          },
+          "transaction_reference_id": {
+            "type": "string",
+            "description": "Original order ID"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Refunded total"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "transaction_id",
+          "transaction_reference_id",
+          "amount"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tj_refund_txn",
+      "title": "Delete TaxJar tj refund txn",
+      "description": "Permanently delete a tj refund txn from TaxJar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/transactions/refunds/{tj_refund_txn_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "from_transaction_date": {
+            "type": "string",
+            "description": "Start YYYY-MM-DD"
+          },
+          "tj_refund_txn_id": {
+            "type": "string",
+            "description": "TaxJar tj refund txn identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "tj_refund_txn_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tj_exempt_custs",
+      "title": "List TaxJar tj exempt custs",
+      "description": "Retrieve a paginated list of tj exempt custs from TaxJar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tj exempt custs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tj_exempt_cust",
+      "title": "Get TaxJar tj exempt cust",
+      "description": "Fetch full details for one TaxJar tj exempt cust by tj_exempt_cust_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers/{tj_exempt_cust_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tj_exempt_cust_id": {
+            "type": "string",
+            "description": "TaxJar tj exempt cust identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "tj_exempt_cust_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tj_exempt_cust",
+      "title": "Create TaxJar tj exempt cust",
+      "description": "Create a new tj exempt cust record in TaxJar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_id": {
+            "type": "string",
+            "description": "Customer code"
+          },
+          "exemption_type": {
+            "type": "string",
+            "description": "wholesale/government/other"
+          },
+          "name": {
+            "type": "string",
+            "description": "Customer name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "customer_id",
+          "exemption_type",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tj_exempt_cust",
+      "title": "Delete TaxJar tj exempt cust",
+      "description": "Permanently delete a tj exempt cust from TaxJar.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/customers/{tj_exempt_cust_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tj_exempt_cust_id": {
+            "type": "string",
+            "description": "TaxJar tj exempt cust identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "tj_exempt_cust_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tj_nexus_regions",
+      "title": "List TaxJar tj nexus regions",
+      "description": "Retrieve a paginated list of tj nexus regions from TaxJar.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/nexus/regions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_code": {
+            "type": "string",
+            "description": "US state code"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tj nexus regions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tj_nexus_region",
+      "title": "Get TaxJar tj nexus region",
+      "description": "Fetch full details for one TaxJar tj nexus region by tj_nexus_region_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/nexus/regions/{tj_nexus_region_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_code": {
+            "type": "string",
+            "description": "US state code"
+          },
+          "tj_nexus_region_id": {
+            "type": "string",
+            "description": "TaxJar tj nexus region identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "tj_nexus_region_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_tj_nexus_regions",
+      "title": "Search TaxJar tj nexus regions",
+      "description": "Search and filter TaxJar tj nexus regions by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/nexus/regions/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "region_code": {
+            "type": "string",
+            "description": "US state code"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for tj nexus regions"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "calculate_tj_sales_tax",
+      "title": "Calculate TaxJar Sales Tax",
+      "description": "Compute exact state, county, and municipal sales tax for an order.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/taxes"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "to_country": {
+            "type": "string",
+            "description": "Destination ISO country"
+          },
+          "to_zip": {
+            "type": "string",
+            "description": "Destination ZIP"
+          },
+          "to_state": {
+            "type": "string",
+            "description": "Destination state"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Order amount"
+          },
+          "shipping": {
+            "type": "number",
+            "description": "Shipping cost"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "to_country",
+          "to_zip",
+          "to_state",
+          "amount",
+          "shipping"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "lookup_tj_zip_rates",
+      "title": "Lookup TaxJar ZIP Tax Rates",
+      "description": "Fetch combined sales tax rate breakdown for a US postal code.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/rates/{zip_code}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "zip_code": {
+            "type": "string",
+            "description": "5-digit ZIP code"
+          },
+          "city": {
+            "type": "string",
+            "description": "Optional city"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.taxjar.com",
+        "required": [
+          "zip_code"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

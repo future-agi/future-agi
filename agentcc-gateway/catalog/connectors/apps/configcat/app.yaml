@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "configcat"
+version: "1.0.0"
+name: "ConfigCat"
+description: "Manage ConfigCat feature flags, configuration files, environments, targeting rules, and segments."
+vendor:
+  name: "ConfigCat"
+  domains:
+    - "configcat.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "feature-flags"
+  - "remote-config"
+  - "devops"
+tags:
+  - "configcat"
+  - "feature-flags"
+  - "targeting"
+  - "segments"
+docsUrl: "https://api.configcat.com/docs/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://api.configcat.com/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "seismic"
+version: "1.0.0"
+name: "Seismic"
+description: "Enterprise enablement cloud for LiveDocs assembly, Digital Sales Rooms, and content governance."
+vendor:
+  name: "Seismic"
+  domains:
+    - "seismic.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "sales-enablement"
+  - "content"
+  - "enterprise"
+tags:
+  - "enablement"
+  - "livedocs"
+  - "digitalsalesrooms"
+  - "enterprise"
+docsUrl: "https://developer.seismic.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.seismic.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

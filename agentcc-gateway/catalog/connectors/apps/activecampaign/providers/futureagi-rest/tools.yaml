@@ -1,0 +1,306 @@
+# Overlay for ActiveCampaign's v3 API (connector-gen/rest-overlay/v1). Reads are auto;
+# creating or updating a contact asks first. Nothing is deleted.
+schema: connector-gen/rest-overlay/v1
+spec: fixtures/spec/activecampaign-v3.json.gz
+tools:
+  - name: get_current_user
+    title: Get the current user
+    description: >-
+      Get the ActiveCampaign user that owns the API key. Use it to confirm the connection works.
+    operation: { operationId: get-user-loggedin }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_contacts
+    title: List contacts
+    description: >-
+      Search and list contacts, 20 per page by default. Filter by email, free text search, list, tag or list status, and page with limit and offset. Example: search=jane or email=jane@example.com.
+    operation: { operationId: list-all-contacts }
+    params:
+      exclude:
+        [
+          "ids",
+          "meta",
+          "email_like",
+          "exclude",
+          "formid",
+          "id_greater",
+          "id_less",
+          "phone",
+          "organization",
+          "customer_account",
+          "segmentid",
+          "seriesid",
+          "finishedAutomation",
+          "conversionid",
+          "filters[created_before]",
+          "filters[created_after]",
+          "filters[updated_before]",
+          "filters[updated_after]",
+          "filters[id]",
+          "filters[email]",
+          "filters[cdate]",
+          "filters[udate]",
+          "filters[email_hash]",
+          "filters[tagName]",
+          "filters[fields][{fieldId}]",
+          "filters[first_name]",
+          "filters[last_name]",
+          "filters[userid]",
+          "filters[orgname]",
+          "filters[open_tracking_optout]",
+          "waitid",
+          "orders[id]",
+          "orders[cdate]",
+          "orders[udate]",
+          "orders[email]",
+          "orders[first_name]",
+          "orders[last_name]",
+          "orders[name]",
+          "orders[score]",
+          "orders[userid]",
+          "orders[orgname]",
+          "orders[field]",
+          "in_group_lists",
+          "forceQuery",
+          "sortId",
+          "q",
+          "sort",
+          "name",
+          "nameOrEmailLike",
+          "nameOrEmailOrPhoneLike",
+        ]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_contact
+    title: Get a contact
+    description: >-
+      Get one contact by its numeric id.
+    operation: { operationId: get-contact }
+    params:
+      exclude: ["automations", "exclude[]"]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_contact_tags
+    title: List a contact's tags
+    description: >-
+      List the tag associations of a contact, by contact id.
+    operation: { operationId: retrieve-contact-tags }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_contact_lists
+    title: List a contact's list memberships
+    description: >-
+      List the lists a contact is subscribed to or unsubscribed from, by contact id.
+    operation: { operationId: retrieve-contact-list-memberships }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_lists
+    title: List lists
+    description: >-
+      List the lists in the account, with paging (limit, offset).
+    operation: { operationId: retrieve-all-lists }
+    params:
+      exclude:
+        [
+          "filters[name]",
+          "filters[name][<operator>]",
+          "orders[name]",
+          "filters[channel]",
+        ]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_list
+    title: Get a list
+    description: >-
+      Get one list by its numeric id.
+    operation: { operationId: retrieve-a-list }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_tags
+    title: List tags
+    description: >-
+      List or search tags by name (search), with paging (limit, offset).
+    operation: { operationId: retrieve-all-tags }
+    params:
+      exclude:
+        [
+          "filters[tag]",
+          "exact_tag",
+          "tags[]",
+          "type",
+          "filters[search][<operator>]",
+          "filters[id][<operator>]",
+          "ids",
+          "orders[search]",
+          "order",
+          "direction",
+          "selected_tag_id",
+          "template_in_use",
+          "include_automation_status",
+          "include",
+        ]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_deals
+    title: List deals
+    description: >-
+      List deals in the account, newest first by default.
+    operation: { operationId: list-all-deals }
+    params:
+      exclude:
+        [
+          "filters[search]",
+          "filters[search_field]",
+          "filters[title]",
+          "filters[stage]",
+          "filters[group]",
+          "filters[status]",
+          "filters[owner]",
+          "filters[nextdate_range]",
+          "filters[tag]",
+          "filters[tasktype]",
+          "filters[created_before]",
+          "filters[created_after]",
+          "filters[updated_before]",
+          "filters[updated_after]",
+          "filters[status_changed_after]",
+          "filters[status_changed_before]",
+          "filters[organization]",
+          "filters[minimum_value]",
+          "filters[maximum_value]",
+          "filters[score_greater_than]",
+          "filters[score_less_than]",
+          "filters[score]",
+          "orders[title]",
+          "orders[value]",
+          "orders[cdate]",
+          "orders[contact_name]",
+          "orders[contact_orgname]",
+          "orders[next-action]",
+        ]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_deal
+    title: Get a deal
+    description: >-
+      Get one deal by its numeric id.
+    operation: { operationId: retrieve-a-deal }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_campaigns
+    title: List campaigns
+    description: >-
+      List email campaigns with their status and send statistics.
+    operation: { operationId: list-all-campaigns }
+    params:
+      exclude:
+        ["orders[sdate]", "orders[ldate]", "orders[cdate]", "filters[seriesid]"]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_campaign
+    title: Get a campaign
+    description: >-
+      Get one campaign by its numeric id.
+    operation: { operationId: retrieve-a-campaign }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: get_campaign_report_totals
+    title: Get a campaign's report totals
+    description: >-
+      Get a campaign's send, open, click and bounce totals, optionally for one message or a date range.
+    operation: { operationId: retrieve-campaign-report-totals }
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_automations
+    title: List automations
+    description: >-
+      List automations with their status, with paging (limit, offset) and a name search.
+    operation: { operationId: list-all-automations }
+    params:
+      exclude:
+        [
+          "entryDateStart",
+          "entryDateEnd",
+          "ids",
+          "active",
+          "has_message",
+          "label",
+          "enhance",
+          "statusCounts",
+          "show_has_goal",
+          "map",
+          "filters[name]",
+          "filters[status]",
+          "filters[hidden]",
+          "filters[entered]",
+          "filters[exited]",
+          "filters[cdate]",
+          "filters[mdate]",
+          "filters[ids]",
+          "filters[tag]",
+          "filters[triggers]",
+          "filters[actions]",
+          "filters[label_name]",
+          "orders[name]",
+          "orders[status]",
+          "orders[hidden]",
+          "orders[entered]",
+          "orders[exited]",
+          "orders[cdate]",
+          "orders[mdate]",
+          "orders[revisions]",
+          "orders[currentContacts]",
+        ]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: list_accounts
+    title: List accounts
+    description: >-
+      List CRM accounts (organizations), optionally searched by name.
+    operation: { operationId: list-all-accounts }
+    params:
+      exclude: ["count_deals"]
+    annotations: { openWorldHint: false }
+    posture: auto
+    response: { maxBytes: 25000 }
+  - name: create_contact
+    title: Create a contact
+    description: >-
+      Create a contact. The email must be valid and unique. Fails with 422 when a contact with that email exists; use update_contact then.
+    operation: { operationId: create-a-new-contact }
+    body:
+      description: The contact fields to save.
+      fields:
+        [contact.email, contact.firstName, contact.lastName, contact.phone]
+      required: [contact.email]
+    annotations:
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    posture: ask
+    response: { maxBytes: 25000 }
+  - name: update_contact
+    title: Update a contact
+    description: >-
+      Update the listed fields of a contact by id. Only the fields sent change.
+    operation: { operationId: update-a-contact-new }
+    body:
+      description: The contact fields to save.
+      fields:
+        [contact.email, contact.firstName, contact.lastName, contact.phone]
+    annotations:
+      { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+    posture: ask
+    response: { maxBytes: 25000 }

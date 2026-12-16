@@ -49,6 +49,27 @@ fi
 if [ "$verb" = update ] && [ "$code" = 0 ]; then touch "$lists/$source-index"; fi
 exit "$code"
 """
+# Records "timeout <bound>" and runs the command. Every call must carry a kill
+# grace ("-k <grace>" before the bound); a call without one is recorded as such
+# and fails, so each exact call log below also checks the grace.
+TIMEOUT = r"""#!/bin/sh
+if [ "$1" != -k ] || [ -z "$2" ]; then
+  printf 'timeout %s without -k\n' "$1" >> "$CALLS"
+  exit 125
+fi
+printf 'timeout %s\n' "$3" >> "$CALLS"
+shift 3
+exec "$@"
+"""
+# Records the call and exits with the code of the first "dpkg:configure:code"
+# line in the FAIL file, used once.
+DPKG = r"""#!/bin/sh
+printf 'dpkg %s\n' "$*" >> "$CALLS"
+line=$(grep -n -m1 '^dpkg:configure:' "$FAIL" || true)
+if [ -z "$line" ]; then exit 0; fi
+sed -i.bak "${line%%:*}d" "$FAIL"
+exit "${line##*:}"
+"""
 
 
 class InstallTestPackagesTest(unittest.TestCase):
@@ -79,12 +100,9 @@ class InstallTestPackagesTest(unittest.TestCase):
         )
         self.tool("apt-get", APT)
         self.tool("sudo", '#!/bin/sh\nexec "$@"\n')
-        self.tool(
-            "timeout",
-            '#!/bin/sh\nprintf "timeout %s\\n" "$1" >> "$CALLS"\nshift\nexec "$@"\n',
-        )
+        self.tool("timeout", TIMEOUT)
         self.tool("sleep", '#!/bin/sh\nprintf "sleep %s\\n" "$1" >> "$CALLS"\n')
-        self.tool("dpkg", '#!/bin/sh\nprintf "dpkg %s\\n" "$*" >> "$CALLS"\n')
+        self.tool("dpkg", DPKG)
         for name in ("ffmpeg", "ffprobe", "xmlsec1", "pgbouncer"):
             self.tool(name, f'#!/bin/sh\necho "{name} stand-in"\n')
 
@@ -185,10 +203,16 @@ class InstallTestPackagesTest(unittest.TestCase):
             ["sleep 20", "sleep 40"],
         )
         self.assertEqual(self.log().count("canonical update lists="), 3)
-        self.setUp()
-        result = self.run_script("runner:update:124", "canonical:update:124")
-        self.assertEqual(result.returncode, 124)
-        self.assertEqual(self.log().count("canonical update lists="), 1)
+        # A timeout, or a kill after the grace (exit 137), stops at once.
+        for code in (124, 137):
+            with self.subTest(code=code):
+                self.setUp()
+                result = self.run_script(
+                    "runner:update:124", f"canonical:update:{code}"
+                )
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(self.log().count("canonical update lists="), 1)
+                self.assertNotIn("sleep", " ".join(self.log()))
 
     def test_no_source_working_fails_without_marking_the_cache_complete(self):
         result = self.run_script("runner:download:100", "canonical:download:100")
@@ -245,6 +269,7 @@ class InstallTestPackagesTest(unittest.TestCase):
                 2,
             ),
             ("other exit is not retried", ("runner:install:100",), 100, 1),
+            ("kill after the grace is not retried", ("runner:install:137",), 137, 1),
         ]:
             with self.subTest(name=name):
                 self.setUp()
@@ -252,6 +277,25 @@ class InstallTestPackagesTest(unittest.TestCase):
                 self.assertEqual(result.returncode, code)
                 self.assertEqual(
                     self.log().count("runner install lists=runner-index,"), installs
+                )
+                self.assertNotIn("ffmpeg stand-in", result.stdout)
+
+    def test_a_failed_dpkg_repair_fails_the_retry_without_a_second_install(self):
+        for code in (1, 124):
+            with self.subTest(code=code):
+                self.setUp()
+                result = self.cache_hit_run(
+                    "runner:install:124", f"dpkg:configure:{code}", event="merge_group"
+                )
+                self.assertEqual(result.returncode, code)
+                self.assertEqual(
+                    self.log(),
+                    [
+                        "timeout 120s",
+                        "runner install lists=runner-index,",
+                        "timeout 120s",
+                        "dpkg --configure -a",
+                    ],
                 )
                 self.assertNotIn("ffmpeg stand-in", result.stdout)
 
@@ -267,28 +311,39 @@ class InstallTestPackagesTest(unittest.TestCase):
                 self.assertNotIn("::warning::", result.stdout)
 
     def test_merge_queue_retry_waits_for_transient_dpkg_lock(self):
-        lock_count = self.root / "dpkg-locks"
-        lock_count.write_text("2\n")
-        self.tool(
-            "dpkg",
-            f"""#!/bin/sh
+        # The wording current dpkg (1.21, 1.22) prints for each of its locks.
+        # apt-get holds the frontend lock and its dpkg child holds only the
+        # database lock, so the database lock is the one a killed install
+        # usually leaves behind.
+        for lock in ("frontend lock", "database lock"):
+            with self.subTest(lock=lock):
+                self.setUp()
+                lock_count = self.root / "dpkg-locks"
+                lock_count.write_text("2\n")
+                self.tool(
+                    "dpkg",
+                    f"""#!/bin/sh
 printf "dpkg %s\n" "$*" >> "$CALLS"
 n=$(cat "{lock_count}")
 if [ "$n" -gt 0 ]; then
   echo $((n - 1)) > "{lock_count}"
-  echo "dpkg: error: dpkg frontend lock was locked by another process with pid 4242" >&2
+  echo "dpkg: error: dpkg {lock} was locked by another process with pid 4242" >&2
   exit 2
 fi
 exit 0
 """,
-        )
-        result = self.cache_hit_run("runner:install:124", event="merge_group")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.log().count("dpkg --configure -a"), 3)
-        self.assertEqual(self.log().count("sleep 2"), 2)
-        self.assertEqual(self.log().count("runner install lists=runner-index,"), 2)
-        self.assertIn("ffmpeg stand-in", result.stdout)
-        self.assertIn("DPkg::Lock::Timeout=60", (self.root / "args").read_text())
+                )
+                result = self.cache_hit_run("runner:install:124", event="merge_group")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(self.log().count("dpkg --configure -a"), 3)
+                self.assertEqual(self.log().count("sleep 2"), 2)
+                self.assertEqual(
+                    self.log().count("runner install lists=runner-index,"), 2
+                )
+                self.assertIn("ffmpeg stand-in", result.stdout)
+                self.assertIn(
+                    "DPkg::Lock::Timeout=60", (self.root / "args").read_text()
+                )
 
     def test_merge_queue_retry_does_not_retry_non_lock_dpkg_errors(self):
         self.tool(
@@ -310,7 +365,7 @@ exit 1
             "dpkg",
             """#!/bin/sh
 printf "dpkg %s\n" "$*" >> "$CALLS"
-echo "dpkg: error: dpkg status database is locked by another process" >&2
+echo "dpkg: error: dpkg database lock was locked by another process with pid 4242" >&2
 exit 2
 """,
         )

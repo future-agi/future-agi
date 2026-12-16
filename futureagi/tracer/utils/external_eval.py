@@ -1,4 +1,5 @@
 import copy
+from typing import Any
 
 import structlog
 
@@ -14,6 +15,7 @@ from sdk.utils.helpers import (
 )
 from tfc.constants.api_calls import APICallStatusChoices
 from tfc.temporal import temporal_activity
+from tfc.utils.ssrf_httpx import check_outbound_url, pinned_client
 from tracer.models.external_eval_config import (
     ExternalEvalConfig,
     PlatformChoices,
@@ -411,7 +413,8 @@ def run_external_eval_config(config_id):
         _execute_evaluation_on_external_platform(config)
 
         config.status = StatusChoices.COMPLETED
-        config.save(update_fields=["status", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(update_fields=["status", "credentials", "updated_at"])
         logger.info(f"Successfully processed external eval config: {config.id}")
 
     except Exception as e:
@@ -420,7 +423,10 @@ def run_external_eval_config(config_id):
         logger.exception(f"Failed to process external eval config {config.id}: {e}")
         config.status = StatusChoices.FAILED
         config.error_message = jev_error_message(e) or str(e)
-        config.save(update_fields=["status", "error_message", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(
+            update_fields=["status", "error_message", "credentials", "updated_at"]
+        )
 
 
 def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
@@ -435,15 +441,24 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
-    langfuse = Langfuse(
-        secret_key=config.credentials.get("langfuse_secret_key"),
-        public_key=config.credentials.get("langfuse_public_key"),
-        host=config.credentials.get("langfuse_host"),
-    )
+    creds = config.get_decrypted_credentials() or {}
+    host: Any = creds.get("langfuse_host")
+    check_outbound_url(host, allow_unresolvable=True)
+    http_client = pinned_client(follow_redirects=False)
+    try:
+        langfuse = Langfuse(
+            secret_key=creds.get("langfuse_secret_key"),
+            public_key=creds.get("langfuse_public_key"),
+            host=host,
+            httpx_client=http_client,
+        )
+    except BaseException:
+        http_client.close()
+        raise
 
     langfuse.create_score(
-        trace_id=str(config.credentials.get("trace_id")),
-        observation_id=str(config.credentials.get("span_id")),
+        trace_id=str(creds.get("trace_id")),
+        observation_id=str(creds.get("span_id")),
         name=config.name,
         value=_process_results_langfuse(value),
         comment=reason,

@@ -24,6 +24,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import set_workspace_context
 
 
 def assert_unknown_field(response, field_name):
@@ -1231,6 +1232,8 @@ class TestUpdateUserFullName:
         client = APIClient()
         client.force_authenticate(user=user)
         user_id = user.id
+        # The fixture user is the deletion target, not the membership audit actor.
+        set_workspace_context(user=None)
         user.delete()
 
         response = client.post(
@@ -1418,12 +1421,13 @@ class TestAccountTakeoverVulnerabilityFixed:
         self, api_client, user
     ):
         """Signup must reject when target email exists, regardless of update_true."""
+        original_name = user.name
         with capture_logs() as records:
             response = api_client.post(
                 "/accounts/signup/",
                 {
                     "email": user.email,
-                    "full_name": "Test User",
+                    "full_name": "Attacker Overwrite",
                     "company_name": "",
                     "update_true": True,
                     "old_email": user.email,
@@ -1433,10 +1437,13 @@ class TestAccountTakeoverVulnerabilityFixed:
                 REMOTE_ADDR="192.0.2.5",
                 HTTP_X_FORWARDED_FOR="198.51.100.4",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
         assert [
             r["ip"] for r in records if r["event"] == "signup_blocked_update_attempt"
         ] == ["192.0.2.5"]
+        user.refresh_from_db()
+        assert user.name == original_name
+        assert user.name != "Attacker Overwrite"
 
     def test_old_email_param_is_stripped(self, api_client, user):
         """The old_email parameter must be stripped and never reach first_signup."""
@@ -2022,6 +2029,55 @@ class TestActivateAccountRateLimit:
 
         api_client.get(url, REMOTE_ADDR=ip)
         assert cache.get(f"activate_account_rate:{ip}") == 1
+
+    def test_overlapping_attempts_share_the_last_slot(self, api_client, db):
+        """With one attempt left, an attempt counted while this one is admitted
+        takes the slot: this one is refused before the account is read."""
+        from django.core.cache import cache
+
+        from accounts.views import signup
+
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        ip = "10.20.30.1"
+        key = f"activate_account_rate:{ip}"
+        cache.set(key, 9, timeout=60)
+
+        class OverlappingAttempt:
+            """The real cache; another request's attempt is counted right
+            after this request first touches the counter."""
+
+            landed = False
+
+            def __getattr__(self, name):
+                operation = getattr(cache, name)
+
+                def call(*args, **kwargs):
+                    result = operation(*args, **kwargs)
+                    if not self.landed and args and args[0] == key:
+                        self.landed = True
+                        cache.incr(key)
+                    return result
+
+                return call
+
+        with (
+            patch.object(signup, "cache", OverlappingAttempt()),
+            # Decoding the link is the step right before the account lookup.
+            patch.object(
+                signup,
+                "urlsafe_base64_decode",
+                wraps=signup.urlsafe_base64_decode,
+            ) as decoded,
+        ):
+            response = api_client.get(url, REMOTE_ADDR=ip)
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        decoded.assert_not_called()
+        user.refresh_from_db()
+        assert user.is_active is False
+        # The refused attempt is given back; the other one keeps its slot.
+        assert cache.get(key) == 10
 
     def test_rate_limit_ignores_x_forwarded_for_without_listed_proxy(
         self, api_client, db, settings, monkeypatch
@@ -3132,6 +3188,158 @@ class TestOssPasswordResetLink:
 
         assert first != second
 
+    def test_a_new_reset_invalidates_the_previous_link(
+        self, api_client, user, no_outbound_email
+    ):
+        """An older reset link must not still change the password after a
+        newer one was requested."""
+        from django.contrib.auth.hashers import check_password
+        from django.urls import reverse
+
+        def confirm_path(reset_link):
+            marker = "/auth/jwt/verify/"
+            uid_token = reset_link.split(marker, 1)[1]
+            uidb64, token = uid_token.split("/", 1)
+            return reverse(
+                "reset-password-confirm",
+                kwargs={"uidb64": uidb64, "token": token},
+            )
+
+        with _oss():
+            first = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+            second = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+
+        stale = api_client.post(
+            confirm_path(first),
+            {
+                "new_password": "StaleResetPass123!",
+                "repeat_password": "StaleResetPass123!",
+            },
+            format="json",
+        )
+        assert stale.status_code == status.HTTP_403_FORBIDDEN, stale.content
+        user.refresh_from_db()
+        assert not check_password("StaleResetPass123!", user.password)
+
+        newest = api_client.post(
+            confirm_path(second),
+            {
+                "new_password": "NewestResetPass123!",
+                "repeat_password": "NewestResetPass123!",
+            },
+            format="json",
+        )
+        assert newest.status_code == status.HTTP_200_OK, newest.content
+        user.refresh_from_db()
+        assert check_password("NewestResetPass123!", user.password)
+
+    def test_a_reset_request_leaves_a_live_session_signed_in(
+        self, api_client, user, no_outbound_email
+    ):
+        """The reset secret shares the ACCESS type with a session. Asking for
+        a reset must not sign that session out."""
+        from django.core.cache import cache
+        from django.utils import timezone
+
+        from accounts.authentication import generate_encrypted_message
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+
+        session = AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+        session_secret = generate_encrypted_message(
+            {"user_id": str(user.id), "id": str(session.id)}
+        )
+        cache.set(f"access_token_{session.id}", {"token": session_secret, "user": user})
+
+        with _oss():
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        session.refresh_from_db()
+        assert session.is_active is True
+        assert cache.get(f"access_token_{session.id}") is not None
+
+    def test_signing_in_again_retires_an_outstanding_reset_link(
+        self, api_client, user, no_outbound_email
+    ):
+        from urllib.parse import urlparse
+
+        from accounts.services.token_service import issue_tokens
+
+        with _oss():
+            link = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+
+        issue_tokens(user)
+        uid_token = urlparse(link).path.split("/auth/jwt/verify/", 1)[1]
+        uidb64, token = uid_token.split("/", 1)
+        stale = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+            {
+                "new_password": "AfterLoginReset123!",
+                "repeat_password": "AfterLoginReset123!",
+            },
+            format="json",
+        )
+        assert stale.status_code == status.HTTP_403_FORBIDDEN, stale.content
+
+    def test_password_login_retires_an_outstanding_reset_link(
+        self, api_client, user, no_outbound_email
+    ):
+        """POST /accounts/token/ mints the session itself. It must retire the
+        reset link, not only the helper that other sign-in paths call."""
+        from urllib.parse import urlparse
+
+        from django.contrib.auth.hashers import check_password
+
+        with _oss():
+            link = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+
+        login = api_client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": "testpassword123"},
+            format="json",
+        )
+        assert login.status_code == status.HTTP_200_OK, login.content
+        assert "access" in login.json()
+
+        uid_token = urlparse(link).path.split("/auth/jwt/verify/", 1)[1]
+        uidb64, token = uid_token.split("/", 1)
+        stale = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+            {
+                "new_password": "AfterPasswordLogin123!",
+                "repeat_password": "AfterPasswordLogin123!",
+            },
+            format="json",
+        )
+        assert stale.status_code == status.HTTP_403_FORBIDDEN, stale.content
+        user.refresh_from_db()
+        assert not check_password("AfterPasswordLogin123!", user.password)
+
 
 @pytest.mark.integration
 @pytest.mark.api
@@ -3423,7 +3631,6 @@ class TestWorkEmailGate:
     @pytest.mark.parametrize(
         ("domain", "expected_name"),
         [
-            ("\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM", ""),
             ("provider.example.invalid", ""),
             ("inbox.mailinator.com", ""),
             ("example.com", ""),
@@ -3441,6 +3648,22 @@ class TestWorkEmailGate:
         assert is_work_email(address) is bool(expected_name)
         user = first_signup(_first_signup_payload(address))
         assert user.organization.name == expected_name
+
+    @pytest.mark.usefixtures("listed_example_provider")
+    def test_a_domain_folding_to_a_free_provider_is_refused(
+        self, db, no_outbound_email, monkeypatch
+    ):
+        """A fullwidth spelling of a free provider is not a work address, and
+        sign-up refuses the domain outright instead of storing its fold."""
+        from accounts.models import User
+        from accounts.utils import first_signup, is_work_email
+
+        monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+        address = "member@\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM"
+        assert is_work_email(address) is False
+        with pytest.raises(ValueError, match="folding"):
+            first_signup(_first_signup_payload(address))
+        assert not User.objects.filter(email__iexact="member@icloud.com").exists()
 
     @pytest.mark.parametrize(
         "dot",
@@ -3614,7 +3837,11 @@ class TestAuthLinkBuilders:
         assert "/auth/jwt/invitation/accept/" in build_invite_accept_link(user)
         assert "/auth/jwt/verify/" in build_password_reset_link("u", "t")
 
-    @override_settings(APP_URL="localhost:3000", APP_BASE_URL="http://localhost:3000")
+    @override_settings(
+        APP_URL="localhost:3000",
+        APP_BASE_URL="http://localhost:3000",
+        FRONTEND_BASE_URL="",
+    )
     def test_links_carry_a_scheme(self):
         """APP_URL is a bare host; a link built from it alone
         (``localhost:3000/auth/...``) does not open from a copied invite."""
@@ -3628,6 +3855,18 @@ class TestAuthLinkBuilders:
         )
         assert build_password_reset_link("UID123", "TOKEN456") == (
             "http://localhost:3000/auth/jwt/verify/UID123/TOKEN456"
+        )
+
+    @override_settings(
+        APP_BASE_URL="http://internal-backend:8000",
+        FRONTEND_BASE_URL="https://app.example.test/",
+    )
+    def test_reset_link_uses_configured_public_frontend_origin(self):
+        """build_password_reset_link prefers FRONTEND_BASE_URL over APP_BASE_URL."""
+        from accounts.utils import build_password_reset_link
+
+        assert build_password_reset_link("UID123", "TOKEN456") == (
+            "https://app.example.test/auth/jwt/verify/UID123/TOKEN456"
         )
 
 

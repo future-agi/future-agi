@@ -18,23 +18,30 @@ options=(
   -o APT::Update::Error-Mode=any
   -o DPkg::Lock::Timeout=60
 )
+# Every bounded call gets a kill grace: timeout sends TERM at its bound, then
+# KILL this long after if the call still runs, so a call that ignores TERM can
+# no longer hang the job. A call killed that way exits 137, not 124.
+grace=15s
 # refresh TRIES BOUND. A mid-sync archive fails update with "unexpected size"
 # (exit 100) and clears within minutes, so a source given more than one try is
-# asked again. A timeout (exit 124) means a slow source: stop.
+# asked again. A timeout (exit 124, or 137 after the kill grace) means a slow
+# source: stop.
 refresh() {
   local tries=$1 bound=$2 try status
   for ((try = 1; try <= tries; try++)); do
-    timeout "$bound" sudo apt-get "${options[@]}" update && return 0
+    timeout -k "$grace" "$bound" sudo apt-get "${options[@]}" update && return 0
     status=$?
-    if [[ $status == 124 || $try == "$tries" ]]; then return "$status"; fi
+    if [[ $status == 124 || $status == 137 || $try == "$tries" ]]; then
+      return "$status"
+    fi
     echo "::warning::apt index refresh failed (exit $status); retry in $((try * 20))s"
     sleep $((try * 20))
   done
 }
 # download TRIES REFRESH_BOUND DOWNLOAD_BOUND
 download() {
-  refresh "$1" "$2" && timeout "$3" sudo apt-get "${options[@]}" install -y --download-only \
-    --no-install-recommends "${packages[@]}"
+  refresh "$1" "$2" && timeout -k "$grace" "$3" sudo apt-get "${options[@]}" install -y \
+    --download-only --no-install-recommends "${packages[@]}"
 }
 if [[ ! -f "$cache/complete" ]]; then
   echo "APT cache miss: refresh Ubuntu indexes and download ffmpeg/ffprobe + xmlsec1 + pgbouncer"
@@ -76,7 +83,7 @@ fi
 # Fail closed for incomplete/stale archives; do not silently fall back to apt
 # downloads in a test job. apt validates package hashes against its indexes.
 install_packages() {
-  timeout "$1" sudo apt-get "${options[@]}" install -y --no-download \
+  timeout -k "$grace" "$1" sudo apt-get "${options[@]}" install -y --no-download \
     --no-install-recommends "${packages[@]}"
 }
 status=0
@@ -87,20 +94,22 @@ install_packages 120s || status=$?
 # merge group. In the merge queue only, exit 124 gets one more bounded try:
 # dpkg first finishes what the killed run left half done, then the same
 # no-download install runs again. Any other exit code, or a second failure,
-# still fails the job, and no test is ever retried.
+# still fails the job, and no test is ever retried. Exit 137 (still running
+# after the kill grace) is not retried either: a process that ignored TERM may
+# outlive the KILL sent to sudo and still hold the dpkg lock.
 configure_dpkg() {
   local max_attempts=${DPKG_LOCK_WAIT_MAX_ATTEMPTS:-30} attempt=1 status stderr
   while true; do
     stderr=$(mktemp)
     status=0
-    timeout 120s sudo dpkg --configure -a 2>"$stderr" || status=$?
+    timeout -k "$grace" 120s sudo dpkg --configure -a 2>"$stderr" || status=$?
     cat "$stderr" >&2
     if [[ $status == 0 ]]; then
       rm -f "$stderr"
       return 0
     fi
-    if [[ $status != 124 ]] && (( attempt < max_attempts )) && \
-      grep -qiE 'dpkg (frontend lock|status database).*locked|unable to lock' "$stderr"; then
+    if [[ $status != 124 && $status != 137 ]] && (( attempt < max_attempts )) && \
+      grep -qiE 'dpkg (frontend lock|database lock|status database).*locked|unable to lock' "$stderr"; then
       rm -f "$stderr"
       echo "::warning::dpkg lock still held after timeout (attempt $attempt/$max_attempts); waiting 2s before retry"
       sleep 2
