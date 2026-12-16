@@ -348,7 +348,7 @@ def _build_input_schema(
     if body_alternatives:
         # Closed body branches must also admit the flattened path/query
         # fields. Their types and requiredness remain enforced at the root.
-        parameter_fields = {
+        parameter_fields: dict[str, dict[str, Any]] = {
             name: {} for name in request_mapping["path"] + request_mapping["query"]
         }
         for branch in body_alternatives:
