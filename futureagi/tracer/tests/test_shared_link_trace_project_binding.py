@@ -64,8 +64,11 @@ class TestSharedLinkTraceProjectBinding:
         )
 
         # Original trace in project_a is deleted; project_b now holds the same trace_id.
+        seen_queries = []
+
         def fake_execute(self_svc, query, params):
-            queried_projects = set(params.get("project_ids") or [])
+            queried_projects = set(params.get("detail_project_ids") or [])
+            seen_queries.append(queried_projects)
             rows = []
             if str(project_a.id) in queried_projects:
                 rows.append({"project_id": str(project_a.id), "latest_is_deleted": 1})
@@ -86,6 +89,7 @@ class TestSharedLinkTraceProjectBinding:
             )
 
         assert resolved is None
+        assert seen_queries == [{str(project_a.id)}]
 
     def test_bound_project_resolves_only_when_original_project_is_live(self):
         org, workspace, user, project_a, project_b = _make_org_workspace_projects()
@@ -100,8 +104,11 @@ class TestSharedLinkTraceProjectBinding:
             workspace=workspace,
         )
 
+        seen_queries = []
+
         def fake_execute(self_svc, query, params):
-            queried_projects = set(params.get("project_ids") or [])
+            queried_projects = set(params.get("detail_project_ids") or [])
+            seen_queries.append(queried_projects)
             rows = []
             if str(project_a.id) in queried_projects:
                 rows.append({"project_id": str(project_a.id), "latest_is_deleted": 0})
@@ -122,6 +129,7 @@ class TestSharedLinkTraceProjectBinding:
             )
 
         assert resolved == str(project_a.id)
+        assert seen_queries == [{str(project_a.id)}]
 
     def test_bound_project_outside_link_workspace_is_refused(self):
         org, workspace, user, _project_a, _project_b = _make_org_workspace_projects()
