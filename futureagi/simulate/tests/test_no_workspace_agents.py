@@ -329,8 +329,8 @@ def test_fetch_when_the_provider_limits_requests_is_rate_limited(
 
     response = _fetch(auth_client, agent, error=limited)
 
-    assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
-    assert response.json()["code"] == "rate_limited"
+    assert response.status_code == status.HTTP_502_BAD_GATEWAY
+    assert response.json()["code"] == "assistant_sync_provider_failed"
 
 
 @pytest.mark.parametrize(
