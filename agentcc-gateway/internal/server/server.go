@@ -873,7 +873,7 @@ func NewWithStartupContext(startup context.Context, cfg *config.Config, configPa
 	if metricsRegistry != nil {
 		adminRouter.handleInspected("GET", metricsPath(cfg), "", s.metricsHandler, RouteInspection{Auth: inspectionAuthPublic})
 	}
-	router.Handle("GET", "/-/telemetry-drops", s.telemetryDropsHandler)
+	adminRouter.Handle("GET", "/-/telemetry-drops", s.telemetryDropsHandler)
 
 	// A cluster node, named by its id to the other replicas.
 	if cfg.Cluster.Enabled {
