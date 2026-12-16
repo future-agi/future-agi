@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   Button,
-  ButtonBase,
   Chip,
   IconButton,
   MenuItem,
@@ -230,16 +229,14 @@ function ParticipantsRow({
       label={COPY.participantsLabel}
       action={
         onView ? (
-          <ButtonBase
+          <Button
+            variant="outlined"
+            color="inherit"
+            size="small"
             onClick={onView}
-            sx={{
-              typography: "s1",
-              color: "text.secondary",
-              "&:hover": { color: "text.primary" },
-            }}
           >
             {COPY.viewWorkers}
-          </ButtonBase>
+          </Button>
         ) : null
       }
     >

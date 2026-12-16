@@ -286,7 +286,12 @@ export default function FixGroups({
                 {!onGoToChat && ` · ${COPY.chatFollow}`}
               </Typography>
               {onGoToChat && (
-                <Button size="small" color="inherit" onClick={onGoToChat}>
+                <Button
+                  variant="outlined"
+                  size="small"
+                  color="inherit"
+                  onClick={onGoToChat}
+                >
                   {COPY.goToChat}
                 </Button>
               )}

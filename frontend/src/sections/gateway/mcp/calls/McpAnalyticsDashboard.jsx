@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import ButtonBase from "@mui/material/ButtonBase";
 import Chip from "@mui/material/Chip";
 import LinearProgress from "@mui/material/LinearProgress";
@@ -228,11 +229,11 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
                     {Number(app.errors || 0).toLocaleString()}
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
+                    <Link
                       component={RouterLink}
                       href={href}
+                      underline="always"
+                      typography="s2"
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -242,7 +243,7 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
                       data-testid={`mcp-analytics-view-logs-connector-${id}`}
                     >
                       View Call Logs
-                    </Button>
+                    </Link>
                   </TableCell>
                 </TableRow>
               );
@@ -354,11 +355,11 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                     </Typography>
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
+                    <Link
                       component={RouterLink}
                       href={href}
+                      underline="always"
+                      typography="s2"
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -368,7 +369,7 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                       data-testid={`mcp-analytics-view-logs-${kind}-${id}`}
                     >
                       View Call Logs
-                    </Button>
+                    </Link>
                   </TableCell>
                 </TableRow>
               );
@@ -464,11 +465,11 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
                     {call.latency_ms != null ? `${Math.round(Number(call.latency_ms))} ms` : "—"}
                   </TableCell>
                   <TableCell align="right">
-                    <Button
-                      size="small"
-                      variant="text"
+                    <Link
                       component={RouterLink}
                       href={href}
+                      underline="always"
+                      typography="s2"
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
@@ -478,7 +479,7 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
                       data-testid={`mcp-analytics-recent-view-${id}`}
                     >
                       View Call Logs
-                    </Button>
+                    </Link>
                   </TableCell>
                 </TableRow>
               );
@@ -640,7 +641,7 @@ export default function McpAnalyticsDashboard({
           severity="warning"
           data-testid="mcp-analytics-error"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               onClick={() => refetch()}

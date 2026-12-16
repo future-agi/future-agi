@@ -188,7 +188,7 @@ export default function SourceBuilderConsole({
         // narrow chat column.
         <Alert severity="error">
           {state.error}
-          <Stack direction="row" spacing={0.5} sx={{ mt: 0.5, ml: -1 }}>
+          <Stack direction="row" spacing={0.5} sx={{ mt: 0.5 }}>
             {state.kbFileMissing ? (
               <Button variant="outlined"
                 size="small"

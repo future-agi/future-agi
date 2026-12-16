@@ -790,6 +790,7 @@ function RowsPicker({
       ) : read.rows.length < shown ? (
         <Box sx={{ p: 1, textAlign: "center" }}>
           <LoadingButton
+            variant="outlined"
             size="small"
             loading={read.isFetchingMore}
             onClick={() => setPages((n) => n + 1)}

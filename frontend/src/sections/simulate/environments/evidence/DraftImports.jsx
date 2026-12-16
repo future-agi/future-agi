@@ -171,6 +171,7 @@ export default function DraftImports({ envId, onResume }) {
                   <Button
                     size="small"
                     variant="outlined"
+                    sx={{ color: "text.secondary" }}
                     disabled={!item.can_discard}
                     onClick={() => {
                       discard.reset();

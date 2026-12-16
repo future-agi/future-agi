@@ -246,7 +246,11 @@ export default function AdmissionPolicyForm({
         >
           Activate draft
         </Button>
-        <Button onClick={onCancel} disabled={discardDisabled}>
+        <Button
+          variant="outlined"
+          onClick={onCancel}
+          disabled={discardDisabled}
+        >
           Discard admission draft
         </Button>
       </Stack>

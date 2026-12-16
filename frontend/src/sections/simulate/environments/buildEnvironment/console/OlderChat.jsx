@@ -92,6 +92,7 @@ export default function OlderChat({ turn, listRef, auto, aboveBar }) {
       {hasOlder && (
         // Kept enabled while it loads, so a keyboard reader keeps focus.
         <Button
+          variant="outlined"
           size="small"
           color="inherit"
           aria-disabled={loading || undefined}

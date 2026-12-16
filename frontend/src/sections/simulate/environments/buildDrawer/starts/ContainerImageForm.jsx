@@ -445,6 +445,7 @@ export default function ContainerImageForm({
             severity="warning"
             action={
               <Button
+                variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={handleOpenEnvironment}

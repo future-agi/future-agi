@@ -145,7 +145,11 @@ function ClientGrants({ organizationId, userId, canSeeOrganization }) {
       {query.isError && (
         <Alert
           severity="error"
-          action={<Button onClick={() => query.refetch()}>Try again</Button>}
+          action={
+            <Button variant="outlined" onClick={() => query.refetch()}>
+              Try again
+            </Button>
+          }
         >
           Could not load MCP clients. Refresh the list to try again.
         </Alert>

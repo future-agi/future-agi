@@ -364,7 +364,7 @@ const ExperimentCard = ({
             Delete
           </Button>
         )}
-        <Button size="small" variant="text">
+        <Button size="small" variant="outlined">
           View Details
         </Button>
       </Stack>

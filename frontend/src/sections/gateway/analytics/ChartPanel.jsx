@@ -28,7 +28,12 @@ export function AnalyticsQueryState({
         <Alert
           severity={hasData ? "warning" : "error"}
           action={
-            <Button color="inherit" disabled={isFetching} onClick={onRetry}>
+            <Button
+              variant="outlined"
+              color="inherit"
+              disabled={isFetching}
+              onClick={onRetry}
+            >
               {isFetching ? "Trying again…" : "Try again"}
             </Button>
           }
