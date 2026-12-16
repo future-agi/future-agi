@@ -9503,7 +9503,9 @@ export const getAccountsWorkspacesCreateUrl = (workspaceId: string) => {
 };
 
 /**
- * Create a new workspace
+ * Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+role in the resolved organization fails closed with HTTP 403.
+ * @summary Create a new workspace.
  */
 export const accountsWorkspacesCreate = async (
   workspaceId: string,
@@ -83280,6 +83282,16 @@ export type sdkApiV1EvaluatePipelineListResponse400 = {
   status: 400;
 };
 
+export type sdkApiV1EvaluatePipelineListResponse404 = {
+  data: SDKErrorResponseApi;
+  status: 404;
+};
+
+export type sdkApiV1EvaluatePipelineListResponse429 = {
+  data: SDKErrorResponseApi;
+  status: 429;
+};
+
 export type sdkApiV1EvaluatePipelineListResponse500 = {
   data: SDKErrorResponseApi;
   status: 500;
@@ -83287,7 +83299,7 @@ export type sdkApiV1EvaluatePipelineListResponse500 = {
 
 export type sdkApiV1EvaluatePipelineListResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 429 | 500>;
 };
 
 export type sdkApiV1EvaluatePipelineListResponseSuccess =
@@ -83296,6 +83308,8 @@ export type sdkApiV1EvaluatePipelineListResponseSuccess =
   };
 export type sdkApiV1EvaluatePipelineListResponseError = (
   | sdkApiV1EvaluatePipelineListResponse400
+  | sdkApiV1EvaluatePipelineListResponse404
+  | sdkApiV1EvaluatePipelineListResponse429
   | sdkApiV1EvaluatePipelineListResponse500
   | sdkApiV1EvaluatePipelineListResponseDefault
 ) & {
@@ -83351,6 +83365,11 @@ export type sdkApiV1EvaluatePipelineCreateResponse400 = {
   status: 400;
 };
 
+export type sdkApiV1EvaluatePipelineCreateResponse404 = {
+  data: SDKErrorResponseApi;
+  status: 404;
+};
+
 export type sdkApiV1EvaluatePipelineCreateResponse500 = {
   data: SDKErrorResponseApi;
   status: 500;
@@ -83358,7 +83377,7 @@ export type sdkApiV1EvaluatePipelineCreateResponse500 = {
 
 export type sdkApiV1EvaluatePipelineCreateResponseDefault = {
   data: ManagementAPIErrorResponseApi;
-  status: Exclude<HTTPStatusCodes, 200 | 400 | 500>;
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 404 | 500>;
 };
 
 export type sdkApiV1EvaluatePipelineCreateResponseSuccess =
@@ -83367,6 +83386,7 @@ export type sdkApiV1EvaluatePipelineCreateResponseSuccess =
   };
 export type sdkApiV1EvaluatePipelineCreateResponseError = (
   | sdkApiV1EvaluatePipelineCreateResponse400
+  | sdkApiV1EvaluatePipelineCreateResponse404
   | sdkApiV1EvaluatePipelineCreateResponse500
   | sdkApiV1EvaluatePipelineCreateResponseDefault
 ) & {
@@ -119295,7 +119315,7 @@ export const getTracerInsightsConfigsDeleteUrl = (configId: string) => {
 };
 
 /**
- * Delete a saved report and hide its runs.
+ * Delete a saved report, stop active runs, and hide its runs.
  */
 export const tracerInsightsConfigsDelete = async (
   configId: string,
