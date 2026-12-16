@@ -1298,14 +1298,16 @@ class AddApiColumnView(APIView):
                 )
                 if raise_errors:
                     raise ApiColumnError(message)
-                error = ApiColumnCellError("http_error", message, response.status_code)
+                http_error = ApiColumnCellError(
+                    "http_error", message, response.status_code
+                )
                 logger.warning(
                     "api_column_call_failed",
-                    reason=error.code,
+                    reason=http_error.code,
                     error_type="HTTPError",
-                    status_code=error.status_code,
+                    status_code=http_error.status_code,
                 )
-                return error.message, error.value_infos()
+                return http_error.message, http_error.value_infos()
             text = response_text(response)
 
             # Process response based on output_type
