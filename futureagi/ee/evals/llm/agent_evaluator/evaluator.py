@@ -90,6 +90,29 @@ from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 # worker also owns a cancellable wall-clock deadline for the whole agent run.
 AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
 
+# Wall-clock budget for one Protect check, all gateway attempts included.
+# Guardrails sit in a request path, so they fail fast instead of stacking
+# client, SDK and gateway retries. Override with PROTECT_TIMEOUT_SECONDS.
+DEFAULT_PROTECT_TIMEOUT_SECONDS = 20.0
+
+
+def _protect_timeout_seconds() -> float:
+    """The configured Protect budget, or the default for an unusable value."""
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        raw = getattr(settings, "PROTECT_TIMEOUT_SECONDS", None)
+    except ImproperlyConfigured:
+        raw = None
+    try:
+        value = float(raw) if raw is not None else DEFAULT_PROTECT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    return value
+
 
 def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
     """Pull gateway request_id / resolved model / status / body off any
@@ -1601,6 +1624,10 @@ class AgentEvaluator:
             image_url_count=len(image_urls) if image_urls else 0,
         )
 
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
+        )
+
         try:
             agent_result = self._run_agent(
                 rendered_prompt,
@@ -1619,6 +1646,14 @@ class AgentEvaluator:
                 agent_result, int((time.time() - start_time) * 1000)
             )
         except (MediaNotAccessibleError, EvalConfigError):
+            raise
+        except MissingProviderKeyError as exc:
+            logger.warning(
+                "agent_eval_missing_provider_key",
+                provider=exc.provider,
+                model=self._effective_model or self._model,
+                eval_id=self._current_eval_id,
+            )
             raise
         except ManagedGatewayRequiredError:
             # Managed-only model on a deployment without the gateway: a clean
@@ -1731,8 +1766,16 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM, GatewayTransportError
+        from agentic_eval.core.llm.llm import (
+            LLM,
+            GatewayDeadlineExceeded,
+            GatewayTransportError,
+        )
 
+        # The budget starts before the client is built: resolving the
+        # gateway client can itself fetch a service token.
+        timeout_seconds = _protect_timeout_seconds()
+        deadline_monotonic = time.monotonic() + timeout_seconds
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
             model_name=alias,
@@ -1748,8 +1791,13 @@ class AgentEvaluator:
                     "max_tokens": protect_max_tokens,
                     "stream": False,
                 },
+                deadline_monotonic=deadline_monotonic,
                 raise_on_transport_failure=True,
             )
+        except GatewayDeadlineExceeded as exc:
+            raise GradingError(
+                "upstream_timeout", timeout_seconds=timeout_seconds
+            ) from exc
         except GatewayTransportError as exc:
             # Only a transport outage (connection, timeout, gateway 5xx after
             # the retries) is retryable upstream unavailability.
@@ -2009,9 +2057,8 @@ class AgentEvaluator:
 
         # Bedrock first: explicit `bedrock/…` ids AND bare cross-region
         # inference-profile ids (`us.` / `eu.` / `apac.` / `global.` prefix,
-        # e.g. `us.anthropic.claude-…`). Bedrock authenticates with SigV4 and
-        # needs no API key — the one provider that works with zero user setup,
-        # so its ids must never fall through to None.
+        # e.g. `us.anthropic.claude-…`). Direct calls resolve saved workspace
+        # or organization AWS Bedrock credentials before inference.
         if name.startswith("bedrock/") or name.startswith(
             ("us.", "eu.", "apac.", "global.")
         ):
@@ -2024,6 +2071,143 @@ class AgentEvaluator:
         if base.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
             return "openai"
         return None
+
+    def _resolve_direct_provider_client_kwargs(
+        self, provider: str, model: str
+    ) -> tuple[str, dict[str, Any]]:
+        """Resolve saved workspace/org provider credentials for direct evals.
+
+        Workspace credentials take precedence over organization-level fallback
+        via ``LiteLLMModelManager.get_provider_api_key``. Never uses process
+        environment keys or ambient AWS identities; raises
+        ``MissingProviderKeyError`` or ``InvalidProviderKeyError`` before
+        constructing the LLM client when no usable credential is saved.
+        """
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidProviderKeyError,
+            LiteLLMModelManager,
+            MissingProviderKeyError,
+        )
+        from model_hub.utils.custom_model_credentials import (
+            API_KEY_REQUIRED,
+            AWS_CREDENTIALS_REQUIRED,
+            VERTEX_CREDENTIALS_REQUIRED,
+            has_aws_credentials,
+            is_filled_secret,
+            normalize_saved_key_config,
+            service_account_info,
+            vertex_location,
+        )
+
+        if not self.organization_id:
+            raise MissingProviderKeyError(provider)
+
+        manager = LiteLLMModelManager(model)
+        lookup_provider = provider
+        if provider == "vertex_ai":
+            try:
+                raw_creds = manager.get_provider_api_key(
+                    self.organization_id, "vertex_ai", self.workspace_id
+                )
+            except MissingProviderKeyError as exc:
+                is_explicit_vertex = model.lower().startswith("vertex_ai/")
+                if isinstance(exc, InvalidProviderKeyError) or is_explicit_vertex:
+                    raise
+                try:
+                    raw_creds = manager.get_provider_api_key(
+                        self.organization_id, "gemini", self.workspace_id
+                    )
+                    lookup_provider = "gemini"
+                except MissingProviderKeyError as gemini_exc:
+                    if isinstance(gemini_exc, InvalidProviderKeyError):
+                        raise
+                    raise exc from None
+        else:
+            raw_creds = manager.get_provider_api_key(
+                self.organization_id, provider, self.workspace_id
+            )
+
+        creds = normalize_saved_key_config(raw_creds)
+        native_model = model
+        for prefix in ("openai/", "anthropic/", "bedrock/", "vertex_ai/", "gemini/"):
+            if native_model.lower().startswith(prefix):
+                native_model = native_model[len(prefix) :]
+                break
+
+        if provider == "bedrock":
+            if not isinstance(creds, dict) or not has_aws_credentials(creds):
+                raise InvalidProviderKeyError("bedrock", AWS_CREDENTIALS_REQUIRED)
+            return native_model, {
+                "bedrock_region": str(creds["aws_region_name"]).strip(),
+                "aws_access_key_id": str(creds["aws_access_key_id"]).strip(),
+                "aws_secret_access_key": str(creds["aws_secret_access_key"]).strip(),
+                "aws_session_token": (
+                    str(creds["aws_session_token"]).strip()
+                    if is_filled_secret(creds.get("aws_session_token"))
+                    else None
+                ),
+                "require_explicit_credentials": True,
+            }
+
+        if provider == "vertex_ai":
+            if lookup_provider == "gemini":
+                if isinstance(creds, str):
+                    api_key = creds.strip()
+                elif isinstance(creds, dict):
+                    api_key = str(creds.get("api_key") or "").strip()
+                else:
+                    api_key = ""
+                if not api_key:
+                    raise InvalidProviderKeyError("gemini", API_KEY_REQUIRED)
+                gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+                return native_model, {
+                    "api_key": api_key,
+                    "api_url": gemini_url,
+                    "require_explicit_credentials": True,
+                }
+            sa_info = service_account_info(creds)
+            if sa_info is None:
+                raise InvalidProviderKeyError("vertex_ai", VERTEX_CREDENTIALS_REQUIRED)
+            loc = vertex_location(creds)
+            loc_str = str(loc).strip() if loc else "us-central1"
+            from ee.falcon_ai.llm_client import _vertex_openai_base_url
+
+            try:
+                vertex_url = _vertex_openai_base_url(
+                    str(sa_info["project_id"]), loc_str
+                )
+            except ValueError:
+                raise InvalidProviderKeyError(
+                    "vertex_ai", VERTEX_CREDENTIALS_REQUIRED
+                ) from None
+            vertex_model = (
+                native_model if "/" in native_model else f"google/{native_model}"
+            )
+            return vertex_model, {
+                "api_url": vertex_url,
+                "vertex_credentials": sa_info,
+                "vertex_location": loc_str,
+                "require_explicit_credentials": True,
+            }
+
+        default_url = (
+            "https://api.anthropic.com"
+            if provider == "anthropic"
+            else "https://api.openai.com"
+        )
+        if isinstance(creds, str):
+            api_key = creds.strip()
+        elif isinstance(creds, dict):
+            api_key = str(creds.get("api_key") or "").strip()
+        else:
+            api_key = ""
+        if not api_key:
+            raise InvalidProviderKeyError(provider, API_KEY_REQUIRED)
+        return native_model, {
+            "api_key": api_key,
+            "api_url": default_url,
+            "require_explicit_credentials": True,
+        }
 
     def _resolve_multimodal_override(self, media_type: str) -> dict:
         """Resolve the LLM override for audio/PDF inputs.
@@ -2386,16 +2570,22 @@ class AgentEvaluator:
             _default = agent.llm_client
             _provider = None if _default.use_managed_gateway else _default.provider
             _model = _default.model
+            _client_kwargs: dict[str, Any] = {}
             if _default.use_managed_gateway and not self._managed_ai_available():
                 # Self-hosted without cloud/license can't reach the managed
                 # gateway (activation would fail). Route the eval's own
-                # model through its native provider with the user's keys.
+                # model through its native provider with the org/workspace's
+                # saved provider credentials.
                 derived = self._provider_for_user_model(
                     self._effective_model or self._model
                 )
                 if derived is not None:
+                    raw_model = str(self._effective_model or self._model or "")
                     _provider = derived
-                    _model = self._effective_model or self._model
+                    resolved = self._resolve_direct_provider_client_kwargs(
+                        derived, raw_model
+                    )
+                    _model, _client_kwargs = resolved
                     logger.info(
                         "agent_eval_managed_unavailable_direct_provider",
                         provider=_provider,
@@ -2407,6 +2597,7 @@ class AgentEvaluator:
                 model=_model,
                 max_tokens=_default.max_tokens,
                 temperature=_default.temperature,
+                **_client_kwargs,
             )
             # Preserve any response_format set externally before this point
             agent.llm_client.response_format = getattr(

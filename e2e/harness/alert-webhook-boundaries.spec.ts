@@ -39,15 +39,16 @@ test('alert webhook API preserves actor scope and refuses invalid destinations',
   expect(read.status).toBe(200);
   expect(read.body.result.webhook_url).toBe(maskWebhookUrl(url));
   for (const [label, actor, expected] of [
-    ['cross-org', actors.ownerB, 400],
-    ['cross-workspace', actors.withWorkspace(owner, actors.emptyWorkspace.id), 400],
+    // A row outside the actor's organization or workspace reads as missing.
+    ['cross-org', actors.ownerB, 404],
+    ['cross-workspace', actors.withWorkspace(owner, actors.emptyWorkspace.id), 404],
     ['viewer', actors.viewer, 403],
   ] as const) {
     const response = await actors.send(actor, 'PATCH', target, { webhook_url: `${url}-${label}` });
     receipts.push({ case: label, response });
     expect(response.status).toBe(expected);
     expect(response.body).toMatchObject({ status: false, detail: expected === 403
-      ? 'Write access denied to this workspace' : 'Unable to update alert. Please try again.' });
+      ? 'Write access denied to this workspace' : 'Alert Monitor not found for the provided ID.' });
     expect(JSON.stringify(response.body)).not.toContain(url);
     expect(await snapshot()).toEqual(initial);
   }
