@@ -198,8 +198,8 @@ describe("Analytics window and times (G2)", () => {
       `/dashboard/gateway/analytics?start=${encodeURIComponent(A.toISOString())}&end=${encodeURIComponent(B.toISOString())}`,
     );
     await screen.findByRole("heading", { level: 1, name: "Analytics" });
-    const line = (await screen.findByText(/Fixed snapshot/)).closest(
-      "p,div,span",
+    const line = (await screen.findByLabelText("Overview freshness")).closest(
+      "p",
     );
     expect(line.textContent).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
     const times = [...document.querySelectorAll("time")].filter(

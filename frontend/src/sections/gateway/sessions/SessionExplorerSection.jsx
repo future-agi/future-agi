@@ -22,9 +22,9 @@ import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge/StatusBadge";
 import ListToolbar from "src/components/list-toolbar";
-import SectionHeader from "../components/SectionHeader";
+import { visuallyHidden } from "@mui/utils";
 import PageErrorState from "../components/PageErrorState";
-import { GATEWAY_ICONS } from "../constants/gatewayIcons";
+import { GatewayPageFrame } from "../components/frame";
 import { useGatewayContext } from "../context/useGatewayContext";
 
 import { useSessions, useCloseSession } from "./hooks/useSessions";
@@ -37,6 +37,20 @@ const STATUS_FILTERS = [
   { value: "active", label: "Active" },
   { value: "closed", label: "Closed" },
 ];
+
+// The product's table: 11 px header, 36 px rows, no extra cell padding.
+const TABLE_SX = {
+  "& .MuiTableCell-head": { fontSize: 11, lineHeight: "16px" },
+  "& .MuiTableCell-body": { py: 0, height: 36 },
+};
+const NUMERIC_SX = { fontVariantNumeric: "tabular-nums" };
+const STATUS_LABELS = { active: "Active", closed: "Closed" };
+// A name that only repeats the ID says nothing: the cell reads quiet.
+const sessionName = (session) =>
+  session.name && session.name !== session.session_id ? session.name : null;
+const TITLE = "Sessions";
+const DESCRIPTION =
+  "Conversations your requests tag with a session ID; open one for its requests.";
 
 const SessionExplorerSection = () => {
   const [statusFilter, setStatusFilter] = useState("");
@@ -72,10 +86,7 @@ const SessionExplorerSection = () => {
 
   if (isLoading) {
     return (
-      <Box p={3}>
-        <Stack direction="row" justifyContent="space-between" mb={3}>
-          <Skeleton width={200} height={40} />
-        </Stack>
+      <GatewayPageFrame title={TITLE} description={DESCRIPTION}>
         <Section variant="panel">
           {[...Array(5)].map((_, i) => (
             <Stack
@@ -96,30 +107,23 @@ const SessionExplorerSection = () => {
             </Stack>
           ))}
         </Section>
-      </Box>
+      </GatewayPageFrame>
     );
   }
 
   if (error) {
     return (
-      <Box p={3}>
+      <GatewayPageFrame title={TITLE} description={DESCRIPTION}>
         <PageErrorState
           message={`Failed to load sessions: ${error.message}`}
           onRetry={refetch}
         />
-      </Box>
+      </GatewayPageFrame>
     );
   }
 
   return (
-    <Box p={3}>
-      <SectionHeader
-        sx={{ mb: 1.5 }}
-        icon={GATEWAY_ICONS.sessions}
-        title="Sessions"
-        subtitle="Browse and manage active conversation sessions"
-      />
-
+    <GatewayPageFrame title={TITLE} description={DESCRIPTION}>
       {sessions?.length !== 0 && (
         <ListToolbar>
           <TextField
@@ -170,19 +174,18 @@ const SessionExplorerSection = () => {
       ) : (
         <>
           <TableContainer>
-            <Table size="small">
+            <Table size="small" sx={TABLE_SX}>
               <TableHead>
                 <TableRow>
                   <TableCell>Session ID</TableCell>
                   <TableCell>Name</TableCell>
                   <TableCell>Status</TableCell>
-                  <TableCell>Requests</TableCell>
+                  <TableCell align="right">Requests</TableCell>
                   <TableCell>Created</TableCell>
-                  <TableCell
-                    sx={{ fontVariantNumeric: "tabular-nums" }}
-                    align="right"
-                  >
-                    Actions
+                  <TableCell align="right">
+                    <Box component="span" sx={visuallyHidden}>
+                      Actions
+                    </Box>
                   </TableCell>
                 </TableRow>
               </TableHead>
@@ -197,7 +200,8 @@ const SessionExplorerSection = () => {
                     <TableCell>
                       <Tooltip title="Click to copy">
                         <Typography
-                          variant="body2"
+                          typography="s1"
+                          color="text.primary"
                           sx={{
                             fontFamily: "monospace",
                             cursor: "pointer",
@@ -206,7 +210,6 @@ const SessionExplorerSection = () => {
                             wordBreak: "break-all",
                             "&:hover": { color: "primary.main" },
                           }}
-                          fontWeight={500}
                           onClick={(e) => {
                             e.stopPropagation();
                             navigator.clipboard.writeText(session.session_id);
@@ -220,33 +223,51 @@ const SessionExplorerSection = () => {
                       </Tooltip>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2">
-                        {session.name || "\u2014"}
+                      <Typography
+                        typography="s1"
+                        color={
+                          sessionName(session)
+                            ? "text.secondary"
+                            : "text.tertiary"
+                        }
+                      >
+                        {sessionName(session) || "\u2014"}
                       </Typography>
                     </TableCell>
                     <TableCell>
                       <StatusBadge
+                        variant="dot"
                         status={session.status}
-                        label={session.status}
+                        label={STATUS_LABELS[session.status] || session.status}
                         role={
                           session.status === "active" ? "success" : "neutral"
                         }
                       />
                     </TableCell>
-                    <TableCell>
-                      <Typography variant="body2" color="text.secondary">
+                    <TableCell align="right" sx={NUMERIC_SX}>
+                      <Typography
+                        typography="s1"
+                        color={
+                          Number(
+                            session.stats?.request_count ??
+                              session.request_count ??
+                              0,
+                          ) > 0
+                            ? "text.secondary"
+                            : "text.tertiary"
+                        }
+                      >
                         {session.stats?.request_count ??
                           session.request_count ??
                           "\u2014"}
                       </Typography>
                     </TableCell>
                     <TableCell>
-                      <Typography variant="body2" color="text.secondary">
+                      <Typography typography="s1" color="text.secondary">
                         {formatDate(session.created_at)}
                       </Typography>
                     </TableCell>
                     <TableCell
-                      sx={{ fontVariantNumeric: "tabular-nums" }}
                       align="right"
                       onClick={(e) => e.stopPropagation()}
                     >
@@ -268,7 +289,7 @@ const SessionExplorerSection = () => {
             </Table>
           </TableContainer>
 
-          <Typography variant="body2" color="text.secondary" mt={2}>
+          <Typography typography="s2" color="text.tertiary" mt={1.5}>
             Showing {filteredSessions.length} session
             {filteredSessions.length !== 1 ? "s" : ""}
           </Typography>
@@ -280,7 +301,7 @@ const SessionExplorerSection = () => {
         open={Boolean(selectedSessionId)}
         onClose={() => setSelectedSessionId(null)}
       />
-    </Box>
+    </GatewayPageFrame>
   );
 };
 

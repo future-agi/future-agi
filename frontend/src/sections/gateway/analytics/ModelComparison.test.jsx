@@ -24,8 +24,9 @@ describe("ModelComparison", () => {
     render(<ModelComparison gatewayId="gw-1" />);
 
     const table = within(screen.getByRole("table"));
-    expect(table.getByText("openai")).toBeInTheDocument();
-    expect(table.getByText("anthropic")).toBeInTheDocument();
+    // The brand name, as the Providers tab names it.
+    expect(table.getByText("OpenAI")).toBeInTheDocument();
+    expect(table.getByText("Anthropic")).toBeInTheDocument();
     // A row with no provider still shows the placeholder.
     expect(table.getAllByText(/—|--/).length).toBeGreaterThan(0);
   });

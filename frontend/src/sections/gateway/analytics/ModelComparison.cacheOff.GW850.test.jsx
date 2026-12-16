@@ -37,12 +37,12 @@ describe("GW850-004 Models cache-off placement", () => {
     const note = screen.getByText(CACHE_OFF_NOTE);
     expect(note).toBeVisible();
     expect(note.textContent).toBe(CACHE_OFF_NOTE);
-    // The provider explainer sits between the filters and the cache note.
-    const providerNote = note.previousElementSibling;
-    expect(providerNote).toHaveTextContent(/^Provider shows the most common/);
-    expect(providerNote.previousElementSibling).toBe(
-      screen.getByRole("search"),
-    );
+    // The provider explainer is an info tip by the count, so the cache
+    // note sits right under the filters.
+    expect(
+      screen.getByRole("button", { name: "How a model's provider is chosen" }),
+    ).toBeInTheDocument();
+    expect(note.previousElementSibling).toBe(screen.getByRole("search"));
     expect(note.nextElementSibling).toContainElement(
       screen.getByTestId("ag-grid"),
     );

@@ -33,6 +33,9 @@ import { EMPTY } from "../utils/formatters";
 import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import ProviderCards from "./ProviderCards";
+import { providerDisplayName } from "../providers/providerDisplayName";
+import { GatewayIcon } from "../shell/gateway-icons";
+import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "src/theme/sizes";
 
 // The p95 latency field, named once: after a "key:" the literal reads to
 // gitleaks' generic rule as a credential, which stops the pre-ship scan.
@@ -134,7 +137,8 @@ Metric.propTypes = {
 
 function ErrorRate({ value }) {
   const n = Number(value);
-  let color = "text.primary";
+  // Not measured: the quiet dash, as the other columns show it.
+  let color = value == null ? "text.tertiary" : "text.secondary";
   if (n > 10) color = "error.main";
   else if (n > 2) color = "warning.main";
   return (
@@ -146,20 +150,41 @@ function ErrorRate({ value }) {
 
 ErrorRate.propTypes = { value: PropTypes.any };
 
+// The row title: the brand name, centred in the row; a renamed provider
+// adds its saved ID on a second line.
 function ProviderName({ data }) {
+  const name = providerDisplayName(data);
   return (
-    <Box sx={{ minWidth: 0, lineHeight: 1.3, py: 0.5 }}>
-      <Typography typography="s1" noWrap>
-        {data.display_name || data.name}
+    <Box
+      sx={{
+        minWidth: 0,
+        height: "100%",
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+      }}
+    >
+      <Typography
+        typography="s1"
+        fontWeight="fontWeightMedium"
+        color="text.primary"
+        noWrap
+      >
+        {name}
       </Typography>
-      {data.display_name && data.display_name !== data.name && (
-        <Typography typography="s3" color="text.secondary" noWrap>
+      {renamed(data) && (
+        <Typography typography="s3" color="text.tertiary" noWrap>
           {data.name}
         </Typography>
       )}
     </Box>
   );
 }
+
+const renamed = (data) =>
+  Boolean(data.display_name) &&
+  data.display_name !== data.name &&
+  data.display_name !== providerDisplayName({ name: data.name });
 
 ProviderName.propTypes = { data: PropTypes.object };
 
@@ -179,15 +204,16 @@ const PROVIDER_COLUMNS = [
     headerName: "Provider",
     minWidth: 200,
     flex: 1.6,
-    valueGetter: ({ data }) => data.display_name || data.name,
+    valueGetter: ({ data }) => providerDisplayName(data),
     cellRenderer: ProviderName,
   },
   {
     field: "api_format",
-    headerName: "Format",
-    minWidth: 128,
+    headerName: "API format",
+    minWidth: 140,
     flex: 0.6,
-    valueFormatter: ({ value }) => value || EMPTY,
+    valueFormatter: ({ value }) =>
+      value ? providerDisplayName({ name: value }) : EMPTY,
   },
   {
     colId: "models",
@@ -221,7 +247,12 @@ const PROVIDER_COLUMNS = [
     valueGetter: measured("error_rate"),
     cellRenderer: ({ value }) => <ErrorRate value={value} />,
   },
-];
+].map((column) =>
+  // Numbers line up on the right, in tabular figures.
+  column.colId === "provider" || column.field === "api_format"
+    ? column
+    : { ...column, type: "rightAligned" },
+);
 
 function normalizeProviderRow(p, fallbackName) {
   const name = p?.name || p?.provider_name || p?.id || fallbackName;
@@ -297,6 +328,10 @@ export default function MonitoringSection() {
     health.refetch?.();
   };
   const providers = useMemo(() => providerRows(health.data), [health.data]);
+  // One line per row unless a renamed provider shows its ID beneath.
+  const providerRowHeight = providers.some(renamed)
+    ? ROW_HEIGHT.twoLine
+    : ROW_HEIGHT.default;
   const retainedOverview = overview.data != null && !overview.isPlaceholderData;
 
   return (
@@ -305,35 +340,35 @@ export default function MonitoringSection() {
       description="The last 24 hours at a glance; open a number for its trend in Analytics."
       actions={
         <Button
+          variant="outlined"
+          startIcon={<GatewayIcon name="refresh" size={16} />}
           onClick={refresh}
           disabled={overview.isFetching || health.isFetching}
+          sx={{ height: 32, whiteSpace: "nowrap" }}
         >
           Refresh
         </Button>
       }
     >
+      {/* One quiet line: the window and when it was last read. */}
       <Typography
         typography="s2"
-        color="text.secondary"
+        color="text.tertiary"
         sx={{ overflowWrap: "anywhere" }}
       >
         {formatEventRange(range.start, range.end)}
-      </Typography>
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        aria-label="Overview freshness"
-      >
-        <AnalyticsReadLabel
-          query={overview}
-          lastSuccessfulAt={
-            lastOverview.current.gatewayId === gatewayId
-              ? lastOverview.current.at
-              : 0
-          }
-          prefix="Overview · "
-          suffix="."
-        />
+        {" · "}
+        <span aria-label="Overview freshness">
+          <AnalyticsReadLabel
+            short
+            query={overview}
+            lastSuccessfulAt={
+              lastOverview.current.gatewayId === gatewayId
+                ? lastOverview.current.at
+                : 0
+            }
+          />
+        </span>
       </Typography>
       {(overview.isFetching || overview.isPlaceholderData) && (
         <Typography role="status" typography="s2">
@@ -430,24 +465,15 @@ export default function MonitoringSection() {
         </Typography>
         {/* The rows are the organization's own provider keys; the totals
             above count every request, managed credit included. */}
-        <Typography typography="s2" color="text.secondary">
-          Measured by the gateway over the last 24 hours.
+        <Typography typography="s2" color="text.tertiary">
           {managedOffered
-            ? " Requests on managed credit count in the totals above."
+            ? "Managed-credit requests count in the totals above · "
             : ""}
+          <span aria-label="Provider freshness">
+            <AnalyticsReadLabel short query={health} />
+          </span>
         </Typography>
       </Box>
-      <Typography
-        typography="s2"
-        color="text.secondary"
-        aria-label="Provider freshness"
-      >
-        <AnalyticsReadLabel
-          query={health}
-          prefix="Providers · "
-          suffix=". Provider reads refresh independently; they do not refresh the Analytics window above."
-        />
-      </Typography>
       {health.isFetching && (
         <Typography role="status" typography="s2">
           Updating providers…
@@ -475,9 +501,13 @@ export default function MonitoringSection() {
           columnDefs={PROVIDER_COLUMNS}
           stateKey="gateway-monitoring-providers"
           getRowId={(params) => String(params.data.id || params.data.name)}
-          height={Math.min(520, 52 + Math.max(providers.length, 3) * 48)}
-          rowHeight={48}
-          headerHeight={36}
+          height={Math.min(
+            520,
+            TABLE_HEADER_HEIGHT.default +
+              4 +
+              Math.max(providers.length, 3) * providerRowHeight,
+          )}
+          rowHeight={providerRowHeight}
           emptyState={{
             icon: "providers",
             title: "No providers yet",

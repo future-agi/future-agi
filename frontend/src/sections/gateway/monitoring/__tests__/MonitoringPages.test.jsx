@@ -227,9 +227,7 @@ describe("Monitoring", () => {
       formatEventTime(new Date("2026-11-09T12:10:00Z")),
     );
     expect(screen.getByLabelText("Overview freshness")).toHaveTextContent(noon);
-    expect(
-      screen.getByText(/Provider reads refresh independently/),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Provider freshness")).toBeInTheDocument();
     expect(state.providerRefetch).toHaveBeenCalledOnce();
   });
 
@@ -353,9 +351,7 @@ describe("Monitoring", () => {
         name: "Your own provider keys",
       }),
     ).toBeInTheDocument();
-    expect(
-      screen.getByText("Measured by the gateway over the last 24 hours."),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Provider freshness")).toBeInTheDocument();
     expect(screen.queryByText(/managed credit/i)).toBeNull();
   });
 
@@ -368,9 +364,7 @@ describe("Monitoring", () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(
-        "Measured by the gateway over the last 24 hours. Requests on managed credit count in the totals above.",
-      ),
+      screen.getByText(/^Managed-credit requests count in the totals above/),
     ).toBeInTheDocument();
   });
 

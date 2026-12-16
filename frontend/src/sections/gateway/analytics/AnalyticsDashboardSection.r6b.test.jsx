@@ -103,8 +103,11 @@ describe("Analytics window label", () => {
     renderAt(
       `/dashboard/gateway/analytics?start=${start.toISOString()}&end=${end.toISOString()}`,
     );
-    const label = await screen.findByText(/Refresh keeps these bounds/);
-    const times = label.querySelectorAll("time");
+    // The meta line: the window's two ends, then when it was last read.
+    const label = (await screen.findByLabelText("Overview freshness")).closest(
+      "p",
+    );
+    const times = [...label.querySelectorAll("time")].slice(0, 2);
     expect(times).toHaveLength(2);
     const day = /^[A-Z][a-z]{2} \d{1,2}, (\d{4}, )?\d{2}:\d{2} [AP]M$/;
     times.forEach((t) => {

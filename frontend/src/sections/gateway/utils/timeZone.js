@@ -61,7 +61,7 @@ export function bucketTime(granularity, data) {
 }
 
 /** Said under a day chart whose bars are UTC days. */
-export const UTC_DAYS_NOTE = "Daily bars are UTC days.";
+export const UTC_DAYS_NOTE = "Each day is a UTC day.";
 
 /** The sentence pages put under a time chart or table. */
 export const zoneNote = ({ utcDays = false } = {}) =>

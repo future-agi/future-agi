@@ -174,12 +174,10 @@ describe("Analytics scope note and error-rate wording", () => {
 
     const link = await screen.findByRole("link", { name: "MCP > Tool calls" });
     const description = screen
-      .getByText(
-        /^Requests through the gateway \(model requests and refused tool calls\):/,
-      )
+      .getByText(/^Cost, latency and errors over time, by model and provider\./)
       .closest("p");
     expect(description.textContent).toBe(
-      `Requests through the gateway (model requests and refused tool calls): cost, latency and errors over time, by model and provider. Every tool call is in MCP > Tool calls. ${zoneNote()}`,
+      `Cost, latency and errors over time, by model and provider. Every tool call is in MCP > Tool calls. ${zoneNote()}`,
     );
 
     const toolLinks = screen.getAllByRole("link", {
@@ -202,9 +200,9 @@ describe("Analytics scope note and error-rate wording", () => {
       await screen.findByRole("list", { name: "Key metrics" }),
     );
     await waitFor(() =>
-      expect(kpis.getByText("Requests").nextSibling).toHaveTextContent(/^8—$/),
+      expect(kpis.getByText("Requests").nextSibling).toHaveTextContent(/^8$/),
     );
-    expect(kpis.getByText("Models used").nextSibling).toHaveTextContent(/^1—$/);
+    expect(kpis.getByText("Models used").nextSibling).toHaveTextContent(/^1$/);
     expect(kpis.queryByRole("link")).toBeNull();
     expect(
       await screen.findAllByRole("link", { name: "MCP > Tool calls" }),
@@ -229,16 +227,12 @@ describe("Analytics scope note and error-rate wording", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(
-      screen.queryByRole("link", { name: "MCP > Tool calls" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
     const description = screen
-      .getByText(
-        /^Requests through the gateway \(model requests and refused tool calls\):/,
-      )
+      .getByText(/^Cost, latency and errors over time, by model and provider\./)
       .closest("p");
     expect(description.textContent).toBe(
-      `Requests through the gateway (model requests and refused tool calls): cost, latency and errors over time, by model and provider. ${zoneNote()}`,
+      `Cost, latency and errors over time, by model and provider. ${zoneNote()}`,
     );
   });
 
@@ -260,16 +254,12 @@ describe("Analytics scope note and error-rate wording", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 50));
 
-    expect(
-      screen.queryByRole("link", { name: "MCP > Tool calls" }),
-    ).toBeNull();
+    expect(screen.queryByRole("link", { name: "MCP > Tool calls" })).toBeNull();
     const description = screen
-      .getByText(
-        /^Requests through the gateway \(model requests and refused tool calls\):/,
-      )
+      .getByText(/^Cost, latency and errors over time, by model and provider\./)
       .closest("p");
     expect(description.textContent).toBe(
-      `Requests through the gateway (model requests and refused tool calls): cost, latency and errors over time, by model and provider. ${zoneNote()}`,
+      `Cost, latency and errors over time, by model and provider. ${zoneNote()}`,
     );
   });
 });

@@ -11,7 +11,9 @@ import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 import useCardLayout from "../components/useCardLayout";
 import { formatMs } from "../logs/logStatus";
 import { EMPTY, costTotal } from "../utils/formatters";
-import { providerLabel } from "../utils/providerLabel";
+import { isManagedMode, providerLabel } from "../utils/providerLabel";
+import { providerDisplayName } from "../providers/providerDisplayName";
+import InfoTip from "../components/InfoTip";
 import { useAnalyticsModels } from "./hooks/useAnalyticsModels";
 import { AnalyticsQueryState } from "./ChartPanel";
 import { buildLogsDrilldown } from "./logsDrilldown";
@@ -54,7 +56,13 @@ const costOrUnknown = (value, row) =>
 // The provider a row shows: "Future AGI managed" for a managed row, from
 // its billing mode, never from the provider's name; the org's own OpenRouter
 // key keeps "openrouter".
-const shownProvider = (row) => providerLabel(row?.provider, row?.billing_mode);
+// Brand names ("OpenAI", "AWS Bedrock"), as the Providers tab names them.
+const shownProvider = (row) =>
+  isManagedMode(row?.billing_mode)
+    ? providerLabel(row?.provider, row?.billing_mode)
+    : row?.provider
+      ? providerDisplayName({ name: row.provider })
+      : "";
 
 function Clipped({ value }) {
   return (
@@ -192,6 +200,8 @@ const columnsFor = (isPhone, cacheOff) =>
       ? column
       : {
           ...column,
+          // Numbers line up on the right, in tabular figures.
+          type: "rightAligned",
           comparator: compareModelMetric,
           valueGetter:
             column.valueGetter ||
@@ -280,16 +290,19 @@ export default function ModelComparison({
         searchPlaceholder="Filter by model or provider"
         actions={
           !isLoading && !isPlaceholderData && data != null ? (
-            <Typography typography="s2" color="text.secondary">
-              {`${shown.length} of ${models.length} models`}
-            </Typography>
+            <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
+              <Typography typography="s2" color="text.secondary">
+                {`${shown.length} of ${models.length} models`}
+              </Typography>
+              <InfoTip
+                label="How a model's provider is chosen"
+                title="Provider shows the most common provider for each row; metrics include all providers."
+              />
+            </Box>
           ) : null
         }
       />
-      <Typography typography="s2" color="text.secondary">
-        Provider shows the most common provider for each row; metrics include
-        all providers.
-      </Typography>
+
       {cacheOff && (
         <Typography typography="s2" color="text.secondary">
           {

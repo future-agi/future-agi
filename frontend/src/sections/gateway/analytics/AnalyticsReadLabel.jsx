@@ -11,8 +11,19 @@ export default function AnalyticsReadLabel({
   lastSuccessfulAt = 0,
   prefix = "",
   suffix = "",
+  short = false,
 }) {
   const timestamp = analyticsReadTimestamp(query, lastSuccessfulAt);
+  // The page's quiet meta line: "Updated 03:02 PM".
+  if (short) {
+    return timestamp ? (
+      <>
+        Updated <EventTime value={timestamp} />
+      </>
+    ) : (
+      "Not loaded yet"
+    );
+  }
   return (
     <>
       {prefix}
@@ -33,4 +44,5 @@ AnalyticsReadLabel.propTypes = {
   lastSuccessfulAt: PropTypes.number,
   prefix: PropTypes.string,
   suffix: PropTypes.string,
+  short: PropTypes.bool,
 };

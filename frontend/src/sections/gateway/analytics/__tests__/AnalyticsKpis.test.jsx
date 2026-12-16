@@ -192,26 +192,26 @@ describe("Analytics KPIs over requests with no price", () => {
 // with (no requests before, or a previous value of 0). That is shown as "—",
 // never as a 0% change; 0.0% is shown only for a real 0.
 describe("Analytics KPI change with no earlier period", () => {
-  it("reads — for each change when there is no earlier period, never 0%", () => {
+  it("shows no change when there is no earlier period, never 0%", () => {
     const kpis = renderKpis({
       total_requests: { value: 33, trend: null },
       total_tokens: { value: 1200, trend: null },
       avg_latency_ms: { value: 300, trend: null },
       error_rate: { value: 12.12, trend: null },
     });
-    expect(figure(kpis, "Requests").textContent).toBe("33—");
-    expect(figure(kpis, "Tokens").textContent).toBe("1,200—");
-    expect(figure(kpis, "Error rate").textContent).toBe("12.1%—");
+    expect(figure(kpis, "Requests").textContent).toBe("33");
+    expect(figure(kpis, "Tokens").textContent).toBe("1,200");
+    expect(figure(kpis, "Error rate").textContent).toBe("12.1%");
     expect(kpis.queryByText(/^[+-]?0(\.0)?%$/)).toBeNull();
   });
 
-  it("shows 0.0% only for a real 0 change, and — for a metric with none", () => {
+  it("shows 0.0% only for a real 0 change, and nothing for a metric with none", () => {
     const kpis = renderKpis({
       total_requests: { value: 500, trend: 25 },
       avg_latency_ms: { value: 700, trend: 0 },
       error_rate: { value: 1.2, trend: null },
     });
     expect(kpis.getByText("0.0%")).toBeInTheDocument();
-    expect(figure(kpis, "Error rate").textContent).toBe("1.2%—");
+    expect(figure(kpis, "Error rate").textContent).toBe("1.2%");
   });
 });
