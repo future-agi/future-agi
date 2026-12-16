@@ -174,11 +174,20 @@ TopicNumbers.propTypes = {
   run: PropTypes.object.isRequired,
 };
 
-const pointLabel = ({ day, resolution, sessions }) =>
+// "+3 pts", "−2 pts", "±0 pts": a day's resolution against the day before.
+function dayChange(point, before) {
+  if (point?.resolution == null || before?.resolution == null) return null;
+  const points = Math.round((point.resolution - before.resolution) * 100);
+  const sign = points > 0 ? "+" : points < 0 ? "−" : "±";
+  return `${sign}${Math.abs(points)} pts vs the day before`;
+}
+
+const pointLabel = ({ day, resolution, sessions }, before) =>
   [
     dayLabel(day),
     `${formatCount(sessions)} ${sessions === 1 ? "session" : "sessions"}`,
     resolution != null && `${formatPercent(resolution)} resolved`,
+    dayChange({ resolution }, before),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -322,7 +331,7 @@ export function DetailChart({
         </Typography>
         {selection ? (
           <Typography variant="s1" sx={numbers}>
-            {pointLabel(selection)}
+            {pointLabel(selection, series[hover - 1])}
           </Typography>
         ) : periodShown && rate ? (
           <Typography
@@ -546,7 +555,7 @@ export function DetailChart({
           aria-valuemin={1}
           aria-valuemax={series.length}
           aria-valuenow={cursor + 1}
-          aria-valuetext={pointLabel(series[cursor])}
+          aria-valuetext={pointLabel(series[cursor], series[cursor - 1])}
           tabIndex={0}
           onPointerMove={inspect}
           onPointerDown={inspect}
