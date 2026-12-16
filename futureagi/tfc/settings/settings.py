@@ -1977,14 +1977,28 @@ HARNESS_HOSTED_DESIGN_REVIEW_ENABLED = os.getenv(
 HARNESS_EVAL_SUGGESTIONS_ENABLED = os.getenv(
     "HARNESS_EVAL_SUGGESTIONS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
-# Container-image world inspection/proof/sealing ("World from your image"). Off by
-# default until execution moves from in-process web workers to hosted sandbox jobs
-# (`python -m fi.alk.harness.container_image`).
+# Container-image world inspection/proof/sealing ("World from your image").
 HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED = os.getenv(
     "HARNESS_CONTAINER_IMAGE_WORLDS_ENABLED", ""
 ).lower() in ("1", "true", "yes")
 HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN = (
     os.getenv("HARNESS_CONTAINER_IMAGE_PROOF_POSTGRES_DSN", "").strip() or None
+)
+# Where container-image inspection and build pre-check execute: "sandbox" (default,
+# isolated E2B helper sandbox using pure-Python OCI registry pulls) or "in_process"
+# (local dev with fi.alk and Docker installed). Any other value fails loud with 503.
+HARNESS_CONTAINER_IMAGE_EXECUTOR = (
+    (os.getenv("HARNESS_CONTAINER_IMAGE_EXECUTOR") or "sandbox").strip().lower()
+)
+# Additional egress domains (comma-separated, wildcards like *.example.com allowed)
+# permitted for the isolated container-image inspection sandbox on top of the
+# per-registry allowlist.
+HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS = tuple(
+    domain.strip().lower()
+    for domain in os.getenv("HARNESS_CONTAINER_IMAGE_INSPECT_EGRESS_DOMAINS", "").split(
+        ","
+    )
+    if domain.strip()
 )
 # Pauses hosted harness phone, Vapi and Retell voice environments and their runs: on,
 # creation, chat, page and API runs, reruns and resumes are refused before any write,
