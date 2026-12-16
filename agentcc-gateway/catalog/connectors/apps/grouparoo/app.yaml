@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "grouparoo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Grouparoo"
 description: "Open-source reverse ETL syncing warehouse customer profiles and groups to SaaS."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.grouparoo.com/docs"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.grouparoo.com/docs"
