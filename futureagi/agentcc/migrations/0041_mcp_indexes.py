@@ -92,35 +92,35 @@ class Migration(migrations.Migration):
         migrations.SeparateDatabaseAndState(
             state_operations=[
                 migrations.AddIndex(
-                    model_name=TABLE_MODEL,
+                    model_name="agentcctoolcall",
                     index=models.Index(
                         fields=["organization", "-started_at"],
                         name="agentcc_tc_org_started_idx",
                     ),
                 ),
                 migrations.AddIndex(
-                    model_name=TABLE_MODEL,
+                    model_name="agentcctoolcall",
                     index=models.Index(
                         fields=["organization", "agent_run_id"],
                         name="agentcc_tc_org_run_idx",
                     ),
                 ),
                 migrations.AddIndex(
-                    model_name=TABLE_MODEL,
+                    model_name="agentcctoolcall",
                     index=models.Index(
                         fields=["organization", "server_id", "tool", "-started_at"],
                         name="agentcc_tc_org_server_tool_idx",
                     ),
                 ),
                 migrations.AddIndex(
-                    model_name=TABLE_MODEL,
+                    model_name="agentcctoolcall",
                     index=models.Index(
                         fields=["organization", "api_key_id", "-started_at"],
                         name="agentcc_tc_org_key_idx",
                     ),
                 ),
                 migrations.AddIndex(
-                    model_name=TABLE_MODEL,
+                    model_name="agentcctoolcall",
                     index=models.Index(
                         fields=["organization", "generation_id"],
                         name="agentcc_tc_org_generation_idx",
