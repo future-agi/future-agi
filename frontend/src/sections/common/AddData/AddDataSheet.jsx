@@ -25,7 +25,7 @@ import Iconify from "src/components/iconify";
 import CustomTooltip from "src/components/tooltip";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import axios, { endpoints } from "src/utils/axios";
-import { uncontractedApiPath } from "src/api/contracts/api-surface";
+import { apiPath } from "src/api/contracts/api-surface";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
 import {
   useDevelopDatasetList,
@@ -155,7 +155,7 @@ function useSourceCount(request, enabled) {
   return useQuery({
     queryKey: ["add-data", "count", body],
     queryFn: () =>
-      axios.post(uncontractedApiPath("/tracer/dataset/preview_sources/"), body),
+      axios.post(apiPath("/tracer/dataset/preview_sources/"), body),
     select: (res) => ({
       count: sourceCountOf(res?.data?.result, request.sourceKind),
       // The served import reads these when the filter is Resolution = Fail.
@@ -529,7 +529,7 @@ const SheetBody = ({ initial, onClose, setDirty }) => {
     queryKey: ["add-data", "fail-sessions", failBody],
     queryFn: () =>
       axios.post(
-        uncontractedApiPath("/tracer/dataset/preview_sources/"),
+        apiPath("/tracer/dataset/preview_sources/"),
         failBody,
       ),
     select: (res) =>

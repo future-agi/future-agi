@@ -5,6 +5,11 @@ import structlog
 from django.conf import settings
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.viewsets import ModelViewSet
+
 from model_hub.models.choices import (
     DatasetSourceChoices,
     DataTypeChoices,
@@ -19,15 +24,10 @@ from model_hub.views.utils.dataset_limit import (
     dataset_limit_check_failed_response,
     dataset_limit_reached_response,
 )
-from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.viewsets import ModelViewSet
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
-
 from tracer.models.project import Project
 from tracer.serializers.dataset import (
     AddToExistingDatasetObserveSerializer,
@@ -366,7 +366,8 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         column_to_span_dict[column_name] = span_field
                     except Column.DoesNotExist as e:
                         logger.exception(
-                            f"Column with name {column_name} does not exist."
+                            "dataset_column_does_not_exist",
+                            column_name=column_name,
                         )
                         raise ValueError(
                             f"Column with name {column_name} does not exist."

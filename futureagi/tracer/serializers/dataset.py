@@ -1,6 +1,7 @@
+from rest_framework import serializers
+
 from model_hub.models.choices import DatasetSourceChoices
 from model_hub.models.develop_dataset import Dataset
-from rest_framework import serializers
 
 
 class ObserveDatasetSerializer(serializers.ModelSerializer):

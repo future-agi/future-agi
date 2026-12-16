@@ -113976,6 +113976,48 @@ export const tracerDatasetAddToNewDataset = async (
   );
 };
 
+export type tracerDatasetPreviewSourcesResponse201 = {
+  data: ObserveDatasetApi;
+  status: 201;
+};
+
+export type tracerDatasetPreviewSourcesResponseDefault = {
+  data: ManagementAPIErrorResponseApi;
+  status: Exclude<HTTPStatusCodes, 201>;
+};
+
+export type tracerDatasetPreviewSourcesResponseSuccess =
+  tracerDatasetPreviewSourcesResponse201 & {
+    headers: ApiResponseHeaders;
+  };
+export type tracerDatasetPreviewSourcesResponseError =
+  tracerDatasetPreviewSourcesResponseDefault & {
+    headers: ApiResponseHeaders;
+  };
+
+export type tracerDatasetPreviewSourcesResponse =
+  | tracerDatasetPreviewSourcesResponseSuccess
+  | tracerDatasetPreviewSourcesResponseError;
+
+export const getTracerDatasetPreviewSourcesUrl = () => {
+  return `/tracer/dataset/preview_sources/`;
+};
+
+export const tracerDatasetPreviewSources = async (
+  observeDatasetApi: NonReadonly<ObserveDatasetApi>,
+  options?: RequestInit,
+): Promise<tracerDatasetPreviewSourcesResponse> => {
+  return apiMutator<tracerDatasetPreviewSourcesResponse>(
+    getTracerDatasetPreviewSourcesUrl(),
+    {
+      ...options,
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...options?.headers },
+      body: JSON.stringify(observeDatasetApi),
+    },
+  );
+};
+
 export type tracerDatasetReadResponse200 = {
   data: ObserveDatasetApi;
   status: 200;

@@ -127056,6 +127056,41 @@ export const TracerDatasetAddToNewDatasetBody = zod.object({
     .optional(),
 });
 
+export const tracerDatasetPreviewSourcesBodyNameMax = 2000;
+
+export const TracerDatasetPreviewSourcesBody = zod.object({
+  name: zod.string().min(1).max(tracerDatasetPreviewSourcesBodyNameMax),
+  model_type: zod
+    .enum([
+      "Numeric",
+      "ScoreCategorical",
+      "Ranking",
+      "BinaryClassification",
+      "Regression",
+      "ObjectDetection",
+      "Segmentation",
+      "GenerativeLLM",
+      "GenerativeImage",
+      "GenerativeVideo",
+      "TTS",
+      "STT",
+      "MultiModal",
+    ])
+    .optional(),
+  source: zod
+    .enum([
+      "demo",
+      "build",
+      "sdk",
+      "observe",
+      "knowledge_base",
+      "scenario",
+      "experiment_snapshot",
+      "graph",
+    ])
+    .optional(),
+});
+
 export const TracerDatasetReadParams = zod.object({
   id: zod.string(),
 });

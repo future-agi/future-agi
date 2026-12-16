@@ -101814,6 +101814,40 @@
             },
             "parameters": []
         },
+        "/tracer/dataset/preview_sources/": {
+            "post": {
+                "operationId": "tracer_dataset_preview_sources",
+                "description": "",
+                "parameters": [
+                    {
+                        "name": "data",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/ObserveDataset"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "",
+                        "schema": {
+                            "$ref": "#/definitions/ObserveDataset"
+                        }
+                    },
+                    "default": {
+                        "description": "Default error response",
+                        "schema": {
+                            "$ref": "#/definitions/ManagementAPIErrorResponse"
+                        }
+                    }
+                },
+                "tags": [
+                    "tracer"
+                ]
+            },
+            "parameters": []
+        },
         "/tracer/dataset/{id}/": {
             "get": {
                 "operationId": "tracer_dataset_read",

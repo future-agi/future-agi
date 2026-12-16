@@ -6,12 +6,13 @@ Tasks for creating datasets from observation spans.
 
 import json
 import uuid
+from typing import Any
 
 import structlog
 from django.db import DatabaseError, InterfaceError, close_old_connections, transaction
 from django.db.models import Q
-from tfc.temporal import temporal_activity
 
+from tfc.temporal import temporal_activity
 from tracer.services.clickhouse.v2.span_reader import (
     ConflictingSpanOwnerError,
     UnscopedSpanReadError,
@@ -627,7 +628,6 @@ def _write_span_rows_and_cells(
     before_write=None,
 ):
     from model_hub.models.develop_dataset import Cell, Row
-
     from tracer.services.clickhouse.v2 import get_reader
 
     needs_eval_metrics = any(
@@ -729,6 +729,7 @@ def _write_span_rows_and_cells(
 
                 observation_span_id = str(observation_span["id"])
                 metric_pair = row_pairs.get(observation_span_id)
+                value: Any
                 if not field_name:
                     value = None
                 elif field_name == "child_spans":

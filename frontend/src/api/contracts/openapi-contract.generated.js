@@ -54872,6 +54872,25 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
       },
     },
+    "/tracer/dataset/preview_sources/": {
+      post: {
+        operationId: "tracer_dataset_preview_sources",
+        runtimeRequestValidation: false,
+        runtimeResponseValidation: false,
+        requestBody: {
+          $ref: "#/definitions/ObserveDataset",
+        },
+        queryParameters: {},
+        responses: {
+          201: {
+            $ref: "#/definitions/ObserveDataset",
+          },
+          default: {
+            $ref: "#/definitions/ManagementAPIErrorResponse",
+          },
+        },
+      },
+    },
     "/tracer/dataset/{id}/": {
       get: {
         operationId: "tracer_dataset_read",
