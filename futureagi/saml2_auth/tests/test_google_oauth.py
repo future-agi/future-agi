@@ -27,7 +27,7 @@ from django.urls import reverse
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from rest_framework.test import APIClient
 
-from accounts.models.auth_token import AuthToken
+from accounts.models.auth_token import OAUTH_GOOGLE_ORIGIN, AuthToken
 from accounts.models.organization import Organization
 from accounts.models.user import User
 from accounts.utils import WORK_EMAIL_REQUIRED_MESSAGE
@@ -288,7 +288,10 @@ def test_google_callback_signs_in_with_google_issuer(
     assert "sso_token" not in query
     assert query["is_new_user"] == ["false"]
     assert (
-        AuthToken.objects.filter(user=google_user, is_active=True).count() == before + 1
+        AuthToken.objects.filter(
+            user=google_user, is_active=True, auth_origin=OAUTH_GOOGLE_ORIGIN
+        ).count()
+        == before + 1
     )
     assert [r[:2] for r in identity_server["requests"]] == [
         ("POST", "/token"),

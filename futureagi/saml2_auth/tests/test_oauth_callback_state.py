@@ -520,6 +520,12 @@ def _authorize_failed(error_code: str):
             "authorization_cancelled",
         ),
         (
+            {"error": "access_denied", "code": CODE},
+            _denied("authorization_cancelled"),
+            CANCELLED,
+            "authorization_cancelled",
+        ),
+        (
             {"error": "consent_required", "code": CODE},
             _denied("authorization_incomplete"),
             INCOMPLETE,
@@ -542,6 +548,7 @@ def _authorize_failed(error_code: str):
     ],
     ids=[
         "cancelled",
+        "cancelled-with-code",
         "incomplete-with-code",
         "provider-error",
         "unknown-error-with-code",
@@ -679,6 +686,82 @@ def test_google_account_store_fault_does_not_complete_sign_in(
     )
     assert EMAIL not in repr(log.mock_calls)
     assert len(providers.token_exchanges()) == 1
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("step", "reason"),
+    [
+        ("identity", "identity_verification_failed"),
+        ("profile", "profile_exchange_failed"),
+    ],
+)
+def test_google_identity_and_profile_unexpected_faults_log_step_reason(
+    providers, owner, step, reason
+):
+    client = APIClient()
+    state = _start(client, "google", providers)["state"]
+    counts = _counts()
+    if step == "identity":
+        patcher = patch.object(
+            views, "verify_google_id_token", side_effect=RuntimeError(EMAIL)
+        )
+    else:
+        providers.google_name = None
+        patcher = patch.object(views.requests, "get", side_effect=RuntimeError(EMAIL))
+    with patcher, patch.object(views, "logger") as log:
+        response = _callback(client, "google", state)
+    _assert_refused(response, reason_code="oauth_callback_failed")
+    log.error.assert_called_once_with(
+        "oauth_callback_failed",
+        provider="auth0",
+        reason=reason,
+        error_class="RuntimeError",
+    )
+    assert EMAIL not in repr(log.mock_calls)
+    assert len(providers.token_exchanges()) == 1
+    assert _counts() == counts
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("provider", PROVIDERS)
+def test_callback_without_session_cookie_gives_uniform_answer_for_unknown_expired_and_live_state(
+    providers, owner, monkeypatch, provider
+):
+    starter = APIClient()
+    live_state = _start(starter, provider, providers)["state"]
+    expired_state = _start(starter, provider, providers)["state"]
+    unknown_state = "synthetic-unknown-state-never-issued"
+
+    started = time.time()
+    # Expire only expired_state while keeping live_state valid.
+    expired_key = (
+        "oauth_login_state:" + hashlib.sha256(expired_state.encode()).hexdigest()
+    )
+    expired_entry = cache.get(expired_key)
+    assert isinstance(expired_entry, dict)
+    expired_entry["expires_at"] = started - 1
+    cache.set(expired_key, expired_entry, timeout=OAUTH_LOGIN_TTL_SECONDS)
+
+    counts = _counts()
+    answers = {}
+    for label, candidate in (
+        ("unknown", unknown_state),
+        ("expired", expired_state),
+        ("live", live_state),
+    ):
+        cookieless = APIClient()
+        with patch.object(oauth_state, "logger") as store:
+            response = _callback(cookieless, provider, candidate)
+        store.info.assert_called_once_with(
+            "oauth_state_refused", provider=provider, reason="browser_mismatch"
+        )
+        _assert_refused(response, reason_code=_failed_code(provider))
+        answers[label] = (response.status_code, response["Location"])
+
+    assert answers["unknown"] == answers["expired"] == answers["live"]
+    assert providers.token_exchanges() == []
     assert _counts() == counts
 
 

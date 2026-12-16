@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "complyadvantage"
-version: "1.0.0"
+version: "1.0.1"
 name: "ComplyAdvantage"
 description: "AI-driven financial crime intelligence for real-time sanctions, PEP, and adverse media screening."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.complyadvantage.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.complyadvantage.com/"

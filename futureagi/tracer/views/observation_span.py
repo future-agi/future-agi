@@ -3779,6 +3779,11 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                 return _stats({}, [], False)
             value = resolve_end_user_fields(
                 end_user_ids,
+                project_ids={
+                    str(row["project_id"])
+                    for row in result.data
+                    if row.get("end_user_id") and row.get("project_id")
+                },
                 timeout_ms=read_deadline.remaining_ms(SPAN_LIST_ENRICHMENT_TIMEOUT_MS),
                 settings=SPAN_LIST_SINGLE_WORKER_READ_SETTINGS,
             )
@@ -4003,7 +4008,7 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
         # `EndUser.objects.filter(id__in=…)` lookup (which is EMPTY for a net-new
         # user's id — no PG row post-flip) for the SHIPPED, remap-aware
         # `end_user_dict_reader.resolve_end_user_fields`. It resolves each id
-        # new→old through `end_user_id_remap` then `dictGetOrNull`s the curated
+        # new→old through `end_user_id_remap` then reads the curated `end_users`
         # fields, so a net-new span's deterministic id (no remap entry → resolves
         # to itself) still yields its `end_users` fields, a straddler's new-id
         # span resolves to the old curated row, and a missing/orphan id → all-None
@@ -5884,17 +5889,31 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
                     # back to NULL if the source has no resolvable scope
                     # (rare, e.g. orphaned span).
                     from model_hub.utils.annotation_queue_helpers import (
+                        DefaultQueueArchived,
                         resolve_default_queue_item_for_source,
                         span_source_trace_id,
                         tracer_project_id_for_source,
                     )
 
-                    default_item = resolve_default_queue_item_for_source(
-                        "observation_span",
-                        observation_span,
-                        _get_request_organization(request),
-                        request.user,
-                    )
+                    try:
+                        default_item = resolve_default_queue_item_for_source(
+                            "observation_span",
+                            observation_span,
+                            _get_request_organization(request),
+                            request.user,
+                        )
+                    except DefaultQueueArchived as exc:
+                        # An archived default queue is restored only by a
+                        # queue manager, so the label is reported as failed.
+                        failed_labels.append(label_id)
+                        logger.warning(
+                            "score_skip_default_queue_archived",
+                            source_type="observation_span",
+                            source_id=str(observation_span.pk),
+                            label_id=str(annotation_label.pk),
+                            reason=str(exc),
+                        )
+                        continue
                     if default_item is None:
                         # Per-queue Score uniqueness requires a queue_item.
                         # Skip rather than insert with queue_item=NULL —
@@ -5994,8 +6013,13 @@ class ObservationSpanView(BaseModelViewSetMixin, ModelViewSet):
             # Auto-create queue items for default queues and auto-complete (bidirectional sync)
             if success_labels:
                 try:
+                    # Attach only this copy's scores: the span id can also have
+                    # a collector copy in another project.
                     _auto_create_queue_items_for_default_queues(
-                        "observation_span", observation_span, success_labels
+                        "observation_span",
+                        observation_span,
+                        success_labels,
+                        score_project_id=observation_span.project_id,
                     )
                 except Exception:
                     logger.exception(
