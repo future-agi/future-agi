@@ -4816,7 +4816,7 @@ def provider_agent(
         agent_definition_id=OuterRef("pk"),
         agent_payload__definition_owner=CONNECTED_OWNER,
     )
-    found = AgentDefinition.no_workspace_objects.filter(
+    candidates = AgentDefinition.no_workspace_objects.filter(
         number,
         identity,
         workspace_scope_q(workspace, organization_id),
@@ -4825,11 +4825,15 @@ def provider_agent(
         agent_type=agent_type,
         deleted=False,
         id__in=owned,
-    ).alias(_connected=Exists(connected))
+    )
     if owners is not None and CONNECTED_OWNER not in owners:
         # An agent also connected on the Agents page is a connected one.
-        found = found.filter(_connected=False)
-    return found.order_by("-_connected", "created_at").first()
+        candidates = candidates.filter(~Exists(connected))
+    return (
+        candidates.alias(_connected=Exists(connected))
+        .order_by("-_connected", "created_at")
+        .first()
+    )
 
 
 def _shared_definition(
