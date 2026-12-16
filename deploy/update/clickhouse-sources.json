@@ -464,8 +464,8 @@
     },
     {
       "pattern": "futureagi/tfc/utils/error_codes.py",
-      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. No removed ClickHouse operation.",
-      "sha256": "74243876935b506b56f889a4c32274017929748c478a789fe2d50b0c960d0765"
+      "reason": "Inspected old and new blobs: CREATE USER occurs only in the user-evaluation-template error text returned by get_error_message to the API response; the added FILTER_VALUES_UNAVAILABLE and Jev error mappings, Viewer read-only message and API key expiry messages and the removed duplicate MEMBER_NOT_IN_ORG entry and the added CANNOT_INVITE_ADDRESS, INVITE_MEMBERSHIP_REMOVED, INVITE_PENDING_EXPIRED, OMEGA_HUB_CHECKER_NOT_CONFIGURED, MISSING_NAME, ONLY_OWNER_CAN_DELETE_WORKSPACES and WEBHOOK_* messages and UsageLimitDeclined exception do not execute SQL. No removed ClickHouse operation.",
+      "sha256": "f51f0495308be7fc4ac3a1445d91dd128c61a7a214a06c3ecaf209c6160e8735"
     },
     {
       "pattern": "fi-collector/pkg/ingestbench/bench_test.go",
@@ -485,7 +485,7 @@
     {
       "pattern": "e2e/lib/harness_environment_seed.py",
       "reason": "Inspected E2E seed (re-pinned after pending_check, chat_calls, and opt-in scenarios/batches/runs seed fixtures, which write only Django ORM rows and add no ClickHouse statement; after chat_eval, which writes a live eval config, a user-owned eval template and each chat call's eval result through the ORM, builds the input-missing row with the product's own builder and adds no statement; after an empty chat_calls list is refused, which adds no statement; and after the opt-in suggested_evals option, which only writes a name list into the environment job's payload metadata and adds no statement; and after the pinned, workspace-stored source and the opt-in launch-refused source, which only build the job's source payload and add no ClickHouse statement): the literal is the SQLite schema file packed into a fixture world archive, never run against a platform database.",
-      "sha256": "64415ba7797ce070b161c3b98eca426012d04bb418f1ce271626ab490b89c5c2"
+      "sha256": "f2f3c92b5db10b43e26162cd3687c2f657b4b136d9122bb398d7e51240a98a2a"
     },
     {
       "pattern": "e2e/fixtures/skills-r3/support-application/src/ctxhub_support/business.py",
