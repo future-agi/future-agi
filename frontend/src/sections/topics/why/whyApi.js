@@ -2958,6 +2958,10 @@ export function splitRequest(explanation, projectId, segmentKey) {
     return null;
   }
   if (!isText(metric?.type) || !isText(metric?.id)) return null;
+  // A topic's measure is not a series the split reads: its saved split is
+  // the only one, so "Split by" stays a plain label rather than offer picks
+  // the server refuses.
+  if (metric.type === "topic_measure") return null;
   // A split reads the whole project: an explanation asked inside filters
   // keeps its saved split only, rather than compare traffic it left out.
   if (listOf(explanation?.request?.scope?.filters).length > 0) {

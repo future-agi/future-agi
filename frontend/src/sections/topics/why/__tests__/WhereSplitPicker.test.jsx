@@ -727,6 +727,22 @@ describe("splitRequest", () => {
       "attr:plan",
     ],
     ["cost, which splits into factors", costOverlapExplanation(), "p1", "x"],
+    [
+      "a topic's measure, which the split does not read",
+      breakdownExplanation({
+        request: {
+          ...explanation().request,
+          metric: {
+            type: "topic_measure",
+            id: "resolution_rate",
+            topic_id: "refund-status",
+            lens: "want",
+          },
+        },
+      }),
+      "p1",
+      "attr:plan",
+    ],
   ])("is null with %s", (_label, saved, projectId, key) => {
     expect(splitRequest(saved, projectId, key)).toBeNull();
   });
