@@ -414,6 +414,7 @@ class AgentLoop:
         raise_on_stream_error: bool = False,
         one_time_callback=None,
         pending_updates=None,
+        initial_outside_content: bool = False,
     ):
         from ee.falcon_ai._compat import analysis_transport_scope
 
@@ -433,6 +434,7 @@ class AgentLoop:
                 raise_on_stream_error=raise_on_stream_error,
                 one_time_callback=one_time_callback,
                 pending_updates=pending_updates,
+                initial_outside_content=initial_outside_content,
             )
 
     async def _run(
@@ -450,6 +452,7 @@ class AgentLoop:
         raise_on_stream_error: bool = False,
         one_time_callback=None,
         pending_updates=None,
+        initial_outside_content: bool = False,
     ):
         """Execute the agent loop with mode detection, parallel tool execution, and retry.
 
@@ -478,7 +481,9 @@ class AgentLoop:
         self._pending_updates = (
             pending_updates if isinstance(pending_updates, dict) else None
         )
-        turn_has_live_outside_content = bool(file_images or precontent_blocks)
+        turn_has_live_outside_content = bool(
+            initial_outside_content or file_images or precontent_blocks
+        )
         turn_has_outside_content = (
             turn_has_live_outside_content
             or summary_has_stored_content(self.conversation)
