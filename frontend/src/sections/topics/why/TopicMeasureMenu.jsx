@@ -16,7 +16,9 @@ import {
 } from "src/sections/projects/runPermission";
 import { SelectText } from "./CompareMenu";
 import { MEASURE_MENU_TITLE } from "./MeasureMenu";
+import MenuSearch from "./MenuSearch";
 import {
+  menuMatch,
   metricLabel,
   topicExplanationRequest,
   topicMeasureName,
@@ -51,15 +53,19 @@ function TopicMeasureList({
   onClose,
   onPick,
 }) {
+  const [query, setQuery] = useState("");
   const metric = explanation.request?.metric ?? {};
   const catalog = useTopicMeasureCatalog(projectId, metric.lens);
   const options = topicMeasureOptions(catalog.data, {
     report: isText(metric.run_id),
   });
+  // The search filters the measures; a group with none left shows no
+  // subheader.
+  const matched = options.filter((option) => menuMatch(option.label, query));
   // One subheader per catalog group, as Topics' own Measure menu has.
   const items = [];
   let group = null;
-  options.forEach((option) => {
+  matched.forEach((option) => {
     if (option.group !== group) {
       group = option.group;
       if (group) {
@@ -87,16 +93,22 @@ function TopicMeasureList({
       open
       anchorEl={anchorEl}
       onClose={onClose}
+      // The search box takes the focus; the arrow keys reach the items.
+      autoFocus={false}
       anchorOrigin={{ vertical: "bottom", horizontal: "left" }}
       transformOrigin={{ vertical: "top", horizontal: "left" }}
       MenuListProps={{ "aria-label": MEASURE_MENU_TITLE }}
     >
+      <MenuSearch value={query} onChange={setQuery} label="Search numbers..." />
       {catalog.isPending && <MenuItem disabled>Loading measures</MenuItem>}
       {catalog.isError && (
         <MenuItem disabled>Couldn&apos;t load measures</MenuItem>
       )}
       {catalog.isSuccess && options.length === 0 && (
         <MenuItem disabled>No measures to explain</MenuItem>
+      )}
+      {query && options.length > 0 && matched.length === 0 && (
+        <MenuItem disabled>No measures match</MenuItem>
       )}
       {items}
     </Menu>

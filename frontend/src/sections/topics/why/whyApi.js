@@ -3013,6 +3013,20 @@ export function splitOptions(metrics) {
   return options;
 }
 
+/**
+ * Whether a menu item's `label` matches what was typed in its menu's search
+ * box: every word of `query`, in any order and case. An empty search
+ * matches everything.
+ */
+export function menuMatch(label, query) {
+  const words = String(query ?? "")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  const text = String(label ?? "").toLowerCase();
+  return words.every((word) => text.includes(word));
+}
+
 // ---------------------------------------------------------------- words
 
 /**
