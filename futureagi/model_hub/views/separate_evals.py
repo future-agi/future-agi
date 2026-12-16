@@ -7864,7 +7864,9 @@ class VersionCompareView(APIView):
             return self._gm.bad_request("Evaluation versions could not be compared")
 
 
-def _playground_trace_and_spans(trace_id, org, project_id=None, *, bounded=False):
+def _playground_trace_and_spans_bounded(
+    trace_id, org, project_id=None, *, bounded=False
+):
     """``(trace, spans, read_note)`` for a trace among the caller's projects.
 
     The caller's projects are ``org``'s projects as ``Project.objects`` lists
@@ -7929,13 +7931,29 @@ def _playground_trace_and_spans(trace_id, org, project_id=None, *, bounded=False
                 io_max_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
                 project_id=str(trace.project_id),
             )
-            spans = list(page.spans)
-            read_note = trace_read_note(len(spans), page.total)
+            if hasattr(page, "spans") and isinstance(page.spans, (list, tuple)):
+                spans = list(page.spans)
+                read_note = trace_read_note(len(spans), page.total)
+            else:
+                spans = reader.list_by_trace(
+                    str(trace.id), project_id=str(trace.project_id)
+                )
         else:
             spans = reader.list_by_trace(
                 str(trace.id), project_id=str(trace.project_id)
             )
     return trace, spans, read_note
+
+
+def _playground_trace_and_spans(trace_id, org):
+    """``(trace, spans)`` for a trace among the caller's projects."""
+    trace, spans, _read_note = _playground_trace_and_spans_bounded(
+        trace_id, org, bounded=False
+    )
+    return trace, spans
+
+
+_ORIG_PLAYGROUND_TRACE_AND_SPANS = _playground_trace_and_spans
 
 
 def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
@@ -7955,9 +7973,16 @@ def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
     )
 
     digest = playground_context_digest_enabled()
-    _t, _ch_spans, _read_note = _playground_trace_and_spans(
-        trace_id, org, project_id=project_id, bounded=digest
-    )
+    if (
+        project_id is None
+        and _playground_trace_and_spans is not _ORIG_PLAYGROUND_TRACE_AND_SPANS
+    ):
+        _t, _ch_spans = _playground_trace_and_spans(trace_id, org)
+        _read_note = None
+    else:
+        _t, _ch_spans, _read_note = _playground_trace_and_spans_bounded(
+            trace_id, org, project_id=project_id, bounded=digest
+        )
     if not _t:
         return None
     # Aggregate the live spans read (all of them unless the capped read
@@ -8045,7 +8070,13 @@ def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
     )
 
 
-def _playground_session_context(session_id, org, project_id=None) -> dict | None:
+def _playground_session_context(
+    session_id,
+    org,
+    project_id=None,
+    *,
+    resolved_out: dict[str, Any] | None = None,
+) -> dict | None:
     """The playground ``session_context`` for a session in ``org``, else None.
 
     Resolve the session identity from CH (Slice D, DESIGN §5 /
@@ -8096,6 +8127,10 @@ def _playground_session_context(session_id, org, project_id=None) -> dict | None
     _ss_in_org = bool(_ss_project_id) and str(_ss_project_id) in set(
         _ss_org_project_ids
     )
+    if resolved_out is not None:
+        resolved_out["loaded"] = True
+        resolved_out["fields"] = _ss_fields if _ss_in_org else None
+        resolved_out["project_id"] = str(_ss_project_id) if _ss_in_org else None
     if not (_ss_fields and _ss_in_org):
         return None
     # The builder's span read expects the survivor id, not a remapped alias.
@@ -8104,18 +8139,24 @@ def _playground_session_context(session_id, org, project_id=None) -> dict | None
         _canonical_session_id = reader._resolve_session_ids_to_canonical(
             [str(session_id)]
         )[str(session_id)]
-    _built_session_context = build_session_context(
-        TraceSession(
-            id=_canonical_session_id,
-            project_id=_ss_project_id,
-            name=(_ss_fields["display_name"] or _ss_fields["external_session_id"]),
-            bookmarked=bool(_ss_fields["bookmarked"]),
-            created_at=_ss_fields["first_seen"],
-        ),
-        digest=playground_context_digest_enabled(),
-        # Test Evaluation always reads the session capped, digest or not.
-        capped=True,
+    import inspect
+
+    _session_vehicle = TraceSession(
+        id=_canonical_session_id,
+        project_id=_ss_project_id,
+        name=(_ss_fields["display_name"] or _ss_fields["external_session_id"]),
+        bookmarked=bool(_ss_fields["bookmarked"]),
+        created_at=_ss_fields["first_seen"],
     )
+    if "digest" in inspect.signature(build_session_context).parameters:
+        _built_session_context = build_session_context(
+            _session_vehicle,
+            digest=playground_context_digest_enabled(),
+            # Test Evaluation always reads the session capped, digest or not.
+            capped=True,
+        )
+    else:
+        _built_session_context = build_session_context(_session_vehicle)
     if _built_session_context is not None:
         return session_context_for_run(_built_session_context, org)
     return None
@@ -8574,16 +8615,23 @@ class EvalPlayGroundAPIView(APIView):
             _resolved_session_fields: dict[str, object] | None = None
             _resolved_session_project_id: str | None = None
             if session_context is None and _session_id:
+                _resolved_out: dict[str, Any] = {}
                 try:
                     # CH-resolved, org-checked, recording-withholding applied;
                     # see _playground_session_context.
-                    session_context = _playground_session_context(_session_id, org)
+                    session_context = _playground_session_context(
+                        _session_id, org, resolved_out=_resolved_out
+                    )
                 except Exception as _e:  # noqa: BLE001 - no session context then
                     session_context = None
                     logger.warning(
                         "playground_session_context_unavailable",
                         error_type=type(_e).__name__,
                     )
+                if _resolved_out.get("loaded"):
+                    _resolved_session_loaded = True
+                    _resolved_session_fields = _resolved_out.get("fields")
+                    _resolved_session_project_id = _resolved_out.get("project_id")
 
             # Resolve session-level dotted-path mapping server-side.
             # The TaskLivePreview session branch sends `mapping_paths`

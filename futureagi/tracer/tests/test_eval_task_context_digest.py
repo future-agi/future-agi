@@ -906,12 +906,21 @@ def test_span_level_flag_off_without_fk_session_builds_none(reader, digest_off):
     _assert_no_digest_reads(reader)
 
 
-def test_flag_off_ignores_template_flags_and_prompt_references(reader, digest_off):
+def test_flag_off_ignores_prompt_references_and_digest_reads(reader, digest_off):
+    prompt_only = _template(
+        rule_prompt="Judge {{output}} against {{session}} and {{trace}}.",
+    )
+    assert span_eval_contexts(_eval_span(0), prompt_only, {}) == {}
+    # Template data_injection defaults still apply (matching dev's
+    # _effective_data_injection), but without digest reads.
     template = _template(
         data_injection={"session_context": True, "trace_context": True},
         rule_prompt="Judge {{output}} against {{session}} and {{trace}}.",
     )
-    assert span_eval_contexts(_eval_span(0), template, {}) == {}
+    contexts = span_eval_contexts(_eval_span(0), template, {})
+    assert contexts == {
+        "trace_context": {"id": TRACES[0], "span_id": "reply-0-0"},
+    }
     reader.__enter__.assert_not_called()
     reader.list_by_trace.assert_not_called()
     reader.list_by_session.assert_not_called()

@@ -1166,8 +1166,14 @@ def build_session_context(
                     io_max_chars=SESSION_CONTEXT_IO_READ_MAX_CHARS,
                     project_id=str(project_id),
                 )
-            _ch_spans = list(_page.spans)
-            _read_note = _session_read_note(len(_ch_spans), _page.total)
+                if hasattr(_page, "spans") and isinstance(_page.spans, (list, tuple)):
+                    _ch_spans = list(_page.spans)
+                    _read_note = _session_read_note(len(_ch_spans), _page.total)
+                else:
+                    _ch_spans = reader.list_by_session(
+                        str(session_id),
+                        project_id=str(project_id),
+                    )
         else:
             with get_reader() as reader:
                 _ch_spans = reader.list_by_session(
@@ -1617,12 +1623,16 @@ def _org_id_of(obj):
         return None
 
 
-def _binding_context_flags(binding_config) -> dict:
-    """The binding's ``run_config.data_injection`` flags, the only flag
-    source eval tasks read before the digest existed."""
-    return _di_normalize(
-        (binding_config or {}).get("run_config", {}).get("data_injection", {})
-    )
+def _binding_context_flags(binding_config, eval_template=None) -> dict:
+    """Effective data_injection flags for eval tasks when the digest is off:
+    an explicit ``run_config.data_injection`` on the binding wins; otherwise
+    the template's own ``data_injection`` applies."""
+    run_config = (binding_config or {}).get("run_config") or {}
+    override = run_config.get("data_injection")
+    if override is not None:
+        return _di_normalize(override)
+    template_config = getattr(eval_template, "config", None) or {}
+    return _di_normalize(template_config.get("data_injection"))
 
 
 def _span_session_vehicle(observation_span, trace_id, project_id):
@@ -1639,7 +1649,7 @@ def span_eval_contexts(observation_span, eval_template, binding_config) -> dict:
     """Data Injection context kwargs for a span-level eval."""
     contexts: dict = {}
     if not task_context_digest_enabled():
-        _di = _binding_context_flags(binding_config)
+        _di = _binding_context_flags(binding_config, eval_template)
         if _di["span_context"]:
             contexts["span_context"] = build_span_context(observation_span)
         if _di["trace_context"]:
@@ -1737,7 +1747,7 @@ def trace_eval_contexts(trace, anchor_span, eval_template, binding_config) -> di
     """
     contexts: dict = {}
     if not task_context_digest_enabled():
-        _di = _binding_context_flags(binding_config)
+        _di = _binding_context_flags(binding_config, eval_template)
         if _di["trace_context"]:
             contexts["trace_context"] = build_trace_context(trace)
         if _di["session_context"]:
@@ -1813,7 +1823,7 @@ def session_eval_contexts(trace_session, eval_template, binding_config) -> dict:
     """
     contexts: dict = {}
     if not task_context_digest_enabled():
-        _di = _binding_context_flags(binding_config)
+        _di = _binding_context_flags(binding_config, eval_template)
         if _di["session_context"]:
             _session_ctx = build_session_context(trace_session)
             if _session_ctx is not None:

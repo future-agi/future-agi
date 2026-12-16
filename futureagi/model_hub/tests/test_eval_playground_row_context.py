@@ -580,7 +580,7 @@ def test_pinned_project_outside_the_workspace_is_ignored(preview):
     not widen the read to it: the trace stored there is not returned."""
     outside, lookups = _trace_outside_the_workspace(preview)
 
-    result = playground._playground_trace_and_spans(
+    result = playground._playground_trace_and_spans_bounded(
         TRACE_ID, SimpleNamespace(id=uuid4()), project_id=outside, bounded=True
     )
 
