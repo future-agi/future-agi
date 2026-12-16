@@ -708,7 +708,12 @@ def test_service_set_label_raises_label_note_required_without_test_run(
 
 
 def test_attach_on_pending_parent_schedules_preflight_instead_of_stalling(
-    auth_client, organization, workspace, user, monkeypatch
+    auth_client,
+    organization,
+    workspace,
+    user,
+    monkeypatch,
+    django_capture_on_commit_callbacks,
 ):
     agent, v1 = _make_code_agent(organization, workspace)
     HarnessAgentVersionRuntime.no_workspace_objects.filter(agent_version=v1).update(
@@ -725,17 +730,13 @@ def test_attach_on_pending_parent_schedules_preflight_instead_of_stalling(
         "simulate.services.harness_agent_versions._schedule_preflight",
         lambda version_id: scheduled.append(version_id),
     )
-    monkeypatch.setattr(
-        "simulate.services.harness_agent_versions.transaction.on_commit",
-        lambda fn: fn(),
-    )
-
-    resp = _change(
-        auth_client,
-        agent,
-        kind="skills",
-        attach=[{"skill_id": str(skill.id), "selector": {"label": "production"}}],
-    )
+    with django_capture_on_commit_callbacks(execute=True):
+        resp = _change(
+            auth_client,
+            agent,
+            kind="skills",
+            attach=[{"skill_id": str(skill.id), "selector": {"label": "production"}}],
+        )
     assert resp.status_code == status.HTTP_202_ACCEPTED, resp.content
     v2_id = resp.json()["version"]["id"]
     rt = HarnessAgentVersionRuntime.no_workspace_objects.get(agent_version_id=v2_id)

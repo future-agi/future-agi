@@ -420,11 +420,21 @@ def test_build_cua_csat_evidence_formats_all_sections_and_bounds_large_timelines
         assert alk_sim._build_cua_csat_evidence(empty_cua) is None
 
 
+def _csat_test_execution() -> SimpleNamespace:
+    return SimpleNamespace(
+        run_test_id=uuid.uuid4(),
+        run_test=SimpleNamespace(
+            organization_id=uuid.uuid4(), workspace_id=uuid.uuid4()
+        ),
+    )
+
+
 def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() -> None:
     call_id = str(uuid.uuid4())
     call = SimpleNamespace(
         id=call_id,
         test_execution_id=uuid.uuid4(),
+        test_execution=_csat_test_execution(),
         status=CallExecution.CallStatus.COMPLETED,
         simulation_call_type=CallExecution.SimulationCallType.TEXT,
         recording_url=None,
@@ -462,6 +472,7 @@ def test_calculate_csat_scores_cua_browser_call_without_audio_or_transcript() ->
 
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch("simulate.utils.websocket_notifications.schedule_environment_update"),
         patch.object(CallExecution.objects, "select_related", return_value=qs),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(alk_sim, "_build_transcript_text", return_value=None),
@@ -493,6 +504,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     voice_call = SimpleNamespace(
         id=str(uuid.uuid4()),
         test_execution_id=uuid.uuid4(),
+        test_execution=_csat_test_execution(),
         status=CallExecution.CallStatus.COMPLETED,
         simulation_call_type=CallExecution.SimulationCallType.VOICE,
         recording_url="https://cdn.example.com/audio.wav",
@@ -509,6 +521,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     )
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch("simulate.utils.websocket_notifications.schedule_environment_update"),
         patch.object(CallExecution.objects, "select_related", return_value=qs_voice),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(
@@ -531,6 +544,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     chat_call = SimpleNamespace(
         id=str(uuid.uuid4()),
         test_execution_id=uuid.uuid4(),
+        test_execution=_csat_test_execution(),
         status=CallExecution.CallStatus.COMPLETED,
         simulation_call_type=CallExecution.SimulationCallType.TEXT,
         recording_url=None,
@@ -547,6 +561,7 @@ def test_calculate_csat_keeps_voice_and_chat_paths_on_legacy_prompt() -> None:
     )
     with (
         patch("simulate.tasks.alk_sim.close_old_connections"),
+        patch("simulate.utils.websocket_notifications.schedule_environment_update"),
         patch.object(CallExecution.objects, "select_related", return_value=qs_chat),
         patch.object(alk_sim, "call_errored", return_value=False),
         patch.object(

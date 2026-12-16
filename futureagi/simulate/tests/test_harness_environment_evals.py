@@ -27,6 +27,7 @@ from simulate.services.hosted_harness import (
     create_hosted_job,
     register_attempt,
 )
+from simulate.utils.websocket_notifications import notify_environment_update
 
 from .test_hosted_harness_channels import _headers, _payload
 
@@ -871,6 +872,17 @@ def test_run_add_stamps_every_call_it_queues(
     assert call_execution.eval_outputs == {str(config.id): {"status": "pending"}}
 
 
+def _batch_dispatch_callback(callbacks):
+    # Touching the environment also schedules a socket update.
+    batch = [
+        callback
+        for callback in callbacks
+        if getattr(callback, "func", None) is not notify_environment_update
+    ]
+    assert len(batch) == 1, "one on_commit callback for the whole batch"
+    return batch[0]
+
+
 @pytest.mark.django_db
 def test_nothing_is_dispatched_before_the_stamp_is_committed(
     env_client,
@@ -893,11 +905,11 @@ def test_nothing_is_dispatched_before_the_stamp_is_committed(
         )
 
     assert response.status_code == 202, response.content
-    assert len(callbacks) == 1, "one on_commit callback for the whole batch"
+    dispatch_batch = _batch_dispatch_callback(callbacks)
     # The captured on_commit callback must be nameable by Django's robust
     # handler, which formats its log line with `func.__qualname__` -- a
     # `functools.partial` does not have one, a closure does.
-    assert hasattr(callbacks[0], "__qualname__")
+    assert hasattr(dispatch_batch, "__qualname__")
     dispatch.assert_not_called()
     config = _bound_config(environment)
     call_execution.refresh_from_db()
@@ -946,14 +958,14 @@ def test_a_broker_failure_stops_further_dispatch_and_clears_the_remaining_stamps
             env_client, environment, finished_run, workspace, template.name
         )
     assert response.status_code == 202, response.content
-    assert len(callbacks) == 1, "one on_commit callback for the whole batch"
+    dispatch_batch = _batch_dispatch_callback(callbacks)
     # Five statements for the whole batch, not one set per call:
     # `_clear_queued_stamps`'s own `transaction.atomic()` is a SAVEPOINT and
     # a RELEASE SAVEPOINT, plus the run-row `SELECT ... FOR UPDATE` (taken
     # before the calls), the calls' `SELECT ... FOR UPDATE` and one bulk
     # `UPDATE`.
     with django_assert_num_queries(5) as captured:
-        callbacks[0]()
+        dispatch_batch()
     # The unstamp path must not fetch the wide row for every locked call.
     # Pick the call-table lock; the first FOR UPDATE is the run row's.
     select_sql = next(
