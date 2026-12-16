@@ -822,6 +822,9 @@ const RequestExplorerSection = () => {
   return (
     <GatewayPageFrame
       title="Request logs"
+      // The grid scrolls inside itself; the pager keeps the floating
+      // button's room instead. Cards run long, so they keep the frame's.
+      floatingClearance={cards}
       skipLink={{
         label: "Skip to the request list",
         onActivate: focusFirstRow,

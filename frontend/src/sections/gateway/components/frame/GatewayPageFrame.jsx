@@ -85,6 +85,7 @@ export default function GatewayPageFrame({
   testId,
   skipLink,
   adminNotice = false,
+  floatingClearance = true,
 }) {
   const navigationPath = useContext(GatewayNavigationPath);
   return (
@@ -202,11 +203,13 @@ export default function GatewayPageFrame({
       >
         {children}
         {/* Last in the box that overflows, so the room overflows with it. */}
-        <Box
-          aria-hidden
-          data-clearance="floating-button"
-          sx={CLEARANCE_BOX_SX}
-        />
+        {floatingClearance && (
+          <Box
+            aria-hidden
+            data-clearance="floating-button"
+            sx={CLEARANCE_BOX_SX}
+          />
+        )}
       </Box>
     </Box>
   );
@@ -228,4 +231,7 @@ GatewayPageFrame.propTypes = {
     onActivate: PropTypes.func.isRequired,
   }),
   adminNotice: PropTypes.bool,
+  // Off for a page whose grid fills the screen and scrolls inside itself:
+  // the page keeps its own clearance beside the floating button.
+  floatingClearance: PropTypes.bool,
 };

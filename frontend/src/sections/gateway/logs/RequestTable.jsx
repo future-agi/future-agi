@@ -22,10 +22,7 @@ import useCardLayout from "../components/useCardLayout";
 import StackedCardsSkeleton from "../components/StackedCardsSkeleton";
 
 import StatusBadge from "src/components/status-badge/StatusBadge";
-import {
-  GatewayEmptyState,
-  GatewayGrid,
-} from "../components/frame";
+import { GatewayEmptyState, GatewayGrid } from "../components/frame";
 import { GatewayIcon } from "../shell/gateway-icons";
 import { EMPTY, NO_PRICE, costTooltip, isUnpriced } from "../utils/formatters";
 import { REQUEST_TAG } from "../constants/requestTags";
@@ -767,7 +764,8 @@ const RequestTable = ({
         <Alert
           severity="warning"
           action={
-            <Button variant="outlined"
+            <Button
+              variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => (onRetryRefresh ?? refetch)()}
@@ -846,7 +844,14 @@ const RequestTable = ({
               page: "1",
             })
           }
-          sx={{ flexShrink: 0, borderTop: 0 }}
+          sx={{
+            flexShrink: 0,
+            borderTop: 0,
+            // The page drops the frame's floating-button room for the grid:
+            // the pager row sits beside the button instead (FalconAIFab:
+            // 84 px up, 40 px tall, 16 px in), clear of its right edge.
+            ...(!cards && { pr: "56px", mb: `${84 + 40 + 8 - 16 - 52}px` }),
+          }}
         />
       )}
     </Box>
