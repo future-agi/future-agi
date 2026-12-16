@@ -159,9 +159,10 @@ def test_managed_workspace_removal_preserves_other_org_sessions(
             {"user_id": str(member.id)},
             format="json",
             HTTP_X_ORGANIZATION_ID=str(org_a.id),
+            HTTP_X_WORKSPACE_ID=str(ws_a1.id),
         )
 
-    assert response.status_code == status.HTTP_200_OK
+    assert response.status_code == status.HTTP_200_OK, response.content
     mock_revalidate.assert_called_once_with(member.id)
 
     member_ws_a1.refresh_from_db()
@@ -265,7 +266,7 @@ def test_member_reactivation_preserves_other_org_sessions(
             HTTP_X_ORGANIZATION_ID=str(org_a.id),
         )
 
-    assert response.status_code == status.HTTP_200_OK
+    assert response.status_code == status.HTTP_200_OK, response.content
     mock_revalidate.assert_called_once_with(member.id)
 
     member_org_a.refresh_from_db()
