@@ -1147,8 +1147,10 @@ def compose_workspace(
             sealed = archives.split_authoring(
                 archives.read_archive(archives.get_archive(key))
             ).sealed
+    from simulate.services.evidence_drafts import record_start
     from simulate.services.harness_versioning.versions import suite_documents
 
+    record_start(conversation, suite=files["suite"])
     return ComposedWorkspace(
         files=archives.compose(files["environment"], files["suite"], sealed),
         scenario_count=len(suite_documents(files["suite"])),
@@ -1679,7 +1681,12 @@ def drop_archived(locked: HostedHarnessJob, draft: Any, *, user: Any) -> Any:
         write_suite_edit(locked, kept, user=user)
     except AuthoringArchiveKept as exc:
         raise _archive_kept_refused() from exc
-    return open_draft(locked, "suite", lock=True)
+    rewritten = open_drafts(locked, {"suite"})["suite"]
+    # This internal edit must keep the changes recorded by apply_review.
+    if "review_changes" in (draft.documents or {}):
+        rewritten.documents["review_changes"] = draft.documents["review_changes"]
+        rewritten.save(update_fields=["documents", "updated_at"])
+    return rewritten
 
 
 def save_drafts(
@@ -1742,15 +1749,12 @@ def save_drafts(
                 draft.parent_id or ""
             ):
                 raise edits_moved(piece)
-        if "suite" in opened:
-            # A case archived while the draft was open leaves the saved suite.
-            drop_archived(locked, opened["suite"], user=user)
         apply_review(locked, pieces, expected_review_digest=expected_review_digest)
-        drafts = {
-            piece: open_draft(locked, piece).id
-            for piece in DRAFT_PIECES
-            if piece in pieces
-        }
+        # Drop archived cases from the composed suite, not from the diff the person reviewed.
+        composed = open_drafts(locked, pieces)
+        if "suite" in composed:
+            composed["suite"] = drop_archived(locked, composed["suite"], user=user)
+        drafts = {piece: draft.id for piece, draft in composed.items()}
         before = {piece: getattr(locked, f"{piece}_version_id") for piece in pieces}
         from simulate.services.hosted_harness import refuse_ungradable_suite_version
 

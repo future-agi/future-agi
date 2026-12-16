@@ -70,20 +70,20 @@ func TestOrgProviderForPrefersTheNamedProvider(t *testing.T) {
 	}
 }
 
-// modelRecorder is an OpenAI-format upstream that records the model each
+// prefixModelRecorder is an OpenAI-format upstream that records the model each
 // request named.
-type modelRecorder struct {
+type prefixModelRecorder struct {
 	mu     sync.Mutex
 	models []string
 }
 
-func (u *modelRecorder) received() []string {
+func (u *prefixModelRecorder) received() []string {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	return append([]string(nil), u.models...)
 }
 
-func (u *modelRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (u *prefixModelRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Model string `json:"model"`
 	}
@@ -106,7 +106,7 @@ func (u *modelRecorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // "openai/gpt-5.5": each name reaches one upstream, every time, under the
 // name that upstream knows.
 func TestOrgModelPrefixReachesOneUpstreamUnderItsOwnName(t *testing.T) {
-	openaiUp, perplexityUp := &modelRecorder{}, &modelRecorder{}
+	openaiUp, perplexityUp := &prefixModelRecorder{}, &prefixModelRecorder{}
 	openaiSrv, perplexitySrv := httptest.NewServer(openaiUp), httptest.NewServer(perplexityUp)
 	defer openaiSrv.Close()
 	defer perplexitySrv.Close()
@@ -139,14 +139,14 @@ func TestOrgModelPrefixReachesOneUpstreamUnderItsOwnName(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		model    string
-		upstream *modelRecorder
+		upstream *prefixModelRecorder
 		want     string
 	}{
 		{"openai/gpt-5.5", openaiUp, "gpt-5.5"},
 		{"perplexity/openai/gpt-5.5", perplexityUp, "openai/gpt-5.5"},
 	} {
 		for _, route := range routes {
-			before := map[*modelRecorder]int{openaiUp: len(openaiUp.received()), perplexityUp: len(perplexityUp.received())}
+			before := map[*prefixModelRecorder]int{openaiUp: len(openaiUp.received()), perplexityUp: len(perplexityUp.received())}
 			for range 20 {
 				req := httptest.NewRequest(http.MethodPost, route.path, bytes.NewBufferString(fmt.Sprintf(route.body, tc.model)))
 				req.Header.Set("Authorization", "Bearer sk-agentcc-org-prefix")

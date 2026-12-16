@@ -1,0 +1,127 @@
+"""HTTP status code semantics for ``GET /tracer/trace/{id}/``."""
+
+import uuid
+
+import pytest
+from rest_framework import status
+from structlog.testing import capture_logs
+
+from tfc.utils.error_codes import get_error_message
+from tfc.utils.general_methods import GeneralMethods
+from tracer.models.trace import Trace
+from tracer.services.clickhouse.v2.query_builders.trace_detail import (
+    TraceDetailHandlerV2,
+)
+from tracer.services.clickhouse.v2.trace_detail_reads import (
+    TraceDetailReadUnavailable,
+)
+
+
+def _raise(exc: Exception):
+    def _fail(*_args, **_kwargs):
+        raise exc
+
+    return _fail
+
+
+@pytest.mark.django_db
+def test_trace_detail_missing_trace_returns_404_with_expected_message(
+    auth_client, monkeypatch
+):
+    trace_id = str(uuid.uuid4())
+    expected_message = (
+        f"error retrieving trace {get_error_message('ERROR_GETTING_TRACE')}"
+    )
+    monkeypatch.setattr(
+        TraceDetailHandlerV2,
+        "fetch",
+        _raise(Trace.DoesNotExist("scope_searched")),
+    )
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+
+    with capture_logs() as events:
+        response = auth_client.get(f"/tracer/trace/{trace_id}/")
+
+    assert response.status_code == status.HTTP_404_NOT_FOUND
+    body = response.json()
+    assert body == GeneralMethods().not_found(expected_message).data
+    assert body["status"] is False
+    assert body["code"] == "not_found"
+    assert expected_message in str(body)
+    assert [
+        event for event in events if event.get("event") == "trace_detail_not_found"
+    ] == [
+        {
+            "event": "trace_detail_not_found",
+            "log_level": "info",
+            "trace_id": trace_id,
+            "outcome": "not_found",
+            "scope": "scope_searched",
+            "project_pinned": False,
+            "run_scoped": False,
+        }
+    ]
+
+
+@pytest.mark.django_db
+def test_trace_detail_unexpected_error_returns_500_without_leaking_detail(
+    auth_client, monkeypatch
+):
+    trace_id = str(uuid.uuid4())
+    monkeypatch.setattr(
+        TraceDetailHandlerV2,
+        "fetch",
+        _raise(RuntimeError("private clickhouse failure")),
+    )
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+
+    with capture_logs() as events:
+        response = auth_client.get(f"/tracer/trace/{trace_id}/")
+
+    assert response.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+    body = response.json()
+    expected = GeneralMethods().internal_server_error_response(
+        "Trace details could not be loaded"
+    )
+    assert body == expected.data
+    assert body["status"] is False
+    assert body["code"] == "server_error"
+    assert "Trace details could not be loaded" in str(body)
+    assert "private" not in response.content.decode()
+    failure_events = [
+        event for event in events if event.get("event") == "trace_detail_request_failed"
+    ]
+    assert len(failure_events) == 1
+    assert failure_events[0]["outcome"] == "server_error"
+    assert failure_events[0]["trace_id"] == trace_id
+
+
+@pytest.mark.django_db
+def test_trace_detail_keeps_400_for_invalid_query_and_scope_limit_and_503_for_retry(
+    auth_client, monkeypatch
+):
+    trace_id = str(uuid.uuid4())
+    invalid_query = auth_client.get(
+        f"/tracer/trace/{trace_id}/",
+        {"project_id": "not-a-uuid"},
+    )
+    assert invalid_query.status_code == status.HTTP_400_BAD_REQUEST
+
+    monkeypatch.setattr("tracer.views.trace.V2AnalyticsQueryService", object)
+    monkeypatch.setattr(
+        TraceDetailHandlerV2,
+        "fetch",
+        _raise(TraceDetailReadUnavailable("project_scope_too_large")),
+    )
+    scope_limited = auth_client.get(f"/tracer/trace/{trace_id}/")
+    assert scope_limited.status_code == status.HTTP_400_BAD_REQUEST
+    assert scope_limited.json()["code"] == "project_scope_too_large"
+
+    monkeypatch.setattr(
+        TraceDetailHandlerV2,
+        "fetch",
+        _raise(TraceDetailReadUnavailable("read_budget_exceeded")),
+    )
+    unavailable = auth_client.get(f"/tracer/trace/{trace_id}/")
+    assert unavailable.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+    assert unavailable.json()["code"] == "service_unavailable"

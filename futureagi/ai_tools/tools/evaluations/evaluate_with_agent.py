@@ -63,9 +63,10 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
     from django.core.exceptions import ValidationError
 
     from model_hub.utils.workspace_scope import (
+        request_workspace_filter,
         scoped_dataset_queryset,
-        workspace_filter,
     )
+    from tfc.utils.base_viewset import workspace_read_allowed
 
     organization = context.organization
     if organization is None:
@@ -101,13 +102,27 @@ def _source_is_visible(scope: str, source_id: str, context: ToolContext) -> bool
         else:
             return False
 
-        return bool(
-            queryset.filter(
-                workspace_filter(context.workspace, field_name="project__workspace"),
+        if not workspace_read_allowed(context, organization):
+            return False
+
+        try:
+            if queryset.filter(
+                request_workspace_filter(context, field_name="project__workspace"),
                 id=source_id,
                 project__organization=organization,
                 project__deleted=False,
-            ).exists()
+            ).exists():
+                return True
+        except (ValidationError, ValueError):
+            pass
+
+        from ee.agenthub.eval_orchestrator.utils import ch_source_exists
+
+        return ch_source_exists(
+            scope,
+            source_id,
+            organization_id=str(organization.id),
+            workspace=context.workspace,
         )
     except (ValidationError, ValueError):
         return False
@@ -341,15 +356,28 @@ class EvaluateWithAgentTool(BaseTool):
         # whether it finished or failed part way.
         usage: list[dict] = []
         try:
+            from tfc.middleware.workspace_context import restored_workspace_context
+
             # Gather external resources (KB, feedback examples, MCP tools)
-            available_resources = gather_available_resources(
-                organization_id=str(context.organization_id),
-                eval_template_id=params.eval_template_id,
-                kb_id=params.kb_id,
-            )
+            with restored_workspace_context(
+                workspace=context.workspace,
+                organization=context.organization,
+            ):
+                available_resources = gather_available_resources(
+                    organization_id=str(context.organization_id),
+                    eval_template_id=params.eval_template_id,
+                    kb_id=params.kb_id,
+                    user=context.user,
+                    workspace=context.workspace,
+                )
 
             # Build a lightweight input summary for the Scout pre-pass
-            input_summary = build_input_summary(params.input_scope, params.source_id)
+            input_summary = build_input_summary(
+                params.input_scope,
+                params.source_id,
+                organization_id=str(context.organization_id),
+                workspace=context.workspace,
+            )
 
             # Scout: cheap pre-pass to determine evaluation strategy
             scout = EvalScout()
@@ -375,6 +403,7 @@ class EvaluateWithAgentTool(BaseTool):
                 available_resources=available_resources,
                 organization_id=str(context.organization_id),
                 workspace=context.workspace,
+                user=context.user,
             )
 
             # Run the orchestrator (agentic loop)

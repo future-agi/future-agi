@@ -22,7 +22,7 @@ Design goals:
     authoritative store; the read path is meant to be pure).
   • Single small query per call (no N+1 joins). The CH schema denormalizes
     trace_session_id / org_id / project_version_id onto each span row, so
-    most eval reads need exactly one row from `spans FINAL`.
+    most eval reads need exactly one row from `spans`.
 
 CRITICAL non-goal: write back. Eval results (EvalLogger rows) still go to
 PG until that's also migrated to CH (separate task). This reader is
@@ -158,6 +158,24 @@ class SpanScope:
 
     project_id: str | None
     trace_id: str | None
+
+
+@dataclass(frozen=True)
+class BoundedSpanList:
+    """A capped span read (``CHSpanReader.list_by_session_bounded``).
+
+    ``spans`` holds at most the cap; ``total`` is how many rows the uncapped
+    read would have returned, so a caller can say "N of M"."""
+
+    spans: list[CHSpan]
+    total: int
+
+    @property
+    def truncated(self) -> bool:
+        return self.total > len(self.spans)
+
+    def __len__(self) -> int:
+        return len(self.spans)
 
 
 # Stable column ordering for the CH query. JSON columns wrapped in toJSONString
@@ -391,6 +409,7 @@ def _dedup_sql(
     include_heavy: bool,
     read: tuple[str, ...] | None = None,
     latest_where: str = "",
+    extra_inner: tuple[str, ...] = (),
 ) -> str:
     """ReplacingMergeTree resolved without ``FINAL``. Same column shape/order as
     the FINAL read, so ``_row_to_chspan`` decodes it unchanged.
@@ -409,7 +428,10 @@ def _dedup_sql(
     projection = ", ".join(_output_name(col) for col in outer_read)
     latest = f" AND {latest_where}" if latest_where else ""
     aliases = ", ".join(
-        f"{col} AS {alias}" for col, alias in _DEDUP_KEY_ALIASES.items()
+        [
+            *(f"{col} AS {alias}" for col, alias in _DEDUP_KEY_ALIASES.items()),
+            *extra_inner,
+        ]
     )
     return (
         f"SELECT {projection} FROM ("
@@ -642,6 +664,17 @@ def _row_to_chspan(row: tuple, keys: tuple[str, ...] | None = None) -> CHSpan:
     return CHSpan(**data)
 
 
+def _clip_span_io_fields(span: CHSpan, max_chars: int) -> CHSpan:
+    """``span`` with string ``input`` / ``output`` cut to ``max_chars``
+    characters, the Python twin of ``substringUTF8(col, 1, max_chars)``."""
+    updates: dict[str, Any] = {}
+    for name in ("input", "output"):
+        value = getattr(span, name, None)
+        if isinstance(value, str) and len(value) > max_chars:
+            updates[name] = value[:max_chars]
+    return replace(span, **updates) if updates else span
+
+
 # A numeric zero remains in the legacy Float64 column for unpriced native
 # usage. A mixed sum without its coverage marker is not a complete price.
 # Non-additive parent summaries and tokenless activity spans
@@ -771,7 +804,8 @@ class _ReadScope:
 
 
 class CHSpanReader:
-    """Read-only span fetcher backed by ClickHouse `spans FINAL`.
+    """Read-only span fetcher over the ClickHouse `spans` ReplacingMergeTree
+    (resolved via FINAL or, per read, the non-FINAL `_dedup_sql` LIMIT 1 BY).
 
     Thread-safe. Holds a clickhouse-connect HTTP client; safe to share between
     threads but each `query` call holds the connection briefly. For concurrent
@@ -1161,18 +1195,18 @@ class CHSpanReader:
         ``project_ids`` the most recently written live copy wins, the rule
         the trace-detail read (``read_span_detail``) applies.
 
-        ``id`` is below the primary-key prefix, so a bare ``id =`` read prunes
-        only via the ``idx_id`` bloom — which CH 25.3 disables under FINAL by
-        default. Without it a point-read does a full in-order merge over every
-        part and the fat ``attributes_extra`` granule buffers blow the memory
-        limit on a wide (voice) span. Re-enable skip indexes; ``id`` is stable
-        across a row's ReplacingMergeTree versions, so the bloom is safe."""
+        Non-FINAL: a FINAL point-read merge-reads every active part covering
+        the project's key range, so its cost tracks the partition's part count,
+        not the one target row — ~90 unmerged parts turned this lookup into a
+        multi-GiB code-241 OOM. ``_dedup_sql`` resolves the ReplacingMergeTree
+        via ``LIMIT 1 BY`` instead; without FINAL the ``idx_id`` bloom skip
+        index prunes unaided."""
         pids = _scope_project_ids(project_ids)
         _require_scope("get", project_id=project_id, project_ids=pids)
-        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = ["id = %(span_id)s"]
         params: dict[str, Any] = {"span_id": span_id}
-        order_by = ""
+        order_by = "LIMIT 1"
+        extra_inner: tuple[str, ...] = ()
         if project_id:
             where.append("project_id = %(pid)s")
             params["pid"] = str(project_id)
@@ -1181,15 +1215,19 @@ class CHSpanReader:
             if not params["pids"]:
                 return None
             where.append("project_id IN %(pids)s")
+            extra_inner = ("_version AS _dedup_version",)
             order_by = (
-                " ORDER BY _version DESC, toString(project_id) DESC,"
-                " trace_id DESC, start_time DESC"
+                "ORDER BY _dedup_version DESC, project_id_str DESC,"
+                " trace_id DESC, start_time DESC LIMIT 1"
             )
         rows = self._client.query(
-            f"SELECT {_active_select_sql(True)} FROM spans FINAL "
-            f"WHERE {' AND '.join(where)}{order_by} LIMIT 1",
+            _dedup_sql(
+                " AND ".join(where),
+                order_by,
+                include_heavy=True,
+                extra_inner=extra_inner,
+            ),
             parameters=params,
-            settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
         if not rows:
             return None
@@ -1465,6 +1503,220 @@ class CHSpanReader:
         return self._hydrate_chspans(
             [_row_to_chspan(r) for r in rows],
             scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+        )
+
+    # Rank of a span for a capped session read, the eval context digest's own
+    # priority: tool spans, then failed spans, then other non-LLM spans
+    # (agent, chain, retriever, ...), then LLM / embedding spans.
+    _EVIDENCE_RANK_SQL = (
+        "multiIf(lower(observation_type) = 'tool', 0,"
+        " upper(status) = 'ERROR', 1,"
+        " lower(observation_type) IN ('llm', 'embedding'), 3, 2)"
+    )
+    # String columns no eval context or digest reads from a capped session
+    # read (session totals, cost, per-trace listing and the digest use ids,
+    # names, types, status, times, tokens, cost, attrs_string and
+    # input/output). Stubbed to '' like the heavy JSON columns; the CHSpan
+    # fields are strings, so the row shape is unchanged.
+    _SESSION_BOUNDED_UNUSED_COLUMNS = frozenset(
+        {
+            "tags",
+            "toJSONString(metadata) AS metadata",
+            "llm_request_model",
+            "llm_response_model",
+            "embedding_model",
+        }
+    )
+
+    def list_by_session_bounded(
+        self,
+        session_id: str,
+        *,
+        limit: int,
+        io_max_chars: int | None = None,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
+    ) -> BoundedSpanList:
+        """``list_by_session`` capped at ``limit`` rows, for eval contexts.
+
+        Same rows and tenant scope as ``list_by_session`` (session id matched
+        after the new→old remap, ``is_deleted = 0``), with four differences:
+
+        * lean: the heavy JSON columns (attributes_extra / span_events /
+          resource_attrs) and the string columns no eval context uses
+          (``_SESSION_BOUNDED_UNUSED_COLUMNS``) come back as '';
+        * ``io_max_chars`` cuts ``input`` / ``output`` to that many characters
+          in ClickHouse (``substringUTF8``). Rows stored as trajectory items
+          are filled by hydration (which fetches their items in full) and then
+          cut to the same bound;
+        * when the session has more than ``limit`` spans, the ones kept are
+          tool spans first, then ERROR spans, then other non-LLM spans, then
+          LLM / embedding spans, newest first within each group;
+        * ``total`` is the uncapped row count. It costs a second statement,
+          run only when the cap was reached.
+
+        ``limit`` bounds the rows returned (and so the worker's memory), not
+        the rows ClickHouse scans: FINAL with this ORDER BY still reads every
+        row of the session, and the count reads them again.
+
+        Spans come back in ``start_time, id`` order, like ``list_by_session``.
+        """
+        pids = _scope_project_ids(project_ids)
+        _require_scope(
+            "list_by_session_bounded", project_id=project_id, project_ids=pids
+        )
+        limit = max(int(limit), 0)
+        if pids is not None and not pids:
+            return BoundedSpanList(spans=[], total=0)
+        remap_join = remap_left_join(
+            "spans.trace_session_id", "trace_session_id_remap", "ts_remap"
+        )
+        resolved_ts = resolved_id_expr("spans.trace_session_id", "ts_remap")
+        where = [f"{resolved_ts} = %(session_id)s", "is_deleted = 0"]
+        params: dict[str, Any] = {"session_id": session_id}
+        if project_id:
+            where.append("spans.project_id = %(project_id)s")
+            params["project_id"] = str(project_id)
+        if pids is not None:
+            where.append("spans.project_id IN %(pids)s")
+            params["pids"] = pids
+        where_sql = " AND ".join(where)
+
+        select_sql, read_params = self._bounded_select(
+            params, limit, io_max_chars, self._SESSION_BOUNDED_UNUSED_COLUMNS
+        )
+        # Fixed column names and SQL fragments; every value is a parameter.
+        rows = self._client.query(
+            f"SELECT {select_sql} FROM spans FINAL "  # noqa: S608 - fixed SQL
+            f"{remap_join} "
+            f"WHERE {where_sql} "
+            f"ORDER BY {self._EVIDENCE_RANK_SQL}, start_time DESC, id "
+            "LIMIT %(limit)s",
+            parameters=read_params,
+        ).result_rows
+        total = len(rows)
+        if len(rows) >= limit:
+            counted = self._client.query(
+                "SELECT count() FROM spans FINAL "  # noqa: S608 - fixed SQL
+                f"{remap_join} WHERE {where_sql}",
+                parameters=params,
+            ).result_rows
+            if counted:
+                total = max(int(counted[0][0]), len(rows))
+        return self._bounded_result(
+            rows,
+            total,
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+            io_chars=read_params.get("io_chars"),
+        )
+
+    @staticmethod
+    def _bounded_select(
+        params: dict[str, Any],
+        limit: int,
+        io_max_chars: int | None,
+        unused: frozenset[str],
+    ) -> tuple[str, dict[str, Any]]:
+        """The projection and parameters of a capped eval-context read: the
+        heavy JSON columns and ``unused`` stubbed to '', input/output cut to
+        ``io_max_chars`` in ClickHouse (``substringUTF8``)."""
+        columns = []
+        for col in _active_read_columns():
+            if col in _HEAVY_COLUMNS or col in unused:
+                columns.append("''")
+            elif io_max_chars is not None and col in ("input", "output"):
+                columns.append(f"substringUTF8({col}, 1, %(io_chars)s)")
+            else:
+                columns.append(col)
+        read_params = {**params, "limit": limit}
+        if io_max_chars is not None:
+            read_params["io_chars"] = max(int(io_max_chars), 1)
+        return ", ".join(columns), read_params
+
+    def _bounded_result(
+        self, rows, total: int, *, scope: _ReadScope, io_chars: int | None
+    ) -> BoundedSpanList:
+        """Hydrate a capped read's rows, cut them to ``io_chars`` and return
+        them in ``start_time, id`` order."""
+        spans = list(
+            self._hydrate_chspans([_row_to_chspan(r) for r in rows], scope=scope)
+        )
+        if io_chars is not None:
+            # Hydration refills trajectory-stored rows in full; cut them to
+            # the same bound so no caller holds more than the read asked for.
+            spans = [_clip_span_io_fields(s, io_chars) for s in spans]
+        undated = datetime.min.replace(tzinfo=UTC)
+        spans.sort(
+            key=lambda s: (
+                s.start_time is None,
+                s.start_time or undated,
+                str(s.id),
+            )
+        )
+        return BoundedSpanList(spans=spans, total=total)
+
+    def list_by_trace_bounded(
+        self,
+        trace_id: str,
+        *,
+        limit: int,
+        io_max_chars: int | None = None,
+        project_id: str | None = None,
+        project_ids: Iterable[str] | None = None,
+    ) -> BoundedSpanList:
+        """``list_by_trace`` capped at ``limit`` rows, for eval contexts.
+
+        Same rows, tenant scope and FINAL settings as ``list_by_trace``, with
+        the differences of ``list_by_session_bounded``: the heavy JSON columns
+        come back as ''; ``io_max_chars`` cuts ``input`` / ``output`` in
+        ClickHouse (and trajectory-stored rows after hydration); past
+        ``limit`` the spans kept are tool spans first, then ERROR spans, then
+        other non-LLM spans, then LLM / embedding spans, newest first within
+        each group; ``total`` is the uncapped row count, counted only when the
+        cap was reached. Spans come back in ``start_time, id`` order.
+        """
+        pids = _scope_project_ids(project_ids)
+        _require_scope("list_by_trace_bounded", project_id=project_id, project_ids=pids)
+        limit = max(int(limit), 0)
+        if pids is not None and not pids:
+            return BoundedSpanList(spans=[], total=0)
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
+        where = ["trace_id = %(trace_id)s"]
+        params: dict[str, Any] = {"trace_id": trace_id}
+        if project_id:
+            where.append("project_id = %(pid)s")
+            params["pid"] = str(project_id)
+        if pids is not None:
+            where.append("project_id IN %(pids)s")
+            params["pids"] = pids
+        where_sql = " AND ".join(where)
+        select_sql, read_params = self._bounded_select(
+            params, limit, io_max_chars, frozenset()
+        )
+        # Fixed column names and SQL fragments; every value is a parameter.
+        rows = self._client.query(
+            f"SELECT {select_sql} FROM spans FINAL "  # noqa: S608 - fixed SQL
+            f"WHERE {where_sql} "
+            f"ORDER BY {self._EVIDENCE_RANK_SQL}, start_time DESC, id "
+            "LIMIT %(limit)s",
+            parameters=read_params,
+            settings=_FINAL_SKIP_INDEX_SETTINGS,
+        ).result_rows
+        total = len(rows)
+        if len(rows) >= limit:
+            counted = self._client.query(
+                "SELECT count() FROM spans FINAL "  # noqa: S608 - fixed SQL
+                f"WHERE {where_sql}",
+                parameters=params,
+                settings=_FINAL_SKIP_INDEX_SETTINGS,
+            ).result_rows
+            if counted:
+                total = max(int(counted[0][0]), len(rows))
+        return self._bounded_result(
+            rows,
+            total,
+            scope=_ReadScope.of(project_id=project_id, project_ids=pids),
+            io_chars=read_params.get("io_chars"),
         )
 
     # ─── Bulk fetch by trace ids ──────────────────────────────────────────────
@@ -2697,9 +2949,9 @@ class CHSpanReader:
         Ordered so the first parentless span per trace wins."""
         if not trace_ids:
             return {}
+        # No is_deleted predicate — see _FINAL_SKIP_INDEX_SETTINGS.
         where = [
             "trace_id IN %(trace_ids)s",
-            "is_deleted = 0",
             "(parent_span_id IS NULL OR parent_span_id = '')",
         ]
         params: dict[str, Any] = {"trace_ids": tuple(trace_ids)}
@@ -2707,11 +2959,12 @@ class CHSpanReader:
             where.append("project_id IN %(project_ids)s")
             params["project_ids"] = tuple(project_ids)
         rows = self._client.query(
-            "SELECT id, toString(trace_id) AS trace_id, "
-            "toString(project_id) AS project_id FROM spans FINAL "
+            "SELECT id, toString(trace_id) AS trace_id_str, "
+            "toString(project_id) AS project_id_str FROM spans FINAL "
             f"WHERE {' AND '.join(where)} "
             "ORDER BY trace_id, start_time, id",
             parameters=params,
+            settings=_FINAL_SKIP_INDEX_SETTINGS,
         ).result_rows
 
         def _norm(v: Any) -> str | None:
@@ -2764,7 +3017,7 @@ class CHSpanReader:
         # below ClickHouse's default max_query_size for large Feed clusters.
         for start in range(0, len(trace_ids), _FEED_TRACE_BATCH_SIZE):
             rows = self._client.query(
-                f"SELECT toString(trace_id) AS trace_id, toString({resolved_ts}) AS tsid "
+                f"SELECT toString(trace_id) AS trace_id_str, toString({resolved_ts}) AS tsid "
                 f"FROM spans FINAL {join} "
                 f"WHERE {' AND '.join(where)} "
                 "ORDER BY trace_id, start_time, id",

@@ -24,6 +24,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import DEACTIVATION_SOURCE_STAFF
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
+from tfc.middleware.workspace_context import set_workspace_context
 
 
 def assert_unknown_field(response, field_name):
@@ -241,6 +242,7 @@ class TestLogoutAPI:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestPasswordResetAPI:
     """Tests for password reset endpoints."""
 
@@ -263,9 +265,8 @@ class TestPasswordResetAPI:
                 "accounts.views.signup.oss_reset_link_in_response",
                 return_value=False,
             ),
-            patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
-            patch("accounts.views.signup.logger") as logger,
+            patch("accounts.services.password_reset.email_helper") as mail,
+            patch("accounts.services.password_reset.logger") as logger,
         ):
             response = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -277,6 +278,7 @@ class TestPasswordResetAPI:
         mail.assert_called_once()
         context = mail.call_args[0][2]
         logged = str(logger.mock_calls)
+        assert user.email not in logged
         assert context["token"] not in logged
         assert context["uid"] not in logged
         assert "/auth/jwt/verify/" not in logged
@@ -1231,6 +1233,8 @@ class TestUpdateUserFullName:
         client = APIClient()
         client.force_authenticate(user=user)
         user_id = user.id
+        # The fixture user is the deletion target, not the membership audit actor.
+        set_workspace_context(user=None)
         user.delete()
 
         response = client.post(
@@ -1418,12 +1422,13 @@ class TestAccountTakeoverVulnerabilityFixed:
         self, api_client, user
     ):
         """Signup must reject when target email exists, regardless of update_true."""
+        original_name = user.name
         with capture_logs() as records:
             response = api_client.post(
                 "/accounts/signup/",
                 {
                     "email": user.email,
-                    "full_name": "Test User",
+                    "full_name": "Attacker Overwrite",
                     "company_name": "",
                     "update_true": True,
                     "old_email": user.email,
@@ -1433,10 +1438,13 @@ class TestAccountTakeoverVulnerabilityFixed:
                 REMOTE_ADDR="192.0.2.5",
                 HTTP_X_FORWARDED_FOR="198.51.100.4",
             )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_200_OK
         assert [
             r["ip"] for r in records if r["event"] == "signup_blocked_update_attempt"
         ] == ["192.0.2.5"]
+        user.refresh_from_db()
+        assert user.name == original_name
+        assert user.name != "Attacker Overwrite"
 
     def test_old_email_param_is_stripped(self, api_client, user):
         """The old_email parameter must be stripped and never reach first_signup."""
@@ -1630,6 +1638,7 @@ class TestPasswordResetConfirmHappyPath:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestPasswordResetConfirmAcceptsOnlyResetLinks:
     """Only a token minted for a reset link sets a password, and only once."""
 
@@ -1711,18 +1720,23 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
         reset_row.refresh_from_db()
         assert reset_row.is_active is True
 
-    def test_an_issued_reset_link_sets_the_password_once(self, api_client, user):
-        from django.contrib.auth.hashers import check_password
+    @staticmethod
+    def _issue(api_client, user):
         from django.core.cache import cache
 
-        from accounts.authentication import decrypt_message
-        from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+        from accounts.views.signup import _password_reset_email_hash
 
-        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        email_hash = _password_reset_email_hash(user.email)
+        cache.delete_many(
+            [
+                "rate_limit_127.0.0.1",
+                "rate_limit_requests_127.0.0.1",
+                f"pw_reset:cooldown:{email_hash}",
+            ]
+        )
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
-            patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             issued = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -1730,7 +1744,142 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
                 format="json",
             )
         assert issued.status_code == status.HTTP_200_OK, issued.content
-        token: str = mail.call_args[0][2]["token"]
+        return mail.call_args[0][2]["token"]
+
+    @pytest.mark.parametrize("minutes, expected_status", [(59, 200), (61, 403)])
+    def test_an_issued_reset_link_lasts_one_hour(
+        self, api_client, user, minutes, expected_status
+    ):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import AuthToken
+
+        token = self._issue(api_client, user)
+        AuthToken.objects.filter(pk=decrypt_message(token)["id"]).update(
+            last_used_at=timezone.now() - timedelta(minutes=minutes)
+        )
+
+        response = self._confirm(api_client, user, token)
+
+        assert response.status_code == expected_status
+        user.refresh_from_db()
+        password = self.NEW_PASSWORD if expected_status == 200 else self.OLD_PASSWORD
+        assert user.check_password(password)
+
+    def test_only_the_latest_link_for_the_account_works(
+        self, api_client, user, second_user
+    ):
+        other = self._issue(api_client, second_user)
+        first = self._issue(api_client, user)
+        second = self._issue(api_client, user)
+
+        assert self._confirm(api_client, user, first).status_code == 403
+        assert self._confirm(api_client, user, second).status_code == 200
+        assert self._confirm(api_client, second_user, other).status_code == 200
+        user.refresh_from_db()
+        assert user.check_password(self.NEW_PASSWORD)
+
+    def test_account_saves_that_keep_the_password_preserve_the_link(
+        self, api_client, user
+    ):
+        token = self._issue(api_client, user)
+        user.name = "Renamed Member"
+        user.save()
+        user.set_password("Unsaved-Synthetic-Pass-5781!")
+        user.save(update_fields=iter(["name"]))
+
+        assert self._confirm(api_client, user, token).status_code == 200
+
+    def test_signed_in_password_change_retires_a_link(self, client, api_client, user):
+        from django.urls import reverse
+
+        user.is_staff = True
+        user.save(update_fields=["is_staff"])
+        assert client.login(email=user.email, password=self.OLD_PASSWORD)
+        token = self._issue(api_client, user)
+        chosen = "Changed-Synthetic-Pass-7531!"
+        changed = client.post(
+            reverse("admin:password_change"),
+            {
+                "old_password": self.OLD_PASSWORD,
+                "new_password1": chosen,
+                "new_password2": chosen,
+            },
+        )
+        assert changed.status_code == 302
+        assert changed.url == reverse("admin:password_change_done")
+
+        assert self._confirm(api_client, user, token).status_code == 403
+        user.refresh_from_db()
+        assert user.check_password(chosen)
+
+    def test_setting_an_invitation_password_retires_a_link(self, api_client, user):
+        from django.utils import timezone
+        from django.utils.encoding import force_bytes
+        from django.utils.http import urlsafe_base64_encode
+
+        from accounts.authentication import generate_encrypted_message
+        from accounts.invite_tokens import invite_token_generator
+        from accounts.models.auth_token import (
+            PASSWORD_RESET_ORIGIN,
+            PASSWORD_RESET_PURPOSE,
+            AuthToken,
+            AuthTokenType,
+        )
+        from accounts.models.organization_invite import OrganizationInvite
+        from tfc.constants.levels import Level
+
+        invited = User.objects.create(
+            email="invited-retire-link@example.com",
+            name="Invited Retire",
+            organization=user.organization,
+            invited_by=user,
+            is_active=False,
+        )
+        reset_row = AuthToken.objects.create(
+            user=invited,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+            auth_origin=PASSWORD_RESET_ORIGIN,
+        )
+        token = generate_encrypted_message(
+            {
+                "user_id": str(invited.id),
+                "id": str(reset_row.id),
+                "purpose": PASSWORD_RESET_PURPOSE,
+            }
+        )
+        OrganizationInvite.objects.create(
+            organization=user.organization,
+            target_email=invited.email,
+            invited_by=user,
+            level=Level.MEMBER,
+        )
+        uid = urlsafe_base64_encode(force_bytes(invited.pk))
+        invitation = invite_token_generator.make_token(invited)
+        chosen = "Invitation-Synthetic-Pass-7319!"
+        accepted = api_client.post(
+            f"/accounts/accept-invitation/{uid}/{invitation}/",
+            {"new_password": chosen, "repeat_password": chosen},
+            format="json",
+        )
+        assert accepted.status_code == 200, accepted.content
+
+        assert self._confirm(api_client, invited, token).status_code == 403
+        invited.refresh_from_db()
+        assert invited.check_password(chosen)
+
+    def test_an_issued_reset_link_sets_the_password_once(self, api_client, user):
+        from django.contrib.auth.hashers import check_password
+
+        from accounts.authentication import decrypt_message
+        from accounts.models.auth_token import PASSWORD_RESET_PURPOSE
+
+        token = self._issue(api_client, user)
         assert decrypt_message(token)["purpose"] == PASSWORD_RESET_PURPOSE
 
         first = self._confirm(api_client, user, token)
@@ -1849,6 +1998,7 @@ class TestResetRowsNeverSignIn:
             status.HTTP_403_FORBIDDEN,
         ), response.content
 
+    @pytest.mark.usefixtures("deliver_reset_mail_inline")
     def test_an_issued_reset_row_carries_the_reset_origin(self, api_client, user):
         from django.core.cache import cache
 
@@ -1858,8 +2008,7 @@ class TestResetRowsNeverSignIn:
         cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
-            patch("accounts.views.signup.track_mixpanel_event"),
-            patch("accounts.views.signup.email_helper") as mail,
+            patch("accounts.services.password_reset.email_helper") as mail,
         ):
             issued = api_client.post(
                 "/accounts/password-reset-initiate/",
@@ -2022,6 +2171,55 @@ class TestActivateAccountRateLimit:
 
         api_client.get(url, REMOTE_ADDR=ip)
         assert cache.get(f"activate_account_rate:{ip}") == 1
+
+    def test_overlapping_attempts_share_the_last_slot(self, api_client, db):
+        """With one attempt left, an attempt counted while this one is admitted
+        takes the slot: this one is refused before the account is read."""
+        from django.core.cache import cache
+
+        from accounts.views import signup
+
+        user = self._inactive_user(db)
+        url = self._activation_url(user)
+        ip = "10.20.30.1"
+        key = f"activate_account_rate:{ip}"
+        cache.set(key, 9, timeout=60)
+
+        class OverlappingAttempt:
+            """The real cache; another request's attempt is counted right
+            after this request first touches the counter."""
+
+            landed = False
+
+            def __getattr__(self, name):
+                operation = getattr(cache, name)
+
+                def call(*args, **kwargs):
+                    result = operation(*args, **kwargs)
+                    if not self.landed and args and args[0] == key:
+                        self.landed = True
+                        cache.incr(key)
+                    return result
+
+                return call
+
+        with (
+            patch.object(signup, "cache", OverlappingAttempt()),
+            # Decoding the link is the step right before the account lookup.
+            patch.object(
+                signup,
+                "urlsafe_base64_decode",
+                wraps=signup.urlsafe_base64_decode,
+            ) as decoded,
+        ):
+            response = api_client.get(url, REMOTE_ADDR=ip)
+
+        assert response.status_code == status.HTTP_429_TOO_MANY_REQUESTS
+        decoded.assert_not_called()
+        user.refresh_from_db()
+        assert user.is_active is False
+        # The refused attempt is given back; the other one keeps its slot.
+        assert cache.get(key) == 10
 
     def test_rate_limit_ignores_x_forwarded_for_without_listed_proxy(
         self, api_client, db, settings, monkeypatch
@@ -2355,8 +2553,7 @@ class TestPasswordResetConfirmEdgeCases:
             user=user,
             auth_type=AuthTokenType.ACCESS.value,
             is_active=True,
-            last_used_at=timezone.now()
-            - timedelta(days=3),  # 3 days ago (exceeds 2-day limit)
+            last_used_at=timezone.now() - timedelta(days=3),
         )
         token = _reset_token(str(user.id), str(access.id))
         uidb64 = urlsafe_base64_encode(force_bytes(user.pk))
@@ -2741,6 +2938,7 @@ class TestAcceptInvitationEdgeCases:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestInitiatePasswordResetSSO:
     """POST /accounts/password-reset-initiate/ for an SSO organization's user."""
 
@@ -2757,7 +2955,7 @@ class TestInitiatePasswordResetSSO:
         )
 
         unknown = "reset-nobody@futureagi.com"
-        with patch("accounts.views.signup.email_helper") as mail:
+        with patch("accounts.services.password_reset.email_helper") as mail:
             response = api_client.post(
                 "/accounts/password-reset-initiate/",
                 {"email": user.email},
@@ -2806,7 +3004,8 @@ def no_outbound_email():
         patch("accounts.utils.process_post_registration"),
         patch("accounts.utils.track_mixpanel_event"),
         patch("accounts.utils.mixpanel_tracker"),
-        patch("accounts.views.signup.track_mixpanel_event"),
+        patch("accounts.services.password_reset.email_helper", mail),
+        patch("accounts.services.password_reset.track_mixpanel_event"),
     ):
         yield mail
 
@@ -3048,8 +3247,14 @@ class TestOssPasswordResetLink:
 
     @pytest.fixture(autouse=True)
     def _link_in_response(self):
-        with patch.dict(os.environ, {"OSS_RETURN_PASSWORD_RESET_LINK": "true"}):
+        from accounts.services.password_reset import send_password_reset_email
+
+        with (
+            patch.dict(os.environ, {"OSS_RETURN_PASSWORD_RESET_LINK": "true"}),
+            patch.object(send_password_reset_email, "apply_async") as send,
+        ):
             yield
+            send.assert_not_called()
 
     def test_link_is_returned_in_the_response(
         self, api_client, user, no_outbound_email
@@ -3132,9 +3337,162 @@ class TestOssPasswordResetLink:
 
         assert first != second
 
+    def test_a_new_reset_invalidates_the_previous_link(
+        self, api_client, user, no_outbound_email
+    ):
+        """An older reset link must not still change the password after a
+        newer one was requested."""
+        from django.contrib.auth.hashers import check_password
+        from django.urls import reverse
+
+        def confirm_path(reset_link):
+            marker = "/auth/jwt/verify/"
+            uid_token = reset_link.split(marker, 1)[1]
+            uidb64, token = uid_token.split("/", 1)
+            return reverse(
+                "reset-password-confirm",
+                kwargs={"uidb64": uidb64, "token": token},
+            )
+
+        with _oss():
+            first = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+            second = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+
+        stale = api_client.post(
+            confirm_path(first),
+            {
+                "new_password": "StaleResetPass123!",
+                "repeat_password": "StaleResetPass123!",
+            },
+            format="json",
+        )
+        assert stale.status_code == status.HTTP_403_FORBIDDEN, stale.content
+        user.refresh_from_db()
+        assert not check_password("StaleResetPass123!", user.password)
+
+        newest = api_client.post(
+            confirm_path(second),
+            {
+                "new_password": "NewestResetPass123!",
+                "repeat_password": "NewestResetPass123!",
+            },
+            format="json",
+        )
+        assert newest.status_code == status.HTTP_200_OK, newest.content
+        user.refresh_from_db()
+        assert check_password("NewestResetPass123!", user.password)
+
+    def test_a_reset_request_leaves_a_live_session_signed_in(
+        self, api_client, user, no_outbound_email
+    ):
+        """The reset secret shares the ACCESS type with a session. Asking for
+        a reset must not sign that session out."""
+        from django.core.cache import cache
+        from django.utils import timezone
+
+        from accounts.authentication import generate_encrypted_message
+        from accounts.models.auth_token import AuthToken, AuthTokenType
+
+        session = AuthToken.objects.create(
+            user=user,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+        )
+        session_secret = generate_encrypted_message(
+            {"user_id": str(user.id), "id": str(session.id)}
+        )
+        cache.set(f"access_token_{session.id}", {"token": session_secret, "user": user})
+
+        with _oss():
+            response = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            )
+
+        assert response.status_code == status.HTTP_200_OK
+        session.refresh_from_db()
+        assert session.is_active is True
+        assert cache.get(f"access_token_{session.id}") is not None
+
+    def test_signing_in_again_retires_an_outstanding_reset_link(
+        self, api_client, user, no_outbound_email
+    ):
+        from urllib.parse import urlparse
+
+        from accounts.services.token_service import issue_tokens
+
+        with _oss():
+            link = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+
+        issue_tokens(user)
+        uid_token = urlparse(link).path.split("/auth/jwt/verify/", 1)[1]
+        uidb64, token = uid_token.split("/", 1)
+        stale = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+            {
+                "new_password": "AfterLoginReset123!",
+                "repeat_password": "AfterLoginReset123!",
+            },
+            format="json",
+        )
+        assert stale.status_code == status.HTTP_403_FORBIDDEN, stale.content
+
+    def test_password_login_retires_an_outstanding_reset_link(
+        self, api_client, user, no_outbound_email
+    ):
+        """POST /accounts/token/ mints the session itself. It must retire the
+        reset link, not only the helper that other sign-in paths call."""
+        from urllib.parse import urlparse
+
+        from django.contrib.auth.hashers import check_password
+
+        with _oss():
+            link = api_client.post(
+                "/accounts/password-reset-initiate/",
+                {"email": user.email},
+                format="json",
+            ).json()["result"]["reset_link"]
+
+        login = api_client.post(
+            "/accounts/token/",
+            {"email": user.email, "password": "testpassword123"},
+            format="json",
+        )
+        assert login.status_code == status.HTTP_200_OK, login.content
+        assert "access" in login.json()
+
+        uid_token = urlparse(link).path.split("/auth/jwt/verify/", 1)[1]
+        uidb64, token = uid_token.split("/", 1)
+        stale = api_client.post(
+            f"/accounts/password-reset-confirm/{uidb64}/{token}/",
+            {
+                "new_password": "AfterPasswordLogin123!",
+                "repeat_password": "AfterPasswordLogin123!",
+            },
+            format="json",
+        )
+        assert stale.status_code == status.HTTP_403_FORBIDDEN, stale.content
+        user.refresh_from_db()
+        assert not check_password("AfterPasswordLogin123!", user.password)
+
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestCloudPasswordResetUnchanged:
     def test_cloud_emails_the_link_and_does_not_return_it(
         self, api_client, user, no_outbound_email
@@ -3199,6 +3557,7 @@ class TestOssResetUnavailableMessage:
 
 @pytest.mark.integration
 @pytest.mark.api
+@pytest.mark.usefixtures("deliver_reset_mail_inline")
 class TestOssPasswordResetByEmail:
     """A self-hosted install with email delivery configured mails the reset
     link like Cloud does; without it, the answer names the recovery command."""
@@ -3423,7 +3782,6 @@ class TestWorkEmailGate:
     @pytest.mark.parametrize(
         ("domain", "expected_name"),
         [
-            ("\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM", ""),
             ("provider.example.invalid", ""),
             ("inbox.mailinator.com", ""),
             ("example.com", ""),
@@ -3441,6 +3799,22 @@ class TestWorkEmailGate:
         assert is_work_email(address) is bool(expected_name)
         user = first_signup(_first_signup_payload(address))
         assert user.organization.name == expected_name
+
+    @pytest.mark.usefixtures("listed_example_provider")
+    def test_a_domain_folding_to_a_free_provider_is_refused(
+        self, db, no_outbound_email, monkeypatch
+    ):
+        """A fullwidth spelling of a free provider is not a work address, and
+        sign-up refuses the domain outright instead of storing its fold."""
+        from accounts.models import User
+        from accounts.utils import first_signup, is_work_email
+
+        monkeypatch.setenv("ALLOW_ANY_EMAIL", "true")
+        address = "member@\N{FULLWIDTH LATIN SMALL LETTER I}Cloud.COM"
+        assert is_work_email(address) is False
+        with pytest.raises(ValueError, match="folding"):
+            first_signup(_first_signup_payload(address))
+        assert not User.objects.filter(email__iexact="member@icloud.com").exists()
 
     @pytest.mark.parametrize(
         "dot",
@@ -3614,7 +3988,11 @@ class TestAuthLinkBuilders:
         assert "/auth/jwt/invitation/accept/" in build_invite_accept_link(user)
         assert "/auth/jwt/verify/" in build_password_reset_link("u", "t")
 
-    @override_settings(APP_URL="localhost:3000", APP_BASE_URL="http://localhost:3000")
+    @override_settings(
+        APP_URL="localhost:3000",
+        APP_BASE_URL="http://localhost:3000",
+        FRONTEND_BASE_URL="",
+    )
     def test_links_carry_a_scheme(self):
         """APP_URL is a bare host; a link built from it alone
         (``localhost:3000/auth/...``) does not open from a copied invite."""
@@ -3628,6 +4006,18 @@ class TestAuthLinkBuilders:
         )
         assert build_password_reset_link("UID123", "TOKEN456") == (
             "http://localhost:3000/auth/jwt/verify/UID123/TOKEN456"
+        )
+
+    @override_settings(
+        APP_BASE_URL="http://internal-backend:8000",
+        FRONTEND_BASE_URL="https://app.example.test/",
+    )
+    def test_reset_link_uses_configured_public_frontend_origin(self):
+        """build_password_reset_link prefers FRONTEND_BASE_URL over APP_BASE_URL."""
+        from accounts.utils import build_password_reset_link
+
+        assert build_password_reset_link("UID123", "TOKEN456") == (
+            "https://app.example.test/auth/jwt/verify/UID123/TOKEN456"
         )
 
 

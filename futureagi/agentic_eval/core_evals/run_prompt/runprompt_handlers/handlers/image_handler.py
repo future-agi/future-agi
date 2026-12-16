@@ -26,6 +26,7 @@ from model_hub.utils.custom_model_credentials import (
     check_litellm_payload_credentials,
     require_string_api_key,
 )
+from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from tfc.utils.storage import upload_image_to_s3
 
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
@@ -206,12 +207,25 @@ class ImageHandler(BaseModelHandler):
             image_params["api_key"] = require_string_api_key(api_key)
             if api_key.get("api_base"):
                 image_params["api_base"] = api_key["api_base"]
+            if api_key.get("aws_region_name"):
+                image_params["aws_region_name"] = api_key["aws_region_name"]
         elif api_key:
             image_params["api_key"] = api_key
         has_credential = api_key not in (None, "")
         if has_credential and self.context.provider:
             # A saved key always goes to its own provider.
             image_params["custom_llm_provider"] = self.context.provider
+        if (
+            has_credential
+            and str(self.context.provider or "").strip().lower().startswith("bedrock")
+            and not image_params.get("aws_region_name")
+        ):
+            from model_hub.utils.custom_model_credentials import (
+                AWS_CREDENTIALS_REQUIRED,
+                CustomModelCredentialError,
+            )
+
+            raise CustomModelCredentialError(AWS_CREDENTIALS_REQUIRED)
         check_litellm_payload_credentials(
             image_params, self.context.provider, org_credential=has_credential
         )
@@ -262,7 +276,14 @@ class ImageHandler(BaseModelHandler):
 
         # Call litellm image_generation
         try:
-            response = litellm.image_generation(**image_params, drop_params=True)
+            with guarded_litellm_client(
+                image_params,
+                provider=self.context.provider,
+                operation="image_generation",
+            ) as client_kwargs:
+                response = litellm.image_generation(
+                    **image_params, drop_params=True, **client_kwargs
+                )
         except Exception as e:
             # The provider's error text can quote the credentials it rejected.
             self.logger.error(

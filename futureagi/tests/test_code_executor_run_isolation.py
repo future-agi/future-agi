@@ -11,6 +11,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import types
 from pathlib import Path
@@ -83,6 +84,16 @@ def mounts(argv):
     ]
 
 
+def flag_values(argv, flag):
+    """Values passed to `flag` before `--` in an nsjail argv."""
+    jail_args = argv[: argv.index("--")]
+    return [
+        value
+        for opt, value in zip(jail_args, jail_args[1:], strict=False)
+        if opt == flag
+    ]
+
+
 def own_run_dir(argv):
     """The host directory the command mounts at /sandbox."""
     sources = [
@@ -95,8 +106,8 @@ def own_run_dir(argv):
 
 
 class Jail:
-    """Stands in for subprocess.run: records each nsjail command and what its
-    run directory holds while the run is going."""
+    """Stands in for _run_nsjail_bounded: records each nsjail command and what
+    its run directory holds while the run is going."""
 
     def __init__(self, executor, barrier=None, error=None):
         self.executor = executor
@@ -126,7 +137,7 @@ class Jail:
             self.barrier.wait(timeout=10)
         if self.error is not None:
             raise self.error
-        return types.SimpleNamespace(stdout=SUCCESS, stderr="", returncode=0)
+        return (SUCCESS, "", 0, False)
 
 
 def marker_of(call, language):
@@ -152,7 +163,7 @@ def assert_sees_only_its_own_run(executor, language, this, other):
     # other run's directory and not the base they share.
     assert mounts(argv) == [
         ("-R", "/"),
-        ("-T", "/tmp:size=16777216"),
+        ("-m", "none:/tmp:tmpfs:size=16777216"),
         ("-R", f"{run_dir}:/sandbox"),
     ]
     assert not any(other["run_dir"] in str(item) for item in argv)
@@ -168,7 +179,7 @@ def assert_sees_only_its_own_run(executor, language, this, other):
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_each_run_mounts_only_its_own_directory(executor, language):
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         for marker in MARKERS:
             result = run(executor, language, marker)
             assert result["status"] == "success", result
@@ -190,7 +201,7 @@ def test_overlapping_runs_do_not_see_each_other(executor, language):
     def one(marker):
         results.append(run(executor, language, marker))
 
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         threads = [threading.Thread(target=one, args=(marker,)) for marker in MARKERS]
         for thread in threads:
             thread.start()
@@ -223,7 +234,7 @@ def test_run_directory_is_removed_on_timeout_and_error(
     executor, language, error, message
 ):
     jail = Jail(executor, error=error)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "error"
@@ -237,7 +248,7 @@ def test_run_directory_is_removed_on_timeout_and_error(
 def test_run_directory_is_removed_when_the_script_cannot_be_written(executor, language):
     with (
         mock.patch.object(executor, "_write_script", side_effect=OSError("disk full")),
-        mock.patch.object(executor.subprocess, "run") as jail,
+        mock.patch.object(executor, "_run_nsjail_bounded") as jail,
     ):
         result = run(executor, language, MARKERS[0])
 
@@ -263,3 +274,153 @@ def test_the_shared_base_lies_under_the_directory_each_jail_replaces():
     assert binds == ["/", f"{run_dir}:/sandbox"]
     # The old directory every run shared is gone.
     assert "/sandbox/scripts" not in SERVER.read_text()
+
+
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
+def test_nsjail_runs_enforce_process_budget(executor, language):
+    jail = Jail(executor)
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
+        result = run(executor, language, MARKERS[0])
+
+    assert result["status"] == "success", result
+    (call,) = jail.calls
+    argv = call["argv"]
+    assert "--rlimit_nproc" in argv, argv
+    limit_val = argv[argv.index("--rlimit_nproc") + 1]
+    assert int(limit_val) == executor.FALLBACK_MAX_PROCESSES
+    assert int(limit_val) > 0
+
+
+def test_nsjail_isolates_network_namespace_by_default(monkeypatch):
+    monkeypatch.delenv("CODE_EXECUTOR_ALLOW_NETWORK", raising=False)
+    executor = load_executor()
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1", [], ["python", "/sandbox/eval.py"]
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" not in jail_args
+    assert "--disable_clone_newnet" not in jail_args
+
+
+@pytest.mark.parametrize("flag_value", ["true", "1", "yes"])
+def test_nsjail_allows_network_only_when_explicitly_enabled(monkeypatch, flag_value):
+    monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", flag_value)
+    executor = load_executor()
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1", [], ["python", "/sandbox/eval.py"]
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "-N" in jail_args
+
+
+@pytest.mark.parametrize("allow_network", [None, "true"])
+def test_nsjail_blocks_user_created_network_namespaces(monkeypatch, allow_network):
+    if allow_network is None:
+        monkeypatch.delenv("CODE_EXECUTOR_ALLOW_NETWORK", raising=False)
+    else:
+        monkeypatch.setenv("CODE_EXECUTOR_ALLOW_NETWORK", allow_network)
+    executor = load_executor()
+    argv = executor._nsjail_command(
+        "/sandbox/runs/run-1", [], ["python", "/sandbox/eval.py"]
+    )
+    jail_args = argv[: argv.index("--")]
+    assert "--seccomp_string" in jail_args
+    policy = jail_args[jail_args.index("--seccomp_string") + 1]
+    assert "unshare" in policy
+    assert "setns" in policy
+    assert "clone_flags" in policy
+    assert "SYSCALL[435]" in policy
+    assert "0x50000000" in policy
+    assert "DEFAULT ALLOW" in policy
+
+
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
+def test_nsjail_runs_apply_namespace_seccomp_policy(executor, language):
+    jail = Jail(executor)
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
+        result = run(executor, language, MARKERS[0])
+
+    assert result["status"] == "success", result
+    (call,) = jail.calls
+    argv = call["argv"]
+    jail_args = argv[: argv.index("--")]
+    assert "--seccomp_string" in jail_args
+    policy = jail_args[jail_args.index("--seccomp_string") + 1]
+    assert policy == executor._NSJAIL_SECCOMP_POLICY
+
+
+@pytest.mark.parametrize("language", sorted(LAUNCHERS))
+def test_nsjail_mounts_writable_tmpfs_and_sets_tmp_cwd_and_env(
+    executor, language, monkeypatch
+):
+    monkeypatch.setenv("HOME", "/host/home")
+    monkeypatch.setenv("TMPDIR", "/host/tmp")
+    monkeypatch.setenv("HOST_SECRET", "must-not-leak")
+    jail = Jail(executor)
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
+        result = run(executor, language, MARKERS[0])
+
+    assert result["status"] == "success", result
+    (call,) = jail.calls
+    argv = call["argv"]
+    jail_args = argv[: argv.index("--")]
+    # -T only takes a mount path (no :size=...); -m mounts the sized tmpfs at /tmp.
+    assert "-T" not in jail_args
+    assert "--tmpfsmount" not in jail_args
+    assert ("-m", "none:/tmp:tmpfs:size=16777216") in mounts(argv)
+    # Jailed process starts in /tmp, not read-only "/", and points HOME/TMPDIR there.
+    assert flag_values(argv, "-D") == ["/tmp"]
+    assert flag_values(argv, "-E") == ["TMPDIR=/tmp", "HOME=/tmp"]
+    assert "-e" not in jail_args
+    assert "--keep_env" not in jail_args
+    assert "/host/home" not in " ".join(jail_args)
+    assert "/host/tmp" not in " ".join(jail_args)
+    assert "must-not-leak" not in " ".join(jail_args)
+
+
+def test_fallback_eval_writes_temp_files_when_cwd_and_home_are_readonly(
+    monkeypatch, tmp_path
+):
+    readonly_dir = tmp_path / "readonly"
+    readonly_dir.mkdir()
+    writable_tmp = tmp_path / "writable-tmp"
+    writable_tmp.mkdir()
+    readonly_dir.chmod(0o555)
+    try:
+        monkeypatch.chdir(readonly_dir)
+        monkeypatch.setenv("HOME", str(readonly_dir))
+        monkeypatch.setenv("TMPDIR", str(writable_tmp))
+        monkeypatch.setattr(tempfile, "tempdir", None)
+
+        executor = load_executor()
+        code = (
+            "import os, tempfile\n"
+            "def evaluate(**kwargs):\n"
+            "    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:\n"
+            "        tmp.write('ok')\n"
+            "        tmp_path = tmp.name\n"
+            "    with open('relative.txt', 'w') as rel:\n"
+            "        rel.write('ok')\n"
+            "    home_file = os.path.expanduser('~/home.txt')\n"
+            "    with open(home_file, 'w') as home:\n"
+            "        home.write('ok')\n"
+            "    return {\n"
+            "        'result': 1.0,\n"
+            "        'paths': [\n"
+            "            os.path.realpath(tmp_path),\n"
+            "            os.path.realpath('relative.txt'),\n"
+            "            os.path.realpath(home_file),\n"
+            "        ],\n"
+            "    }\n"
+        )
+        result = executor._execute_python_fallback(code, {}, 10)
+    finally:
+        readonly_dir.chmod(0o755)
+
+    assert result["status"] == "success", result
+    written = result["data"]["paths"]
+    assert len(written) == 3
+    expected_root = os.path.realpath(writable_tmp)
+    for path in written:
+        assert os.path.commonpath([path, expected_root]) == expected_root
+        assert not os.path.exists(path)

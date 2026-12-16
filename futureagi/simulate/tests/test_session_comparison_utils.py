@@ -360,3 +360,9 @@ class TestFetchComparisonRecordings:
 
         assert result["baseline"] == {"stereo": "https://base.wav"}
         assert result["simulated"] == {"stereo": "https://sim.wav"}
+
+
+@pytest.mark.parametrize("bad_messages", [5, True, False, "not-a-list", {"a": 1}])
+def test_parse_voice_span_transcripts_ignores_non_list_raw_log_messages(bad_messages):
+    attrs = {"raw_log": {"messages": bad_messages}}
+    assert session_comparison.parse_voice_span_transcripts(attrs) == []

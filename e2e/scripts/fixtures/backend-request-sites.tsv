@@ -1,5 +1,6 @@
 # e2e-relative file<TAB>expression<TAB>exact multiplicity<TAB>dispatch/exception category
 # Collector-only helpers and public test doubles do not create another backend context.
+# Bundle uploads wrap the backend first hop; journal reads go only to loopback mock-daytona.
 benchmarks/context-hub/drivers/j1.mjs	attached route.fetch(	1	firstHopOptions
 benchmarks/context-hub/drivers/j1.mjs	factory context=browser	1	browser; not an API context
 benchmarks/context-hub/drivers/j2.mjs	factory context=browser	1	browser; not an API context
@@ -43,6 +44,7 @@ flows/dashboards/catalog-source-parity.spec.ts	factory ingestion=request	1	colle
 flows/dashboards/conversation-attribute-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/derived-metric.spec.ts	factory req=request	1	collector
 flows/dashboards/eval-metric-latest-per-trace.spec.ts	factory req=request	1	collector
+flows/dashboards/eval-score-distribution.spec.ts	factory req=request	1	collector
 flows/dashboards/numeric-attribute-widget.spec.ts	factory ingestion=request	1	collector
 flows/dashboards/preset-burst-requests.spec.ts	binding requestId,request,timestamp	1	CDP Network.requestWillBeSent event data; not an API context
 flows/dashboards/preset-burst-requests.spec.ts	factory context=browser	1	browser; not an API context
@@ -97,6 +99,8 @@ flows/gateway/unpriced-request-cost.spec.ts	factory gateway=request	1	gateway â†
 flows/gateway/unpriced-request-cost.spec.ts	send gateway.get '/-/orgs/configs'	1	reviewed first-hop expression
 flows/gateway/unpriced-request-cost.spec.ts	send gateway.post '/v1/chat/completions'	1	reviewed first-hop expression
 flows/insights-hub/ask-run.spec.ts	factory req=request	1	collector
+flows/journeys/onboarding-org-name-reload.spec.ts	binding page,request	1	backendRequestContext
+flows/journeys/onboarding-org-name-reload.spec.ts	send request.get `${E2E.apiUrl}/accounts/organizations/`	1	reviewed first-hop expression
 flows/knowledge-base/download-boundaries.spec.ts	binding scopeActors:scopes,scopeProbe,request	1	backendRequestContext
 flows/knowledge-base/download-boundaries.spec.ts	send request.get path	6	reviewed first-hop expression
 flows/knowledge-base/file-download.spec.ts	binding scopeActors,browser,request	1	backendRequestContext
@@ -120,7 +124,7 @@ flows/observe/eval-count-tiles.spec.ts	factory req=request	1	collector
 flows/observe/graph-metric-scoping.spec.ts	factory req=request	1	collector
 flows/observe/insights-new-report.spec.ts	factory req=request	1	collector
 flows/observe/list-pagination-boundaries.spec.ts	factory req=request	3	collector
-flows/observe/list-pagination-interaction.spec.ts	factory req=request	4	collector
+flows/observe/list-pagination-interaction.spec.ts	factory req=request	2	collector
 flows/observe/list-pagination.spec.ts	factory req=request	2	collector
 flows/observe/native-accounting-and-source-details.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/native-accounting-filters-and-sorts.spec.ts	binding page,request,actor,probe	1	backendRequestContext
@@ -128,6 +132,12 @@ flows/observe/native-session-accounting-navigation.spec.ts	binding page,request,
 flows/observe/native-trace-desktop-detail.spec.ts	binding page,request,actor,probe	1	backendRequestContext
 flows/observe/observed-catalog.spec.ts	factory req=request	1	collector
 flows/observe/openrouter-usage.parts.ts	factory req=request	1	collector
+flows/observe/project-list-add.spec.ts	factory req=request	1	collector
+flows/observe/project-list-bulk-delete.spec.ts	factory req=request	1	collector
+flows/observe/project-list-filter.spec.ts	factory req=request	1	collector
+flows/observe/project-list-pagination.spec.ts	factory req=request	1	collector
+flows/observe/project-list-sort.spec.ts	factory req=request	1	collector
+flows/observe/project-list-tags.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-bookmark-dates.parts.ts	factory req=request	1	collector
 flows/observe/saved-view-duplicate-name.spec.ts	factory req=request	1	collector
 flows/observe/saved-view-preset-dates-sessions-users.spec.ts	factory req=request	1	collector
@@ -151,9 +161,11 @@ flows/settings/client-libraries.spec.ts	send request.get `${E2E.apiUrl}${USER_IN
 flows/settings/host-update-status.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/settings/host-update-status.spec.ts	send request.fetch `${E2E.apiUrl}${STATUS_PATH}`	1	reviewed first-hop expression
 flows/settings/host-update-status.spec.ts	send request.get `${E2E.apiUrl}${STATUS_PATH}`	4	reviewed first-hop expression
+flows/simulate/bundle-upload.spec.ts	attached page.request	8	undefined
 flows/simulate/evidence-import-from-observe.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-observe-in-drawer.spec.ts	attached page.request	1	collector
 flows/simulate/evidence-import-tenant-scope.spec.ts	binding browser,request,scopeActors,scopeProbe	1	backendRequestContext
+flows/simulate/review-changes-accept-all-failure.spec.ts	attached route.fetch(	1	firstHopOptions
 flows/simulate/sandbox-logs.spec.ts	binding page,actor,request	1	backendRequestContext
 flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${envLogEndpoint}`	2	backendRequestContext
 flows/simulate/sandbox-logs.spec.ts	send request.get `${E2E.apiUrl}${runLogEndpoint}`	1	backendRequestContext
@@ -274,6 +286,3 @@ scripts/journey-check.test.mjs	factory c=browser	3	journey-check test text in st
 scripts/journey-check.test.mjs	factory context=browser	1	journey-check test text in strings; never run
 stack/check-skills-capabilities.ts	factory req=request	1	ApiClient
 stack/skills-failure-screenshot.test.mjs	factory -=browser	2	browser; not an API context
-
-# Bundle uploads wrap the backend first hop; journal reads go only to loopback mock-daytona.
-flows/simulate/bundle-upload.spec.ts	attached page.request	8

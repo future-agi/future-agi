@@ -7,6 +7,8 @@ Nothing here drafts a scenario or starts a run.
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import json
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
@@ -1124,6 +1126,91 @@ def read_repeat_candidates(
     return reads
 
 
+def read_promotion_candidates(
+    evidence_import: EvidenceImport,
+    *,
+    case_ids: Iterable[Any] | None = None,
+    open_only: bool = False,
+    exclude_case_ids: Iterable[Any] = (),
+) -> RepeatReads:
+    """Read, outside the environment's lock, what the sources of every case
+    involved in promoting copies of ``evidence_import``'s departing cases hold
+    now:
+
+    - live originals that ``_held`` may relink a promoted copy to (plus their
+      own promotable copies, via ``read_repeat_candidates``), so a stale
+      original is told from a current one without reading under the lock; and
+    - copies of the same source with competing fingerprints, so
+      ``_promotion_candidates`` can pick the current version without reading
+      under the lock.
+
+    A copy or original that became a candidate after this read has no entry
+    here and is taken as unchanged under the lock, as on the import path."""
+    cases = EvidenceImportCase.objects.filter(evidence_import=evidence_import)
+    if case_ids is not None:
+        leaving_qs = cases.filter(
+            id__in=list(case_ids),
+            status__in=(
+                EvidenceImportCase.Status.DRAFTED,
+                EvidenceImportCase.Status.BLOCKED,
+            ),
+        )
+    elif open_only:
+        leaving_qs = cases.filter(status__in=OPEN_CASE_STATUSES)
+    elif cases.filter(status=EvidenceImportCase.Status.ADDED).exists():
+        leaving_qs = cases.filter(status__in=OPEN_CASE_STATUSES)
+    else:
+        leaving_qs = cases
+    excluded = list(exclude_case_ids)
+    if excluded:
+        leaving_qs = leaving_qs.exclude(id__in=excluded)
+    leaving_ids = list(leaving_qs.values_list("id", flat=True))
+    if not leaving_ids:
+        return RepeatReads()
+    candidates = (
+        EvidenceImportCase.objects.filter(
+            duplicate_of_id__in=leaving_ids,
+            evidence_import__deleted=False,
+        )
+        .exclude(evidence_import=evidence_import)
+        .select_related("evidence_import")
+        .order_by("evidence_import__created_at", "position")
+    )
+    duplicates = [
+        case
+        for case in candidates
+        if str(case.id) not in _relinked_on_reject(case.evidence_import)
+    ]
+    if not duplicates:
+        return RepeatReads()
+    keys = {
+        key
+        for case in duplicates
+        if (key := _source_key(case.evidence_import, case.source_id, case=case))
+    }
+    digests = {case.content_digest for case in duplicates if case.content_digest}
+    reads = read_repeat_candidates(
+        evidence_import.environment_id,
+        keys=keys,
+        digests=digests,
+        exclude_ids=leaving_ids,
+    )
+    groups: dict[Any, list[EvidenceImportCase]] = defaultdict(list)
+    for case in duplicates:
+        key = _source_key(case.evidence_import, case.source_id, case=case)
+        groups[key or case.id].append(case)
+    competing = [
+        case
+        for group in groups.values()
+        if len({case.digest for case in group}) > 1
+        for case in group
+        if case.id not in reads.evidence and case.id not in reads.failed
+    ]
+    if competing:
+        _read_originals(competing, reads)
+    return reads
+
+
 @dataclass
 class _Held:
     """The environment's cases holding the source or the conversation of a new
@@ -1150,6 +1237,7 @@ def _held(
     *,
     leaving=(),
     reads: RepeatReads | None = None,
+    fail_closed_unreadable: bool = False,
 ) -> _Held:
     """The environment's cases in ``statuses`` (in imports still kept, no repeat
     themselves, no stale draft, and no added case the suite no longer holds) that
@@ -1195,15 +1283,21 @@ def _held(
         # source until its batch reads it.
         originals = [case for case in found if _needs_read(case)]
         if reads is None:
-            # No read made ahead: read here, under whatever lock the caller holds.
-            # A caller that holds the environment's lock must pass ``reads``; this
-            # is for one that holds none. The one that holds it and passes none is
-            # ``_promote_duplicates``, whose cases depend on rows locked first.
+            # No read made ahead: every lock-holding caller passes ``reads``,
+            # so this fallback is only for callers holding no lock.
+            if originals:
+                logger.warning(
+                    "evidence_held_read_without_preread",
+                    environment_id=str(evidence_import.environment_id),
+                    import_id=str(evidence_import.id),
+                    originals=len(originals),
+                )
             reads = RepeatReads()
             _read_originals(originals, reads)
         for original in originals:
             if original.id in reads.failed:
-                stale.add(original.id)
+                if not fail_closed_unreadable:
+                    stale.add(original.id)
                 continue
             if original.id not in reads.evidence:
                 # Not read ahead: a case saved since, whose fingerprint is as fresh
@@ -1297,7 +1391,10 @@ def _store_cases(
 
 
 def discard_evidence_import(
-    evidence_import: EvidenceImport, *, stop_builder: bool = False
+    evidence_import: EvidenceImport,
+    *,
+    stop_builder: bool = False,
+    promotion_reads: RepeatReads | None = None,
 ) -> bool:
     """Discard what a person no longer wants of ``evidence_import``. Nothing of
     it added: the import is deleted, and a transcript's stored text with it.
@@ -1308,7 +1405,14 @@ def discard_evidence_import(
 
     Under the environment's lock first, as creating an import and adding to the
     suite take it: an import made meanwhile never repeats a case being discarded,
-    and a case added meanwhile is seen as added."""
+    and a case added meanwhile is seen as added. ``promotion_reads`` are read
+    ahead before taking the lock (``read_promotion_candidates``); a caller that
+    already holds a lock passes them in."""
+    reads = (
+        promotion_reads
+        if promotion_reads is not None
+        else read_promotion_candidates(evidence_import)
+    )
     with transaction.atomic():
         lock_import_environment(evidence_import.environment_id)
         locked = EvidenceImport.no_workspace_objects.select_for_update().get(
@@ -1325,28 +1429,38 @@ def discard_evidence_import(
         cases = EvidenceImportCase.objects.filter(evidence_import=locked)
         list(cases.select_for_update(of=("self",)).values_list("id", flat=True))
         if not cases.filter(status=EvidenceImportCase.Status.ADDED).exists():
-            _promote_duplicates(locked, cases)
+            _promote_duplicates(locked, cases, reads=reads)
             locked.delete()
             return True
         leaving = cases.filter(status__in=OPEN_CASE_STATUSES)
-        _promote_duplicates(locked, leaving)
+        _promote_duplicates(locked, leaving, reads=reads)
         leaving.update(
             status=EvidenceImportCase.Status.DISCARDED, updated_at=timezone.now()
         )
         return False
 
 
-def discard_open_cases(evidence_import: EvidenceImport) -> None:
+def discard_open_cases(
+    evidence_import: EvidenceImport,
+    *,
+    promotion_reads: RepeatReads | None = None,
+) -> None:
     """Discard the import's cases still to draft, add or retry, and keep the import
     with what it added and what it repeats: a person kept only some of its drafts, or
-    its drafts can go no further. Under the environment's lock, as a discard is."""
+    its drafts can go no further. Under the environment's lock, as a discard is;
+    ``promotion_reads`` are read before the lock (``read_promotion_candidates``)."""
+    reads = (
+        promotion_reads
+        if promotion_reads is not None
+        else read_promotion_candidates(evidence_import, open_only=True)
+    )
     with transaction.atomic():
         lock_import_environment(evidence_import.environment_id)
         leaving = EvidenceImportCase.objects.filter(
             evidence_import=evidence_import, status__in=OPEN_CASE_STATUSES
         )
         list(leaving.select_for_update(of=("self",)).values_list("id", flat=True))
-        _promote_duplicates(evidence_import, leaving)
+        _promote_duplicates(evidence_import, leaving, reads=reads)
         leaving.update(
             status=EvidenceImportCase.Status.DISCARDED, updated_at=timezone.now()
         )
@@ -1372,38 +1486,26 @@ def redraft_stale_cases(evidence_import: EvidenceImport) -> None:
         )
 
 
-def _promotion_candidates(duplicates):
-    """Choose one version per source before replacing any departing originals."""
-    groups = defaultdict(list)
+def _promotion_candidates(duplicates: list[EvidenceImportCase], *, reads: RepeatReads):
+    """Choose one version per source before replacing any departing originals.
+
+    Only competing fingerprints need a source read, supplied in ``reads``
+    (``read_promotion_candidates``, made before the environment's lock). A
+    competing copy with no read in ``reads`` does not match here, falling back
+    to the earliest copy as when an Observe read fails."""
+    groups: dict[Any, list[EvidenceImportCase]] = defaultdict(list)
     for case in duplicates:
         key = _source_key(case.evidence_import, case.source_id, case=case)
         groups[key or case.id].append(case)
 
-    # Only competing fingerprints need a source read. Read each with the mapping
-    # of its own import; a newer import need not match a row that was reverted.
-    by_import = defaultdict(list)
+    matching: set[Any] = set()
     for group in groups.values():
-        if len({case.digest for case in group}) > 1:
-            for case in group:
-                by_import[case.evidence_import_id].append(case)
-    matching = set()
-    for cases in by_import.values():
-        owner = cases[0].evidence_import
-        if owner.source_kind == EvidenceImport.SourceKind.DATASET:
-            current = current_evidence(owner, cases)
-        else:
-            try:
-                with transaction.atomic():
-                    current = current_evidence(owner, cases)
-            except Exception as exc:  # noqa: BLE001 - historical Observe reads are best effort
-                logger.warning(
-                    "evidence_observe_read_failed",
-                    import_id=str(owner.id),
-                    error_type=type(exc).__name__,
-                )
+        if len({case.digest for case in group}) <= 1:
+            continue
+        for case in group:
+            if case.id in reads.failed or case.id not in reads.evidence:
                 continue
-        for case in cases:
-            source = current.get(case.source_id)
+            source = reads.evidence[case.id]
             if source is not None and evidence_digest(source) == case.digest:
                 matching.add(case.id)
     for group in groups.values():
@@ -1412,7 +1514,12 @@ def _promotion_candidates(duplicates):
 
 
 def _promote_duplicates(
-    evidence_import: EvidenceImport, leaving, *, relink_own_repeats: bool = False
+    evidence_import: EvidenceImport,
+    leaving,
+    *,
+    reads: RepeatReads,
+    relink_own_repeats: bool = False,
+    undo_records: dict[str, dict[str, Any]] | None = None,
 ) -> set[str]:
     """Relink repeats or promote a copy, returning the original ids it replaced.
 
@@ -1422,7 +1529,11 @@ def _promote_duplicates(
     import. An own repeat is never promoted: its import rejected that conversation,
     and a later discard of the copy's import relinks it, at most, but never makes
     it a case to draft. A repeat is relinked only to a case holding the same
-    conversation, or to the copy this promotion made the case to draft."""
+    conversation, or to the copy this promotion made the case to draft.
+
+    ``reads`` (``read_promotion_candidates``, made before the environment's lock)
+    tells whether held originals or competing copies changed, so nothing is read
+    from Observe, datasets or failing runs under the lock."""
     candidates = (
         EvidenceImportCase.objects.select_for_update(of=("self",))
         .filter(duplicate_of__in=leaving)
@@ -1440,23 +1551,23 @@ def _promote_duplicates(
     by_import = defaultdict(list)
     for case in duplicates:
         by_import[case.evidence_import_id].append(case)
-    # Unlike storing cases, this still reads sources under the environment's lock:
-    # here ``_held`` is given no reads, and ``_promotion_candidates`` reads the
-    # sources of competing fingerprints. Which cases they read depend on rows
-    # this call locks first (the copies of the departing cases, found above), so
-    # they cannot be known, or read, before the lock is taken.
     held = {
         owner: _held(
-            cases[0].evidence_import, cases, _REPEATED_STATUSES, leaving=leaving
+            cases[0].evidence_import,
+            cases,
+            _REPEATED_STATUSES,
+            leaving=leaving,
+            reads=reads,
         )
         for owner, cases in by_import.items()
     }
     by_departing: dict[Any, Any] = {}
     by_digest: dict[Any, Any] = {}
+    promoted_from: dict[Any, Any] = {}
     replaced = set()
     promoted = set()
     now = timezone.now()
-    for preferred, group in _promotion_candidates(duplicates):
+    for preferred, group in _promotion_candidates(duplicates, reads=reads):
         current = held[preferred.evidence_import_id].of(
             preferred.evidence_import, preferred
         )
@@ -1470,9 +1581,12 @@ def _promote_duplicates(
         by_departing.setdefault(preferred.duplicate_of_id, first)
         if preferred.content_digest:
             by_digest.setdefault(preferred.content_digest, first)
+        if first is preferred:
+            promoted_from[first.id] = first.duplicate_of_id
         for case in group:
+            original_id = case.duplicate_of_id
             if first is case:
-                replaced.add(str(case.duplicate_of_id))
+                replaced.add(str(original_id))
                 promoted.add(case.id)
                 case.status = EvidenceImportCase.Status.PENDING
                 case.duplicate_of_id = None
@@ -1480,14 +1594,35 @@ def _promote_duplicates(
                 case.duplicate_of_id = first.id
             case.updated_at = now
             case.save(update_fields=["status", "duplicate_of", "updated_at"])
+            if undo_records is not None and original_id is not None:
+                if first is case:
+                    undo_records.setdefault(str(original_id), {})["promoted"] = [
+                        str(case.id),
+                        _promotion_revision(case),
+                    ]
+                elif promoted_from.get(first.id) != original_id:
+                    links = undo_records.setdefault(str(original_id), {}).setdefault(
+                        "relinked", {}
+                    )
+                    links.setdefault(str(first.id), []).append(str(case.id))
     # Repeats a Reject relinked stay repeats: they follow a replacement of the
     # same conversation, or keep pointing where they did.
     for case in rejected_repeats:
-        replacement = by_departing.get(case.duplicate_of_id)
+        original_id = case.duplicate_of_id
+        replacement = by_departing.get(original_id)
         if replacement is not None and _same_conversation(replacement, case, promoted):
             case.duplicate_of_id = replacement.id
             case.updated_at = now
             case.save(update_fields=["duplicate_of", "updated_at"])
+            if (
+                undo_records is not None
+                and original_id is not None
+                and promoted_from.get(replacement.id) != original_id
+            ):
+                links = undo_records.setdefault(str(original_id), {}).setdefault(
+                    "relinked", {}
+                )
+                links.setdefault(str(replacement.id), []).append(str(case.id))
     if relink_own_repeats and by_departing:
         own_repeats = (
             EvidenceImportCase.objects.select_for_update(of=("self",))
@@ -1499,13 +1634,20 @@ def _promote_duplicates(
         )
         relinked = []
         for case in own_repeats:
-            replacement = by_departing[case.duplicate_of_id]
+            original_id = case.duplicate_of_id
+            replacement = by_departing[original_id]
             if not _same_conversation(replacement, case, promoted):
                 continue
             case.duplicate_of_id = replacement.id
             case.updated_at = now
             case.save(update_fields=["duplicate_of", "updated_at"])
             relinked.append(str(case.id))
+            if undo_records is not None and original_id is not None:
+                rec = undo_records.setdefault(str(original_id), {})
+                rec.setdefault("own_relinked", []).append(str(case.id))
+                if promoted_from.get(replacement.id) != original_id:
+                    links = rec.setdefault("relinked", {})
+                    links.setdefault(str(replacement.id), []).append(str(case.id))
         if relinked:
             evidence_import.refresh_from_db(using="default", fields=["selection"])
             selection = evidence_import.selection or {}
@@ -1893,6 +2035,15 @@ def _locked_cases(
 _PROMOTED_ON_REJECT = "promoted_on_reject_case_ids"
 # An import's own repeats a Reject relinked to another import's copy.
 _RELINKED_ON_REJECT = "relinked_on_reject_case_ids"
+# Private import bookkeeping beside the original selection, never environment metadata.
+_REJECT_PROMOTIONS = "reject_promotions"
+
+
+def _promotion_revision(case: EvidenceImportCase) -> str:
+    """Hash all concrete fields (including updated_at) to detect any mutation."""
+    values = {f.attname: f.value_from_object(case) for f in case._meta.concrete_fields}
+    snapshot = json.dumps(values, sort_keys=True, default=str)
+    return hashlib.sha256(snapshot.encode()).hexdigest()
 
 
 def _relinked_on_reject(evidence_import: EvidenceImport) -> set[str]:
@@ -1906,12 +2057,182 @@ def _replaced_on_reject(evidence_import: EvidenceImport) -> set[str]:
     return set((evidence_import.selection or {}).get(_PROMOTED_ON_REJECT, []))
 
 
+def _reject_promotion_error(
+    message: str = (
+        "A copy of this case is now the one to draft, so this rejection "
+        "can't be undone."
+    ),
+) -> HostedHarnessError:
+    return HostedHarnessError("case_copy_promoted", message, status_code=409)
+
+
+def _locked_promotion(
+    evidence_import: EvidenceImport, copy_id: str, revision: str
+) -> EvidenceImportCase:
+    # Starting a draft locks the copy's import before reading pending cases.
+    # Take it in the same order so it cannot queue a demoted copy.
+    owner = (
+        EvidenceImport.no_workspace_objects.select_for_update(of=("self",))
+        .filter(environment_id=evidence_import.environment_id, cases__id=copy_id)
+        .only("id")
+        .first()
+    )
+    copy_case = (
+        owner.cases.select_for_update()
+        .filter(
+            pk=copy_id,
+            status=EvidenceImportCase.Status.PENDING,
+            duplicate_of=None,
+        )
+        .first()
+        if owner is not None
+        else None
+    )
+    if (
+        not isinstance(copy_case, EvidenceImportCase)
+        or _promotion_revision(copy_case) != revision
+    ):
+        raise _reject_promotion_error()
+    return copy_case
+
+
+def _undo_reject_promotions(
+    owner: EvidenceImport,
+    cases: list[EvidenceImportCase],
+    *,
+    reads: RepeatReads,
+) -> None:
+    selection = copy.deepcopy(owner.selection or {})
+    records: dict[str, dict[str, Any]] = selection.get(_REJECT_PROMOTIONS, {})
+    legacy_promoted = set(selection.get(_PROMOTED_ON_REJECT, []))
+    own_relinked_all = set(selection.get(_RELINKED_ON_REJECT, []))
+
+    case_id_strs = {str(c.id) for c in cases}
+    if (legacy_promoted - set(records)) & case_id_strs:
+        raise _reject_promotion_error()
+
+    restoring: dict[EvidenceImportCase, dict[str, Any]] = {
+        case: records.pop(str(case.id)) for case in cases if str(case.id) in records
+    }
+    if not restoring:
+        return
+
+    # 1. Validate & lock every promoted copy before mutating any row.
+    promoted: dict[EvidenceImportCase, EvidenceImportCase] = {}
+    for original, record in restoring.items():
+        if "promoted" in record:
+            copy_id, revision = record["promoted"]
+            promoted[original] = _locked_promotion(owner, copy_id, revision)
+
+    # 2. Validate & lock every recorded relinked repeat before mutating any row.
+    # A recorded link that moved on or disappeared must refuse (409), never silently skip.
+    locked_relinks: list[tuple[EvidenceImportCase, list[EvidenceImportCase]]] = []
+    for original, record in restoring.items():
+        for target_id, repeat_ids in record.get("relinked", {}).items():
+            wanted = sorted(set(repeat_ids))
+            if not wanted:
+                continue
+            found = list(
+                EvidenceImportCase.objects.select_for_update(of=("self",))
+                .filter(
+                    pk__in=wanted,
+                    evidence_import__environment_id=owner.environment_id,
+                    evidence_import__deleted=False,
+                    status=EvidenceImportCase.Status.DUPLICATE,
+                    duplicate_of_id=target_id,
+                )
+                .order_by("id")
+            )
+            if len(found) != len(wanted):
+                raise _reject_promotion_error()
+            locked_relinks.append((original, found))
+
+    # 3. Refuse if any other live original holds this evidence (including a
+    # competing original imported after a source edit, or an unreadable holder
+    # when Observe is unavailable — fail-closed, never treated as stale).
+    sources = [case for case in cases if case.variant == 0]
+    held = _held(
+        owner,
+        sources,
+        _REPEATED_STATUSES,
+        leaving=[copy_case.id for copy_case in promoted.values()],
+        reads=reads,
+        fail_closed_unreadable=True,
+    )
+    if any(held.of(owner, case) for case in sources):
+        raise _reject_promotion_error()
+
+    # 4. All checks passed under lock — apply restorations atomically.
+    now = timezone.now()
+    for original, repeat_rows in locked_relinks:
+        for row in repeat_rows:
+            row.duplicate_of = original
+            row.updated_at = now
+        EvidenceImportCase.objects.bulk_update(
+            repeat_rows, ["duplicate_of", "updated_at"]
+        )
+
+    repeats = EvidenceImportCase.objects.filter(
+        evidence_import__environment_id=owner.environment_id,
+        evidence_import__deleted=False,
+        status=EvidenceImportCase.Status.DUPLICATE,
+    )
+    demoted: dict[str, str] = {}
+    for original, copy_case in promoted.items():
+        repeats.filter(duplicate_of=copy_case).update(
+            duplicate_of=original, updated_at=now
+        )
+        copy_case.status = EvidenceImportCase.Status.DUPLICATE
+        copy_case.duplicate_of = original
+        copy_case.updated_at = now
+        copy_case.save(update_fields=["status", "duplicate_of", "updated_at"])
+        demoted[str(copy_case.id)] = str(original.id)
+
+    for original, record in restoring.items():
+        legacy_promoted.discard(str(original.id))
+        for own_id in record.get("own_relinked", []):
+            own_relinked_all.discard(own_id)
+
+    # Partial batch Undo: rewrite remaining records whose relinked target was
+    # just demoted so a later separate Undo still finds those repeats there.
+    if demoted and records:
+        for record in records.values():
+            links = record.get("relinked", {})
+            for target_id in list(links.keys() & demoted.keys()):
+                links.setdefault(demoted[target_id], []).extend(links.pop(target_id))
+
+    if records:
+        selection[_REJECT_PROMOTIONS] = records
+    else:
+        selection.pop(_REJECT_PROMOTIONS, None)
+    if legacy_promoted:
+        selection[_PROMOTED_ON_REJECT] = sorted(legacy_promoted)
+    else:
+        selection.pop(_PROMOTED_ON_REJECT, None)
+    if own_relinked_all:
+        selection[_RELINKED_ON_REJECT] = sorted(own_relinked_all)
+    else:
+        selection.pop(_RELINKED_ON_REJECT, None)
+
+    owner.selection = selection or None
+    owner.save(update_fields=["selection", "updated_at"])
+
+
 def reject_cases(
-    evidence_import: EvidenceImport, case_ids: list[str], *, reason: str
+    evidence_import: EvidenceImport,
+    case_ids: list[str],
+    *,
+    reason: str,
+    promotion_reads: RepeatReads | None = None,
 ) -> None:
     """A person rejects drafted or blocked cases, keeping their reason on each.
     Preserves ``reason_code`` for blocked cases so Undo restores them losslessly.
     A rejected case holds its source back from no later import."""
+    reads = (
+        promotion_reads
+        if promotion_reads is not None
+        else read_promotion_candidates(evidence_import, case_ids=case_ids)
+    )
     with transaction.atomic():
         lock_import_environment(evidence_import.environment_id)
         cases = _locked_cases(
@@ -1920,15 +2241,25 @@ def reject_cases(
             (EvidenceImportCase.Status.DRAFTED, EvidenceImportCase.Status.BLOCKED),
         )
         rejected = [case.id for case in cases]
+        undo_records: dict[str, dict[str, Any]] = {}
         # As a discard does: "Already imported" never points at a rejected case.
-        if replaced := _promote_duplicates(
-            evidence_import, rejected, relink_own_repeats=True
-        ):
+        replaced = _promote_duplicates(
+            evidence_import,
+            rejected,
+            reads=reads,
+            relink_own_repeats=True,
+            undo_records=undo_records,
+        )
+        if replaced or undo_records:
             previous = _replaced_on_reject(evidence_import)
-            evidence_import.selection = {
-                **(evidence_import.selection or {}),
-                _PROMOTED_ON_REJECT: sorted(previous | replaced),
-            }
+            selection = copy.deepcopy(evidence_import.selection or {})
+            if replaced:
+                selection[_PROMOTED_ON_REJECT] = sorted(previous | replaced)
+            if undo_records:
+                existing_records = selection.get(_REJECT_PROMOTIONS, {})
+                existing_records.update(undo_records)
+                selection[_REJECT_PROMOTIONS] = existing_records
+            evidence_import.selection = selection
             evidence_import.save(update_fields=["selection", "updated_at"])
         now = timezone.now()
         for case in cases:
@@ -1942,23 +2273,59 @@ def reject_cases(
         )
 
 
-def unreject_cases(evidence_import: EvidenceImport, case_ids: list[str]) -> None:
-    """Unless a rejection promoted a copy, restore the cases to drafted (when a
-    draft proposal exists) or blocked (otherwise)."""
+def unreject_cases(
+    evidence_import: EvidenceImport,
+    case_ids: list[str],
+    *,
+    repeat_reads: RepeatReads | None = None,
+) -> None:
+    """Restore previously rejected cases to drafted (when a draft proposal
+    exists) or blocked (otherwise), demoting any copy promoted by the rejection
+    and restoring relinked repeats when nothing has moved on."""
+    reads = repeat_reads
+    if reads is None:
+        rejected_preview = list(
+            EvidenceImportCase.objects.filter(
+                evidence_import=evidence_import,
+                id__in=case_ids,
+                status=EvidenceImportCase.Status.REJECTED,
+            )
+        )
+        sources_preview = [case for case in rejected_preview if case.variant == 0]
+        reads = read_repeat_candidates(
+            evidence_import.environment_id,
+            keys=[
+                key
+                for case in sources_preview
+                if (key := _source_key(evidence_import, case.source_id, case=case))
+            ],
+            digests=[
+                case.content_digest for case in sources_preview if case.content_digest
+            ],
+        )
     with transaction.atomic():
         lock_import_environment(evidence_import.environment_id)
-        if _replaced_on_reject(evidence_import).intersection(case_ids):
+        owner = (
+            EvidenceImport.no_workspace_objects.select_for_update()
+            .filter(
+                pk=evidence_import.pk,
+                environment_id=evidence_import.environment_id,
+            )
+            .first()
+        )
+        if owner is None:
             raise HostedHarnessError(
-                "case_copy_promoted",
-                "A copy of this case is now the one to draft, so this rejection "
-                "can't be undone.",
+                "evidence_case_not_reviewable",
+                "Only this import's drafted cases can be changed here; some have "
+                "changed since. Look again.",
                 status_code=409,
             )
         cases = _locked_cases(
-            evidence_import,
+            owner,
             case_ids,
             (EvidenceImportCase.Status.REJECTED,),
         )
+        _undo_reject_promotions(owner, cases, reads=reads)
         now = timezone.now()
         for case in cases:
             if case.proposal_object_key and case.scenario_key:

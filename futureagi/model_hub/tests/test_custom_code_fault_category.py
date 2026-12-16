@@ -87,7 +87,15 @@ def _load_executor_server():
 
 
 def _call_execute_resource(executor, body: bytes):
+    token = executor.API_TOKEN or "test-executor-token"
+
     class Request:
+        @staticmethod
+        def get_header(name: str) -> str | None:
+            if name.lower() == "authorization":
+                return f"Bearer {token}"
+            return None
+
         class bounded_stream:
             @staticmethod
             def read():
@@ -102,7 +110,12 @@ def _call_execute_resource(executor, body: bytes):
             self.headers[name] = value
 
     resp = Response()
-    executor.ExecuteResource().on_post(Request, resp)
+    previous_token = executor.API_TOKEN
+    executor.API_TOKEN = token
+    try:
+        executor.ExecuteResource().on_post(Request, resp)
+    finally:
+        executor.API_TOKEN = previous_token
     return resp
 
 

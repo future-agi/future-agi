@@ -790,7 +790,7 @@ class _Judge:
 _ENTRIES_START, _ENTRY_SEPARATOR, _KEY_SEPARATOR = "\x1d", "\x1e", "\x1f"
 _SCAN_BATCH_SIZE = 1000
 _SCAN_SQL = """
-SELECT ce.id, ce.status, ce.duration_seconds,
+SELECT ce.id, ce.status, ce.surface_measurement_status, ce.duration_seconds,
   ce.avg_agent_latency_ms::float8, ce.customer_cost_cents::float8,
   ce.avg_stop_time_after_interruption_ms, ce.ai_interruption_count, ce.row_id,
   ce.scenario_id,
@@ -799,6 +799,10 @@ SELECT ce.id, ce.status, ce.duration_seconds,
   (ce.call_metadata #> '{{harness_call_actors,summary}}')::text,
   CASE WHEN jsonb_typeof(ce.call_metadata -> 'harness_outcome_status') = 'string'
     THEN ce.call_metadata ->> 'harness_outcome_status' END,
+  COALESCE(
+    (ce.call_metadata -> 'alk_visual_artifacts') ?| ARRAY['rlds_trajectory', 'timeline'],
+    false
+  ),
   ce.call_metadata #>> '{{hosted_harness_receipt,failure,domain}}',
   EXISTS (SELECT 1 FROM simulate_hosted_harness_scenario r WHERE r.call_execution_id = ce.id
     AND NOT r.deleted AND r.job_id = ANY(%s::uuid[])) OR
@@ -833,7 +837,7 @@ SELECT ce.id, ce.status, ce.duration_seconds,
   NULLIF(s.metadata ->> 'use_case', ''), NULLIF(s.metadata ->> 'goal', ''), s.name,
   {scoring}
 FROM (
-  SELECT id, status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
+  SELECT id, status, surface_measurement_status, duration_seconds, avg_agent_latency_ms, customer_cost_cents,
     avg_stop_time_after_interruption_ms, ai_interruption_count, row_id,
     scenario_id, started_at, conversation_metrics_data,
     created_at, completed_at, ended_at, overall_score,
@@ -1002,6 +1006,7 @@ def scan_call_values(
                 (
                     call_id,
                     status,
+                    surface_measurement_status,
                     duration,
                     latency,
                     cost,
@@ -1013,6 +1018,7 @@ def scan_call_values(
                     trial_index,
                     actors_text,
                     harness_status,
+                    has_step_trajectory,
                     failure_domain,
                     hosted,
                     scenario_key,
@@ -1082,6 +1088,7 @@ def scan_call_values(
                     "result_attack": UNGROUPED,
                     "result_task": UNGROUPED,
                     "result_outcome": outcome,
+                    "result_failure_domain": failure_domain or None,
                     "result_environment_error": bool(
                         hosted
                         and outcome == "error"
@@ -1099,6 +1106,9 @@ def scan_call_values(
                     "result_actors": call_actor_keys(
                         None if actors_text is None else json.loads(actors_text)
                     ),
+                    "surface_measurement_status": surface_measurement_status,
+                    "result_harness_passed": harness_status in _HARNESS_PASSED,
+                    "result_has_step_trajectory": bool(has_step_trajectory),
                     "scores": scores,
                 }
                 if scoring:

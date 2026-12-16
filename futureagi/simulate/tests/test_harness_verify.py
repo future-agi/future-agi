@@ -31,6 +31,7 @@ from simulate.selectors.held_back import (
     CAUSE_WORDS,
     START_TIMEOUT_LINE,
     coding_agent_failure_message,
+    coding_agent_run,
     failure_cause,
     has_plain_words,
     held_back,
@@ -629,6 +630,22 @@ class TestVerify:
         )
 
         assert _verify(environment, candidate, trials=5).id == first.id
+
+    def test_missing_callback_url_fails_the_verify_job_and_execution(
+        self, environment, temporal, settings, django_capture_on_commit_callbacks
+    ):
+        candidate = _second_agent(environment)
+        settings.HARNESS_PUBLIC_BASE_URL = ""
+        with django_capture_on_commit_callbacks(execute=True):
+            run = _verify(environment, candidate)
+
+        temporal.start.assert_not_called()
+        run.refresh_from_db()
+        assert run.state == HostedHarnessJob.State.FAILED
+        assert run.failure["code"] == "public_base_url_missing"
+        execution = run.test_execution
+        assert execution.status == Execution.ExecutionStatus.FAILED
+        assert execution.error_reason == run.failure["message"]
 
     def test_a_verify_that_could_not_be_scheduled_runs_again(
         self, environment, temporal, django_capture_on_commit_callbacks
@@ -1529,8 +1546,11 @@ class TestWhatACodingAgentReads:
         }
         assert person.json()["status"]["failure"] == {
             **failure,
+            "details": {},
             "person_message": RUNTIME_VALIDATION_FAILED,
         }
+        assert coder[job_path].json()["status"]["failure_summary"] is None
+        assert person.json()["status"]["failure_summary"] is None
         assert (
             coder[job_path].json()["status"]["state"] == HostedHarnessJob.State.FAILED
         )
@@ -1591,6 +1611,7 @@ class TestWhatACodingAgentReads:
             "cause": read,
             "message": message,
         }
+        assert job.json()["status"]["failure_summary"] is None
         assert message in json.dumps(call_read.json(), ensure_ascii=False)
         for response in (job, call_read):
             assert hidden not in json.dumps(response.json())
@@ -1921,6 +1942,31 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
         )
         == f"{chat_ingress_message} unsupported_chat_ingress: interactive console REPL detected"
     )
+    tool_not_bound_message = coding_agent_failure_message(
+        {**failure, "cause": FailureCause.TOOL_NOT_BOUND}
+    )
+    assert tool_not_bound_message == (
+        f"{CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND]} "
+        f"(cause: {FailureCause.TOOL_NOT_BOUND})"
+    )
+    assert "start the agent on your own machine" not in tool_not_bound_message.lower()
+    person_tool_msg = person_failure_message(
+        {
+            **failure,
+            "cause": FailureCause.TOOL_NOT_BOUND,
+            "message": (
+                f"{RUNTIME_VALIDATION_FAILED}: Every tool call stopped before the world ran it. "
+                "verify_requester: factory-created (createTools in src/tools.ts:12)"
+            ),
+        },
+        audience="staff",
+    )
+    assert CAUSE_WORDS[FailureCause.TOOL_NOT_BOUND] in person_tool_msg
+    assert (
+        "verify_requester: factory-created (createTools in src/tools.ts:12)"
+        in person_tool_msg
+    )
+    assert "start the agent on your own machine" not in person_tool_msg.lower()
     # Exit 78 with no recorded cause: words only, with a next step and no code.
     assert coding_agent_failure_message({**failure, "cause": "unknown"}) == (
         "We couldn't run this agent version in its environment. "
@@ -1977,6 +2023,88 @@ def test_a_coding_agent_reads_each_cause_in_plain_words_beside_its_code():
     assert failure_cause({"code": "authoring_runtime_validation_failed"}) is None
     # Every value the cause can take, unknown included, has words.
     assert set(CAUSE_WORDS) == {*FAILURE_CAUSES, "unknown"}
+
+
+def test_coding_agent_run_clears_failure_summary():
+    """Defense in depth: even if a serialized read carried a failure_summary with
+    guest output or an unclosed cause, coding_agent_run zeroes it."""
+    hidden = "book-ride-airport"
+    trimmed = coding_agent_run(
+        {
+            "job": {"job_id": "j1", "run_id": "r1", "metadata": {}},
+            "status": {
+                "state": "failed",
+                "failure": {
+                    "domain": "environment",
+                    "stage": "validating_environment",
+                    "code": "authoring_runtime_validation_failed",
+                    "cause": f"RuntimeError: {hidden} said hi",
+                    "message": f"{RUNTIME_VALIDATION_FAILED}: {hidden}",
+                    "details": {"guest_log_tail": hidden},
+                },
+                "failure_summary": {
+                    "owner": "environment",
+                    "title": "Environment build could not complete",
+                    "message": f"RuntimeError: {hidden} said hi",
+                    "action_hint": "Review details.",
+                    "evidence_excerpt": f"trace for {hidden}",
+                    "cause": f"RuntimeError: {hidden} said hi",
+                    "code": "authoring_runtime_validation_failed",
+                },
+            },
+            "receipts": [],
+            "consumption": {},
+            "platform": {},
+        }
+    )
+
+    assert trimmed["status"]["failure_summary"] is None
+    assert trimmed["status"]["failure"]["cause"] == "unknown"
+    assert hidden not in json.dumps(trimmed)
+
+
+def test_serialize_job_scopes_failure_summary_to_public_build_failures(environment):
+    from simulate.services.harness_provider import serialize_job
+
+    run, _ = create_selected_harness_run(
+        environment,
+        scenario_keys=_suite_keys(environment),
+        trials=1,
+        idempotency_key="summary-scope-run",
+    )
+    run.state = HostedHarnessJob.State.FAILED
+    run.failure = {
+        "domain": "environment",
+        "stage": "validating_environment",
+        "code": "authoring_runtime_validation_failed",
+        "cause": "agent_exited_before_ready",
+        "message": "RuntimeError: book-ride-airport said hi",
+    }
+    run.save(update_fields=["state", "failure", "updated_at"])
+
+    assert serialize_job(run)["status"]["failure_summary"] is None
+
+    environment.state = HostedHarnessJob.State.FAILED
+    environment.failure = {
+        "domain": "environment",
+        "stage": "validating_environment",
+        "code": "authoring_runtime_validation_failed",
+        "cause": "agent_exited_before_ready",
+        "message": "Agent exited",
+        "details": {
+            "process_logs": "ModuleNotFoundError: No module named 'hidden_private_pkg'",
+            "guest_log_tail": "SyntaxError: hidden_guest_tail_token",
+        },
+    }
+    environment.save(update_fields=["state", "failure", "updated_at"])
+
+    serialized = serialize_job(environment)
+    summary = serialized["status"]["failure_summary"]
+    assert summary is not None
+    assert summary["owner"] == "agent_code"
+    dumped = json.dumps(serialized)
+    assert "hidden_private_pkg" not in dumped
+    assert "hidden_guest_tail_token" not in dumped
 
 
 class TestActorRoutesRefuseACodingAgent:
@@ -2110,3 +2238,47 @@ class TestPerCaseReadsOfAVerifyRun:
         read = _as(api_client, keys.user, "get", f"{JOBS}/{environment.id}/scenarios/")
 
         assert read.status_code == 200, read.content
+
+    def test_job_metadata_read_omits_held_back_keys(self, environment):
+        from simulate.services.harness_provider import serialize_job
+
+        chosen = ensure_held_back(environment)
+        environment.refresh_from_db()
+        assert "verify_held_back" in (environment.payload.get("metadata") or {})
+
+        serialized = serialize_job(environment)
+        metadata = serialized["job"]["metadata"]
+
+        assert "verify_held_back" not in metadata
+        metadata_json = json.dumps(metadata)
+        for key in chosen.scenario_keys:
+            assert key not in metadata_json
+
+    def test_coding_agent_job_detail_omits_held_back_keys(
+        self, api_client, environment, keys
+    ):
+        chosen = ensure_held_back(environment)
+        shown = [
+            key for key in _suite_keys(environment) if key not in chosen.scenario_keys
+        ]
+        created = _as(
+            api_client,
+            keys.coder,
+            "post",
+            f"{BASE}/{environment.id}/run/",
+            {"scenario_ids": shown, "trials": 1},
+            HTTP_IDEMPOTENCY_KEY="coder-meta-check",
+        )
+        assert created.status_code == 202, created.content
+        run_id = created.json()["job_id"]
+
+        run_read = _as(api_client, keys.coder, "get", f"{JOBS}/{run_id}/")
+        assert run_read.status_code == 200, run_read.content
+        body = run_read.json()
+        assert "verify_held_back" not in (body.get("job", {}).get("metadata") or {})
+        body_json = json.dumps(body)
+        for key in chosen.scenario_keys:
+            assert key not in body_json
+
+        env_job_read = _as(api_client, keys.coder, "get", f"{JOBS}/{environment.id}/")
+        assert env_job_read.status_code == 404, env_job_read.content
