@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mangopay"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mangopay"
 description: "Modular wallet, escrow, and split-payment infrastructure for European marketplaces."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.mangopay.com/api-reference/overview/introduction"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.mangopay.com/api-reference/overview/introduction"
