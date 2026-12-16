@@ -179,7 +179,6 @@ export default function FrozenResultsPanel({
 
   const diff = detailQuery.data?.diff ?? null;
   const displayedSnapshot = detailQuery.data?.snapshot ?? activeSnapshot;
-  const regressionsToggleVariant = regressionsOnly ? "contained" : "outlined";
 
   const visibleRows = useMemo(() => {
     const allRows = diff?.row_diffs ?? [];
@@ -460,11 +459,18 @@ export default function FrozenResultsPanel({
 
                   <Button
                     size="small"
-                    variant={regressionsToggleVariant}
-                    color={regressionsOnly ? "error" : "inherit"}
+                    variant="outlined"
+                    color="inherit"
                     aria-pressed={regressionsOnly}
                     data-testid="regressions-only-toggle"
                     onClick={() => setRegressionsOnly((v) => !v)}
+                    sx={{
+                      borderColor: regressionsOnly ? "text.primary" : "divider",
+                      ...(regressionsOnly && {
+                        bgcolor: "action.selected",
+                        color: "text.primary",
+                      }),
+                    }}
                   >
                     Regressions only
                   </Button>

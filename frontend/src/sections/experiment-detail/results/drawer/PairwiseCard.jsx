@@ -319,14 +319,13 @@ export default function PairwiseCard({
       <Stack direction="row" gap={1}>
         {options.map((opt) => {
           const active = selected === opt.choice;
-          const voteVariant = active ? "contained" : "outlined";
           return (
             <Button
               key={opt.key}
               fullWidth
               size="medium"
-              variant={voteVariant}
-              color={active ? "primary" : "inherit"}
+              variant="outlined"
+              color="inherit"
               disabled
               aria-describedby={unavailableId}
               aria-pressed={active}
@@ -343,17 +342,11 @@ export default function PairwiseCard({
               sx={{
                 justifyContent: "flex-start",
                 gap: 1,
-                borderColor: active ? undefined : "divider",
-                ...(active && fromTeam
-                  ? {
-                      bgcolor: (t) => alpha(t.palette.primary.main, 0.12),
-                      color: "primary.main",
-                      boxShadow: "none",
-                      "&:hover": {
-                        bgcolor: (t) => alpha(t.palette.primary.main, 0.2),
-                      },
-                    }
-                  : {}),
+                borderColor: active ? "text.primary" : "divider",
+                ...(active && {
+                  bgcolor: "action.selected",
+                  color: "text.primary",
+                }),
               }}
             >
               <Typography typography="s1" fontWeight="fontWeightMedium" noWrap>
