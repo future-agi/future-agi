@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "harness"
-version: "1.0.0"
+version: "1.0.1"
 name: "Harness"
 description: "Automate Harness CI/CD pipelines, CD services, infrastructure connectors, and freeze windows."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://apidocs.harness.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://apidocs.harness.io/"

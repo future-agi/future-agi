@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "teachable"
-version: "1.0.0"
+version: "1.0.1"
 name: "Teachable"
 description: "Manage online academy courses, enrollments, pricing plans, and sales reports in Teachable."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.teachable.com/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.teachable.com/reference"

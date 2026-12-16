@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "juro"
-version: "1.0.0"
+version: "1.0.1"
 name: "Juro"
 description: "Browser-native AI contract automation platform with structured smartfields, negotiation, and e-sign."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.juro.com/reference/introduction"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.juro.com/reference/introduction"

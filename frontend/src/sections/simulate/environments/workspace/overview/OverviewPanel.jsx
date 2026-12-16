@@ -479,7 +479,10 @@ export default function OverviewPanel({
         {connectorLabel &&
           !isCodeSource(env.source) &&
           !isSyntheticBenchmarkRunner && (
-            <Fact label={OVERVIEW_COPY.facts.connector} value={connectorLabel} />
+            <Fact
+              label={OVERVIEW_COPY.facts.connector}
+              value={connectorLabel}
+            />
           )}
         {/* Domain, direction, source and mode are real §6 fields; a client-only
             env (template, fork) carries sample values for them, so they show
@@ -652,7 +655,12 @@ export default function OverviewPanel({
           the summary). Skipped for locked public benchmarks whose release is
           already immutable. */}
       {canManageVersions && !buildMode && !env.benchmarkRelease?.isLocked && (
-        <LockedVersionCard envId={env.id} onGo={onGo} />
+        <LockedVersionCard
+          envId={env.id}
+          onGo={onGo}
+          // a ready-made release keeps its own RL row on BenchmarkReleaseCard
+          rlRow={!env.benchmarkRelease}
+        />
       )}
 
       <GroupHeading>{OVERVIEW_COPY.capabilities}</GroupHeading>
