@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "fleetio"
-version: "1.0.0"
+version: "1.0.1"
 name: "Fleetio"
 description: "Manage fleet maintenance schedules, shop work orders, parts inventory, and fuel logs in Fleetio."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.fleetio.com/docs/getting-started"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.fleetio.com/docs/getting-started"
