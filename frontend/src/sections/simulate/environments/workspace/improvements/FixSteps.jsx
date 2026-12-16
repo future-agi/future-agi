@@ -236,7 +236,7 @@ export default function FixSteps({ fix, runTestId }) {
                 ))}
             </Box>
             {row.id === "variations" && !quiet && variationsHref && (
-              <Button
+              <Button variant="outlined"
                 size="small"
                 component={RouterLink}
                 href={variationsHref}
@@ -250,7 +250,7 @@ export default function FixSteps({ fix, runTestId }) {
             {row.id === "reproduce" &&
               sourceHref &&
               fix.source_run_number != null && (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   component={RouterLink}
                   href={sourceHref}

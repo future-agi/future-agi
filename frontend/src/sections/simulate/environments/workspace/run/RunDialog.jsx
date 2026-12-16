@@ -760,7 +760,7 @@ export default function RunDialog({
         <RunPlanNote
           severity="warning"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               onClick={() => versions.refetch()}
@@ -975,7 +975,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="rerun-fallback"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => {
@@ -1005,7 +1005,7 @@ export default function RunDialog({
             data-testid="run-drafts-note"
             action={
               fixOffered && onReviewChanges && !drafts.stale ? (
-                <Button size="small" onClick={onReviewChanges}>
+                <Button variant="outlined" size="small" onClick={onReviewChanges}>
                   {RUN_PLAN_COPY.reviewChanges}
                 </Button>
               ) : null
@@ -1058,7 +1058,7 @@ export default function RunDialog({
             action={
               // A refused read (4xx) fails the same way again; only a server failure is worth retrying.
               !membersRefused && (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() =>
@@ -1078,7 +1078,7 @@ export default function RunDialog({
             severity="warning"
             data-testid="run-split-failed"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 color="inherit"
                 onClick={() => splitPlan.refetch()}
@@ -1107,7 +1107,7 @@ export default function RunDialog({
               severity="warning"
               data-testid="run-plan-failed"
               action={
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() => plan.refetch()}

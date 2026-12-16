@@ -77,7 +77,7 @@ export default function CreateEnvironmentTestDialog({
       <Alert
         severity="error"
         action={
-          <Button color="inherit" size="small" onClick={() => refetch()}>
+          <Button variant="outlined" color="inherit" size="small" onClick={() => refetch()}>
             {EVIDENCE_COPY.retry}
           </Button>
         }

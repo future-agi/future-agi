@@ -540,7 +540,7 @@ export default function BuildMissingInputForm({
                   <Button
                     type="button"
                     size="small"
-                    variant="text"
+                    variant="outlined"
                     disabled={!canEdit || busy}
                     onClick={handleStartOver}
                     startIcon={

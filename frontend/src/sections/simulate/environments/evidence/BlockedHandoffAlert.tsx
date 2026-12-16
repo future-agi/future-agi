@@ -85,7 +85,7 @@ export default function BlockedHandoffAlert({
           buildStatus === BUILD_STATUS.BUILDING ? (
             <Button
               size="small"
-              variant="text"
+              variant="outlined"
               color="inherit"
               component={RouterLink}
               href={buildNewHref}

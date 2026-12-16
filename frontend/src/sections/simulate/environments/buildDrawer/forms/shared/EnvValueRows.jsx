@@ -190,7 +190,7 @@ export default function EnvValueRows({
           </Typography>
           {sample && expectedNames.length > 0 && <SampleTag />}
         </Stack>
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={() => setPasting((o) => !o)}
           startIcon={<Iconify icon="solar:clipboard-text-linear" width={12} />}
@@ -198,7 +198,7 @@ export default function EnvValueRows({
         >
           Paste .env
         </Button>
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={() => envFileRef.current?.click()}
           startIcon={<Iconify icon="solar:upload-linear" width={12} />}
@@ -422,7 +422,7 @@ export default function EnvValueRows({
           {fileError ||
             "Credential file: Google service-account JSON only, up to 5 MiB."}
         </Typography>
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={() => fileRef.current?.click()}
           startIcon={<Iconify icon="solar:upload-linear" width={12} />}

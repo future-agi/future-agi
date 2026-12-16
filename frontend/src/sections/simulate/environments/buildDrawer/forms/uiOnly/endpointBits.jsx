@@ -262,7 +262,7 @@ export function EndpointConsent({ value, onChange, webhookUrl }) {
                   hint="Call and tool events are mirrored to us."
                 />
               </Typography>
-              <Button
+              <Button variant="outlined"
                 size="small"
                 onClick={() => onChange({ ...value, webhookAt: null })}
                 sx={{ ...BTN_SX, color: "text.secondary" }}

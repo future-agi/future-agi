@@ -177,7 +177,7 @@ export default function ReadyAgentConnectSidebar({
                       : null
               }
               uploadSlot={({ item, onPick }) => (
-                <Button sx={{ m: 2 }} onClick={() => onPick(item)}>
+                <Button variant="outlined" sx={{ m: 2 }} onClick={() => onPick(item)}>
                   Upload a folder
                 </Button>
               )}

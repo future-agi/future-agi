@@ -111,7 +111,7 @@ export function DismissedChanges({ dismissed, canEdit, onBringBack }) {
                 </Typography>
               </OverflowTooltip>
               {canEdit && (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   color="inherit"
                   onClick={() => onBringBack(one.id)}

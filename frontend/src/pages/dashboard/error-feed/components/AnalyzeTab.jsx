@@ -1599,7 +1599,7 @@ export default function AnalyzeTab({ error }) {
             <span>
               <Button
                 size="small"
-                variant="text"
+                variant="outlined"
                 disabled={isStreaming}
                 onClick={onTriggerRun}
                 startIcon={<Iconify icon="solar:refresh-linear" width={12} />}

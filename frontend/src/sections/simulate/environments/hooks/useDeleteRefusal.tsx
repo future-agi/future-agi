@@ -120,7 +120,7 @@ export default function useDeleteRefusal(): DeleteRefusal {
       variant: "error",
       ...(lockedVersion && {
         action: (key: SnackbarKey) => (
-          <Button
+          <Button variant="outlined"
             size="small"
             color="inherit"
             onClick={() => onUnlock(key, lockedVersion)}

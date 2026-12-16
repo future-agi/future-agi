@@ -1063,7 +1063,7 @@ export default function SourceReviewPanel({
           {query.error?.message || "The source review could not be opened."}
         </Alert>
         <Box>
-          <Button onClick={query.refetch}>Retry</Button>
+          <Button variant="outlined" onClick={query.refetch}>Retry</Button>
           {onDismiss && <Button onClick={onDismiss}>Close</Button>}
         </Box>
       </Stack>

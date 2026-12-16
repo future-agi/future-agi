@@ -996,7 +996,7 @@ export default function EnvironmentWorkspace() {
           <Alert
             severity="warning"
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 onClick={() => jobQuery.refetch()}
