@@ -338,7 +338,9 @@ RUN test -f agentcc/connector_catalog/catalog.json.gz \
 
 EXPOSE 80 5555 50051
 
-USER appuser
+# Root by default; see the header and https://docs.futureagi.com/docs/self-hosting/images#users.
+# hadolint ignore=DL3002
+USER root
 STOPSIGNAL SIGTERM
 # Roles without a listener report healthy (docker/healthcheck.py). The start
 # period covers a first boot that runs migrations and collectstatic.

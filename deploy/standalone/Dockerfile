@@ -80,10 +80,6 @@ FROM ${MINIO_IMAGE} AS minio
 
 FROM ${BACKEND_IMAGE}
 ARG BACKEND_IMAGE
-# The backend image now ends as appuser; the build steps below and
-# supervisord (see the header) need root.
-# hadolint ignore=DL3002
-USER root
 
 # Identifies this backend build. bin/bootstrap.py re-runs migrations and seeds
 # whenever it changes; this layer is rebuilt only when the base image changes.

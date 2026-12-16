@@ -99,10 +99,13 @@ COPY --chmod=755 frontend-healthcheck.sh /usr/local/bin/frontend-healthcheck
 EXPOSE 80
 EXPOSE 443
 
-RUN mkdir -p /var/cache/nginx /var/log/nginx /run /etc/nginx/conf.d \
-    && touch /run/nginx.pid \
-    && chown -R nginx:nginx /usr/share/nginx/html /var/cache/nginx /var/log/nginx /etc/nginx/conf.d /run
-USER nginx
+# The nginx master runs as root to bind :80 (docker-compose.distributed.yml
+# publishes 3000:80) and to write config.js at start; its workers, which
+# serve every request, run as the unprivileged `nginx` user (nginx.conf
+# `user nginx;`). https://docs.futureagi.com/docs/self-hosting/images#users
+# lists this exception.
+# hadolint ignore=DL3002
+USER root
 # nginx: SIGQUIT finishes the requests in flight, SIGTERM drops them.
 STOPSIGNAL SIGQUIT
 # Probes the HTTP listener, or the HTTPS one when HTTP is off

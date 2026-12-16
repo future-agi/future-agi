@@ -66,7 +66,4 @@ EXPOSE 5555
 EXPOSE 50051
 
 # not running makemigrations, that should be done during development time only
-RUN groupadd --gid 1000 appuser && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash appuser \
-    && chown -R appuser:appuser /app
-USER appuser
 ENTRYPOINT ["bash", "./entrypoint.sh"]

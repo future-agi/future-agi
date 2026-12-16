@@ -36,7 +36,7 @@ name = "futureagi/future-agi"
 runs = "Backend, the default [variant](#backend-variants) (feature-complete): API (`SERVICE_TYPE=backend`), Temporal and Celery workers, bootstrap jobs. Base of the simulation runner and of the EE and cloud images"
 setups = "Distributed, Helm"
 ports = "80 HTTP, 50051 gRPC, 5555 Flower"
-user = "appuser (1000)"
+user = "root (runs as `1000:1000` on request)"
 health_check = "`GET /health/` on :80 for the API; roles with no listener are healthy while they run"
 architectures = ["amd64", "arm64"]
 
@@ -55,7 +55,7 @@ name = "futureagi/frontend"
 runs = "The web UI: the React app served by nginx"
 setups = "Distributed, Helm (Standalone serves the same files from `futureagi/standalone`)"
 ports = "80 HTTP, 443 HTTPS (optional); Helm: 8080 HTTP, 8443 HTTPS container port, 443 HTTPS Service port"
-user = "nginx (101)"
+user = "root master, `nginx` (101) workers"
 health_check = "`GET /` on the enabled HTTP listener (:80 by default), otherwise the HTTPS listener (:443 by default); Helm probes :8080 or :8443"
 architectures = ["amd64", "arm64"]
 

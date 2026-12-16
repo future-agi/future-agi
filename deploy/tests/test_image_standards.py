@@ -46,7 +46,7 @@ HAVE_YAML = importlib.util.find_spec("yaml") is not None  # CI installs PyYAML
 IMAGES = {
     "futureagi/Dockerfile.oss": {
         "licenses": WITH_EE,
-        "user": "appuser",
+        "user": "root",
         "stopsignal": "SIGTERM",
         "healthcheck": True,
         "floating": set(),
@@ -67,7 +67,7 @@ IMAGES = {
     },
     "frontend/Dockerfile": {
         "licenses": APACHE,
-        "user": "nginx",
+        "user": "root",
         "stopsignal": "SIGQUIT",
         "healthcheck": True,
         "floating": set(),
