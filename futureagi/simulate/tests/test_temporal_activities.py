@@ -3889,6 +3889,10 @@ class TestVerifiedClientCallData:
         from simulate.temporal.types.activities import CalculateVoiceCSATInput
 
         primary = _vapi_call("vapi-call")
+        primary["customer"] = {"number": "+15550002222"}
+        primary["artifact"]["variableValues"] = {
+            "phoneNumber": {"number": "+15550001111"}
+        }
         del primary["artifact"]["recording"]
         if primary_recording:
             primary["recording"] = primary_recording
@@ -3898,6 +3902,12 @@ class TestVerifiedClientCallData:
             "id": "leg",
             "type": "inboundPhoneCall",
             "startedAt": primary["startedAt"],
+            "endedAt": primary["endedAt"],
+            "customer": {"number": "+15550001111"},
+            "artifact": {
+                "variableValues": {"phoneNumber": {"number": "+15550002222"}},
+                "messages": primary["artifact"]["messages"],
+            },
         }
         http = _VapiHttp(_vapi_response(200, _customer_leg()))
         with (
@@ -3906,7 +3916,12 @@ class TestVerifiedClientCallData:
             patch.object(VapiService, "list_calls", return_value=[candidate]),
         ):
             result = await _result_read_env().run(
-                fetch_verified_client_call_data, _enrichment_input(call_execution)
+                fetch_verified_client_call_data,
+                _enrichment_input(
+                    call_execution,
+                    system_phone_number="+15550001111",
+                    customer_phone_number="+15550002222",
+                ),
             )
             csat = await _result_read_env().run(
                 calculate_voice_csat_score,
@@ -3987,12 +4002,21 @@ class TestVerifiedClientCallData:
         # Ranking two candidates, one with a null artifact, no longer fails.
         started = "2026-01-01T00:00:00Z"
         candidates = [
-            {"id": "a", "type": "inboundPhoneCall", "startedAt": started},
+            {
+                "id": "a",
+                "type": "inboundPhoneCall",
+                "startedAt": started,
+                "phoneNumber": {"number": "+15550000002"},
+                "customer": {"number": "+15550000001"},
+                "messages": [{"role": "user", "message": "hello support"}],
+            },
             {
                 "id": "b",
                 "type": "inboundPhoneCall",
-                "startedAt": started,
+                "startedAt": "2026-01-01T00:00:05Z",
                 "artifact": None,
+                "phoneNumber": {"number": "+15550000002"},
+                "customer": {"number": "+15550000001"},
             },
         ]
         ours = FAGICallData(
@@ -4000,8 +4024,8 @@ class TestVerifiedClientCallData:
             call_type="inbound",
             status="completed",
             assistant_id="",
-            system_phone_number="",
-            customer_phone_number="",
+            system_phone_number="+15550000001",
+            customer_phone_number="+15550000002",
             system_phone_number_id="",
             transcript_available=False,
             recording_available=False,
@@ -4013,7 +4037,11 @@ class TestVerifiedClientCallData:
             ended_at=None,
             duration_seconds=0.0,
             cost=0.0,
-            raw_log={"vapi": {}},
+            raw_log={
+                "vapi": {
+                    "messages": [{"role": "user", "message": "hello support"}],
+                }
+            },
         )
         with (
             patch.dict(os.environ, VAPI_TEST_ENV),

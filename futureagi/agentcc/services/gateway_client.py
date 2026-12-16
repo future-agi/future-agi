@@ -317,9 +317,14 @@ class GatewayClient:
         """Get MCP gateway status: enabled, sessions, tools, servers."""
         return self._request("GET", "/-/mcp/status")
 
-    def mcp_tools(self):
-        """Get all registered MCP tools with stats."""
-        return self._request("GET", "/-/mcp/tools")
+    def mcp_tools(self, org_id=None, vs=None):
+        """Get registered MCP tools for an organization and optional virtual server."""
+        params = {}
+        if org_id is not None:
+            params["org_id"] = str(org_id)
+        if vs:
+            params["vs"] = vs
+        return self._request("GET", "/-/mcp/tools", params=params or None)
 
     def mcp_test_tool(self, name, arguments=None):
         """Execute an MCP tool call in the playground."""
