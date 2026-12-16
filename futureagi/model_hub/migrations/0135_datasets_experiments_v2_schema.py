@@ -11,17 +11,9 @@ from django.conf import settings
 from django.db import migrations, models
 
 UPDATE_SCOPE = (
-    "postgres:model_hub_annotationqueue",
-    "postgres:model_hub_apikey",
-    "postgres:model_hub_customaimodel",
-    "postgres:model_hub_dataset",
-    "postgres:model_hub_evaltemplate",
-    "postgres:model_hub_experimentstable",
     "postgres:model_hub_queueitem",
     "postgres:model_hub_row",
     "postgres:model_hub_score",
-    "postgres:model_hub_userevalmetric",
-    "postgres:secrets",
 )
 
 
