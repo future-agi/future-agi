@@ -67,12 +67,12 @@ def test_the_catch_all_topic_draws_as_other(live_project, no_map_lobes):
     assert {p["topic_id"] for p in drawn} == {None}
     assert clusters[str(refunds.id)]["size"] == 10
     assert result["meta"]["total"] == 19
+    # The map names outcomes in the project's words, as the overview does.
+    assert result["meta"]["outcome_labels"]["unresolved"] == "Unresolved"
 
 
 @pytest.mark.django_db
-def test_suggestions_are_carved_out_of_the_catch_all_topic(
-    live_project, no_map_lobes
-):
+def test_suggestions_are_carved_out_of_the_catch_all_topic(live_project, no_map_lobes):
     from tracer.models.topics import TopicReviewItem
     from tracer.tests._topics import topic
 

@@ -192,6 +192,8 @@ class TopicMapMetaSerializer(serializers.Serializer):
     lens_label = serializers.CharField()
     unit = serializers.CharField()
     unit_label = TopicMapUnitLabelSerializer()
+    # Additive: the outcome buckets in the project's words.
+    outcome_labels = serializers.DictField(child=serializers.CharField(), required=False)
     sessions_per_point = serializers.IntegerField()
     min_dots = serializers.IntegerField()
     total = serializers.IntegerField()

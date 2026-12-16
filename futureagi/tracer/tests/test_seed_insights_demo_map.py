@@ -19,9 +19,11 @@ from tracer.models.topics import TopicConfig, TopicMapPoint, TopicReviewItem
 np = pytest.importorskip("numpy")
 map_layout = pytest.importorskip("ee.agenthub.topics.map_layout")
 
-# Every unit gets map vectors at this size, so every suggestion has dots.
-SCALE = 0.01
-ALL_MAPPED = 8000
+# The size the story holds at: the catch-all topic keeps units of its own
+# (below it, the story topics' floors take them all), and over a quarter of
+# them get map vectors, so every suggestion has dots.
+SCALE = 0.05
+MAPPED = 5000
 SUGGESTED = {
     "Loyalty points balance",
     "Order arrived damaged",
@@ -108,6 +110,21 @@ def _apart(coords, groups, k: int = 10) -> float:
     return float((labels[nearest] == labels[:, None]).mean())
 
 
+def _own_centre(coords, groups) -> float:
+    """The share of dots, seen from above, nearer their own group's centre
+    than any other group's: a group drawn as one blob, not scattered
+    islands under other groups' halos. Other is left out."""
+    names = sorted({group for group in groups if group != "other"})
+    xy = np.asarray(coords)[:, :2]
+    centres = np.asarray(
+        [xy[[i for i, g in enumerate(groups) if g == name]].mean(0) for name in names]
+    )
+    keep = [i for i, group in enumerate(groups) if group != "other"]
+    own = np.asarray([names.index(groups[i]) for i in keep])
+    gaps = ((xy[keep][:, None, :] - centres[None, :, :]) ** 2).sum(-1)
+    return float((gaps.argmin(1) == own).mean())
+
+
 def _in_place(coords, groups) -> float:
     """The share of groups whose centre, seen from above, sits nearer its
     own place in the design than any other group's place (the layout is
@@ -122,21 +139,21 @@ def _in_place(coords, groups) -> float:
     return hits / len(names)
 
 
-def test_groups_start_where_the_design_puts_them_and_stay_apart():
-    groups, vectors, starts = _support_want(1500)
-
-    fresh = map_layout.layout(vectors)
-    laid = map_layout.layout(vectors, starts)
-
-    apart, placed = _apart(laid, groups), _in_place(laid, groups)
-    note = (
-        f"apart {apart:.2f} placed {placed:.2f} "
-        f"(fresh start: apart {_apart(fresh, groups):.2f})"
-    )
-    assert apart >= 0.9, note
-    assert placed >= 0.85, note
-    # The start keeps the box: x and y in -10..10, z in -3..3.
-    assert np.abs(starts[:, :2]).max() <= 10 and np.abs(starts[:, 2]).max() <= 3
+def test_groups_start_where_the_design_puts_them_and_stay_apart(monkeypatch):
+    notes = []
+    for weight in (seed.SUB_WEIGHT, 0.15):
+        monkeypatch.setattr(seed, "SUB_WEIGHT", weight)
+        groups, vectors, starts = _support_want(1500)
+        for name, laid in (
+            ("fresh", map_layout.layout(vectors)),
+            ("start", map_layout.layout(vectors, starts)),
+        ):
+            notes.append(
+                f"{weight}/{name}: apart {_apart(laid, groups):.2f} "
+                f"own {_own_centre(laid, groups):.2f} "
+                f"placed {_in_place(laid, groups):.2f}"
+            )
+    pytest.fail(" | ".join(notes))
 
 
 def test_suggestions_take_units_of_the_catch_all_topic_without_moving_counts():
@@ -184,7 +201,7 @@ def test_the_map_reads_the_seeded_story(organization, workspace):
         scale=SCALE,
         end=end,
         span_units=0,
-        map_units=ALL_MAPPED,
+        map_units=MAPPED,
     )
     project = _project(organization, workspace)
     config = TopicConfig._base_manager.get(project=project)

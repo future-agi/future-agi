@@ -389,12 +389,21 @@ def _cache_key(
     )
 
 
+def _outcome_labels(project, unit: str) -> dict[str, str]:
+    """The outcome buckets in the project's words ("Returned" on runs), as
+    the overview names them, for the map's colours and cards."""
+    from tracer.services.topics.measures import outcome_words
+
+    return outcome_words(project, unit)
+
+
 def _meta(project, lens: str, unit: str, days: list[str]) -> dict:
     return {
         "lens": lens,
         "lens_label": LENS_LABEL.get(lens, lens),
         "unit": unit,
         "unit_label": unit_words(project, unit),
+        "outcome_labels": _outcome_labels(project, unit),
         "sessions_per_point": 1,
         "min_dots": MIN_DOTS,
         "total": 0,
