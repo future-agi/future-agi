@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "applitools"
-version: "1.0.0"
+version: "1.0.1"
 name: "Applitools Eyes"
 description: "Manage Applitools Eyes Visual AI test batches, visual baselines, branches, and diff approvals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://applitools.com/docs/api-ref/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://applitools.com/docs/api-ref/"

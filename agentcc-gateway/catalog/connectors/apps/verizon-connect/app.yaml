@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "verizon-connect"
-version: "1.0.0"
+version: "1.0.1"
 name: "Verizon Connect"
 description: "Sync Reveal GPS fleet locations, work orders, geofences, and driver safety in Verizon Connect."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://developer.verizonconnect.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.verizonconnect.com/"

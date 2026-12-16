@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zoho-people"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zoho People"
 description: "Cloud HRIS for employee records, attendance check-ins, leaves, and appraisals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.zoho.com/people/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.zoho.com/people/api"

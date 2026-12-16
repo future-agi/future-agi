@@ -337,31 +337,110 @@ func removeNamed(message string, secrets []namedSecret) string {
 	if message == "" || len(secrets) == 0 {
 		return message
 	}
-	var spans []textSpan
-	for _, secret := range secrets {
-		spans = appendSecretSpans(spans, message, secret.raw)
-		if secret.escaped != "" {
-			spans = appendSecretSpans(spans, message, secret.escaped)
-		}
-		for _, form := range secret.others {
-			spans = appendSecretSpans(spans, message, form)
-		}
-		// Any spelling but the plain one starts with a backslash. Prefilter on
-		// the longest literal ASCII alphanumeric run so secrets with no literal
-		// prefix (such as PEM headers) skip RE2 when the run is absent.
-		if secret.mixed != nil && strings.Contains(message, `\`) &&
-			(secret.mixed.prefilter == "" || strings.Contains(message, secret.mixed.prefilter)) {
-			if re := secret.mixed.pattern(); re != nil {
-				for _, loc := range re.FindAllStringIndex(message, -1) {
-					spans = append(spans, textSpan{start: loc[0], end: loc[1]})
-				}
-			}
-		}
+	spans := collectSecretSpans(nil, message, secrets)
+	if strings.Contains(message, "%") {
+		spans = appendPercentEncodedSecretSpans(spans, message, secrets)
 	}
 	if len(spans) == 0 {
 		return message
 	}
 	return replaceMergedSpans(message, spans)
+}
+
+// collectSecretSpans appends spans of every secret in text across its raw,
+// JSON-escaped, alternate JSON, and mixed-spelling forms.
+func collectSecretSpans(spans []textSpan, text string, secrets []namedSecret) []textSpan {
+	for _, secret := range secrets {
+		spans = appendSecretSpans(spans, text, secret.raw)
+		if secret.escaped != "" {
+			spans = appendSecretSpans(spans, text, secret.escaped)
+		}
+		for _, form := range secret.others {
+			spans = appendSecretSpans(spans, text, form)
+		}
+		// Any spelling but the plain one starts with a backslash. Prefilter on
+		// the longest literal ASCII alphanumeric run so secrets with no literal
+		// prefix (such as PEM headers) skip RE2 when the run is absent.
+		if secret.mixed != nil && strings.Contains(text, `\`) &&
+			(secret.mixed.prefilter == "" || strings.Contains(text, secret.mixed.prefilter)) {
+			if re := secret.mixed.pattern(); re != nil {
+				for _, loc := range re.FindAllStringIndex(text, -1) {
+					spans = append(spans, textSpan{start: loc[0], end: loc[1]})
+				}
+			}
+		}
+	}
+	return spans
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+// appendPercentEncodedSecretSpans scans message in coarse ASCII whitespace-delimited
+// runs so a partly percent-encoded registered value containing quotes, backticks,
+// angle brackets, or backslashes is never split across span boundaries.
+func appendPercentEncodedSecretSpans(spans []textSpan, message string, secrets []namedSecret) []textSpan {
+	n := len(message)
+	for i := 0; i < n; {
+		for i < n && isASCIIWhitespace(message[i]) {
+			i++
+		}
+		start := i
+		hasPercent := false
+		for i < n && !isASCIIWhitespace(message[i]) {
+			if message[i] == '%' {
+				hasPercent = true
+			}
+			i++
+		}
+		if !hasPercent {
+			continue
+		}
+		decoded, origStarts, origEnds, changed := decodePercentSpan(message, start, i)
+		if !changed {
+			continue
+		}
+		for _, s := range collectSecretSpans(nil, decoded, secrets) {
+			if s.start < s.end {
+				spans = append(spans, textSpan{
+					start: origStarts[s.start],
+					end:   origEnds[s.end-1],
+				})
+			}
+		}
+	}
+	return spans
+}
+
+// decodePercentSpan decodes valid %XX sequences in message[start:end] while
+// leaving malformed percent sequences literal, returning the decoded text and
+// per-byte source offsets in message.
+func decodePercentSpan(message string, start, end int) (string, []int, []int, bool) {
+	length := end - start
+	out := make([]byte, 0, length)
+	origStarts := make([]int, 0, length)
+	origEnds := make([]int, 0, length)
+	changed := false
+	for i := start; i < end; {
+		if message[i] == '%' && i+2 < end {
+			hi := hexValue(message[i+1])
+			lo := hexValue(message[i+2])
+			if hi >= 0 && lo >= 0 {
+				out = append(out, byte(hi<<4|lo))
+				origStarts = append(origStarts, i)
+				origEnds = append(origEnds, i+3)
+				changed = true
+				i += 3
+				continue
+			}
+		}
+		out = append(out, message[i])
+		origStarts = append(origStarts, i)
+		origEnds = append(origEnds, i+1)
+		i++
+	}
+	return string(out), origStarts, origEnds, changed
 }
 
 // appendSecretSpans appends every span of needle in message, including
