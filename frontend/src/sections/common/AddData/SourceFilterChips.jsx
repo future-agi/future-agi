@@ -96,7 +96,6 @@ CustomRangeDialog.propTypes = {
 };
 
 const chipSx = {
-  height: 24,
   typography: "s2",
   bgcolor: "background.paper",
   "& .MuiChip-deleteIcon": { fontSize: 16 },
@@ -143,7 +142,7 @@ const SourceFilterChips = ({
           onDelete={onClearPinned}
           deleteIcon={
             <CustomTooltip show title="Use a filter instead" size="small">
-              <Iconify icon="mingcute:close-line" />
+              <Iconify icon="solar:close-linear" />
             </CustomTooltip>
           }
           sx={chipSx}
@@ -171,7 +170,7 @@ const SourceFilterChips = ({
         onDelete={(e) =>
           setProjectMenu(e.currentTarget.closest(".MuiChip-root"))
         }
-        deleteIcon={<Iconify icon="mdi:chevron-down" />}
+        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" />}
         sx={chipSx}
         aria-haspopup="menu"
       />
@@ -200,7 +199,7 @@ const SourceFilterChips = ({
         variant="outlined"
         label={windowChipLabel(windowId) ?? `Last ${rangeDays} days`}
         onClick={onWindow ? (e) => setWindowMenu(e.currentTarget) : undefined}
-        deleteIcon={<Iconify icon="mdi:chevron-down" width={14} />}
+        deleteIcon={<Iconify icon="solar:alt-arrow-down-linear" width={14} />}
         onDelete={onWindow ? (e) => setWindowMenu(e.currentTarget) : undefined}
         sx={chipSx}
         data-testid="add-data-filter-window"
