@@ -6,15 +6,17 @@ import pytest
 from django.urls import reverse
 from rest_framework.test import APIClient
 
-from accounts.models.workspace import Workspace
+from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.tests.omega_test_support import (
     browser_token,
     install_rollout,
     key_headers,
     make_key,
+    make_member,
     remove_rollout,
 )
 from model_hub.models.ai_model import AIModel
+from tfc.constants.levels import Level
 from tracer.models.project import Project
 
 pytestmark = pytest.mark.django_db
@@ -152,3 +154,76 @@ def test_browser_session_is_refused(user, workspace, rollout):
     token, _ = browser_token(user)
     response = lookup(project.pk, HTTP_AUTHORIZATION=f"Bearer {token}")
     assert response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    "removal", ["never_seated", "inactive", "deleted", "other_workspace"]
+)
+def test_unseated_or_removed_workspace_member_is_refused(
+    user, workspace, rollout, removal
+):
+    project = make_project(workspace, "omega-agent-traces")
+    if removal == "other_workspace":
+        other = Workspace.objects.create(
+            name="Other Seated",
+            organization=user.organization,
+            is_active=True,
+            created_by=user,
+        )
+        member = make_member(
+            user.organization,
+            other,
+            org_level=Level.MEMBER,
+            ws_level=Level.WORKSPACE_MEMBER,
+        )
+    else:
+        ws_level = None if removal == "never_seated" else Level.WORKSPACE_MEMBER
+        member = make_member(
+            user.organization,
+            workspace,
+            org_level=Level.MEMBER,
+            ws_level=ws_level,
+        )
+    key = make_key(member, user.organization, workspace)
+    if removal == "inactive":
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=workspace
+        ).update(is_active=False)
+    elif removal == "deleted":
+        WorkspaceMembership.no_workspace_objects.filter(
+            user=member, workspace=workspace
+        ).update(deleted=True)
+    response = lookup(project.pk, **key_headers(key))
+    assert response.status_code == 403
+    assert rollout.calls == []
+
+
+def test_seated_workspace_member_resolves_observe_project(user, workspace, rollout):
+    project = make_project(workspace, "omega-agent-traces")
+    member = make_member(
+        user.organization,
+        workspace,
+        org_level=Level.MEMBER,
+        ws_level=Level.WORKSPACE_MEMBER,
+    )
+    key = make_key(member, user.organization, workspace)
+    response = lookup(project.pk, **key_headers(key))
+    assert response.status_code == 200, response.content
+    assert response.json()["projectId"] == str(project.pk)
+
+
+def test_organization_admin_without_workspace_seat_resolves_observe_project(
+    user, workspace, rollout
+):
+    project = make_project(workspace, "omega-agent-traces")
+    admin = make_member(
+        user.organization,
+        workspace,
+        org_level=Level.ADMIN,
+        ws_level=None,
+        role="Admin",
+    )
+    key = make_key(admin, user.organization, workspace)
+    response = lookup(project.pk, **key_headers(key))
+    assert response.status_code == 200, response.content
+    assert response.json()["projectId"] == str(project.pk)
