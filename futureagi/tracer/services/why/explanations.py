@@ -230,9 +230,10 @@ def request_for(
     (``{}``), or with ``filters`` (``[{key, op, value}]``, keys checked by
     the caller) the spans that match them all, kept in key order so the
     same filters ask the same question. ``compare``, from ``before_marker``,
-    is kept only when the window is read around a release. ``split_at``,
-    kept only for an Ask answer, is when the Ask page saw its share step:
-    the change is read across that time instead of searched for."""
+    is kept only when the window is read around a release. ``split_at`` is
+    a time the change is read across instead of searched for: when an Ask
+    page saw its share step, or the start of the last days compared with
+    the days before them."""
     scope: dict[str, Any] = {}
     if metric.get("type") == topic_series.TYPE:
         scope = {
@@ -547,6 +548,13 @@ def read_series(explanation_id: str, now: datetime | None = None) -> None:
         # page used, on the rows' counts rather than the hours' shares.
         change = change_points.share_split(
             closed, _at(split_at), same_weekday=same_weekday
+        )
+    elif split_at:
+        # Across the time asked for (Compare's "Previous 7 days"): the days
+        # after it against the days before it, with no break searched for.
+        timed = [{**point, "t": lanes.utc(point["t"])} for point in closed]
+        change = change_points.split_at(
+            timed, _at(split_at), same_weekday=same_weekday
         )
     else:
         change = change_points.detect(closed, same_weekday=same_weekday)

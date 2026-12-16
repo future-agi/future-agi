@@ -3140,6 +3140,63 @@ export function explanationRequest(explanation, { markerId = null } = {}) {
   return body;
 }
 
+// Compare's "Previous 7 days": the last days of the window against as many
+// days before them.
+export const PREVIOUS_DAYS = 7;
+const PREVIOUS_MS = PREVIOUS_DAYS * 24 * HOUR_MS;
+
+/**
+ * A start's body (`body`, the same question with no release) asked as the
+ * last PREVIOUS_DAYS days of its window against the PREVIOUS_DAYS before
+ * them: the window is the two weeks up to its end, and the change is read
+ * across their midpoint (`split_at`), not searched for. Null when the
+ * window has no end.
+ */
+export function previousDaysRequest(body) {
+  const end = timeOf(body?.end);
+  if (end === null) return null;
+  return {
+    ...body,
+    start: new Date(end - 2 * PREVIOUS_MS).toISOString(),
+    split_at: new Date(end - PREVIOUS_MS).toISOString(),
+  };
+}
+
+/**
+ * Whether the explanation compares the last PREVIOUS_DAYS days with the
+ * days before them, as "Previous 7 days" asks: a number other than an Ask
+ * answer read across a time that many days before the window's end.
+ */
+export function comparesPreviousDays(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
+    return false;
+  }
+  const split = timeOf(request.split_at);
+  const end = timeOf(request.window?.end);
+  return split !== null && end !== null && end - split === PREVIOUS_MS;
+}
+
+/**
+ * The days either side for "Previous 7 days", as its menu item and toast
+ * name them: `{ before, after }` ("Nov 18–24", "Nov 25–Dec 1"), from the
+ * explanation's window end; null without one, and for an Ask answer, whose
+ * rows hold only its run's own days.
+ */
+export function previousDaysWindows(explanation) {
+  const request = explanation?.request ?? {};
+  if ((request.metric ?? explanation?.metric)?.type === ASK_ANSWER) {
+    return null;
+  }
+  const end = timeOf(request.window?.end);
+  if (end === null) return null;
+  const split = end - PREVIOUS_MS;
+  return {
+    before: dayRange(split - PREVIOUS_MS, split - 1),
+    after: dayRange(split, end - 1),
+  };
+}
+
 /** The release a saved explanation was compared against, or null. */
 export function comparedMarkerId(explanation) {
   const compare = comparedRelease(explanation);
