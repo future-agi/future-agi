@@ -136,7 +136,6 @@ describe("api surface contract", () => {
       "/model-hub/r4/endpoints/test/",
       "/omega-rollout/early-access/",
       "/tracer/dataset/preview_sources/",
-      "/tracer/omega/deployments/{deployment_id}/observe/",
     ]);
     for (const [template, meta] of entries) {
       expect(isContractedApiPath(template)).toBe(false);

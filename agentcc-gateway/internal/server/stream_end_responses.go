@@ -316,13 +316,30 @@ func redactResponsesEventErrors(ev streaming.Event) streaming.Event {
 // not a response (an upstream's {"object":"error"} or {"detail"} answered with
 // 200) is redacted whole.
 func redactResponsesBody(body []byte) []byte {
+	return redactResponsesBodyWithSecrets(body)
+}
+
+func redactResponsesBodyWithSecrets(body []byte, secrets ...string) []byte {
 	var head struct {
 		Object string `json:"object"`
 	}
 	if json.Unmarshal(body, &head) == nil && head.Object == "response" {
-		return redactAnswerErrors(body)
+		out := redactAnswerErrors(body)
+		if len(secrets) > 0 && containsAnySecret(out, secrets) {
+			out = streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: out}, secrets...).Raw
+		}
+		return out
 	}
-	return streaming.RedactErrorEvent(streaming.Event{Raw: body}).Raw
+	return streaming.RedactErrorEventWithSecrets(streaming.Event{Raw: body}, secrets...).Raw
+}
+
+func containsAnySecret(body []byte, secrets []string) bool {
+	for _, s := range secrets {
+		if models.ContainsSecretValue(body, s) {
+			return true
+		}
+	}
+	return false
 }
 
 // responsesStreamMetadata is what x-agentcc-include-metadata adds to a

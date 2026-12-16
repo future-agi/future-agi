@@ -2430,6 +2430,103 @@ def test_source_scan_reads_an_agent_in_a_build_named_subfolder():
     )
 
 
+def test_a_subfolder_agent_does_not_take_keys_from_example_code_above_its_folder():
+    archive = _source_tarball(
+        {
+            "examples/rag.py": 'import os\nkey = os.environ["GROQ_API_KEY"]\n',
+            "examples/voice/agent.py": (
+                'import os\nkey = os.environ["DEEPGRAM_API_KEY"]\n'
+            ),
+        }
+    )
+
+    assert detect_source_api_key_reads(archive, subfolder="examples/voice") == (
+        ["DEEPGRAM_API_KEY"],
+        [],
+        [],
+    )
+
+
+_SHARED_EXAMPLE = {
+    "examples/rag.py": 'import os\nkey = os.environ["GROQ_API_KEY"]\n',
+    "examples/voice/shared.py": 'import os\nkey = os.environ["CARTESIA_API_KEY"]\n',
+    "examples/voice/chaos/bot.py": "from shared import key\n",
+    "examples/voice/e2e/customer.py": (
+        'import os\nkey = os.environ["MISTRAL_API_KEY"]\n'
+    ),
+}
+
+
+def test_a_subfolder_agent_reads_shared_code_in_the_folder_above_it():
+    archive = _source_tarball(_SHARED_EXAMPLE)
+
+    assert detect_source_api_key_reads(archive, subfolder="examples/voice/chaos") == (
+        ["CARTESIA_API_KEY"],
+        [],
+        [],
+    )
+
+
+def test_an_uploaded_entry_reads_shared_code_in_the_folders_above_it():
+    archive = _source_tarball(_SHARED_EXAMPLE)
+
+    assert detect_source_api_key_reads(
+        archive, entry="examples/voice/chaos/bot.py"
+    ) == (["CARTESIA_API_KEY"], [], [])
+
+
+def test_source_scan_skips_example_and_doc_folders_for_keys():
+    archive = _source_tarball(
+        {
+            "src/agent.py": 'import os\nkey = os.environ["DEEPGRAM_API_KEY"]\n',
+            "examples/chat/run.py": 'import os\nkey = os.environ["GROQ_API_KEY"]\n',
+            "docs/quickstart.py": 'import os\nkey = os.environ["MISTRAL_API_KEY"]\n',
+            "cookbook/Notebooks/demo.ts": "const key = process.env.OPENAI_API_KEY!;\n",
+        }
+    )
+
+    assert detect_source_api_key_reads(archive) == (["DEEPGRAM_API_KEY"], [], [])
+
+
+def test_an_agent_inside_an_examples_folder_still_has_its_keys_read():
+    archive = _source_tarball(
+        {
+            "examples/voice/docs/setup.py": (
+                'import os\nkey = os.environ["GROQ_API_KEY"]\n'
+            ),
+            "examples/voice/agent.py": (
+                'import os\nkey = os.environ["DEEPGRAM_API_KEY"]\n'
+            ),
+        }
+    )
+
+    assert detect_source_api_key_reads(archive, subfolder="examples/voice/") == (
+        ["DEEPGRAM_API_KEY"],
+        [],
+        [],
+    )
+
+
+def test_an_uploaded_agent_in_an_examples_folder_is_read_through_its_entry():
+    archive = _source_tarball(
+        {
+            "examples/chaos/bot.py": (
+                'import os\nkey = os.environ["DEEPGRAM_API_KEY"]\n'
+            ),
+            "examples/other/run.py": 'import os\nkey = os.environ["GROQ_API_KEY"]\n',
+            "examples/chaos/docs/setup.py": (
+                'import os\nkey = os.environ["MISTRAL_API_KEY"]\n'
+            ),
+        }
+    )
+
+    assert detect_source_api_key_reads(archive, entry="examples/chaos/bot.py") == (
+        ["DEEPGRAM_API_KEY"],
+        [],
+        [],
+    )
+
+
 def test_source_scan_does_not_count_an_environ_assignment_as_a_read():
     archive = _source_tarball(
         {
@@ -9345,6 +9442,8 @@ class _ExportWorld:
         customer_domains=("agent.example.com",),
         stale_mark=None,
         library_missing=(),
+        environment_values=None,
+        agent_config=None,
     ):
         from model_hub.models.ai_model import AIModel
         from simulate.models import AgentDefinition, RunTest
@@ -9418,6 +9517,13 @@ class _ExportWorld:
             "endpoint": "https://agent.example.com",
             "visibility": "public",
         }
+        if environment_values:
+            payload["source"]["environment_values"] = dict(environment_values)
+        if agent_config:
+            payload["agent"]["config"] = {
+                **(payload["agent"].get("config") or {}),
+                **agent_config,
+            }
         payload["security"]["allowed_egress_domains"] = list(customer_domains)
         payload["agent"]["secret_refs"] = {
             alias: {
@@ -10089,6 +10195,77 @@ def test_an_untraced_agent_is_measured_through_names_its_own_exporters_never_rea
     # The agent's own endpoint, when it set one, reaches it as it gave it.
     assert world.secrets == {**_INGEST_PAIR, **(declared or {})}
     assert world.domains >= {"collector.example.com"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "tag, where",
+    [
+        ("untraced-env", "environment_values"),
+        ("untraced-config", "agent_config"),
+    ],
+)
+def test_a_model_base_url_set_outside_the_run_s_secrets_is_measured_too(
+    tag, where, organization, workspace, user, settings, monkeypatch
+):
+    """A model base URL the run sets as a plain environment value, or the agent's
+    config holds, is a model host as a secret one is; a CRM URL beside it is not."""
+    declared = {
+        "OPENAI_BASE_URL": "https://Models.example.test/v1",
+        "CRM_BASE_URL": "https://crm.example.test",
+    }
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag=tag,
+        instrumentation="none",
+        **{where: declared},
+    ).launch()
+
+    assert (
+        world.mark["FI_SIMULATION_MODEL_HOSTS"]
+        == "gateway.example.test,models.example.test"
+    )
+
+
+def test_an_internationalized_model_host_is_measured_by_its_ascii_name():
+    """The run's mark carries ASCII only: a model host in another script is named by
+    its IDNA A-label, and one with no such form is left out, never the whole mark."""
+    from simulate.services.hosted_harness_gateway import _model_hosts
+
+    hosts = _model_hosts(
+        {
+            "OPENAI_BASE_URL": "https://модели.example.test/v1",
+            "LLM_BASE_URL": "https://broken..example.test/v1",
+        },
+        {"AGENTCC_BASE_URL": "https://gateway.example.test"},
+    )
+
+    assert hosts == ("gateway.example.test", "xn--d1acjlcm.example.test")
+
+
+@pytest.mark.django_db
+def test_an_internationalized_model_host_keeps_the_run_measured(
+    organization, workspace, user, settings, monkeypatch
+):
+    world = _ExportWorld(
+        organization,
+        workspace,
+        user,
+        settings,
+        monkeypatch,
+        tag="untraced-idna",
+        instrumentation="none",
+        environment_values={"OPENAI_BASE_URL": "https://Модели.example.test/v1"},
+    ).launch()
+
+    assert (
+        world.mark["FI_SIMULATION_MODEL_HOSTS"]
+        == "gateway.example.test,xn--d1acjlcm.example.test"
+    )
 
 
 @pytest.mark.django_db
