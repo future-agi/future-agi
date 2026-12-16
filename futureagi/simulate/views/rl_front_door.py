@@ -9,19 +9,23 @@ stay out of the generated API contract; path B's runs routes are this API's own 
 
 from __future__ import annotations
 
+import base64
 import json
 from urllib.parse import urlencode
 
 import structlog
+from django.conf import settings
 from django.http import HttpResponse, JsonResponse
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.negotiation import BaseContentNegotiation
+from rest_framework.parsers import JSONParser, MultiPartParser
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from simulate.authentication import TrainerApiKeyAuthentication
 from simulate.models import RlSession
+from simulate.models.harness_versioning import TaskSplit
 from simulate.selectors import rl_ready
 from simulate.serializers.rl_access import (
     RlAccessErrorSerializer,
@@ -42,6 +46,7 @@ from simulate.serializers.rl_runs import (
     RlRunsSerializer,
 )
 from simulate.services import (
+    rl_corpora,
     rl_evaluations,
     rl_runs,
     rl_sessions,
@@ -185,8 +190,16 @@ class TasksView(_OrsView):
     def post(self, request, env_name=None):
         playable = _playable(request, env_name)
         rl_sessions.require_train_split(_body(request).get("split"))
+        train = playable.train_tasks()
+        if len(train) > rl_corpora.MAX_TASK_LIST_HANDLES:
+            raise HostedHarnessError(
+                "split_too_large",
+                f"Split has {len(train)} tasks (limit {rl_corpora.MAX_TASK_LIST_HANDLES}); "
+                "use /task_groups and /task or /task_range instead.",
+                status_code=400,
+            )
         return JsonResponse(
-            {"tasks": playable.train_tasks(), "env_name": playable.public_name}
+            {"tasks": list(train), "env_name": playable.public_name}
         )
 
 
@@ -240,9 +253,39 @@ class TaskRangeView(_OrsView):
                 "start and stop must be non-negative integers",
                 status_code=400,
             )
+        effective_stop = len(train) if stop is None else min(stop, len(train))
+        count = max(0, effective_stop - start)
+        if count > rl_corpora.MAX_TASK_LIST_HANDLES:
+            raise HostedHarnessError(
+                "split_too_large",
+                f"Requested range spans {count} tasks (limit {rl_corpora.MAX_TASK_LIST_HANDLES}).",
+                status_code=400,
+            )
         return JsonResponse(
-            {"tasks": train[start:stop], "env_name": playable.public_name}
+            {"tasks": list(train[start:stop]), "env_name": playable.public_name}
         )
+
+
+class TaskGroupsView(_OrsView):
+    """Public task groups for the train split (never enumerates handles or leaks test tasks)."""
+
+    def _answer(self, request, env_name, split):
+        playable = _playable(request, env_name)
+        rl_sessions.require_train_split(split)
+        return JsonResponse(
+            {
+                "groups": playable.task_groups(TaskSplit.TRAIN),
+                "env_name": playable.public_name,
+            }
+        )
+
+    def get(self, request, env_name=None):
+        split = request.query_params.get("split")
+        return self._answer(request, env_name, "train" if split is None else split)
+
+    def post(self, request, env_name=None):
+        split = _body(request).get("split")
+        return self._answer(request, env_name, "train" if split is None else split)
 
 
 class ToolsView(_OrsView):
@@ -693,7 +736,7 @@ class ReadyRlAccessView(_RlAccessScreenView):
             raise _environment_not_found()
         suite, sessions = found
         playable = rl_sessions.Playable.of_release(suite)
-        splits = list(playable.roster.values())
+        counts = playable.split_counts()
         rows = []
         for session in sessions.order_by("-created_at")[:50]:
             row = rl_sessions.session_view(session)
@@ -712,11 +755,131 @@ class ReadyRlAccessView(_RlAccessScreenView):
                     },
                     "suite": {"name": suite.name, "digest": suite.digest},
                 },
-                "train_tasks": splits.count("train"),
-                "test_tasks": splits.count("test"),
+                "train_tasks": counts.get(TaskSplit.TRAIN, 0),
+                "test_tasks": counts.get(TaskSplit.TEST, 0),
                 "env_name": playable.public_name,
                 "base_url": rl_sessions.rl_api_base_url(request),
                 "reward_version": rl_sessions.REWARD_VERSION,
                 "sessions": rows,
             }
+        )
+
+
+def _parse_json_field(raw, field_name: str):
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except ValueError as exc:
+            raise HostedHarnessError(
+                "invalid_json",
+                f"{field_name} must be valid JSON.",
+                status_code=400,
+            ) from exc
+        if not isinstance(parsed, dict):
+            raise HostedHarnessError(
+                "invalid_json",
+                f"{field_name} must be a JSON object.",
+                status_code=400,
+            )
+        return parsed
+    raise HostedHarnessError(
+        "invalid_json",
+        f"{field_name} must be a JSON object.",
+        status_code=400,
+    )
+
+
+class HarnessCorporaView(_RlAccessScreenView):
+    """Register a customer's BYO corpus release + bucket source (gated on RL_BYO_CORPORA).
+
+    Requires a signed-in user (never an API key alone) so license acknowledgements are
+    attributable to a person.
+    """
+
+    swagger_schema = None
+    parser_classes = [MultiPartParser, JSONParser]
+
+    def post(self, request):
+        if not getattr(settings, "RL_BYO_CORPORA", False):
+            raise HostedHarnessError(
+                "byo_corpora_disabled",
+                "BYO corpus registration is not enabled.",
+                status_code=404,
+            )
+        if getattr(request, "org_api_key", None) is not None:
+            raise HostedHarnessError(
+                "user_session_required",
+                "A signed-in user is required to register a BYO corpus and accept its license; "
+                "API keys are not accepted.",
+                status_code=403,
+            )
+        uploaded = request.FILES.get("archive")
+        if uploaded is not None:
+            archive_bytes = uploaded.read()
+        else:
+            raw_b64 = request.data.get("archive_b64")
+            if not isinstance(raw_b64, str) or not raw_b64:
+                raise HostedHarnessError(
+                    "archive_missing",
+                    "Upload a sealed corpus archive file ('archive') or base64 'archive_b64'.",
+                    status_code=400,
+                )
+            try:
+                archive_bytes = base64.b64decode(raw_b64, validate=True)
+            except (ValueError, TypeError) as exc:
+                raise HostedHarnessError(
+                    "archive_invalid",
+                    "archive_b64 is not valid base64.",
+                    status_code=400,
+                ) from exc
+
+        credentials = _parse_json_field(request.data.get("credentials"), "credentials")
+        license_ack = _parse_json_field(
+            request.data.get("license_acknowledgement"), "license_acknowledgement"
+        )
+        organization = rl_sessions.request_organization(request)
+        environment, suite, source = rl_corpora.register_byo_corpus(
+            organization=organization,
+            user=request.user,
+            api_key=getattr(request, "org_api_key", None),
+            archive_bytes=archive_bytes,
+            provider=str(request.data.get("provider") or ""),
+            bucket=str(request.data.get("bucket") or ""),
+            endpoint=str(request.data.get("endpoint") or ""),
+            region=str(request.data.get("region") or ""),
+            prefix=str(request.data.get("prefix") or ""),
+            credentials=credentials,
+            license_acknowledgement=license_ack,
+        )
+        return Response(
+            {
+                "environment": {
+                    "id": str(environment.id),
+                    "name": environment.name,
+                    "digest": environment.digest,
+                },
+                "suite": {
+                    "id": str(suite.id),
+                    "name": suite.name,
+                    "digest": suite.digest,
+                },
+                "source": {
+                    "id": str(source.id),
+                    "provider": source.provider,
+                    "bucket": source.bucket,
+                    "license_spdx": source.license_spdx,
+                    "commercial_use": source.commercial_use,
+                    "acknowledged_at": (
+                        source.acknowledged_at.isoformat()
+                        if source.acknowledged_at is not None
+                        else None
+                    ),
+                },
+                "env_name": rl_sessions.ready_name(suite),
+            },
+            status=201,
         )
