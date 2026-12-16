@@ -244,33 +244,37 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
     expect(screen.queryByText(/Add API Key/i)).toBeNull();
   });
 
-  it("updates balancing selector, toggles BYOK fallback via PUT, hides Refresh Models until backend lands, and toggles scope", async () => {
+  it("disables balancing selector and BYOK fallback until backend supports PUT, keeps Codex sharing enabled, hides Refresh Models, and toggles scope", async () => {
     setupPanel();
     await screen.findByText("Claude Max #1");
 
     // Refresh Models stays hidden while /agentcc/account-pools/models* routes are not on dev
     expect(screen.queryByTestId("refresh-pool-models-btn")).toBeNull();
 
-    // Toggle BYOK / Credits fallback switch
+    // Balancing selector and BYOK/Credits fallback switch are disabled until backend adds PUT /account-pools/policy
     const fallbackToggle = screen.getByTestId("byok-fallback-toggle");
     expect(fallbackToggle).toBeChecked();
-    await userEvent.click(fallbackToggle);
-    expect(api.put).toHaveBeenCalledWith(
-      "/agentcc/account-pools/policy",
-      { fallback_to_byok: false },
-      expect.anything(),
-    );
+    expect(fallbackToggle).toBeDisabled();
 
-    // Change balancing strategy
+    expect(screen.getByTestId("pool-strategy-select")).toBeDisabled();
     const strategySelect = screen.getByRole("combobox", {
       name: /Balancing strategy/i,
     });
-    await userEvent.click(strategySelect);
-    await userEvent.click(await screen.findByText("Least Loaded"));
+    expect(strategySelect).toHaveAttribute("aria-disabled", "true");
+
+    // Tooltip explains the disabled state on hover over the control wrapper
+    await userEvent.hover(screen.getByText(/Fall back to Providers/i));
+    expect(
+      await screen.findByText(/Unavailable until backend gateway supports PUT/i),
+    ).toBeInTheDocument();
+
+    // Codex workspace sharing remains enabled and persists via PUT
+    const codexSharingToggle = screen.getByTestId("codex-sharing-toggle");
+    expect(codexSharingToggle).not.toBeDisabled();
+    await userEvent.click(codexSharingToggle);
     expect(api.put).toHaveBeenCalledWith(
-      "/agentcc/account-pools/policy",
-      { strategy: "least_utilized" },
-      expect.anything(),
+      "/agentcc/account-pools/policy/",
+      { allow_shared_codex_subscriptions: true },
     );
 
     // Toggle scope via PATCH
@@ -280,6 +284,77 @@ describe("AccountPoolsPanel & ConnectedAccountsPage (Vorflux OAuth-Only)", () =>
       { scope: "workspace_pool" },
       expect.anything(),
     );
+  });
+
+  it("preserves scope and label when an admin reconnects a personal account", async () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    api.get.mockImplementation((url) =>
+      Promise.resolve({
+        data: url.endsWith("/models")
+          ? { models: [] }
+          : {
+              accounts: [
+                {
+                  id: "acc_personal_reauth",
+                  provider: "openai-codex",
+                  label: "My Personal Codex",
+                  auth_type: "oauth",
+                  scope: "personal",
+                  status: "reauth_required",
+                  needs_reconnect: true,
+                },
+              ],
+              policy: { strategy: "cache_sticky_balanced", fallback_to_byok: true },
+              health: { total_accounts: 1 },
+            },
+      }),
+    );
+    api.post.mockResolvedValue({
+      data: {
+        provider: "openai-codex",
+        state: "reauth-state-1",
+        authorization_url: "https://auth.openai.com/oauth/authorize?state=reauth-state-1",
+        needs_manual_callback: true,
+      },
+    });
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <ThemeProvider theme={faTestTheme("light")}>
+          <AccountPoolsPanel canEdit />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByTestId("pool-refresh-oauth-btn-acc_personal_reauth"),
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByTestId("pool-scope-option-personal")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      dialog.getByTestId("pool-scope-option-workspace_pool"),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(dialog.getByTestId("pool-account-label-input")).toHaveValue(
+      "My Personal Codex",
+    );
+
+    await userEvent.click(dialog.getByTestId("pool-start-oauth-btn"));
+    expect(api.post).toHaveBeenCalledWith(
+      "/agentcc/account-pools/oauth/start",
+      expect.objectContaining({
+        provider: "openai-codex",
+        label: "My Personal Codex",
+        scope: "personal",
+      }),
+      expect.anything(),
+    );
+    openSpy.mockRestore();
   });
 
   it("opens OAuth-only modal from + Add another with zero API key tab and supports Disconnect confirm", async () => {

@@ -95,12 +95,24 @@ ProviderAvatar.propTypes = {
   size: PropTypes.number,
 };
 
+function resolveInitialScope(rawScope, canEdit) {
+  if (!canEdit) return "personal";
+  if (!rawScope) return "workspace_pool";
+  const normalized = String(rawScope).trim().toLowerCase();
+  if (normalized === "workspace" || normalized === "workspace_pool") {
+    return "workspace_pool";
+  }
+  return "personal";
+}
+
 export default function AddPoolAccountDialog({
   open,
   onClose,
   canEdit = true,
   oauthClientConfigs = [],
   initialProvider = null,
+  initialLabel = "",
+  initialScope = null,
   defaultStrategy = "cache_sticky_balanced",
 }) {
   const theme = useTheme();
@@ -141,7 +153,8 @@ export default function AddPoolAccountDialog({
     const found =
       oauthProviderMetaFor(initialProvider) || OAUTH_SUBSCRIPTION_PROVIDERS[0];
     setProviderId(found.id);
-    setScope(canEdit ? "workspace_pool" : "personal");
+    setScope(resolveInitialScope(initialScope, canEdit));
+    setLabel(initialLabel || "");
     setErrorMsg("");
     setOauthSession(null);
     setCallbackUrlInput("");
@@ -151,7 +164,7 @@ export default function AddPoolAccountDialog({
     setCustomTokenUrl("");
     setShowCliConnect(false);
     setShowClientConfig(false);
-  }, [open, initialProvider, canEdit]);
+  }, [open, initialProvider, initialLabel, initialScope, canEdit]);
 
   const prefilledClientKeyRef = useRef("");
   useEffect(() => {
@@ -965,5 +978,7 @@ AddPoolAccountDialog.propTypes = {
   canEdit: PropTypes.bool,
   oauthClientConfigs: PropTypes.array,
   initialProvider: PropTypes.string,
+  initialLabel: PropTypes.string,
+  initialScope: PropTypes.string,
   defaultStrategy: PropTypes.string,
 };

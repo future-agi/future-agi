@@ -22,6 +22,7 @@ import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { useTheme } from "@mui/material/styles";
@@ -57,6 +58,13 @@ import {
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
 const POOL_MODELS_ROUTES_AVAILABLE = false;
+
+// Django forwards strategy and fallback_to_byok via PUT /-/account-pools/policy,
+// whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
+// Codex workspace sharing (allow_shared_codex_subscriptions) is persisted by Django and stays enabled.
+const POOL_POLICY_PUT_AVAILABLE = false;
+const POOL_POLICY_UNAVAILABLE_TOOLTIP =
+  "Unavailable until backend gateway supports PUT /account-pools/policy";
 
 const BALANCING_OPTIONS = [
   { id: "cache_sticky_balanced", label: "Cache-Sticky Round Robin" },
@@ -270,7 +278,11 @@ export default function AccountPoolsPanel({
 }) {
   const mobile = useMediaQuery("(max-width:639.95px)");
   const [addOpen, setAddOpen] = useState(false);
-  const [selectedProvider, setSelectedProvider] = useState(null);
+  const [connectPrefill, setConnectPrefill] = useState({
+    provider: null,
+    label: "",
+    scope: null,
+  });
   const [clientDialogOpen, setClientDialogOpen] = useState(false);
   const [busyIds, setBusyIds] = useState(() => new Set());
   const [removeTarget, setRemoveTarget] = useState(null);
@@ -389,8 +401,12 @@ export default function AccountPoolsPanel({
       });
   }, [accounts]);
 
-  const openConnectModal = (providerId = null) => {
-    setSelectedProvider(providerId);
+  const openConnectModal = (providerId = null, prefill = {}) => {
+    setConnectPrefill({
+      provider: providerId,
+      label: typeof prefill.label === "string" ? prefill.label : "",
+      scope: typeof prefill.scope === "string" ? prefill.scope : null,
+    });
     setAddOpen(true);
   };
 
@@ -424,7 +440,10 @@ export default function AccountPoolsPanel({
     );
 
   const handleReconnect = (account) => {
-    openConnectModal(normalizeProviderKey(account.provider));
+    openConnectModal(normalizeProviderKey(account.provider), {
+      label: account.label || "",
+      scope: account.scope || "personal",
+    });
   };
 
   const handleToggleScope = (account) =>
@@ -567,63 +586,79 @@ export default function AccountPoolsPanel({
               <Typography variant="s3" color="text.secondary" fontWeight={500}>
                 Balancing
               </Typography>
-              <Select
-                size="small"
-                value={strategy}
-                disabled={!canEdit || isBusy("policy")}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  const match = BALANCING_OPTIONS.find((o) => o.id === next);
-                  handlePolicyPatch(
-                    { strategy: next },
-                    `Balancing set to ${match?.label || next}`,
-                  );
-                }}
-                inputProps={{
-                  "aria-label": "Balancing strategy",
-                  "data-testid": "pool-strategy-select",
-                }}
-                sx={{ minWidth: 200 }}
+              <Tooltip
+                title={
+                  POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
+                }
               >
-                {BALANCING_OPTIONS.map((opt) => (
-                  <MenuItem key={opt.id} value={opt.id}>
-                    {opt.label}
-                  </MenuItem>
-                ))}
-              </Select>
+                <Box component="span" sx={{ display: "inline-flex" }}>
+                  <Select
+                    size="small"
+                    value={strategy}
+                    disabled={!POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")}
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      const match = BALANCING_OPTIONS.find((o) => o.id === next);
+                      handlePolicyPatch(
+                        { strategy: next },
+                        `Balancing set to ${match?.label || next}`,
+                      );
+                    }}
+                    inputProps={{
+                      "aria-label": "Balancing strategy",
+                      "data-testid": "pool-strategy-select",
+                    }}
+                    sx={{ minWidth: 200 }}
+                  >
+                    {BALANCING_OPTIONS.map((opt) => (
+                      <MenuItem key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </MenuItem>
+                    ))}
+                  </Select>
+                </Box>
+              </Tooltip>
             </Stack>
 
-
-
-            <FormControlLabel
-              sx={{ m: 0 }}
-              control={
-                <Switch
-                  size="small"
-                  checked={Boolean(fallbackToByok)}
-                  disabled={!canEdit || isBusy("policy")}
-                  onChange={(e) =>
-                    handlePolicyPatch(
-                      { fallback_to_byok: e.target.checked },
-                      e.target.checked
-                        ? "BYOK & Credits fallback enabled"
-                        : "BYOK & Credits fallback disabled",
-                    )
+            <Tooltip
+              title={
+                POOL_POLICY_PUT_AVAILABLE ? "" : POOL_POLICY_UNAVAILABLE_TOOLTIP
+              }
+            >
+              <Box component="span" sx={{ display: "inline-flex" }}>
+                <FormControlLabel
+                  sx={{ m: 0 }}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={Boolean(fallbackToByok)}
+                      disabled={
+                        !POOL_POLICY_PUT_AVAILABLE || !canEdit || isBusy("policy")
+                      }
+                      onChange={(e) =>
+                        handlePolicyPatch(
+                          { fallback_to_byok: e.target.checked },
+                          e.target.checked
+                            ? "BYOK & Credits fallback enabled"
+                            : "BYOK & Credits fallback disabled",
+                        )
+                      }
+                      inputProps={{
+                        "aria-label":
+                          "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
+                        "data-testid": "byok-fallback-toggle",
+                      }}
+                    />
                   }
-                  inputProps={{
-                    "aria-label":
-                      "Fall back to Providers (BYOK) / Credits when OAuth accounts hit rate limits",
-                    "data-testid": "byok-fallback-toggle",
-                  }}
+                  label={
+                    <Typography variant="s3" color="text.secondary">
+                      Fall back to Providers (BYOK) / Credits when OAuth accounts
+                      hit rate limits
+                    </Typography>
+                  }
                 />
-              }
-              label={
-                <Typography variant="s3" color="text.secondary">
-                  Fall back to Providers (BYOK) / Credits when OAuth accounts
-                  hit rate limits
-                </Typography>
-              }
-            />
+              </Box>
+            </Tooltip>
 
             <FormControlLabel
               sx={{ m: 0 }}
@@ -1050,11 +1085,13 @@ export default function AccountPoolsPanel({
         open={addOpen}
         onClose={() => {
           setAddOpen(false);
-          setSelectedProvider(null);
+          setConnectPrefill({ provider: null, label: "", scope: null });
         }}
         canEdit={canEdit}
         oauthClientConfigs={oauthClientConfigs}
-        initialProvider={selectedProvider}
+        initialProvider={connectPrefill.provider}
+        initialLabel={connectPrefill.label}
+        initialScope={connectPrefill.scope}
         defaultStrategy={strategy}
       />
 
