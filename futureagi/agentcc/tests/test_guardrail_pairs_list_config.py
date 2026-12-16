@@ -687,7 +687,10 @@ class TestMaskedReadRoundTripKeepsSecrets:
                 "api_key": ENCRYPTED_SENTINEL,
                 "client_secret": ENCRYPTED_SENTINEL,
                 "detect_secrets": ENCRYPTED_SENTINEL,
-                "headers": {"Authorization": ENCRYPTED_SENTINEL, "X-Trace": "t"},
+                "headers": {
+                    "Authorization": ENCRYPTED_SENTINEL,
+                    "X-Trace": ENCRYPTED_SENTINEL,
+                },
             }
             for secret in ("synthetic-client-secret", "synthetic-header"):
                 assert secret not in read.content.decode()

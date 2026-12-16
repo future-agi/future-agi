@@ -156,7 +156,7 @@ def test_each_media_namespace_has_a_key_here_and_none_is_private():
         assert not prefix.startswith(PRIVATE_PREFIXES), prefix
 
 
-@pytest.mark.parametrize("key", [*OWN_ORG_MEDIA.values(), *UNOWNED])
+@pytest.mark.parametrize("key", list(OWN_ORG_MEDIA.values()))
 def test_a_media_key_of_the_readers_organization_is_read(storage, key):
     assert _read(key, ORG) == AUDIO
     storage.client.get_object.assert_called_once_with(BUCKET, key)
@@ -164,7 +164,7 @@ def test_a_media_key_of_the_readers_organization_is_read(storage, key):
     storage.download.assert_not_called()
 
 
-@pytest.mark.parametrize("key", OTHER_ORG_MEDIA)
+@pytest.mark.parametrize("key", [*OTHER_ORG_MEDIA, *UNOWNED])
 def test_a_media_key_of_another_organization_is_refused_before_any_read(storage, key):
     with pytest.raises(ValueError):
         _read(key, ORG)
@@ -308,6 +308,77 @@ def test_speech_to_text_reads_its_organizations_audio(storage):
             f"{OWN}{OTHER_ORG_MEDIA[0]}", organization_id=ORG
         )
     storage.client.get_object.assert_called_once_with(BUCKET, key)
+
+
+def test_standard_stt_handler_forwards_context_organization_id(storage):
+    from agentic_eval.core_evals.run_prompt.runprompt_handlers import (
+        ModelHandlerContext,
+    )
+    from agentic_eval.core_evals.run_prompt.runprompt_handlers.handlers.stt_handler import (
+        StandardSTTHandler,
+    )
+    from agentic_eval.core_evals.run_prompt.runprompt_handlers.utils import (
+        audio_processor,
+    )
+
+    own_key: str = OWN_ORG_MEDIA[("alk-harness",)]
+    context = ModelHandlerContext(
+        model="whisper-1",
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {"type": "input_audio", "input_audio": {"data": f"{OWN}{own_key}"}}
+                ],
+            }
+        ],
+        organization_id=ORG,
+        api_key="synthetic-key",
+        provider="openai",
+    )
+    handler = StandardSTTHandler(context)
+    handler._adapter = SimpleNamespace(
+        _get_input_audio_from_messages=lambda: f"{OWN}{own_key}"
+    )
+    with (
+        patch.object(audio_processor, "detect_audio_format", return_value="mp3"),
+        patch(
+            "litellm.transcription", return_value=SimpleNamespace(text="ok")
+        ) as transcribe,
+    ):
+        handler._execute_transcription("synthetic-key")
+    storage.client.get_object.assert_called_once_with(BUCKET, own_key)
+    transcribe.assert_called_once()
+
+    other_context = ModelHandlerContext(
+        model="whisper-1",
+        messages=[
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "input_audio",
+                        "input_audio": {"data": f"{OWN}{OTHER_ORG_MEDIA[0]}"},
+                    }
+                ],
+            }
+        ],
+        organization_id=ORG,
+        api_key="synthetic-key",
+        provider="openai",
+    )
+    other_handler = StandardSTTHandler(other_context)
+    other_handler._adapter = SimpleNamespace(
+        _get_input_audio_from_messages=lambda: f"{OWN}{OTHER_ORG_MEDIA[0]}"
+    )
+    with (
+        patch.object(audio_processor, "detect_audio_format", return_value="mp3"),
+        patch("litellm.transcription") as transcribe_blocked,
+        pytest.raises(ValueError),
+    ):
+        other_handler._execute_transcription("synthetic-key")
+    storage.client.get_object.assert_called_once_with(BUCKET, own_key)
+    transcribe_blocked.assert_not_called()
 
 
 @pytest.mark.parametrize(
