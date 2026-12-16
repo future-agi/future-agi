@@ -236,6 +236,25 @@ def test_shell_installer_parses(script: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_every_service_that_talks_to_bundled_minio_starts_it() -> None:
+    # `docker compose up backend` (or a single worker) must bring MinIO up too,
+    # or object-storage calls fail on DNS for minio:9000.
+    services = yaml.safe_load(_read(COMPOSE_FILE))["services"]
+    users = sorted(
+        name
+        for name, service in services.items()
+        if (env := (service or {}).get("environment") or {})
+        and isinstance(env, dict)
+        and env.get("SERVICE_TYPE") in {"backend", "temporal-worker"}
+        and "minio:9000" in str(env.get("S3_ENDPOINT_URL", ""))
+    )
+    assert {"backend", "worker", "worker-default"} <= set(users)
+    missing = [
+        name for name in users if "minio" not in services[name].get("depends_on", {})
+    ]
+    assert missing == []
+
+
 def test_dev_api_proxy_re_resolves_recreated_compose_services() -> None:
     proxy = _read(ROOT / "deploy/dev-api-proxy/default.conf.template")
     assert "resolver 127.0.0.11" in proxy
@@ -434,7 +453,8 @@ project() {
 }
 
 # "service image" for each service of the stack COMPOSE_FILE selects, as the
-# YAML `config` below lists them.
+# YAML `config` below lists them. Unset tags take the compose files' pinned
+# release default.
 stack_services() {
   local version collector frontend gateway
   # As in Compose: an image tag from the environment, even empty, wins over .env.
@@ -443,13 +463,13 @@ stack_services() {
   if printf '%s' "$compose_file" | grep -q 'docker-compose.distributed.yml'; then
     frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
     gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
-    printf '%s\n' "agentcc-gateway futureagi/agentcc-gateway:${gateway:-latest}" \
-      "backend futureagi/future-agi:${version:-latest}" \
+    printf '%s\n' "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
+      "backend futureagi/future-agi:${version:-v1.66.0}" \
       "fi-collector futureagi/fi-collector:${collector:-local}" \
-      "frontend futureagi/frontend:${frontend:-latest}" \
+      "frontend futureagi/frontend:${frontend:-v1.66.0}" \
       "postgres postgres:16"
   else
-    printf '%s\n' "app futureagi/standalone:${version:-latest}" \
+    printf '%s\n' "app futureagi/standalone:${version:-v1.66.0}" \
       "clickhouse clickhouse/clickhouse-server:25.3-alpine" \
       "postgres postgres:16"
   fi
@@ -602,13 +622,13 @@ if [ "$1" = "compose" ]; then
       if printf '%s' "$compose_file" | grep -q 'docker-compose.distributed.yml'; then
         frontend=${FRONTEND_VERSION-$(env_value FRONTEND_VERSION)}
         gateway=${AGENTCC_GATEWAY_VERSION-$(env_value AGENTCC_GATEWAY_VERSION)}
-        set -- "agentcc-gateway futureagi/agentcc-gateway:${gateway:-latest}" \
-          "backend futureagi/future-agi:${version:-latest}" \
+        set -- "agentcc-gateway futureagi/agentcc-gateway:${gateway:-v1.66.0}" \
+          "backend futureagi/future-agi:${version:-v1.66.0}" \
           "fi-collector futureagi/fi-collector:${collector:-local}" \
-          "frontend futureagi/frontend:${frontend:-latest}" \
+          "frontend futureagi/frontend:${frontend:-v1.66.0}" \
           "postgres postgres:16"
       else
-        set -- "app futureagi/standalone:${version:-latest}" \
+        set -- "app futureagi/standalone:${version:-v1.66.0}" \
           "clickhouse clickhouse/clickhouse-server:25.3-alpine" \
           "postgres postgres:16"
       fi
@@ -2876,7 +2896,7 @@ def test_an_upgrade_names_the_retired_rabbitmq_container(tmp_path: Path) -> None
 @pytest.mark.parametrize(
     ("manifest", "expected"),
     [
-        ("missing", "Docker Hub has no futureagi/standalone:latest"),
+        ("missing", "Docker Hub has no futureagi/standalone:v1.66.0"),
         ("found", "Docker Hub's pull rate limit"),
     ],
 )
@@ -2892,6 +2912,65 @@ def test_a_failed_pull_names_the_likely_cause(
     assert code == 1
     assert expected in stderr
     assert ("./bin/install --from-source" in stderr) == (manifest == "missing")
+
+
+@pytest.mark.parametrize(
+    "variables",
+    [
+        {"FUTURE_AGI_VERSION": "latest"},
+        {"DISTRIBUTED": "1", "FRONTEND_VERSION": "latest"},
+    ],
+)
+def test_a_floating_image_is_refused_before_the_pull(
+    tmp_path: Path, variables: dict[str, str]
+) -> None:
+    args = ["--skip-user-creation"]
+    if variables.pop("DISTRIBUTED", None):
+        args.append("--distributed")
+    script, environment, state = _installer_sandbox(tmp_path, CI="1", **variables)
+
+    code, stdout, stderr = _run_installer(script, environment, *args)
+
+    assert code == 1, stderr
+    assert "These images are latest or untagged" in stderr
+    assert "FI_ALLOW_FLOATING_IMAGES=1" in stderr
+    assert ":latest" in stdout
+    assert not (state / "pull.argv").exists()
+    assert not (state / "up.argv").exists()
+
+
+@pytest.mark.parametrize("where", ["shell", "dotenv"])
+def test_floating_images_are_pulled_when_the_operator_opts_in(
+    tmp_path: Path, where: str
+) -> None:
+    variables = {"FUTURE_AGI_VERSION": "latest"}
+    if where == "shell":
+        variables["FI_ALLOW_FLOATING_IMAGES"] = "1"
+    script, environment, state = _installer_sandbox(tmp_path, CI="1", **variables)
+    if where == "dotenv":
+        env_file = script.parents[1] / ".env"
+        env_file.write_text(
+            SANDBOX_ENV_EXAMPLE + "\nFI_ALLOW_FLOATING_IMAGES=true\n", encoding="utf-8"
+        )
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "Pulling floating (latest or untagged) images" in stderr
+    assert "app: futureagi/standalone:latest" in stderr
+    assert (state / "pull.argv").exists()
+
+
+def test_the_pinned_default_install_pulls_without_a_floating_warning(
+    tmp_path: Path,
+) -> None:
+    script, environment, state = _installer_sandbox(tmp_path, CI="1")
+
+    code, _, stderr = _run_installer(script, environment, "--skip-user-creation")
+
+    assert code == 0, stderr
+    assert "floating" not in stderr
+    assert "app" in _lines(state / "pull.argv")
 
 
 def test_a_sandbox_profile_set_only_in_the_shell_is_called_out(tmp_path: Path) -> None:
@@ -3353,7 +3432,7 @@ def test_an_emulated_app_image_is_called_out_before_start(tmp_path: Path) -> Non
 
     assert code == 0, stderr
     assert (
-        "futureagi/standalone:latest is built for amd64 but Docker runs on arm64"
+        "futureagi/standalone:v1.66.0 is built for amd64 but Docker runs on arm64"
         in stderr
     )
     assert "--from-source builds native images" in stderr
