@@ -2369,9 +2369,10 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
     def _get_socket_attachment_semaphore(
         self, loop: asyncio.AbstractEventLoop
     ) -> asyncio.Semaphore:
-        sem_map: weakref.WeakKeyDictionary[
-            asyncio.AbstractEventLoop, asyncio.Semaphore
-        ] | None = getattr(self, "_socket_attachment_semaphores", None)
+        sem_map: (
+            weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]
+            | None
+        ) = getattr(self, "_socket_attachment_semaphores", None)
         if sem_map is None:
             sem_map = weakref.WeakKeyDictionary()
             self._socket_attachment_semaphores = sem_map
