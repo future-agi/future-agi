@@ -642,17 +642,10 @@ def _run_eval(
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
             raw_llm_cost = eval_cost.get("total_cost")
-            llm_cost = known_total_cost(eval_cost, model=model)
+            llm_cost = known_total_cost(eval_cost, model=model, source="standalone_v2")
             cost_unknown = (
                 raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
             )
-            if cost_unknown:
-                logger.warning(
-                    "eval_unknown_model_pricing",
-                    source="standalone_v2",
-                    model=model,
-                    pricing_source="unknown",
-                )
             per_run_fee = billing_config.get_eval_per_run_fee()
             actual_cost = llm_cost + per_run_fee
             credits = billing_config.calculate_ai_credits(actual_cost)
@@ -706,10 +699,11 @@ def _run_eval(
                     else None,
                     **token_usage_properties(token_usage),
                 }
+                # The amount charged is recorded either way (the per-run fee
+                # alone on an unpriced model); an unknown price is flagged.
+                event_props["raw_cost_usd"] = str(actual_cost)
                 if cost_unknown:
                     event_props["pricing_source"] = "unknown"
-                else:
-                    event_props["raw_cost_usd"] = str(actual_cost)
                 usage_event_kwargs: dict[str, Any] = {
                     "org_id": str(organization.id),
                     "event_type": event_type,
@@ -1195,10 +1189,9 @@ def _run_protect(
                         "legacy_credits": str(credits),
                         **token_usage_properties(token_usage),
                     }
+                    prot_props["raw_cost_usd"] = str(actual_cost)
                     if cost_unknown:
                         prot_props["pricing_source"] = "unknown"
-                    else:
-                        prot_props["raw_cost_usd"] = str(actual_cost)
                     emit(
                         UsageEvent(
                             org_id=str(organization.id),

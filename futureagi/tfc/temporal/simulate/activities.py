@@ -249,10 +249,9 @@ async def generate_synthetic_data_activity(
                     "source": "simulate_scenario_generation",
                     **token_usage_properties(agent.llm.token_usage),
                 }
+                act_props["raw_cost_usd"] = str(actual_cost)
                 if cost_unknown:
                     act_props["pricing_source"] = "unknown"
-                else:
-                    act_props["raw_cost_usd"] = str(actual_cost)
                 emit(
                     UsageEvent(
                         org_id=input.organization_id,

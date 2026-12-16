@@ -761,7 +761,7 @@ def run_eval_func(
                 billing_config = BillingConfig.get()
             eval_cost = getattr(eval_instance, "cost", None) or {}
             raw_llm_cost = eval_cost.get("total_cost")
-            llm_cost = known_total_cost(eval_cost, model=model)
+            llm_cost = known_total_cost(eval_cost, model=model, template=template.name)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -789,13 +789,6 @@ def run_eval_func(
                 pass
 
             cost_unknown = raw_llm_cost is None and _pricing_source == "unknown"
-            if cost_unknown:
-                logger.warning(
-                    "eval_unknown_model_pricing",
-                    template=template.name,
-                    model=model,
-                    pricing_source="unknown",
-                )
 
             is_composite_source = source in {
                 "composite_eval",
@@ -850,10 +843,11 @@ def run_eval_func(
                         **cost_properties,
                         **token_usage_properties(_token_usage),
                     }
+                    # The amount charged is recorded either way (the per-run fee
+                    # alone on an unpriced model); an unknown price is flagged.
+                    event_props["raw_cost_usd"] = str(actual_cost)
                     if cost_unknown:
                         event_props.setdefault("pricing_source", "unknown")
-                    else:
-                        event_props["raw_cost_usd"] = str(actual_cost)
                     emit(
                         UsageEvent(
                             org_id=str(org.id),

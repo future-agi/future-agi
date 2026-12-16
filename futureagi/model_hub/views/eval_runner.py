@@ -1542,7 +1542,13 @@ class EvaluationRunner:
             eval_cost = getattr(eval_instance, "cost", None) or {}
             raw_llm_cost = eval_cost.get("total_cost")
             llm_cost = known_total_cost(
-                eval_cost, model=getattr(self.user_eval_metric, "model", None)
+                eval_cost,
+                model=getattr(self.user_eval_metric, "model", None),
+                eval_id=(
+                    str(self.user_eval_metric.id)
+                    if self.user_eval_metric is not None
+                    else ""
+                ),
             )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
@@ -1566,21 +1572,6 @@ class EvaluationRunner:
             _pricing_source = (
                 eval_cost.get("pricing_source") or _fallback_pricing_source or ""
             )
-            if raw_llm_cost is None and _pricing_source == "unknown":
-                logger.warning(
-                    "eval_unknown_model_pricing",
-                    eval_id=(
-                        str(self.user_eval_metric.id)
-                        if self.user_eval_metric is not None
-                        else ""
-                    ),
-                    model=(
-                        self.user_eval_metric.model
-                        if self.user_eval_metric is not None
-                        else ""
-                    ),
-                    pricing_source="unknown",
-                )
 
             logger.info(
                 "eval_cost_breakdown",
