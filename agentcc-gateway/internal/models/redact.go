@@ -68,17 +68,70 @@ type namedSecret struct {
 }
 
 // mixedSpellings matches a secret whatever mix of spellings each of its
-// characters uses. The pattern is built on first use, since most messages hold
-// no backslash and never need it.
+// characters uses. The pattern is compiled lazily and cached by secret value so
+// both configured and per-request secrets reuse it.
 type mixedSpellings struct {
-	secret string
-	once   sync.Once
-	re     *regexp.Regexp
+	secret    string
+	prefilter string // longest ASCII alphanumeric run in secret, if any
+	once      sync.Once
+	re        *regexp.Regexp
+}
+
+const maxCachedSpellingPatterns = 512
+
+var (
+	spellingCacheMu sync.RWMutex
+	spellingCache   = make(map[string]*regexp.Regexp)
+)
+
+// cachedSpellingPattern returns the compiled spellingPattern for secret,
+// caching results up to maxCachedSpellingPatterns distinct secrets.
+func cachedSpellingPattern(secret string) *regexp.Regexp {
+	spellingCacheMu.RLock()
+	re, ok := spellingCache[secret]
+	spellingCacheMu.RUnlock()
+	if ok {
+		return re
+	}
+	re = spellingPattern(secret)
+	spellingCacheMu.Lock()
+	if existing, found := spellingCache[secret]; found {
+		spellingCacheMu.Unlock()
+		return existing
+	}
+	if len(spellingCache) >= maxCachedSpellingPatterns {
+		clear(spellingCache)
+	}
+	spellingCache[secret] = re
+	spellingCacheMu.Unlock()
+	return re
+}
+
+// longestASCIIAlnumRun returns the longest contiguous run of ASCII letters and
+// digits in s. Every byte in that run is never escaped by runePattern, so any
+// match of spellingPattern(s) must contain it literally.
+func longestASCIIAlnumRun(s string) string {
+	bestStart, bestEnd := 0, 0
+	for i := 0; i < len(s); {
+		if !isASCIIAlnum(rune(s[i])) {
+			i++
+			continue
+		}
+		j := i + 1
+		for j < len(s) && isASCIIAlnum(rune(s[j])) {
+			j++
+		}
+		if j-i > bestEnd-bestStart {
+			bestStart, bestEnd = i, j
+		}
+		i = j
+	}
+	return s[bestStart:bestEnd]
 }
 
 // pattern is the compiled pattern, or nil when none could be built.
 func (m *mixedSpellings) pattern() *regexp.Regexp {
-	m.once.Do(func() { m.re = spellingPattern(m.secret) })
+	m.once.Do(func() { m.re = cachedSpellingPattern(m.secret) })
 	return m.re
 }
 
@@ -87,14 +140,14 @@ func isASCIIAlnum(r rune) bool {
 }
 
 // spellingPattern is an RE2 pattern that matches secret with each character in
-// any of its spellings, or nil when the secret is not valid text. RE2 runs in
+// any of its spellings, or nil when the secret is not valid UTF-8. RE2 runs in
 // time linear in the message, so mixing spellings adds no backtracking.
 func spellingPattern(secret string) *regexp.Regexp {
+	if !utf8.ValidString(secret) {
+		return nil
+	}
 	var b strings.Builder
 	for _, r := range secret {
-		if r == utf8.RuneError {
-			return nil
-		}
 		b.WriteString(runePattern(r))
 	}
 	re, err := regexp.Compile(b.String())
@@ -104,15 +157,17 @@ func spellingPattern(secret string) *regexp.Regexp {
 	return re
 }
 
-// runePattern matches r as itself, as encoding/json writes it, as an escaped
-// slash, or as a \uXXXX escape (a surrogate pair beyond the basic plane) whose
-// hex digits are in either case.
+// runePattern matches r as encoding/json writes it, as an escaped slash, as a
+// \uXXXX escape (a surrogate pair beyond the basic plane) whose hex digits are
+// in either case, or as itself. The plain form is placed last so RE2
+// leftmost-first alternation matches escaped sequences (such as `\\`) whole
+// rather than leaving a trailing backslash behind.
 func runePattern(r rune) string {
 	plain := regexp.QuoteMeta(string(r))
 	if isASCIIAlnum(r) {
 		return plain
 	}
-	alts := []string{plain}
+	var alts []string
 	if enc, err := json.Marshal(string(r)); err == nil {
 		if e := string(enc[1 : len(enc)-1]); e != string(r) && !strings.HasPrefix(e, `\u`) {
 			alts = append(alts, regexp.QuoteMeta(e))
@@ -132,7 +187,7 @@ func runePattern(r rune) string {
 			}
 		}
 	}
-	alts = append(alts, escape.String())
+	alts = append(alts, escape.String(), plain)
 	return "(?:" + strings.Join(alts, "|") + ")"
 }
 
@@ -161,7 +216,10 @@ func newNamedSecret(secret string) namedSecret {
 	add(unicodeEscaped(secret, "%04X"))
 	for _, r := range secret {
 		if !isASCIIAlnum(r) {
-			named.mixed = &mixedSpellings{secret: secret}
+			named.mixed = &mixedSpellings{
+				secret:    secret,
+				prefilter: longestASCIIAlnumRun(secret),
+			}
 			break
 		}
 	}
@@ -279,28 +337,110 @@ func removeNamed(message string, secrets []namedSecret) string {
 	if message == "" || len(secrets) == 0 {
 		return message
 	}
-	var spans []textSpan
-	for _, secret := range secrets {
-		spans = appendSecretSpans(spans, message, secret.raw)
-		if secret.escaped != "" {
-			spans = appendSecretSpans(spans, message, secret.escaped)
-		}
-		for _, form := range secret.others {
-			spans = appendSecretSpans(spans, message, form)
-		}
-		// Any spelling but the plain one starts with a backslash.
-		if secret.mixed != nil && strings.Contains(message, `\`) {
-			if re := secret.mixed.pattern(); re != nil {
-				for _, loc := range re.FindAllStringIndex(message, -1) {
-					spans = append(spans, textSpan{start: loc[0], end: loc[1]})
-				}
-			}
-		}
+	spans := collectSecretSpans(nil, message, secrets)
+	if strings.Contains(message, "%") {
+		spans = appendPercentEncodedSecretSpans(spans, message, secrets)
 	}
 	if len(spans) == 0 {
 		return message
 	}
 	return replaceMergedSpans(message, spans)
+}
+
+// collectSecretSpans appends spans of every secret in text across its raw,
+// JSON-escaped, alternate JSON, and mixed-spelling forms.
+func collectSecretSpans(spans []textSpan, text string, secrets []namedSecret) []textSpan {
+	for _, secret := range secrets {
+		spans = appendSecretSpans(spans, text, secret.raw)
+		if secret.escaped != "" {
+			spans = appendSecretSpans(spans, text, secret.escaped)
+		}
+		for _, form := range secret.others {
+			spans = appendSecretSpans(spans, text, form)
+		}
+		// Any spelling but the plain one starts with a backslash. Prefilter on
+		// the longest literal ASCII alphanumeric run so secrets with no literal
+		// prefix (such as PEM headers) skip RE2 when the run is absent.
+		if secret.mixed != nil && strings.Contains(text, `\`) &&
+			(secret.mixed.prefilter == "" || strings.Contains(text, secret.mixed.prefilter)) {
+			if re := secret.mixed.pattern(); re != nil {
+				for _, loc := range re.FindAllStringIndex(text, -1) {
+					spans = append(spans, textSpan{start: loc[0], end: loc[1]})
+				}
+			}
+		}
+	}
+	return spans
+}
+
+func isASCIIWhitespace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
+}
+
+// appendPercentEncodedSecretSpans scans message in coarse ASCII whitespace-delimited
+// runs so a partly percent-encoded registered value containing quotes, backticks,
+// angle brackets, or backslashes is never split across span boundaries.
+func appendPercentEncodedSecretSpans(spans []textSpan, message string, secrets []namedSecret) []textSpan {
+	n := len(message)
+	for i := 0; i < n; {
+		for i < n && isASCIIWhitespace(message[i]) {
+			i++
+		}
+		start := i
+		hasPercent := false
+		for i < n && !isASCIIWhitespace(message[i]) {
+			if message[i] == '%' {
+				hasPercent = true
+			}
+			i++
+		}
+		if !hasPercent {
+			continue
+		}
+		decoded, origStarts, origEnds, changed := decodePercentSpan(message, start, i)
+		if !changed {
+			continue
+		}
+		for _, s := range collectSecretSpans(nil, decoded, secrets) {
+			if s.start < s.end {
+				spans = append(spans, textSpan{
+					start: origStarts[s.start],
+					end:   origEnds[s.end-1],
+				})
+			}
+		}
+	}
+	return spans
+}
+
+// decodePercentSpan decodes valid %XX sequences in message[start:end] while
+// leaving malformed percent sequences literal, returning the decoded text and
+// per-byte source offsets in message.
+func decodePercentSpan(message string, start, end int) (string, []int, []int, bool) {
+	length := end - start
+	out := make([]byte, 0, length)
+	origStarts := make([]int, 0, length)
+	origEnds := make([]int, 0, length)
+	changed := false
+	for i := start; i < end; {
+		if message[i] == '%' && i+2 < end {
+			hi := hexValue(message[i+1])
+			lo := hexValue(message[i+2])
+			if hi >= 0 && lo >= 0 {
+				out = append(out, byte(hi<<4|lo))
+				origStarts = append(origStarts, i)
+				origEnds = append(origEnds, i+3)
+				changed = true
+				i += 3
+				continue
+			}
+		}
+		out = append(out, message[i])
+		origStarts = append(origStarts, i)
+		origEnds = append(origEnds, i+1)
+		i++
+	}
+	return string(out), origStarts, origEnds, changed
 }
 
 // appendSecretSpans appends every span of needle in message, including
@@ -2200,14 +2340,20 @@ func removeMisreadUserinfo(message string, pieces map[string]bool) string {
 		return message
 	}
 	message, spellings := readArrowSpellings(message)
-	if len(spellings.at) > 0 {
-		// Each piece is read the same way, so one spelled as the message was
-		// still matches it, and two spellings of one piece become one.
-		read := make(map[string]bool, len(pieces))
-		for piece := range pieces {
-			text, _ := readArrowSpellings(piece)
-			read[text] = true
+	// Read pieces' arrow spellings even when the message has none, so plain
+	// and spelled forms agree in both directions.
+	var read map[string]bool
+	for piece := range pieces {
+		if _, sp := readArrowSpellings(piece); len(sp.at) > 0 {
+			read = make(map[string]bool, len(pieces))
+			for p := range pieces {
+				text, _ := readArrowSpellings(p)
+				read[text] = true
+			}
+			break
 		}
+	}
+	if read != nil {
 		pieces = read
 	}
 	r := &misreadRedactor{message: message, pieces: pieces, spellings: spellings}
@@ -2232,7 +2378,7 @@ func removeMisreadUserinfo(message string, pieces map[string]bool) string {
 		r.arrows = r.arrows[:0]
 		for end < len(message) && misreadBoundary(message, end) == 0 {
 			if message[end] == '-' && end+1 < len(message) && message[end+1] == '>' {
-				r.arrows = append(r.arrows, end)
+				r.arrows = append(r.arrows, int32(end))
 			}
 			end++
 		}
@@ -2261,8 +2407,9 @@ type misreadRedactor struct {
 
 	// Kept from word to word: where each "->" of the word starts, and where a
 	// piece in reversed starts when it runs to the end of the word (wordHits)
-	// or to the end of its core (coreHits).
-	arrows, wordHits, coreHits []int
+	// or to the end of its core (coreHits). Stored as int32 offsets to keep
+	// per-word allocations compact.
+	arrows, wordHits, coreHits []int32
 }
 
 // word writes message[from:to], a word whose arrows start at r.arrows, with
@@ -2276,7 +2423,7 @@ func (r *misreadRedactor) word(from, to int) {
 	// With no piece that can hold an arrow, the word is only split at each.
 	tryRest := len(r.reversed) > 0
 	coreEnd := to
-	var wordHits, coreHits []int
+	var wordHits, coreHits []int32
 	if tryRest {
 		coreEnd = trimWrapping(m, from, to)
 		r.wordHits = r.suffixHits(r.wordHits, from, to)
@@ -2292,7 +2439,7 @@ func (r *misreadRedactor) word(from, to int) {
 	// back.
 	p, a, cut, lead := from, 0, from, -1
 	for p < to {
-		if a < len(arrows) && arrows[a] == p {
+		if a < len(arrows) && int(arrows[a]) == p {
 			r.writeSpelled(p, p+2)
 			p += 2
 			a++
@@ -2302,12 +2449,12 @@ func (r *misreadRedactor) word(from, to int) {
 			r.segment(p, to)
 			return
 		}
-		next := arrows[a]
+		next := int(arrows[a])
 		if tryRest {
 			// The rest of the word is tried whole, then as its core: from past
 			// the run of misreadWrapping at p, which ends before the '-' at
 			// next, to coreEnd. A run already read is not read again.
-			if _, ok := slices.BinarySearch(wordHits, p); ok {
+			if _, ok := slices.BinarySearch(wordHits, int32(p)); ok {
 				r.replace(p, p, to, to)
 				return
 			}
@@ -2317,7 +2464,7 @@ func (r *misreadRedactor) word(from, to int) {
 					lead++
 				}
 			}
-			if _, ok := slices.BinarySearch(coreHits, lead); ok {
+			if _, ok := slices.BinarySearch(coreHits, int32(lead)); ok {
 				r.replace(p, lead, coreEnd, to)
 				return
 			}
@@ -2353,9 +2500,19 @@ func (r *misreadRedactor) word(from, to int) {
 			cut = c
 			if hit {
 				p = c
-				for a < len(arrows) && arrows[a] < p {
+				for a < len(arrows) && int(arrows[a]) < p {
 					a++
 				}
+				continue
+			}
+			// Try the text up to and including the '-' before the arrow, so a
+			// piece ending in '-' followed by '>' (plain or spelled) is
+			// replaced consistently before continuing past the '>'.
+			if start, end, ok := r.matchPiece(p, next+1); ok {
+				r.replace(p, start, end, next+1)
+				r.writeSpelled(next+1, next+2)
+				p = next + 2
+				a++
 				continue
 			}
 		}
@@ -2369,19 +2526,32 @@ func (r *misreadRedactor) word(from, to int) {
 // message backwards from end once, keeping the range of r.reversed that
 // matches what it has read. The pieces in that range share the d bytes read
 // so far, so they are in order of their byte at d, after the one piece of
-// exactly d bytes, if there is one (pieces are distinct); each step narrows
-// the range with a binary search on that byte. The walk stops when the range
-// is empty or from is reached.
-func (r *misreadRedactor) suffixHits(hits []int, from, end int) []int {
+// exactly d bytes, if there is one (pieces are distinct); when the first and
+// last piece in the range share byte d, the step runs in constant time without
+// binary searching. The walk stops when the range is empty or from is reached.
+func (r *misreadRedactor) suffixHits(hits []int32, from, end int) []int32 {
 	hits = hits[:0]
 	lo, hi := 0, len(r.reversed)
 	for s := end - 1; s >= from && lo < hi; s-- {
-		d, c, in := end-1-s, r.message[s], r.reversed[lo:hi]
-		first := sort.Search(len(in), func(k int) bool { return len(in[k]) > d && in[k][d] >= c })
-		last := sort.Search(len(in), func(k int) bool { return len(in[k]) > d && in[k][d] > c })
-		lo, hi = lo+first, lo+last
+		d, c := end-1-s, r.message[s]
+		if len(r.reversed[lo]) == d {
+			lo++
+			if lo == hi {
+				break
+			}
+		}
+		if firstByte := r.reversed[lo][d]; firstByte == r.reversed[hi-1][d] {
+			if firstByte != c {
+				break
+			}
+		} else {
+			in := r.reversed[lo:hi]
+			first := sort.Search(len(in), func(k int) bool { return in[k][d] >= c })
+			last := sort.Search(len(in), func(k int) bool { return in[k][d] > c })
+			lo, hi = lo+first, lo+last
+		}
 		if lo < hi && len(r.reversed[lo]) == d+1 {
-			hits = append(hits, s)
+			hits = append(hits, int32(s))
 		}
 	}
 	slices.Reverse(hits)
@@ -2424,11 +2594,11 @@ func (r *misreadRedactor) replace(from, start, end, to int) {
 // text that was replaced.
 func (r *misreadRedactor) writeSpelled(from, to int) {
 	at := r.spellings.at
-	for r.spelled < len(at) && at[r.spelled] < from {
+	for r.spelled < len(at) && int(at[r.spelled]) < from {
 		r.spelled++
 	}
-	for ; r.spelled < len(at) && at[r.spelled] < to; r.spelled++ {
-		k := at[r.spelled]
+	for ; r.spelled < len(at) && int(at[r.spelled]) < to; r.spelled++ {
+		k := int(at[r.spelled])
 		r.out.WriteString(r.message[from:k])
 		r.out.WriteString(r.spellings.table[r.spellings.index[r.spelled]])
 		from = k + 1
@@ -2455,7 +2625,7 @@ func (r *misreadRedactor) segment(from, to int) {
 // arrowSpellings is where readArrowSpellings wrote a '>' for another spelling
 // of it, and what that spelling was.
 type arrowSpellings struct {
-	at    []int    // offsets of those '>' in the text returned, ascending
+	at    []int32  // offsets of those '>' in the text returned, ascending
 	index []uint8  // for each offset, where its spelling is in table
 	table []string // each spelling seen, once; gtSpelling reads 80 at most
 }
@@ -2493,7 +2663,7 @@ func readArrowSpellings(text string) (string, arrowSpellings) {
 			spellings.table = append(spellings.table, spelling)
 		}
 		b.WriteString(text[done : i+1])
-		spellings.at = append(spellings.at, b.Len())
+		spellings.at = append(spellings.at, int32(b.Len()))
 		spellings.index = append(spellings.index, k)
 		b.WriteByte('>')
 		done = i + 1 + n
