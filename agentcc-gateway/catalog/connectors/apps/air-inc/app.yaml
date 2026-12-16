@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "air-inc"
-version: "1.0.0"
+version: "1.0.1"
 name: "Air"
 description: "Run visual creative operations, Kanban asset boards, and feedback threads in Air."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.air.inc/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.air.inc/"

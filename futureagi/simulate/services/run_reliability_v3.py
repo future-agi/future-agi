@@ -21,7 +21,11 @@ from django.db.models.lookups import In
 
 from simulate.constants.hosted_harness import TRIAL_STATE_KEY
 from simulate.constants.run_outcome import ScenarioResult
-from simulate.services.run_results_v3 import OUTCOME_LABELS, truncate_reason
+from simulate.services.run_results_v3 import (
+    _FIXED_FAILURE_REASONS,
+    OUTCOME_LABELS,
+    truncate_reason,
+)
 from simulate.services.run_results_v3_expressions import _json_text
 
 if TYPE_CHECKING:
@@ -511,13 +515,25 @@ def build_reliability(
     labels: dict[str, str] = {}
     calls: dict[str, list[tuple[Any, Any, str]]] = defaultdict(list)
     excluded_not_comparable = 0
-    for call_id, scenario_key, scenario_label, outcome, trial_index, comparable in (
+    failure_codes: set[str | None] = set()
+    for (
+        call_id,
+        scenario_key,
+        scenario_label,
+        outcome,
+        trial_index,
+        comparable,
+        failure_code,
+    ) in (
         queryset.order_by("started_at", "id")
         .annotate(
             reliability_ref=scenario_ref(),
             reliability_trial=KT("call_metadata__harness_trial_index"),
             reliability_comparable=ExpressionWrapper(
                 ~NOT_COMPARABLE, output_field=BooleanField()
+            ),
+            reliability_failure_code=KT(
+                "call_metadata__hosted_harness_receipt__failure__code"
             ),
         )
         .values_list(
@@ -527,12 +543,14 @@ def build_reliability(
             "result_outcome",
             "reliability_trial",
             "reliability_comparable",
+            "reliability_failure_code",
         )
         .iterator(chunk_size=2000)
     ):
         key = str(scenario_key)
         labels[key] = str(scenario_label or key)
         calls[key].append((call_id, trial_index, outcome))
+        failure_codes.add(str(failure_code).strip() if failure_code else None)
         if comparable:
             counts[key][outcome] += 1
         else:
@@ -579,6 +597,17 @@ def build_reliability(
         },
         excluded_not_comparable,
     )
+    only_failure_code = next(iter(failure_codes)) if len(failure_codes) == 1 else None
+    not_scored_cause = (
+        _FIXED_FAILURE_REASONS.get(only_failure_code)
+        if (
+            results["scenario_pass_rate"] is None
+            and results["scenarios_not_scored"] > 0
+            and results["scenarios_running"] == 0
+            and isinstance(only_failure_code, str)
+        )
+        else None
+    )
     return {
         "trials": trials,
         "scenarios": len(rows),
@@ -587,6 +616,7 @@ def build_reliability(
         "scenarios_failed": results["scenarios_failed"],
         "scenarios_running": results["scenarios_running"],
         "not_scored": results["scenarios_not_scored"],
+        "not_scored_cause": not_scored_cause,
         "scenario_pass_rate": results["scenario_pass_rate"],
         "passed_at_least_once": sum(1 for row in rows if row["passed"]),
         "repeated": len(repeated),
