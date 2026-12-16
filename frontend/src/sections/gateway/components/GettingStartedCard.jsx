@@ -31,8 +31,6 @@ const STEPS = [
     label: "Send your first request",
     key: "hasRequests",
     icon: "solar:send-square-linear",
-    cta: "View docs",
-    href: "https://docs.futureagi.com/docs/command-center",
   },
 ];
 
@@ -94,7 +92,7 @@ const GettingStartedCard = ({ completionState, onDismiss }) => {
               spacing={1.5}
             >
               <Iconify
-                icon={done ? "solar:check-circle-linear" : step.icon}
+                icon={done ? "solar:check-circle-linear" : "mdi:circle-outline"}
                 width={16}
                 sx={{
                   color: done ? "status.success.fg" : "text.secondary",
