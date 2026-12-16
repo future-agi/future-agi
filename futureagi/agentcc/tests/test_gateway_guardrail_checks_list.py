@@ -57,9 +57,9 @@ def _edit(
 def test_toggle_changes_the_listed_check_that_runs(
     auth_client: APIClient, organization: Organization, enabled: bool
 ) -> None:
-    shadow = _row(enabled=not enabled, config={"source": "shadow"})
+    other = _row(name="other-filter", enabled=not enabled, config={"source": "other"})
     stale = {"name": NAME, "enabled": not enabled}
-    seeded = {"checks": [shadow, _row(enabled=not enabled)], "rules": [stale]}
+    seeded = {"checks": [other, _row(enabled=not enabled)], "rules": [stale]}
     saved = _edit(
         auth_client,
         organization,
@@ -67,7 +67,7 @@ def test_toggle_changes_the_listed_check_that_runs(
         TOGGLE,
         {"name": NAME, "enabled": enabled},
     )
-    assert saved["checks"] == [_row(enabled=enabled)]
+    assert saved["checks"] == [other, _row(enabled=enabled)]
     assert saved["rules"] == [stale]
     wire = _transform_guardrails(saved)["checks"][NAME]
     assert wire["enabled"] is enabled
@@ -77,9 +77,9 @@ def test_toggle_changes_the_listed_check_that_runs(
 def test_update_changes_the_listed_check_that_runs(
     auth_client: APIClient, organization: Organization
 ) -> None:
-    shadow = _row(config={"source": "shadow"})
+    other = _row(name="other-filter", config={"source": "other"})
     stale = {"name": NAME, "enabled": True}
-    seeded = {"checks": [shadow, _row()], "rules": [stale]}
+    seeded = {"checks": [other, _row()], "rules": [stale]}
     payload = {
         "enabled": False,
         "action": "warn",
@@ -95,7 +95,7 @@ def test_update_changes_the_listed_check_that_runs(
     )
     # Omitted fields and the policy that owns the row stay.
     edited = _row(enabled=False, action="warn", threshold=0.4)
-    assert saved["checks"] == [edited]
+    assert saved["checks"] == [other, edited]
     assert saved["rules"] == [stale]
     wire = _transform_guardrails(saved)["checks"][NAME]
     assert wire == {
@@ -104,6 +104,33 @@ def test_update_changes_the_listed_check_that_runs(
         "confidence_threshold": 0.4,
         "config": {"source": "seed"},
     }
+
+
+@pytest.mark.parametrize("url", [UPDATE, TOGGLE])
+def test_duplicate_listed_check_is_refused(
+    auth_client: APIClient, organization: Organization, url: str
+) -> None:
+    shadow = _row(config={"source": "shadow"})
+    seeded = {"checks": [shadow, _row()]}
+    AgentccOrgConfig.no_workspace_objects.create(
+        organization=organization, version=1, is_active=True, guardrails=seeded
+    )
+    body = (
+        {"name": NAME, "config": {"enabled": False, "action": "warn"}}
+        if url == UPDATE
+        else {"name": NAME, "enabled": False}
+    )
+    with patch("agentcc.views.gateway.push_org_config", return_value=True) as push:
+        response = auth_client.post(url, body, format="json")
+    assert response.status_code == 400, response.json()
+    assert "name one check twice" in str(response.json())
+    assert NAME in str(response.json())
+    push.assert_not_called()
+    active = AgentccOrgConfig.no_workspace_objects.get(
+        organization=organization, is_active=True
+    )
+    assert active.version == 1
+    assert active.guardrails == seeded
 
 
 @pytest.mark.parametrize("url", [UPDATE, TOGGLE])

@@ -1922,9 +1922,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                         }
                     )
 
-                guardrails[field] = _dedupe_guardrail_rows(
-                    rules, canonical_check_name(guardrail_name), index
-                )
+                guardrails[field] = rules
                 guardrails.setdefault("checks", {})
                 cfg.guardrails = guardrails
                 target_field = field
@@ -2127,9 +2125,7 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     rules[index] = updated
                 else:
                     rules.append(updated)
-                guardrails[field] = _dedupe_guardrail_rows(
-                    rules, canonical_check_name(guardrail_name), index
-                )
+                guardrails[field] = rules
                 cfg.guardrails = guardrails
                 target_field = field
 
