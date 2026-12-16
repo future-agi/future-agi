@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "blynk-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Blynk"
 description: "Read and write IoT virtual pin datastreams, device metadata, and alerts via Blynk.Cloud."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.blynk.io/en/blynk.cloud/https-api-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.blynk.io/en/blynk.cloud/https-api-overview"

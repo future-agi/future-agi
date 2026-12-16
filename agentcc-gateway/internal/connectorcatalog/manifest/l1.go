@@ -92,6 +92,7 @@ func checkProviderL1(p *Provider) []error {
 	}
 	errs = append(errs, checkScopeUnion(p, tools)...)
 	errs = append(errs, checkRestDemoOrigins(p, tools)...)
+	errs = append(errs, checkRestSpecQuality(p, tools)...)
 	if p.Tools.Source == ToolsOperations || p.Quality.Tier == "optimized" {
 		if n := ToolListTokens(tools); n > ToolListTokenBudget {
 			errs = append(errs, fmt.Errorf("%s: tools/list is about %d tokens; the budget is %d", p.path, n, ToolListTokenBudget))
@@ -104,14 +105,16 @@ func checkProviderL1(p *Provider) []error {
 // test environments that must never receive customer credentials as a fixed REST
 // x-origin without customer host selection.
 var knownFixedNonCustomerHosts = map[string]string{
-	"moodledemo.net":          "public demo host",
-	"ci.jenkins.io":           "public Jenkins project instance",
-	"meta.discourse.org":      "public Discourse community instance",
-	"dev.coder.com":           "public Coder development instance",
-	"codeberg.org":            "public Forgejo hosting instance",
-	"try.access.worldpay.com": "vendor test/try environment",
-	"demo.goharbor.io":        "public Harbor demo instance",
-	"registry.goharbor.io":    "public Harbor registry instance",
+	"moodledemo.net":                 "public demo host",
+	"ci.jenkins.io":                  "public Jenkins project instance",
+	"meta.discourse.org":             "public Discourse community instance",
+	"dev.coder.com":                  "public Coder development instance",
+	"codeberg.org":                   "public Forgejo hosting instance",
+	"try.access.worldpay.com":        "vendor test/try environment",
+	"demo.goharbor.io":               "public Harbor demo instance",
+	"registry.goharbor.io":           "public Harbor registry instance",
+	"ci.woodpecker-ci.org":           "public Woodpecker CI project instance",
+	"gerrit-review.googlesource.com": "public Gerrit project instance",
 }
 
 // selfHostedAppIDs lists self-hosted products whose active REST providers carry
@@ -215,7 +218,7 @@ func CheckBlockedFixedRestOrigin(host, appID string, hasHostSelector bool) strin
 // declares a customer host_selector credential part that overrides the origin
 // at call time.
 func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
-	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" {
+	if p.Kind != KindREST || p.Lifecycle.Status == "sunset" || p.Lifecycle.Status == StatusTest {
 		return nil
 	}
 	hasHostSelector := false
@@ -229,7 +232,10 @@ func checkRestDemoOrigins(p *Provider, tools []Tool) []error {
 		}
 	}
 	var errs []error
-	if selfHostedAppIDs[strings.ToLower(strings.TrimSpace(p.App))] && hasSecretCredential && !hasHostSelector {
+	if strings.TrimSpace(p.HostKind) == "" {
+		errs = append(errs, fmt.Errorf("%s: active REST provider %s/%s must declare hostKind (vendor_saas or self_hosted)", p.path, p.App, p.ID))
+	}
+	if (p.HostKind == "self_hosted" || selfHostedAppIDs[strings.ToLower(strings.TrimSpace(p.App))]) && hasSecretCredential && !hasHostSelector {
 		errs = append(errs, fmt.Errorf("%s: self-hosted REST provider %s/%s carries secret credentials without a host_selector credential part", p.path, p.App, p.ID))
 	}
 	for i, t := range tools {

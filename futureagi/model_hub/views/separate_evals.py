@@ -31,7 +31,10 @@ from agentic_eval.core.embeddings.serving_client import (
     SERVING_UNAVAILABLE_MESSAGE,
     serving_available,
 )
-from agentic_eval.core_evals.fi_utils.exceptions import CodeEvalSetupError
+from agentic_eval.core_evals.fi_utils.exceptions import (
+    CodeEvalSetupError,
+    CodeEvalUserScriptError,
+)
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
@@ -162,6 +165,7 @@ from model_hub.utils.eval_playground_span_context import (
     TraceSpansUnavailable,
     read_trace_context_evidence,
     read_trace_spans,
+    session_context_for_run,
     span_for_run,
     span_recordings_withheld,
     trace_context_for_run,
@@ -252,8 +256,16 @@ def call_recording_urls(call_execution: Any) -> set[str]:
     The call's own recording fields, and any URL held under a recording key
     of its provider data (``<provider>.recording``, ``recordings``,
     ``artifact.recording``, ``recordingUrl`` ...) or its metadata (hosted and
-    ALK recording artifacts, stereo recording URLs). Non-empty strings only.
+    ALK recording artifacts, stereo recording URLs), including JSON objects or
+    lists stored as strings. Non-empty strings only.
     """
+    from simulate.utils.recording_visibility import (
+        _MAX_TEXT_DEPTH,
+        _UNPARSABLE,
+        _URL_IN_TEXT,
+        _parsed_json_text,
+    )
+
     urls = {
         url.strip()
         for url in (
@@ -262,20 +274,28 @@ def call_recording_urls(call_execution: Any) -> set[str]:
         )
         if isinstance(url, str) and url.strip()
     }
-    stack = [
-        (getattr(call_execution, "provider_call_data", None), False),
-        (getattr(call_execution, "call_metadata", None), False),
+    stack: list[tuple[Any, bool, int]] = [
+        (getattr(call_execution, "provider_call_data", None), False, 0),
+        (getattr(call_execution, "call_metadata", None), False, 0),
     ]
     while stack:
-        item, under_recording = stack.pop()
+        item, under_recording, depth = stack.pop()
         if isinstance(item, str):
-            if under_recording and "://" in item and item.strip():
+            parsed = _parsed_json_text(item) if depth < _MAX_TEXT_DEPTH else _UNPARSABLE
+            if parsed is _UNPARSABLE:
+                if under_recording:
+                    urls.update(
+                        url.strip() for url in _URL_IN_TEXT.findall(item) if url.strip()
+                    )
+            elif parsed is not None:
+                stack.append((parsed, under_recording, depth + 1))
+            elif under_recording and "://" in item and item.strip():
                 urls.add(item.strip())
         elif isinstance(item, dict):
             for key, child in item.items():
-                stack.append((child, under_recording or _is_recording_key(key)))
+                stack.append((child, under_recording or _is_recording_key(key), depth))
         elif isinstance(item, (list, tuple)):
-            stack.extend((child, under_recording) for child in item)
+            stack.extend((child, under_recording, depth) for child in item)
     return urls
 
 
@@ -7743,6 +7763,15 @@ class TraceEvalView(APIView):
                         )
                     ),
                 )
+            except CodeEvalUserScriptError as eval_error:
+                # Trace runs keep their explicit failed-result contract (HTTP 200)
+                # with a narrow fixed reason; the runner already logged at WARNING.
+                response = TraceEvalResponse(
+                    template_id=str(template_id),
+                    trace_id=req.trace_id,
+                    status="failed",
+                    reason=eval_error.public_message,
+                )
             except Exception as eval_error:  # noqa: BLE001 - returns a failed trace result; class only
                 from tfc.ee_gates import jev_error_message
 
@@ -7847,31 +7876,416 @@ class VersionCompareView(APIView):
             return self._gm.bad_request("Evaluation versions could not be compared")
 
 
-def _playground_trace_and_spans(trace_id, org):
+def _playground_trace_and_spans_bounded(
+    trace_id, org, project_id=None, *, bounded=False
+):
+    """``(trace, spans, read_note)`` for a trace among the caller's projects.
+
+    The caller's projects are ``org``'s projects as ``Project.objects`` lists
+    them, which narrows them to the request's workspace. ``Trace`` has no
+    workspace field of its own, so the Postgres lookup is pinned to those
+    projects as well: a trace id from another workspace of the same
+    organization resolves to nothing, and nothing of it is read.
+
+    ``project_id`` (already verified by the caller) pins the read to that
+    project, e.g. the project of a span the caller is evaluating; it is used
+    only if it is one of the caller's projects.
+
+    ``bounded`` reads the spans through ``list_by_trace_bounded`` (the read
+    behind the span input/output digest); ``read_note`` then says when the
+    cap was reached. Otherwise every span is read, heavy columns included.
+    Returns ``(None, [], None)`` when the trace is not found.
+    """
     from tracer.models.project import Project
     from tracer.models.trace import Trace
     from tracer.services.clickhouse.v2 import get_reader
     from tracer.services.clickhouse.v2.eval_loader import trace_from_ch_row
+    from tracer.utils.eval import (
+        TRACE_CONTEXT_IO_READ_MAX_CHARS,
+        TRACE_CONTEXT_SPAN_READ_CAP,
+        trace_read_note,
+    )
 
-    trace = Trace.objects.filter(id=trace_id, project__organization=org).first()
+    not_found: tuple[Any, list[Any], Any] = (None, [], None)
+    scoped_project_ids = [
+        str(p)
+        for p in Project.objects.filter(organization=org).values_list("id", flat=True)
+    ]
+    if project_id:
+        if str(project_id) not in scoped_project_ids:
+            return not_found
+        scoped_project_ids = [str(project_id)]
+    if not scoped_project_ids:
+        return not_found
+    trace = Trace.objects.filter(
+        id=trace_id,
+        project__organization=org,
+        project_id__in=scoped_project_ids,
+    ).first()
+    read_note = None
     with get_reader() as reader:
         if trace is None:
             # Collector traces need not have a PG row. Resolve duplicate trace IDs
             # only among the caller's projects, then pin both reads to the winner.
-            project_ids = Project.objects.filter(organization=org).values_list(
-                "id", flat=True
-            )
-            project_id = reader.newest_trace_project(str(trace_id), project_ids)
+            project_id = reader.newest_trace_project(str(trace_id), scoped_project_ids)
             if not project_id:
-                return None, []
+                return not_found
             row = reader.get_trace_row(str(trace_id), project_id=project_id)
             trace = (
                 trace_from_ch_row(row)
                 if row
                 else Trace(id=trace_id, project_id=project_id)
             )
-        spans = reader.list_by_trace(str(trace.id), project_id=str(trace.project_id))
+        if bounded:
+            page = reader.list_by_trace_bounded(
+                str(trace.id),
+                limit=TRACE_CONTEXT_SPAN_READ_CAP,
+                io_max_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
+                project_id=str(trace.project_id),
+            )
+            if hasattr(page, "spans") and isinstance(page.spans, (list, tuple)):
+                spans = list(page.spans)
+                read_note = trace_read_note(len(spans), page.total)
+            else:
+                spans = reader.list_by_trace(
+                    str(trace.id), project_id=str(trace.project_id)
+                )
+        else:
+            spans = reader.list_by_trace(
+                str(trace.id), project_id=str(trace.project_id)
+            )
+    return trace, spans, read_note
+
+
+def _playground_trace_and_spans(trace_id, org):
+    """``(trace, spans)`` for a trace among the caller's projects."""
+    trace, spans, _read_note = _playground_trace_and_spans_bounded(
+        trace_id, org, bounded=False
+    )
     return trace, spans
+
+
+_ORIG_PLAYGROUND_TRACE_AND_SPANS = _playground_trace_and_spans
+
+
+def _playground_trace_context(trace_id, org, project_id=None) -> dict | None:
+    """The playground ``trace_context`` for a trace in the caller's projects
+    (``org``'s, narrowed to the request's workspace), else None.
+
+    ``project_id`` pins the read to one already-verified project of ``org``.
+    With AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND on (the default) it also
+    carries ``span_io``, the clipped span input/output digest, and the spans
+    are read capped (``list_by_trace_bounded``); when the cap bites the
+    totals cover the spans read and ``span_read_truncated`` says so.
+    """
+    from tracer.utils.eval import (
+        TRACE_CONTEXT_IO_READ_MAX_CHARS,
+        build_span_io_digest,
+        playground_context_digest_enabled,
+    )
+
+    digest = playground_context_digest_enabled()
+    if (
+        project_id is None
+        and _playground_trace_and_spans is not _ORIG_PLAYGROUND_TRACE_AND_SPANS
+    ):
+        _t, _ch_spans = _playground_trace_and_spans(trace_id, org)
+        _read_note = None
+    else:
+        _t, _ch_spans, _read_note = _playground_trace_and_spans_bounded(
+            trace_id, org, project_id=project_id, bounded=digest
+        )
+    if not _t:
+        return None
+    # Aggregate the live spans read (all of them unless the capped read
+    # reached its cap); the inline list is capped at 200 too.
+    _span_count = len(_ch_spans)
+    _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
+    _additive = _additive_trace_usage_spans(_ch_spans)
+    _total_tokens = sum((s.total_tokens or 0) for s in _additive)
+    _total_cost = sum((s.cost or 0.0) for s in _additive)
+    _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
+    _start_times = [s.start_time for s in _ch_spans if s.start_time]
+    _end_times = [s.end_time for s in _ch_spans if s.end_time]
+    _agg_start = min(_start_times) if _start_times else None
+    _agg_end = max(_end_times) if _end_times else None
+
+    # Lightweight span summaries for the agent to browse and decide which
+    # to drill into. Only fetch essential fields, cap at 200 spans (matches
+    # the prior ``.values(...)[:200]`` slice).
+    _span_summaries = [
+        {
+            "id": s.id,
+            "name": s.name,
+            "observation_type": s.observation_type,
+            "status": s.status,
+            "status_message": s.status_message,
+            "latency_ms": s.latency_ms,
+            "model": s.model,
+            "total_tokens": s.total_tokens,
+            "cost": s.cost,
+            "parent_span_id": s.parent_span_id or None,
+        }
+        for s in _ch_spans[:200]
+    ]
+
+    payload = {
+        "id": str(_t.id),
+        "project_id": (str(_t.project_id) if _t.project_id else None),
+        "name": _t.name,
+        "session_id": (str(_t.session_id) if _t.session_id else None),
+        "metadata": _t.metadata or {},
+        "tags": _t.tags or [],
+        "input": _t.input,
+        "output": _t.output,
+        "error": _t.error,
+        "created_at": (_t.created_at.isoformat() if _t.created_at else None),
+        "span_count": _span_count,
+        "error_count": _error_count,
+        "total_tokens": _total_tokens,
+        "total_cost": (float(round(_total_cost, 6)) if _total_cost else 0),
+        "total_latency_ms": _total_latency,
+        "start_time": (str(_agg_start) if _agg_start else None),
+        "end_time": (str(_agg_end) if _agg_end else None),
+        "spans": _span_summaries,
+    }
+    if digest:
+        if _read_note:
+            payload["span_read_truncated"] = _read_note
+        # Clipped span inputs/outputs (tool spans first), bounded; the span
+        # summaries above carry metadata only.
+        payload["span_io"] = build_span_io_digest(
+            _ch_spans,
+            source_clip_chars=TRACE_CONTEXT_IO_READ_MAX_CHARS,
+            read_note=_read_note,
+        )
+    # A trace whose spans, or whose trace row's own metadata, link a simulation
+    # call of this organization whose run keeps no recordings is handed over
+    # without them, as its spans are. Set only once checked, so a failed check
+    # hands over no trace context at all.
+    _trace_span_views = [_chspan_to_eval_playground_view(s) for s in _ch_spans]
+    _trace_memo: dict = {}
+    _trace_evidence = read_trace_context_evidence(
+        _t.id,
+        _t.project_id,
+        org,
+        spans=_trace_span_views,
+        trace_metadata=payload.get("metadata"),
+        memo=_trace_memo,
+    )
+    return trace_context_for_run(
+        payload,
+        _trace_span_views,
+        org,
+        memo=_trace_memo,
+        span_evidence=_trace_evidence,
+    )
+
+
+def _playground_session_context(
+    session_id,
+    org,
+    project_id=None,
+    *,
+    resolved_out: dict[str, Any] | None = None,
+) -> dict | None:
+    """The playground ``session_context`` for a session in ``org``, else None.
+
+    Resolve the session identity from CH (Slice D, DESIGN §5 /
+    PG_ORM_READ_MIGRATION), NOT PG ``TraceSession``: a net-new session (first
+    seen post-flip) has no PG row, and a straddler queried by its NEW
+    deterministic id would 404 the old ``.first()``. ``resolve_session_fields``
+    is remap-aware (straddler old|new id → ONE survivor) and returns
+    external_session_id / first_seen / project_id / bookmarked /
+    display_name. Absent → None (no error). The org scope is enforced by
+    validating the CH-derived project_id belongs to ``org``, so a net-new
+    session in another tenant cannot leak.
+
+    ``project_id``, when the caller already verified the row's project,
+    narrows the session read to that project; the org check still applies.
+
+    The session's spans are always read capped (see
+    ``build_session_context``); with AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND on
+    (the default) the context also carries the ``span_io`` digest.
+    """
+    from tracer.models.project import Project
+    from tracer.models.trace_session import TraceSession
+    from tracer.services.clickhouse.v2 import get_reader
+    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
+        resolve_session_fields,
+    )
+    from tracer.utils.eval import (
+        build_session_context,
+        playground_context_digest_enabled,
+    )
+
+    _ss_org_project_ids = [
+        str(p)
+        for p in Project.objects.filter(organization=org).values_list("id", flat=True)
+    ]
+    if project_id:
+        if str(project_id) not in set(_ss_org_project_ids):
+            return None
+        _ss_fields = resolve_session_fields(
+            [session_id], project_id=str(project_id)
+        ).get(str(session_id))
+    elif _ss_org_project_ids:
+        _ss_fields = resolve_session_fields(
+            [session_id], project_ids=_ss_org_project_ids
+        ).get(str(session_id))
+    else:
+        _ss_fields = None
+    _ss_project_id = _ss_fields.get("project_id") if _ss_fields else None
+    _ss_in_org = bool(_ss_project_id) and str(_ss_project_id) in set(
+        _ss_org_project_ids
+    )
+    if resolved_out is not None:
+        resolved_out["loaded"] = True
+        resolved_out["fields"] = _ss_fields if _ss_in_org else None
+        resolved_out["project_id"] = str(_ss_project_id) if _ss_in_org else None
+    if not (_ss_fields and _ss_in_org):
+        return None
+    # The builder's span read expects the survivor id, not a remapped alias.
+    # Resolve only after the project check.
+    with get_reader() as reader:
+        _canonical_session_id = reader._resolve_session_ids_to_canonical(
+            [str(session_id)]
+        )[str(session_id)]
+    import inspect
+
+    _session_vehicle = TraceSession(
+        id=_canonical_session_id,
+        project_id=_ss_project_id,
+        name=(_ss_fields["display_name"] or _ss_fields["external_session_id"]),
+        bookmarked=bool(_ss_fields["bookmarked"]),
+        created_at=_ss_fields["first_seen"],
+    )
+    if "digest" in inspect.signature(build_session_context).parameters:
+        _built_session_context = build_session_context(
+            _session_vehicle,
+            digest=playground_context_digest_enabled(),
+            # Test Evaluation always reads the session capped, digest or not.
+            capped=True,
+        )
+    else:
+        _built_session_context = build_session_context(_session_vehicle)
+    if _built_session_context is not None:
+        return session_context_for_run(_built_session_context, org)
+    return None
+
+
+def _playground_requested_contexts(template, runtime_config) -> set[str]:
+    """Which of ``trace`` / ``session`` context the evaluator will ask for.
+
+    Mirrors where the evaluator reads its flags: the template's
+    ``data_injection``, a runtime ``data_injection`` (top level or under
+    ``run_config``), and ``{{trace...}}`` / ``{{session...}}`` references in
+    the template prompt (the evaluator turns those flags on itself). A
+    union, so a context may be built that a later override disables; that
+    costs a read, never a missing context.
+    """
+    import re
+
+    template_config = getattr(template, "config", None) or {}
+    if not isinstance(template_config, dict):
+        template_config = {}
+    sources = [template_config.get("data_injection")]
+    if isinstance(runtime_config, dict):
+        sources.append(runtime_config.get("data_injection"))
+        run_config = runtime_config.get("run_config")
+        if isinstance(run_config, dict):
+            sources.append(run_config.get("data_injection"))
+    wanted: set[str] = set()
+    for flags in sources:
+        if not isinstance(flags, dict):
+            continue
+        if flags.get("trace_context") or flags.get("traceContext"):
+            wanted.add("trace")
+        if flags.get("session_context") or flags.get("sessionContext"):
+            wanted.add("session")
+    root_pattern = re.compile(r"\{\{\s*(trace|session)(?:\.[A-Za-z_]\w*)*\s*\}\}")
+    for text in (
+        template_config.get("rule_prompt"),
+        getattr(template, "criteria", None),
+    ):
+        if isinstance(text, str):
+            wanted.update(m.group(1) for m in root_pattern.finditer(text))
+    return wanted
+
+
+def _clean_ch_id(value) -> str | None:
+    text = str(value or "").strip()
+    if text in ("", "None", "NULL", "00000000-0000-0000-0000-000000000000"):
+        return None
+    return text
+
+
+def _playground_row_trace_and_session(
+    span_context, span_id, trace_id, org, *, need_session=True
+):
+    """``(trace_id, session_id, project_id)`` of the evaluated span or trace.
+
+    All three are None when the row cannot be verified. Read from ClickHouse
+    inside the caller's organization's projects. Ids in a client-sent
+    ``span_context`` are only lookup keys: the span is read again (pinned to
+    its project when that project is the caller's), and only the stored
+    row's trace, session and project are returned, so the derived contexts
+    describe the same copy of the data as the span under test.
+
+    The session is the span's own ``trace_session_id``; when the span has
+    none (and ``need_session``), it falls back to the trace's root span,
+    the same lookup production eval tasks use.
+    """
+    from tracer.models.project import Project
+    from tracer.services.clickhouse.v2 import get_reader
+
+    unresolved = (None, None, None)
+    lookup_span_id = span_id
+    project_hint = None
+    if isinstance(span_context, dict):
+        lookup_span_id = (
+            span_context.get("span_id") or span_context.get("id") or lookup_span_id
+        )
+        project_hint = span_context.get("project_id") or span_context.get("project")
+    if not lookup_span_id and not trace_id:
+        return unresolved
+    org_project_ids = [
+        str(p)
+        for p in Project.objects.filter(organization=org).values_list("id", flat=True)
+    ]
+    if not org_project_ids:
+        return unresolved
+    with get_reader() as reader:
+        if lookup_span_id:
+            scope = (
+                [str(project_hint)]
+                if project_hint and str(project_hint) in org_project_ids
+                else org_project_ids
+            )
+            span = reader.get(str(lookup_span_id), project_ids=scope)
+            if span is not None and str(span.project_id) in org_project_ids:
+                span_trace_id = _clean_ch_id(span.trace_id)
+                span_session_id = _clean_ch_id(span.trace_session_id)
+                if need_session and not span_session_id and span_trace_id:
+                    span_session_id = _clean_ch_id(
+                        reader.trace_session_ids_by_trace_ids(
+                            [span_trace_id], project_ids=[str(span.project_id)]
+                        ).get(span_trace_id)
+                    )
+                return (span_trace_id, span_session_id, str(span.project_id))
+        if not trace_id:
+            return unresolved
+        project_id = reader.newest_trace_project(str(trace_id), org_project_ids)
+        if not project_id:
+            return unresolved
+        sessions = reader.trace_session_ids_by_trace_ids(
+            [str(trace_id)], project_ids=[str(project_id)]
+        )
+    return (
+        str(trace_id),
+        _clean_ch_id(sessions.get(str(trace_id))),
+        str(project_id),
+    )
 
 
 def _additive_trace_usage_spans(spans: list[Any]) -> list[Any]:
@@ -7945,6 +8359,132 @@ def _chspan_to_eval_playground_view(ch_span):
         metadata=d["metadata"] or {},
         tags=d["tags"] or [],
     )
+
+
+def _execute_playground_eval(
+    *,
+    runtime_config,
+    mapping,
+    eval_template,
+    org,
+    workspace,
+    model,
+    kb_id,
+    error_localizer,
+    input_data_types,
+    row_context,
+    span_context,
+    trace_context,
+    session_context,
+    call_context,
+    use_working_copy=False,
+    resolved_version=None,
+    playground_call_id=None,
+):
+    """Run a validated playground evaluation with its resolved contexts."""
+    gm = GeneralMethods()
+    try:
+        # Run the evaluation with the provided config
+        response = run_eval_func(
+            runtime_config,
+            mapping,
+            eval_template,
+            org,
+            model=model,
+            error_localizer=error_localizer,
+            source=SourceChoices.EVAL_PLAYGROUND.value,
+            kb_id=kb_id,
+            workspace=workspace,
+            input_data_types=input_data_types,
+            row_context=row_context,
+            span_context=span_context,
+            trace_context=trace_context,
+            session_context=session_context,
+            call_context=call_context,
+            use_working_copy=use_working_copy,
+            resolved_version=resolved_version,
+            # The call found above, by the id it was found by, so a
+            # recalculate from this run's log is checked against it.
+            playground_call_id=playground_call_id,
+        )
+
+        return gm.success_response(
+            response if response else "Evaluation has been updated."
+        )
+    except EvalConfigError as exc:
+        # The runner records the failed call and logs this once at WARNING.
+        return gm.bad_request(str(exc))
+    except UnavailableModelError as exc:
+        # The saved model was retired from the catalog: name it so the
+        # user can pick another; retrying cannot help. The runner logs
+        # this once at WARNING.
+        return gm.bad_request(str(exc))
+    except CodeEvalSetupError as exc:
+        # This install cannot run the code eval (no executor, or no
+        # Node.js for JavaScript); the sandbox's message says how to
+        # fix that, e.g. by turning on the sandbox profile.
+        logger.warning(
+            "eval_playground_code_eval_setup_error",
+            error_type=type(exc).__name__,
+        )
+        return gm.bad_request(str(exc))
+    except CodeEvalUserScriptError as exc:
+        # The runner recorded the failed call and logged this confirmed
+        # user script fault once at WARNING; return only the narrow text.
+        return gm.bad_request(exc.public_message)
+    except MissingProviderKeyError as exc:
+        from model_hub.utils.jev_templates import jev_error_response
+
+        # A missing TypeSafe key is the typed JEV_KEY_MISSING, as on the
+        # SDK path, so the frontend can key off the code.
+        jev_error = jev_error_response(exc)
+        if jev_error is not None:
+            return jev_error
+        # Bring-your-own-key models: say which key to add, from a fixed
+        # template rather than the exception text, pointing to AI Gateway
+        # > Providers as well as Settings > AI Providers.
+        msg = exc.user_message.replace(
+            "in settings.",
+            "in AI Gateway > Providers or Settings > AI Providers.",
+        )
+        return gm.bad_request(msg)
+    except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
+        from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
+
+        if isinstance(exc, ProviderKeyMissingError):
+            return gm.bad_request(
+                f"No API key configured for provider '{exc.provider}'. "
+                "Add a key in AI Gateway > Providers or Settings > AI Providers."
+            )
+        if isinstance(exc, EvaluationDenied):
+            logger.warning(
+                "eval_playground_usage_limit",
+                error_type=type(exc).__name__,
+            )
+            return exc.response(gm)
+        from model_hub.utils.jev_templates import jev_error_response
+
+        # A failed Jev run says what to fix: a rejected key will never
+        # succeed on retry. The text is fixed per typed code.
+        jev_error = jev_error_response(exc)
+        if jev_error is not None:
+            logger.warning("eval_playground_jev_error", code=jev_error.data["code"])
+            return jev_error
+        status_code = getattr(exc, "status_code", None)
+        if status_code in (401, 403):
+            return gm.bad_request(
+                "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
+            )
+        if status_code == 429:
+            return gm.bad_request(
+                "Provider rate limit or quota exceeded. Check your provider account and retry."
+            )
+        logger.error(
+            "eval_playground_execution_failed",
+            error_type=type(exc).__name__,
+            exception_traceback=sanitized_exception_traceback(exc),
+        )
+        return gm.bad_request(EVALUATION_FAILED_REASON)
 
 
 class EvalPlayGroundAPIView(APIView):
@@ -8081,157 +8621,33 @@ class EvalPlayGroundAPIView(APIView):
                     )
             if trace_context is None and _trace_id:
                 try:
-                    _t, _ch_spans = _playground_trace_and_spans(_trace_id, org)
-                    if _t:
-                        # Aggregate all live spans; only the inline list is capped.
-                        _span_count = len(_ch_spans)
-                        _error_count = sum(1 for s in _ch_spans if s.status == "ERROR")
-                        _additive = _additive_trace_usage_spans(_ch_spans)
-                        _total_tokens = sum((s.total_tokens or 0) for s in _additive)
-                        _total_cost = sum((s.cost or 0.0) for s in _additive)
-                        _total_latency = sum((s.latency_ms or 0) for s in _ch_spans)
-                        _start_times = [s.start_time for s in _ch_spans if s.start_time]
-                        _end_times = [s.end_time for s in _ch_spans if s.end_time]
-                        _agg_start = min(_start_times) if _start_times else None
-                        _agg_end = max(_end_times) if _end_times else None
-
-                        # Lightweight span summaries for the agent to browse
-                        # and decide which to drill into. Only fetch essential
-                        # fields, cap at 200 spans (matches the prior
-                        # ``.values(...)[:200]`` slice).
-                        _span_summaries = [
-                            {
-                                "id": s.id,
-                                "name": s.name,
-                                "observation_type": s.observation_type,
-                                "status": s.status,
-                                "status_message": s.status_message,
-                                "latency_ms": s.latency_ms,
-                                "model": s.model,
-                                "total_tokens": s.total_tokens,
-                                "cost": s.cost,
-                                "parent_span_id": s.parent_span_id or None,
-                            }
-                            for s in _ch_spans[:200]
-                        ]
-
-                        _built_trace_context = {
-                            "id": str(_t.id),
-                            "project_id": (
-                                str(_t.project_id) if _t.project_id else None
-                            ),
-                            "name": _t.name,
-                            "session_id": (
-                                str(_t.session_id) if _t.session_id else None
-                            ),
-                            "metadata": _t.metadata or {},
-                            "tags": _t.tags or [],
-                            "input": _t.input,
-                            "output": _t.output,
-                            "error": _t.error,
-                            "created_at": (
-                                _t.created_at.isoformat() if _t.created_at else None
-                            ),
-                            "span_count": _span_count,
-                            "error_count": _error_count,
-                            "total_tokens": _total_tokens,
-                            "total_cost": (
-                                float(round(_total_cost, 6)) if _total_cost else 0
-                            ),
-                            "total_latency_ms": _total_latency,
-                            "start_time": (str(_agg_start) if _agg_start else None),
-                            "end_time": (str(_agg_end) if _agg_end else None),
-                            "spans": _span_summaries,
-                        }
-                        # A trace whose spans, or whose trace row's own
-                        # metadata, link a simulation call of this
-                        # organization whose run keeps no recordings is
-                        # handed over without them, as its spans are. Set
-                        # only once checked, so a failed check hands over no
-                        # trace context at all.
-                        _trace_span_views = [
-                            _chspan_to_eval_playground_view(s) for s in _ch_spans
-                        ]
-                        _trace_memo: dict = {}
-                        _trace_evidence = read_trace_context_evidence(
-                            _t.id,
-                            _t.project_id,
-                            org,
-                            spans=_trace_span_views,
-                            trace_metadata=_built_trace_context.get("metadata"),
-                            memo=_trace_memo,
-                        )
-                        trace_context = trace_context_for_run(
-                            _built_trace_context,
-                            _trace_span_views,
-                            org,
-                            memo=_trace_memo,
-                            span_evidence=_trace_evidence,
-                        )
+                    trace_context = _playground_trace_context(_trace_id, org)
                 except Exception as _e:  # noqa: BLE001 - no trace context then
                     logger.warning(
                         "playground_trace_context_unavailable",
                         error_type=type(_e).__name__,
                     )
+            _resolved_session_loaded = False
+            _resolved_session_fields: dict[str, object] | None = None
+            _resolved_session_project_id: str | None = None
             if session_context is None and _session_id:
+                _resolved_out: dict[str, Any] = {}
                 try:
-                    from tracer.models.project import Project
-                    from tracer.models.trace_session import TraceSession
-                    from tracer.services.clickhouse.v2 import get_reader
-                    from tracer.services.clickhouse.v2.trace_session_dict_reader import (
-                        resolve_session_fields,
+                    # CH-resolved, org-checked, recording-withholding applied;
+                    # see _playground_session_context.
+                    session_context = _playground_session_context(
+                        _session_id, org, resolved_out=_resolved_out
                     )
-                    from tracer.utils.eval import build_session_context
-
-                    # Resolve the session identity from CH (Slice D, DESIGN §5 /
-                    # PG_ORM_READ_MIGRATION), NOT PG ``TraceSession``: a net-new
-                    # session (first seen post-flip) has no PG row, and a straddler
-                    # queried by its NEW deterministic id would 404 the old
-                    # ``.first()``. ``resolve_session_fields`` is remap-aware
-                    # (straddler old|new id → ONE survivor) and returns
-                    # external_session_id / first_seen / project_id / bookmarked /
-                    # display_name. Absent → ``_ss_fields`` is None → behave like
-                    # the old ``.first()`` returning None (session_context stays
-                    # None, no error). The org-scope the old ``project__organization
-                    # =org`` filter enforced is reproduced by validating the
-                    # CH-derived project_id belongs to ``org`` (mirrors the span_id
-                    # / Project.exists() guard above) — so a net-new session in
-                    # another tenant cannot leak.
-                    _ss_fields = resolve_session_fields([_session_id]).get(
-                        str(_session_id)
+                except Exception as _e:  # noqa: BLE001 - no session context then
+                    session_context = None
+                    logger.warning(
+                        "playground_session_context_unavailable",
+                        error_type=type(_e).__name__,
                     )
-                    _ss_project_id = (
-                        _ss_fields.get("project_id") if _ss_fields else None
-                    )
-                    _ss_in_org = (
-                        bool(_ss_project_id)
-                        and Project.objects.filter(
-                            id=_ss_project_id, organization=org
-                        ).exists()
-                    )
-                    if _ss_fields and _ss_in_org:
-                        # The builder's span read expects the survivor id, not
-                        # a remapped alias. Resolve only after the project check.
-                        with get_reader() as reader:
-                            _canonical_session_id = (
-                                reader._resolve_session_ids_to_canonical(
-                                    [str(_session_id)]
-                                )[str(_session_id)]
-                            )
-                        session_context = build_session_context(
-                            TraceSession(
-                                id=_canonical_session_id,
-                                project_id=_ss_project_id,
-                                name=(
-                                    _ss_fields["display_name"]
-                                    or _ss_fields["external_session_id"]
-                                ),
-                                bookmarked=bool(_ss_fields["bookmarked"]),
-                                created_at=_ss_fields["first_seen"],
-                            )
-                        )
-                except Exception as _e:
-                    logger.warning(f"Failed to fetch session {_session_id}: {_e}")
+                if _resolved_out.get("loaded"):
+                    _resolved_session_loaded = True
+                    _resolved_session_fields = _resolved_out.get("fields")
+                    _resolved_session_project_id = _resolved_out.get("project_id")
 
             # Resolve session-level dotted-path mapping server-side.
             # The TaskLivePreview session branch sends `mapping_paths`
@@ -8284,28 +8700,33 @@ class EvalPlayGroundAPIView(APIView):
                 # whose project is outside ``org`` is treated as absent.
                 # Pinned to the org's projects, as the span_id branch is. An
                 # empty list would add no filter, so it answers "not found".
-                _map_org_project_ids = [
-                    str(p)
-                    for p in Project.objects.filter(organization=org).values_list(
-                        "id", flat=True
+                if _resolved_session_loaded:
+                    _map_fields = _resolved_session_fields
+                    _map_project_id = _resolved_session_project_id
+                else:
+                    _map_org_project_ids = [
+                        str(p)
+                        for p in Project.objects.filter(organization=org).values_list(
+                            "id", flat=True
+                        )
+                    ]
+                    if not _map_org_project_ids:
+                        return self._gm.bad_request(f"Session {_session_id} not found")
+                    _map_fields = resolve_session_fields(
+                        [_session_id], project_ids=_map_org_project_ids
+                    ).get(str(_session_id))
+                    _map_project_id = (
+                        cast("str | None", _map_fields.get("project_id"))
+                        if _map_fields
+                        else None
                     )
-                ]
-                if not _map_org_project_ids:
-                    return self._gm.bad_request(f"Session {_session_id} not found")
-                _map_fields = resolve_session_fields(
-                    [_session_id], project_ids=_map_org_project_ids
-                ).get(str(_session_id))
-                _map_project_id = (
-                    cast("str | None", _map_fields.get("project_id"))
-                    if _map_fields
-                    else None
-                )
-                if _map_fields is None or not (
-                    _map_project_id
-                    and Project.objects.filter(
-                        id=_map_project_id, organization=org
-                    ).exists()
-                ):
+                    if not (
+                        _map_project_id
+                        and str(_map_project_id) in set(_map_org_project_ids)
+                    ):
+                        _map_fields = None
+                        _map_project_id = None
+                if _map_fields is None or not _map_project_id:
                     return self._gm.bad_request(f"Session {_session_id} not found")
                 _ss_for_mapping = TraceSession(
                     id=_session_id,
@@ -8335,7 +8756,11 @@ class EvalPlayGroundAPIView(APIView):
                             template_id,
                         )
                 except ValueError as ve:
-                    return self._gm.bad_request(str(ve))
+                    logger.warning(
+                        "eval_playground_session_mapping_failed",
+                        error_type=type(ve).__name__,
+                    )
+                    return self._gm.bad_request("Session mapping could not be resolved")
                 except TraceSpansUnavailable as _unavailable:
                     logger.warning(
                         "playground_session_mapping_recordings_unavailable",
@@ -8416,6 +8841,11 @@ class EvalPlayGroundAPIView(APIView):
             if jev_error is not None:
                 return jev_error
 
+            # Flags read before normalization so no runtime key is lost.
+            _wanted_contexts = _playground_requested_contexts(
+                eval_template, runtime_config
+            )
+
             # Validate + coerce function params (matches Dataset / Experiments
             # paths). Without this, FE-sent blank strings flow straight into
             # int()/float() inside eval bodies and crash with cryptic errors.
@@ -8424,6 +8854,101 @@ class EvalPlayGroundAPIView(APIView):
                     eval_template.config, runtime_config
                 )
             except ValueError as ve:
+                return self._gm.bad_request(str(ve))
+
+            # Data Injection asks for trace or session context, but the row
+            # under test sent only a span (or only a trace). Derive the
+            # missing ids from the stored span/trace, inside the caller's
+            # organization, so the requested context is actually built
+            # instead of silently missing from the evaluator.
+            _need_trace = (
+                "trace" in _wanted_contexts and trace_context is None and not _trace_id
+            )
+            _need_session = (
+                "session" in _wanted_contexts
+                and session_context is None
+                and not _session_id
+            )
+            if _need_trace or _need_session:
+                try:
+                    _row_trace_id, _row_session_id, _row_project_id = (
+                        _playground_row_trace_and_session(
+                            span_context,
+                            _span_id,
+                            _trace_id,
+                            org,
+                            need_session=_need_session,
+                        )
+                    )
+                except Exception as _e:  # noqa: BLE001 - read; context skipped
+                    logger.warning(
+                        "eval_playground_row_context_ids_failed",
+                        error_type=type(_e).__name__,
+                    )
+                    _row_trace_id = _row_session_id = _row_project_id = None
+                if _need_trace and _row_trace_id:
+                    try:
+                        # Pinned to the verified span's project: the same
+                        # trace id can exist in several of the org's projects.
+                        trace_context = _playground_trace_context(
+                            _row_trace_id, org, project_id=_row_project_id
+                        )
+                    except Exception as _e:  # noqa: BLE001 - read; context skipped
+                        logger.warning(
+                            "eval_playground_derived_trace_context_failed",
+                            error_type=type(_e).__name__,
+                        )
+                if _need_session and _row_session_id:
+                    try:
+                        # Narrowed to the verified row's project.
+                        session_context = _playground_session_context(
+                            _row_session_id, org, project_id=_row_project_id
+                        )
+                    except Exception as _e:  # noqa: BLE001 - read; context skipped
+                        logger.warning(
+                            "eval_playground_derived_session_context_failed",
+                            error_type=type(_e).__name__,
+                        )
+                logger.info(
+                    "eval_playground_row_context_derived",
+                    trace_requested=_need_trace,
+                    trace_built=_need_trace and trace_context is not None,
+                    session_requested=_need_session,
+                    session_built=_need_session and session_context is not None,
+                )
+
+            from model_hub.services.knowledge_base_scope import (
+                KnowledgeBaseUnavailable,
+                validate_scoped_knowledge_bases,
+            )
+
+            eval_type_id = (eval_template.config or {}).get("eval_type_id")
+            effective_inputs = mapping
+            if not effective_inputs and isinstance(runtime_config, dict):
+                _skip_keys = {
+                    "model",
+                    "choices",
+                    "multi_choice",
+                    "params",
+                    "config",
+                    "mapping",
+                }
+                effective_inputs = {}
+                for cfg_key, cfg_val in runtime_config.items():
+                    if cfg_key not in _skip_keys:
+                        effective_inputs[cfg_key] = cfg_val
+            try:
+                validate_scoped_knowledge_bases(
+                    runtime_config,
+                    organization_id=org,
+                    workspace_id=getattr(request, "workspace", None),
+                    kb_id=kb_id,
+                    inputs=effective_inputs,
+                    input_data_types=input_data_types,
+                    detect_uuid_inputs=eval_type_id == "DeterministicEvaluator",
+                    require_workspace=True,
+                )
+            except KnowledgeBaseUnavailable as ve:
                 return self._gm.bad_request(str(ve))
 
             # A hosted harness call with call context on gets the context its evals get at run time; unticked, or any
@@ -8467,108 +8992,27 @@ class EvalPlayGroundAPIView(APIView):
                 mapping = without_call_context_urls(mapping)
                 runtime_config = without_call_context_urls(runtime_config)
 
-            try:
-                # Run the evaluation with the provided config
-                response = run_eval_func(
-                    runtime_config,
-                    mapping,
-                    eval_template,
-                    org,
-                    model=model,
-                    error_localizer=error_localizer,
-                    source=SourceChoices.EVAL_PLAYGROUND.value,
-                    kb_id=kb_id,
-                    workspace=getattr(request, "workspace", None),
-                    input_data_types=input_data_types,
-                    row_context=row_context,
-                    span_context=span_context,
-                    trace_context=trace_context,
-                    session_context=session_context,
-                    call_context=call_context,
-                    use_working_copy=use_working_copy,
-                    resolved_version=resolved_version,
-                    # The call found above, by the id it was found by, so a
-                    # recalculate from this run's log is checked against it.
-                    playground_call_id=(
-                        _playground_call.context["id"] if _playground_call else None
-                    ),
-                )
-
-                return self._gm.success_response(
-                    response if response else "Evaluation has been updated."
-                )
-            except EvalConfigError as exc:
-                # The runner records the failed call and logs this once at WARNING.
-                return self._gm.bad_request(str(exc))
-            except UnavailableModelError as exc:
-                # The saved model was retired from the catalog: name it so the
-                # user can pick another; retrying cannot help. The runner logs
-                # this once at WARNING.
-                return self._gm.bad_request(str(exc))
-            except CodeEvalSetupError as exc:
-                # This install cannot run the code eval (no executor, or no
-                # Node.js for JavaScript); the sandbox's message says how to
-                # fix that, e.g. by turning on the sandbox profile.
-                logger.warning(
-                    "eval_playground_code_eval_setup_error",
-                    error_type=type(exc).__name__,
-                )
-                return self._gm.bad_request(str(exc))
-            except MissingProviderKeyError as exc:
-                from model_hub.utils.jev_templates import jev_error_response
-
-                # A missing TypeSafe key is the typed JEV_KEY_MISSING, as on the
-                # SDK path, so the frontend can key off the code.
-                jev_error = jev_error_response(exc)
-                if jev_error is not None:
-                    return jev_error
-                # Bring-your-own-key models: say which key to add, from a fixed
-                # template rather than the exception text, pointing to AI Gateway
-                # > Providers as well as Settings > AI Providers.
-                msg = exc.user_message.replace(
-                    "in settings.",
-                    "in AI Gateway > Providers or Settings > AI Providers.",
-                )
-                return self._gm.bad_request(msg)
-            except Exception as exc:  # noqa: BLE001 - playground run boundary; fixed reply, class only
-                from agentic_eval.core.llm.provider_keys import ProviderKeyMissingError
-
-                if isinstance(exc, ProviderKeyMissingError):
-                    return self._gm.bad_request(
-                        f"No API key configured for provider '{exc.provider}'. "
-                        "Add a key in AI Gateway > Providers or Settings > AI Providers."
-                    )
-                if isinstance(exc, EvaluationDenied):
-                    logger.warning(
-                        "eval_playground_usage_limit",
-                        error_type=type(exc).__name__,
-                    )
-                    return exc.response(self._gm)
-                from model_hub.utils.jev_templates import jev_error_response
-
-                # A failed Jev run says what to fix: a rejected key will never
-                # succeed on retry. The text is fixed per typed code.
-                jev_error = jev_error_response(exc)
-                if jev_error is not None:
-                    logger.warning(
-                        "eval_playground_jev_error", code=jev_error.data["code"]
-                    )
-                    return jev_error
-                status_code = getattr(exc, "status_code", None)
-                if status_code in (401, 403):
-                    return self._gm.bad_request(
-                        "Provider rejected the API key. Check your key in AI Gateway > Providers or Settings > AI Providers."
-                    )
-                if status_code == 429:
-                    return self._gm.bad_request(
-                        "Provider rate limit or quota exceeded. Check your provider account and retry."
-                    )
-                logger.error(
-                    "eval_playground_execution_failed",
-                    error_type=type(exc).__name__,
-                    exception_traceback=sanitized_exception_traceback(exc),
-                )
-                return self._gm.bad_request(EVALUATION_FAILED_REASON)
+            return _execute_playground_eval(
+                runtime_config=runtime_config,
+                mapping=mapping,
+                eval_template=eval_template,
+                org=org,
+                workspace=getattr(request, "workspace", None),
+                model=model,
+                kb_id=kb_id,
+                error_localizer=error_localizer,
+                input_data_types=input_data_types,
+                row_context=row_context,
+                span_context=span_context,
+                trace_context=trace_context,
+                session_context=session_context,
+                call_context=call_context,
+                use_working_copy=use_working_copy,
+                resolved_version=resolved_version,
+                playground_call_id=(
+                    _playground_call.context["id"] if _playground_call else None
+                ),
+            )
 
         except Exception as exc:  # noqa: BLE001 - request boundary; fixed reply, class only
             logger.error(
@@ -8713,6 +9157,30 @@ class EvalPlayGroundFeedbackAPIView(APIView):
             )
             if _refusal:
                 return self._gm.bad_request(_refusal)
+
+            if action_type == "recalculate":
+                from model_hub.services.knowledge_base_scope import (
+                    KnowledgeBaseUnavailable,
+                    validate_scoped_knowledge_bases,
+                )
+
+                recalc_org = getattr(request, "organization", None)
+                if recalc_org is None:
+                    recalc_org = request.user.organization
+                detect_uuid = bool(config.get("is_futureagi_eval", True))
+                try:
+                    validate_scoped_knowledge_bases(
+                        config,
+                        organization_id=recalc_org,
+                        workspace_id=getattr(request, "workspace", None),
+                        kb_id=config.get("kb_id", None),
+                        inputs=values,
+                        input_data_types=input_data_types,
+                        detect_uuid_inputs=detect_uuid,
+                        require_workspace=True,
+                    )
+                except KnowledgeBaseUnavailable as exc:
+                    return self._gm.bad_request(str(exc))
 
             try:
                 feedback = Feedback.objects.get(
@@ -9401,6 +9869,25 @@ class TestEvaluationTemplateAPIView(APIView):
             if jev_error is not None:
                 return jev_error
 
+            from model_hub.services.knowledge_base_scope import (
+                KnowledgeBaseUnavailable,
+                validate_scoped_knowledge_bases,
+            )
+
+            try:
+                validate_scoped_knowledge_bases(
+                    config,
+                    organization_id=org,
+                    workspace_id=workspace,
+                    kb_id=validated_data.get("kb_id"),
+                    inputs=mappings,
+                    input_data_types=input_data_types,
+                    detect_uuid_inputs=eval_id == "DeterministicEvaluator",
+                    require_workspace=True,
+                )
+            except KnowledgeBaseUnavailable as exc:
+                return self._gm.bad_request(str(exc))
+
             # Run the evaluation with the provided config
             response = run_eval_func(
                 config,
@@ -9432,6 +9919,10 @@ class TestEvaluationTemplateAPIView(APIView):
                 error_type=type(exc).__name__,
             )
             return self._gm.bad_request(str(exc))
+        except CodeEvalUserScriptError as exc:
+            # The runner recorded the failed call and logged this confirmed
+            # user script fault once at WARNING; return only the narrow text.
+            return self._gm.bad_request(exc.public_message)
         except MissingProviderKeyError as exc:
             from model_hub.utils.jev_templates import jev_error_response
 

@@ -2024,6 +2024,16 @@ def _connector_credential_readiness(
         if len(candidates) > 1:
             llm_options = candidates
             required_api_keys -= set(llm_options)
+    elif not remote:
+        # When at least one model provider key is unconditionally required
+        # elsewhere in the repo (e.g. OPENAI_API_KEY in voice/embedding helpers),
+        # other model-provider keys that appeared only via nullable alternatives
+        # (e.g. a multi-provider selector file) remain optional rather than required.
+        required_api_keys -= (
+            (safe_nullable_keys & MODEL_PROVIDER_API_KEYS)
+            - strict_model_keys
+            - safe_scan_required
+        )
     api_keys = (
         []
         if remote
@@ -2192,7 +2202,9 @@ def _analyze_source_archive(
     )
 
 
-def _preflight_source_connectors(organization, payload, workspace_id=None):
+def _preflight_source_connectors(
+    organization, payload, workspace_id=None, *, refuse_blocked: bool = False
+):
     """Scan the submitted source the same way authoring will, so preflight asks for the
     credential family the agent actually uses instead of every family."""
     # Remote/provider/website targets have no source tree to acquire. Provider metadata
@@ -2201,6 +2213,19 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     if payload["source"]["kind"] in {"remote", "provider", "website"}:
         return [], [], 0, [], [], []
     archive = _acquire_preflight_source_archive(organization, payload, workspace_id)
+    if refuse_blocked and _source_inspection_enabled():
+        from simulate.services.harness_source_inspection import (
+            blocker_error,
+            inspect_source,
+        )
+
+        blocker = inspect_source(
+            archive,
+            subfolder=payload["source"].get("subfolder"),
+            entry=_picked_entry_text(payload),
+        ).first_blocker
+        if blocker is not None:
+            raise blocker_error(blocker)
     return _analyze_source_archive(archive, payload)
 
 
@@ -2303,12 +2328,15 @@ def _validate_required_credential_files(
     *,
     values: Mapping[str, Any] | None = None,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
+    refuse_blocked: bool = False,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
-    analysis = _preflight_source_connectors(organization, payload, workspace_id)
+    analysis = _preflight_source_connectors(
+        organization, payload, workspace_id, refuse_blocked=refuse_blocked
+    )
     (
         _,
         file_aliases,
@@ -3482,6 +3510,7 @@ def _rerun_credentials_agent(
         changed_set_runnable,
         own_credential_set,
         preflight_agent_version,
+        preflight_failure_attribution,
         public_preflight_report,
     )
     from simulate.services.harness_versioning.versions import pins_runs
@@ -3536,6 +3565,7 @@ def _rerun_credentials_agent(
             "The changed credentials didn't pass their check, so nothing was rerun",
             status_code=422,
             details={
+                "attribution": preflight_failure_attribution(result.report),
                 "agent_version_id": str(version.id),
                 "preflight_report": public_preflight_report(result.report),
             },
@@ -4996,6 +5026,7 @@ class HostedHarnessProvider:
                 stored_secrets=_stored_secrets_for(
                     connected_runtime if connected_build else None
                 ),
+                refuse_blocked=replayed is None,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
@@ -5870,7 +5901,7 @@ class HostedHarnessProvider:
                         "readiness_selection"
                     )
                 ),
-                **created_run(environment, child),
+                **created_run(environment, child, hidden=hidden),
             },
             status=status.HTTP_202_ACCEPTED,
         )
@@ -7470,6 +7501,7 @@ class HostedHarnessProvider:
         unsaved changes."""
         from uuid import uuid4
 
+        from simulate.services.harness_environment import scenario_count
         from simulate.services.harness_versioning import drafts
         from simulate.services.hosted_harness import HostedHarnessError
         from simulate.services.hosted_harness_conversation import (
@@ -7499,12 +7531,12 @@ class HostedHarnessProvider:
             )
         drafts.require_no_rebuild(job, piece="suite")
         suite_draft = drafts.fresh_draft(job, "suite")
-        held = (
-            suite_draft.scenario_count
-            if suite_draft is not None
-            else HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
-            or job.scenario_count
-        )
+        if suite_draft is not None:
+            held = suite_draft.scenario_count
+        else:
+            # A suite an edit has emptied holds none, whatever count it was built with.
+            live = HostedHarnessScenario.no_workspace_objects.filter(job=job).count()
+            held = scenario_count(job, registered=live)
         # The builder's save has to hold them all, so a larger total would be refused later.
         if held + count > CHAT_CHECKPOINT_MAX_SCENARIOS:
             raise HostedHarnessError(
@@ -7561,6 +7593,14 @@ class HostedHarnessProvider:
             HostedHarnessJob.State.CANCELED,
         }
         try:
+            try:
+                job_id = uuid.UUID(str(pk))
+            except (TypeError, ValueError) as exc:
+                raise HostedHarnessError(
+                    "job_not_found",
+                    "saved hosted harness job was not found",
+                    status_code=404,
+                ) from exc
             with transaction.atomic():
                 from simulate.services.harness_usage import (
                     admit_harness_call_run,
@@ -7574,7 +7614,7 @@ class HostedHarnessProvider:
                         of=("self",)
                     )
                     .select_related("environment")
-                    .filter(id=str(pk), organization=organization, workspace=workspace)
+                    .filter(id=job_id, organization=organization, workspace=workspace)
                     .first()
                 )
                 if job is None:
@@ -7598,6 +7638,7 @@ class HostedHarnessProvider:
                         "end-to-end run; its follow-ups can then add scenarios.",
                         status_code=409,
                     )
+                from simulate.services.harness_environment import scenario_count
                 from simulate.services.harness_versioning.drafts import drafts_apply
 
                 require_harness_authoring(str(organization.id))
@@ -7619,11 +7660,12 @@ class HostedHarnessProvider:
                 # Add relative to what the environment actually holds: the scenarios
                 # registered by the last successful run are exactly what the saved authoring
                 # archive contains (it is only re-frozen on success). ``job.scenario_count``
-                # may still carry a target an earlier failed add never reached.
+                # may still carry a target an earlier failed add never reached, or the
+                # count of a suite an edit has since emptied: that suite holds none.
                 existing = HostedHarnessScenario.no_workspace_objects.filter(
                     job=job
                 ).count()
-                new_count = (existing or job.scenario_count) + count
+                new_count = scenario_count(job, registered=existing) + count
                 if new_count > 200:
                     raise HostedHarnessError(
                         "scenario_limit_exceeded",

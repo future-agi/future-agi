@@ -299,7 +299,8 @@ func isDemoOrPlaceholderHost(rawURL string) bool {
 	}
 	switch host {
 	case "ci.jenkins.io", "meta.discourse.org", "dev.coder.com",
-		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org":
+		"registry.goharbor.io", "try.access.worldpay.com", "codeberg.org",
+		"ci.woodpecker-ci.org", "gerrit-review.googlesource.com":
 		return true
 	}
 	for _, label := range strings.Split(host, ".") {
@@ -369,7 +370,7 @@ func LoadFromGzip(gzBytes []byte) (*Catalog, error) {
 
 		// Exclude REST tools for apps that have no served REST provider in the
 		// catalog (and fail closed if embedded catalog truth failed to load,
-		// OME-1433).
+		// fail closed).
 		if len(conn.Tools) > 0 && (truthBySlug == nil || !truth.hasRestRuntime) {
 			c.UnservedRestExcludedCount++
 			conn.Tools = nil

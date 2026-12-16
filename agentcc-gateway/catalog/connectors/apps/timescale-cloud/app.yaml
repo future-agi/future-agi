@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "timescale-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Timescale Cloud"
 description: "Manage Timescale Cloud PostgreSQL time-series services, read replicas, VPCs, and connection pools."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.timescale.com/api/latest/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.timescale.com/api/latest/"

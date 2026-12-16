@@ -15,13 +15,17 @@ from agentic_eval.core.llm.completion_result import ProviderRequestRefusalError
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import (
     CodeEvalSetupError,
+    CodeEvalUserScriptError,
     MediaNotAccessibleError,
 )
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from agentic_eval.core_evals.run_prompt.litellm_models import (
     MissingProviderKeyError,
     UnavailableModelError,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from evaluations.engine.formatting import MissingEvalResult, extract_raw_result
 from model_hub.models.choices import ModelChoices
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.services.ground_truth_service import GroundTruthService
@@ -121,6 +125,8 @@ def failed_evaluation_reason(error: BaseException) -> str:
     jev_message = jev_error_message(error)
     if jev_message is not None:
         return jev_message
+    if isinstance(error, CodeEvalUserScriptError):
+        return error.public_message
     if isinstance(error, _SETUP_ERRORS):
         return str(error)
     if isinstance(error, ProviderRequestRefusalError):
@@ -402,6 +408,8 @@ def run_eval_func(
         error_localizer = kwargs.get("error_localizer", False)
         # Called with the credits this eval billed, once it billed them.
         on_billed = kwargs.get("on_billed")
+        # Called with the evaluator instance this eval runs, once it is built.
+        on_evaluator = kwargs.get("on_evaluator")
         kb_id = kwargs.get("kb_id", None)
         # Auto-context payloads — forwarded untouched to the evaluator's
         # run() so `{{row.X}}` / `{{span.X}}` / `{{trace.X}}` /
@@ -411,6 +419,10 @@ def run_eval_func(
         trace_context = kwargs.get("trace_context")
         session_context = kwargs.get("session_context")
         call_context = kwargs.get("call_context")
+        # Agent evaluator Data Injection handling; eval tasks pass False while
+        # AGENT_EVAL_CONTEXT_DIGEST_TASKS is off (see
+        # EvalRequest.agent_context_evidence). Other evaluators ignore it.
+        agent_context_evidence = kwargs.get("agent_context_evidence", True)
         source = kwargs.get("source", "eval_playground")
         with_examples = kwargs.get("with_examples", True)
 
@@ -434,6 +446,8 @@ def run_eval_func(
             use_working_copy=use_working_copy,
             resolved_version=tracked_version if build_from_version else None,
         )
+        if on_evaluator is not None:
+            on_evaluator(eval_instance)
         if kwargs.get("read_inputs_as_text"):
             # An ask's inputs are read as text: the evaluator takes none for media.
             # Set on the instance, not passed in the run's keywords, which reach the
@@ -656,17 +670,23 @@ def run_eval_func(
         partial_input_warning, _run_kwargs = validate_eval_inputs(template, _run_kwargs)
         validate_eval_configuration(eval_id, eval_instance)
 
+        if not agent_context_evidence and hasattr(eval_instance, "context_evidence"):
+            # Set on this new instance only, as run_eval does.
+            eval_instance.context_evidence = False
         eval_result = eval_instance.run(**_run_kwargs)
         end_time = time.time()
 
+        # An empty or unreadable result raises MissingEvalResult here, before
+        # anything is formatted as a pass or any usage is emitted.
+        raw_result = extract_raw_result(eval_result, template)
         response = {
-            "data": eval_result.eval_results[0].get("data"),
-            "failure": eval_result.eval_results[0].get("failure"),
-            "reason": eval_result.eval_results[0].get("reason"),
-            "runtime": eval_result.eval_results[0].get("runtime"),
-            "model": eval_result.eval_results[0].get("model"),
-            "metrics": eval_result.eval_results[0].get("metrics"),
-            "metadata": eval_result.eval_results[0].get("metadata"),
+            "data": raw_result["data"],
+            "failure": raw_result["failure"],
+            "reason": raw_result["reason"],
+            "runtime": raw_result["runtime"],
+            "model": raw_result["model"],
+            "metrics": raw_result["metrics"],
+            "metadata": raw_result["metadata"],
             "start_time": start_time,
             "end_time": end_time,
             "duration": end_time - start_time,
@@ -753,10 +773,10 @@ def run_eval_func(
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            llm_cost = known_total_cost(eval_cost, model=model)
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
-            actual_cost = llm_cost + per_run_fee
+            actual_cost: float | Decimal = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
 
             # Fallback cost for comparison logging and composite eval billing.
@@ -775,7 +795,7 @@ def run_eval_func(
                     or ModelChoices.TURING_LARGE.value
                 )
                 _fallback = calculate_total_cost(pricing_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
+                _fallback_cost = _fallback.get("total_cost") or 0
                 _pricing_source = _fallback.get("pricing_source", "")
             except Exception:
                 pass
@@ -883,6 +903,10 @@ def run_eval_func(
         # The ledger already records RATE_LIMITED with no charge.
         raise
     except Exception as e:
+        if isinstance(e, MissingEvalResult):
+            # No result: record the error and reverse the reservation, so
+            # nothing is charged for an evaluation that produced no verdict.
+            record_eval_call_error(api_call_log_row, e)
         try:
             if api_call_log_row:
                 api_call_log_row.status = APICallStatusChoices.ERROR.value
@@ -921,6 +945,13 @@ def run_eval_func(
         ):
             logger.warning(
                 "evaluation_configuration_invalid", error_type=type(e).__name__
+            )
+        elif isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
             )
         else:
             logger.error(
@@ -1175,11 +1206,19 @@ def process_eval_for_single_row(
             api_call_log_row.save()
         except Exception:
             pass
-        logger.error(
-            "evaluation_row_run_failed",
-            error_type=type(e).__name__,
-            exception_traceback=sanitized_exception_traceback(e),
-        )
+        if isinstance(e, CodeEvalUserScriptError):
+            logger.warning(
+                "evaluation_row_user_code_failed",
+                error_type=type(e).__name__,
+                fault_category=e.fault_category,
+                language=e.language,
+            )
+        else:
+            logger.error(
+                "evaluation_row_run_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
         return {"reason": reason, "output_type": "reason"}
     finally:
         close_old_connections()
@@ -1280,6 +1319,13 @@ def run_eval_func_task(
     except EvaluationDenied as denial:
         logger.warning("feedback_evaluation_denied", code=denial.code)
         return {"status": "denied", "denial": denial.as_dict(), "output": None}
+    except CodeEvalUserScriptError as e:
+        logger.warning(
+            "feedback_evaluation_user_code_failed",
+            error_type=type(e).__name__,
+            fault_category=e.fault_category,
+            language=e.language,
+        )
     except Exception as e:
         if log_lookup_failed:
             raise

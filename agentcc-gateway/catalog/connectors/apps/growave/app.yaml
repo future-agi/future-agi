@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "growave"
-version: "1.0.0"
+version: "1.0.1"
 name: "Growave"
 description: "All-in-one Shopify retention app unifying wishlists, loyalty points, referrals, and reviews."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.growave.io/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.growave.io/"

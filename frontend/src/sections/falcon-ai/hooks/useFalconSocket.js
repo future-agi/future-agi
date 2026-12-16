@@ -364,6 +364,40 @@ export const useFalconSocket = ({
             break;
           }
 
+          case "file_notices": {
+            // The server could not load (or skipped) some attachments of the
+            // message just sent. Flag them on that message's chips now, so the
+            // warning shows in this turn and not only after a reload.
+            const store = falconStore.getState();
+            const notices = data?.files;
+            if (
+              !notices ||
+              typeof notices !== "object" ||
+              data.conversation_id !== store.currentConversationId
+            ) {
+              break;
+            }
+            const messages = store.messages || [];
+            for (let i = messages.length - 1; i >= 0; i -= 1) {
+              const msg = messages[i];
+              if (msg.role !== "user") continue;
+              if (!(msg.files || []).some((f) => notices[f.id])) continue;
+              updateMessage(msg.id, {
+                files: msg.files.map((f) => {
+                  const notice = notices[f.id];
+                  if (!notice) return f;
+                  return {
+                    ...f,
+                    ...(notice.load_error ? { load_error: true } : {}),
+                    ...(notice.skipped ? { skipped: true } : {}),
+                  };
+                }),
+              });
+              break;
+            }
+            break;
+          }
+
           case "skill_activated":
             if (data.skill) {
               setActiveSkill(data.skill);
@@ -418,8 +452,9 @@ export const useFalconSocket = ({
       if (socketRef.current !== ws) return;
       socketRef.current = null;
 
-      // Refusals - do NOT retry
+      // Refusals - do NOT retry; end any active client stream before returning
       if (FALCON_NO_RETRY_CLOSE_CODES.has(event.code)) {
+        setStreaming(false);
         return;
       }
 

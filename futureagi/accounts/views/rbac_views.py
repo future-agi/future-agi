@@ -233,6 +233,15 @@ class _RemovedMembershipRefused(Exception):
     pass
 
 
+def _is_org_account(account, organization) -> bool:
+    return (
+        account.organization_id == organization.pk
+        or OrganizationMembership.all_objects.filter(
+            user=account, organization=organization
+        ).exists()
+    )
+
+
 def _invite_target(address, organization, inviter, *, for_update=False):
     account = resolve_invite_account(
         address, allow_new=True, for_update=for_update, repeat_in=organization
@@ -240,7 +249,9 @@ def _invite_target(address, organization, inviter, *, for_update=False):
     if account is None:
         return _pending_target_email(organization, address.lower(), None), None
     if account.is_deactivated:
-        raise InviteAddressRefused
+        if _is_org_account(account, organization):
+            raise InviteAddressRefused
+        return account.email, account
     if account.pk == inviter.pk:
         raise _SelfInviteRefused
     if (
@@ -544,7 +555,8 @@ class InviteCreateAPIView(APIView):
             else:
                 result["invited"].append(email)
                 if (
-                    message.link
+                    message is not None
+                    and message.link
                     and message.account.organization_id == organization.pk
                     and ee_gating.is_oss()
                 ):
@@ -572,6 +584,8 @@ class InviteCreateAPIView(APIView):
         key, recipient = _invite_target(address, organization, inviter, for_update=True)
         if key != target_email or (expected_account and recipient != expected_account):
             raise InviteAddressRefused
+        if recipient is not None and recipient.is_deactivated:
+            return None, False
         new_account = recipient is None
         if recipient is None:
             email = address.lower()
@@ -674,6 +688,21 @@ class InviteCreateAPIView(APIView):
             # is already pending, so removal checks and awaiting_accept share
             # one consistent decision under the lock.
             lock_account_and_membership(organization, recipient)
+
+        # A legacy-only active account (active user on this organization's FK
+        # with no OrganizationMembership row yet) must not have its pending
+        # invite overwritten or an inactive membership row written by an actor
+        # below org Admin.
+        if (
+            below_admin
+            and not new_account
+            and recipient.is_active
+            and recipient.organization_id == organization.pk
+            and not OrganizationMembership.all_objects.filter(
+                user=recipient, organization=organization
+            ).exists()
+        ):
+            raise InviteGrantRefused
 
         existing_offer = (
             offer_lookup.filter(target_email=target_email).first()
@@ -1000,6 +1029,7 @@ class InviteResendAPIView(APIView):
             ):
                 raise InviteAddressRefused
             with transaction.atomic():
+                org_membership = None
                 if recipient is not None:
                     recipient = (
                         User.objects.select_for_update(no_key=True)
@@ -1008,6 +1038,13 @@ class InviteResendAPIView(APIView):
                     )
                     if recipient is None:
                         raise InviteAddressRefused
+                    # Canonical lock order: account -> memberships -> invite.
+                    org_membership = (
+                        OrganizationMembership.all_objects.select_for_update()
+                        .filter(user=recipient, organization=organization)
+                        .order_by("deleted", "-deleted_at", "-updated_at")
+                        .first()
+                    )
                 locked_invite = (
                     OrganizationInvite.objects.select_for_update()
                     .filter(pk=invite.pk, status=InviteStatus.PENDING)
@@ -1016,21 +1053,15 @@ class InviteResendAPIView(APIView):
                 if locked_invite is None:
                     return gm.bad_request(get_error_message("INVITE_NOT_FOUND"))
                 invite = locked_invite
-                if recipient is not None:
-                    org_membership = (
-                        OrganizationMembership.all_objects.select_for_update()
-                        .filter(user=recipient, organization=organization)
-                        .order_by("deleted", "-deleted_at", "-updated_at")
-                        .first()
+                if (
+                    recipient is not None
+                    and not recipient.is_deactivated
+                    and invite.is_for_removed_membership(recipient, org_membership)
+                ):
+                    OrganizationInvite.cancel_pending_for(recipient, organization)
+                    return gm.forbidden_response(
+                        get_error_message("INVITE_MEMBERSHIP_REMOVED")
                     )
-                    if (
-                        not recipient.is_deactivated
-                        and invite.is_for_removed_membership(recipient, org_membership)
-                    ):
-                        OrganizationInvite.cancel_pending_for(recipient, organization)
-                        return gm.forbidden_response(
-                            get_error_message("INVITE_MEMBERSHIP_REMOVED")
-                        )
                 if new_org_level is not None:
                     invite.level = new_org_level
                     invite.save(update_fields=["level"])

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "microsoft-todo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Microsoft To Do"
 description: "Manage Microsoft To Do task lists and personal action items via Microsoft Graph REST API v1.0."
 vendor:
@@ -19,7 +19,8 @@ tags:
 docsUrl: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://learn.microsoft.com/en-us/graph/api/resources/todo-overview"
