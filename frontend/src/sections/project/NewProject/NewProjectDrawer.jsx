@@ -25,6 +25,7 @@ const NewProjectDrawer = ({ open, onClose }) => {
       onClose={onClose}
       PaperProps={{
         sx: {
+          width: "80vw",
           height: "100vh",
           position: "fixed",
           zIndex: 9999,

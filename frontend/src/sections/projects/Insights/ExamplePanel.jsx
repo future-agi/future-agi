@@ -365,6 +365,7 @@ export default function ExamplePanel({ open, unitId, onClose }) {
   return (
     <SideDrawer
       size="md"
+      overlay
       open={open}
       onClose={onClose}
       PaperProps={{

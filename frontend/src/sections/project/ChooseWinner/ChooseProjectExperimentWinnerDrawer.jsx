@@ -219,6 +219,7 @@ const ChooseProjectExperimentWinnerDrawer = ({
       // onClose={onClose}
       PaperProps={{
         sx: {
+          width: 550,
           height: "100vh",
           position: "fixed",
           zIndex: 9999,

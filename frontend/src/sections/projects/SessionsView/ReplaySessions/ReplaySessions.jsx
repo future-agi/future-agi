@@ -80,6 +80,7 @@ const ReplaySessions = ({ isCollapsed, setIsCollapsed, gridApi }) => {
     <>
       <SideDrawer
         size="lg"
+        overlay
         open={open}
         onClose={handleCloseDrawer}
         hideBackdrop={true}

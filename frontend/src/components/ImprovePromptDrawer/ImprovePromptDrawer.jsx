@@ -320,7 +320,7 @@ export default function ImprovePromptDrawer({
         onClose={handleSoftClose}
         PaperProps={{
           sx: {
-            ...(showImrpovedPrompt ? { width: "min(1100px, 95vw)" } : {}),
+            width: showImrpovedPrompt ? "min(1100px, 95vw)" : 550,
             height: "100vh",
             position: "fixed",
             zIndex: 2,
