@@ -9775,15 +9775,18 @@ class HostedHarnessGateway:
                         "sandbox control request payload must be an object",
                         status_code=400,
                     )
-                if payload.get("operation") == "provision":
-                    result = provision_scenarios(attempt, payload)
-                elif payload.get("operation") == "begin":
-                    # An earlier request in this pass may have committed provisioning;
-                    # check the begin against the job as it is now, not a stale copy.
+                operation = payload.get("operation")
+                if operation in ("provision", "begin"):
+                    # An earlier request in this pass or a concurrent update may
+                    # have modified the job; check each mailbox operation against
+                    # the job as it is now, not a stale copy.
                     attempt.job = HostedHarnessJob.no_workspace_objects.get(
                         id=attempt.job_id
                     )
-                    result = begin_scenarios(attempt, payload)
+                    if operation == "provision":
+                        result = provision_scenarios(attempt, payload)
+                    else:
+                        result = begin_scenarios(attempt, payload)
                 else:
                     raise HostedHarnessError(
                         "offline_control_operation_unknown",

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "concourse-ci"
-version: "1.0.0"
+version: "1.0.1"
 name: "Concourse CI"
 description: "Control Concourse CI declarative pipelines, resource checks, job builds, and worker pools."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://concourse-ci.org/docs.html"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://concourse-ci.org/docs.html"

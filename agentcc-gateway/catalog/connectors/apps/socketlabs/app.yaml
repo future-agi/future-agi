@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "socketlabs"
-version: "1.0.0"
+version: "1.0.1"
 name: "SocketLabs"
 description: "High-deliverability transactional email injection API with bounce tracking and dedicated IPs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.socketlabs.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.socketlabs.com/"
