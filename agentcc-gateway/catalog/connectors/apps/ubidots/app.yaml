@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ubidots"
-version: "1.0.0"
+version: "1.0.1"
 name: "Ubidots"
 description: "Collect industrial sensor dot streams, synthetic variables, and threshold alerts in Ubidots."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.ubidots.com/v1.6/reference"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.ubidots.com/v1.6/reference"

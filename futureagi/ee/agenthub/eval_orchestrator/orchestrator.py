@@ -1243,7 +1243,7 @@ class EvalOrchestrator:
         connector_id: Any,
         organization_id: Any,
         tool_name: str,
-        expected_target: tuple[str, str],
+        expected_target: tuple[str, str] | tuple[str, str, Any],
     ) -> None:
         """Recheck connector settings and caller access before an outbound
         MCP request; raises ``AttemptRefused`` when unavailable."""
@@ -1332,7 +1332,11 @@ class EvalOrchestrator:
 
             connector_id = connector.id
             connector_org_id = connector.organization_id
-            expected_target = (connector.server_url, connector.transport)
+            expected_target = (
+                connector.server_url,
+                connector.transport,
+                MCPConnectorProxy._credential_fingerprint(connector),
+            )
             sent = False
 
             def before_send() -> None:
@@ -1718,8 +1722,17 @@ Respond with ONLY the JSON object, no markdown fences."""
         images → {"type": "image_url", "image_url": {"url": ...}}
         audio  → {"type": "image_url", "image_url": {"url": ...}} (same block type)
         pdf    → {"type": "file", "file": {"file_id": ..., "format": "application/pdf"}}
+
+        Own-storage and non-HTTP media references are withheld instead of
+        being passed through as multimodal blocks.
         """
-        content: list = []
+        from agentic_eval.core.llm.judge_text_sanitizer import (
+            WITHHELD_REFERENCE_PLACEHOLDER,
+            is_withheld_judge_media_reference,
+            withhold_judge_text_references,
+        )
+
+        content: list[dict[str, Any]] = []
 
         for i, item in enumerate(media, 1):
             media_type = item.get("type", "")
@@ -1727,36 +1740,55 @@ Respond with ONLY the JSON object, no markdown fences."""
             if not url:
                 continue
 
+            withheld = is_withheld_judge_media_reference(url)
+            block: dict[str, Any]
             if media_type == "image":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {"type": "image_url", "image_url": {"url": url}}
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<image_{i}>"},
-                        {"type": "image_url", "image_url": {"url": url}},
+                        block,
                         {"type": "text", "text": f"</image_{i}>"},
                     ]
                 )
             elif media_type == "audio":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {"type": "image_url", "image_url": {"url": url}}
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<audio_{i}>"},
-                        {"type": "image_url", "image_url": {"url": url}},
+                        block,
                         {"type": "text", "text": f"</audio_{i}>"},
                     ]
                 )
             elif media_type == "pdf":
+                block = (
+                    {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
+                    if withheld
+                    else {
+                        "type": "file",
+                        "file": {"file_id": url, "format": "application/pdf"},
+                    }
+                )
                 content.extend(
                     [
                         {"type": "text", "text": f"<pdf_{i}>"},
-                        {
-                            "type": "file",
-                            "file": {"file_id": url, "format": "application/pdf"},
-                        },
+                        block,
                         {"type": "text", "text": f"</pdf_{i}>"},
                     ]
                 )
 
-        # Append the text prompt after all media blocks
-        content.append({"type": "text", "text": text_prompt})
+        # Append the sanitized text prompt after all media blocks
+        content.append(
+            {"type": "text", "text": withhold_judge_text_references(text_prompt)}
+        )
 
         return content
 

@@ -9,13 +9,13 @@ vi.mock("notistack", async (actual) => ({
 }));
 
 describe("AgentPicker outside the drawer", () => {
-  it("only says connecting from here is UI only", () => {
+  it("only says connecting from here is not available, without UI only wording", () => {
     render(<AgentPicker agents={[]} value={null} onChange={vi.fn()} />);
     fireEvent.click(
       screen.getByRole("button", { name: "Connect a new agent" }),
     );
     expect(enqueueSnackbar).toHaveBeenCalledWith(
-      "UI only: connecting a new agent from here isn't wired to the API yet.",
+      "Connecting a new agent from here isn't available yet.",
       { variant: "info" },
     );
   });

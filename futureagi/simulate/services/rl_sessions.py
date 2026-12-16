@@ -1440,6 +1440,30 @@ def _ready_session_for(request, playable: Playable) -> RlSession | None:
     return found
 
 
+def _boot_failure_negative(exc: BaseException) -> dict[str, Any]:
+    """The negative-cache entry for a discovery whose sandbox could not start: the
+    session path's named error, terminal unless the refusal itself was retryable
+    (a full organization, admissions paused), in which case the entry's lifetime is
+    the backoff."""
+    if isinstance(exc, HostedHarnessError):
+        return {
+            "kind": "failed",
+            "code": exc.code,
+            "message": exc.message,
+            # A session's 410 is about that session; the environment's tools are
+            # simply unavailable.
+            "status": 503 if exc.status_code == 410 else exc.status_code,
+            "retryable": bool(exc.retryable),
+        }
+    return {
+        "kind": "failed",
+        "code": "sandbox_start_failed",
+        "message": "the environment's sandbox could not be started",
+        "status": 503,
+        "retryable": False,
+    }
+
+
 def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] | None:
     cached = _cache_get(_tools_cache_key(playable, fmt))
     if isinstance(cached, (bytes, bytearray)):
@@ -1459,6 +1483,16 @@ def _cached_or_negative(playable: Playable, fmt: str) -> tuple[int, bytes, str] 
                 message="tool discovery timed out while the sandbox was starting",
             )
             return 503, resp.content, "application/json"
+        if isinstance(neg, dict) and neg.get("kind") == "failed":
+            raise HostedHarnessError(
+                str(neg.get("code") or "sandbox_start_failed"),
+                str(
+                    neg.get("message")
+                    or "the environment's sandbox could not be started"
+                ),
+                status_code=int(neg.get("status") or 503),
+                retryable=bool(neg.get("retryable")),
+            )
         raise _refuse(
             "tools_unavailable",
             "the environment's sandbox did not return a tool listing",
@@ -1546,10 +1580,11 @@ def run_tools_discovery(
                     _tools_cache_key(playable, "ors")
                 ) is not None or _cache_get(_tools_negative_key(playable)):
                     return
-                session = open_session_for(
-                    playable, organization=organization, api_key=api_key
-                )
+                session = None
                 try:
+                    session = open_session_for(
+                        playable, organization=organization, api_key=api_key
+                    )
                     try:
                         ready_now = ensure_booting(session)
                     except HostedHarnessError as exc:
@@ -1586,8 +1621,25 @@ def run_tools_discovery(
                             {"kind": "unavailable"},
                             _TOOLS_NEGATIVE_SECONDS,
                         )
+                except Exception as exc:
+                    # A sandbox that could not start (provider unavailable, SDK missing,
+                    # capacity, a failed boot) is remembered like a timeout, so the next
+                    # GET answers with the named error instead of "starting" and does not
+                    # boot again (OME-2209).
+                    _cache_set(
+                        _tools_negative_key(playable),
+                        _boot_failure_negative(exc),
+                        _TOOLS_NEGATIVE_SECONDS,
+                    )
+                    if not isinstance(exc, HostedHarnessError):
+                        logger.exception(
+                            "rl_tools_discovery_boot_failed",
+                            error_type=type(exc).__name__,
+                        )
+                    return
                 finally:
-                    close_session(session)
+                    if session is not None:
+                        close_session(session)
         except LockAcquisitionError:
             return
     finally:

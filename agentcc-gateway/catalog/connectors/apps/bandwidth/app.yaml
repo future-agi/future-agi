@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "bandwidth"
-version: "1.0.0"
+version: "1.0.1"
 name: "Bandwidth"
 description: "Tier-1 carrier voice, SMS/MMS, 10DLC messaging, and E911 emergency calling APIs."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://dev.bandwidth.com/apis/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://dev.bandwidth.com/apis/"
