@@ -2831,7 +2831,7 @@ def seed_steady_explanation(
 
     spec, project, timeline = seed.spec, seed.project, seed.timeline
     size = {key: sum(n for n, _ in days) for key, days in seed.topic_days.items()}
-    picked = None
+    picked: tuple[TopicSpec, list[dict], dict] | None = None
     for topic in sorted(spec.want, key=lambda t: (-size.get(t.key, 0), t.key)):
         if topic.prev_rates is not None:
             continue

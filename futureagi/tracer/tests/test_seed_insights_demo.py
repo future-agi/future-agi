@@ -498,9 +498,7 @@ def test_refund_explanation_names_the_prompt_and_the_report_cites_units(
     assert categories["refund-status-1"]["parent_id"] == "refund-status"
 
 
-def test_a_topic_whose_rate_held_reads_as_normal_ups_and_downs(
-    organization, workspace
-):
+def test_a_topic_whose_rate_held_reads_as_normal_ups_and_downs(organization, workspace):
     _run(organization, workspace, scale=STORY_SCALE)
     project = _project(organization, workspace)
     release = WhyExplanation.no_workspace_objects.get(

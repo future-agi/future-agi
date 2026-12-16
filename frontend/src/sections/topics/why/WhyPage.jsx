@@ -67,12 +67,7 @@ import Waterfall, { waterfallCaption } from "./Waterfall";
 import WhereItDropped from "./WhereItDropped";
 import WhyDelta from "./WhyDelta";
 import { useReleaseMarkers } from "./releaseMarkers";
-import {
-  MONITOR_TYPE,
-  alertOnOffer,
-  alertPlan,
-  useAlertEvals,
-} from "./whyAlerts";
+import { MONITOR_TYPE, alertOnOffer, alertPlan, useAlertEvals } from "./whyAlerts";
 import { useWhyExplainerFlag } from "./whyExplainerFlag";
 import { shareText, subjectHint } from "./whyList";
 import { topicScopeText, useLensName } from "./whyTopics";
@@ -493,6 +488,23 @@ Frame.propTypes = {
   children: PropTypes.node,
 };
 
+// The menu's item for an alert the verdict offers.
+function AlertItem({ plan, onPick, ...other }) {
+  return (
+    <MenuItem {...other} onClick={() => onPick(plan)}>
+      <ListItemIcon>
+        <Iconify icon="solar:bell-linear" width={16} />
+      </ListItemIcon>
+      {plan.label}
+    </MenuItem>
+  );
+}
+
+AlertItem.propTypes = {
+  plan: PropTypes.object.isRequired,
+  onPick: PropTypes.func.isRequired,
+};
+
 // The alert the verdict offers, once Alerts' list of the project's evals says
 // an alert can watch it; nothing while that list loads or fails. Mounted
 // only while the menu is open, so the list is read only then.
@@ -511,22 +523,6 @@ AlertMenuItem.propTypes = {
   /** alertPlan(explanation), before the eval list confirms it. */
   candidate: PropTypes.object.isRequired,
   projectId: PropTypes.string.isRequired,
-  onPick: PropTypes.func.isRequired,
-};
-
-function AlertItem({ plan, onPick, ...other }) {
-  return (
-    <MenuItem {...other} onClick={() => onPick(plan)}>
-      <ListItemIcon>
-        <Iconify icon="solar:bell-linear" width={16} />
-      </ListItemIcon>
-      {plan.label}
-    </MenuItem>
-  );
-}
-
-AlertItem.propTypes = {
-  plan: PropTypes.object.isRequired,
   onPick: PropTypes.func.isRequired,
 };
 
