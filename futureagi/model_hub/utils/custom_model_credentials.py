@@ -762,11 +762,15 @@ def custom_model_credential_error(provider, config):
         api_key = config.get("api_key") or config.get("apiKey") or config.get("key")
         api_base = config.get("api_base") or config.get("apiBase")
         if is_filled_secret(api_key) and is_filled_secret(api_base):
-            url_error = _config_endpoint_url_error(config)
-            if url_error:
-                return url_error
-            if is_valid_saved_azure_base(api_base):
-                return None
+            if not is_valid_saved_azure_base(api_base):
+                return AZURE_CREDENTIALS_REQUIRED
+            normalized_config = dict(config)
+            if isinstance(api_base, str) and "://" not in api_base.strip():
+                for field in ("api_base", "apiBase"):
+                    raw_value = normalized_config.get(field)
+                    if isinstance(raw_value, str) and raw_value.strip():
+                        normalized_config[field] = f"https://{raw_value.strip()}"
+            return _config_endpoint_url_error(normalized_config)
         return AZURE_CREDENTIALS_REQUIRED
 
     if "key" in config:

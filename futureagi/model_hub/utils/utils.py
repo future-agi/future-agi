@@ -529,7 +529,7 @@ def validate_model_working(model_name, api_key, provider):
     except Exception as e:
         token_exchange_error = vertex_token_exchange_error(e)
         if token_exchange_error:
-            return Exception(token_exchange_error)
+            return CustomModelCredentialError(token_exchange_error)
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the
@@ -540,7 +540,7 @@ def validate_model_working(model_name, api_key, provider):
         if vertex_sign_in_failed(e):
             # A fixed message; Google's token endpoint reply is not shown.
             logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
-            return Exception(VERTEX_SIGN_IN_FAILED)
+            return CustomModelCredentialError(VERTEX_SIGN_IN_FAILED)
         logger.warning(
             "custom_model_validation_failed",
             provider=provider,
