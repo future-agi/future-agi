@@ -624,9 +624,14 @@ describe("The dose chart on the page", () => {
   it("labels the bracket with the waterfall's part not explained", async () => {
     await renderPage();
     openCause();
-    expect(
-      within(dose()).getByTestId("why-dose-bracket-label"),
-    ).toHaveTextContent(/^Not explained −0\.8$/);
+    // The number alone on the chart, as the design draws it; its name in
+    // its tooltip.
+    const label = within(dose()).getByTestId("why-dose-bracket-label");
+    expect(label).toHaveTextContent(/^−0\.8$/);
+    fireEvent.mouseOver(label);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(
+      "Not explained −0.8",
+    );
     const bars = within(screen.getByTestId("why-waterfall"))
       .getAllByTestId("why-waterfall-value")
       .map((value) => value.textContent);

@@ -600,19 +600,17 @@ export default function ChipPopover({
           </Typography>
           <OpenIn event={event} onClose={onClose} />
           {/* The keyboard's way to what a double click on the chip does. */}
-          {onShowRow &&
-            source.eventId &&
-            ROW_STATES.includes(source.state) && (
-              <Button
-                size="small"
-                color="inherit"
-                data-testid="why-chip-show-row"
-                sx={{ alignSelf: "flex-start" }}
-                onClick={() => onShowRow(source)}
-              >
-                Show its row
-              </Button>
-            )}
+          {onShowRow && source.eventId && ROW_STATES.includes(source.state) && (
+            <Button
+              size="small"
+              color="inherit"
+              data-testid="why-chip-show-row"
+              sx={{ alignSelf: "flex-start" }}
+              onClick={() => onShowRow(source)}
+            >
+              Show its row
+            </Button>
+          )}
           {source.state === STATE.NOT_TESTED && (
             <Box>
               {/* Focusable, so the reason shows from the keyboard too. */}

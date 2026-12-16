@@ -304,21 +304,25 @@ export default function DoseChart({ model, worse = null, eventId = null }) {
                     borderColor: "text.secondary",
                   }}
                 />
-                <Typography
-                  variant="s3"
-                  data-testid="why-dose-bracket-label"
-                  sx={{
-                    position: "absolute",
-                    left: 16,
-                    bottom: `${at((bracketLow + bracketHigh) / 2)}%`,
-                    transform: "translateY(50%)",
-                    color: "text.secondary",
-                    fontVariantNumeric: "tabular-nums",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {`Not explained ${bracket.text}`}
-                </Typography>
+                {/* The number alone, as the design draws it; its name is in
+                    the tooltip and the chart's own label. */}
+                <Tooltip title={`Not explained ${bracket.text}`} arrow>
+                  <Typography
+                    variant="s3"
+                    data-testid="why-dose-bracket-label"
+                    sx={{
+                      position: "absolute",
+                      left: 16,
+                      bottom: `${at((bracketLow + bracketHigh) / 2)}%`,
+                      transform: "translateY(50%)",
+                      color: "text.secondary",
+                      fontVariantNumeric: "tabular-nums",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {bracket.text}
+                  </Typography>
+                </Tooltip>
               </>
             )}
           </Box>
