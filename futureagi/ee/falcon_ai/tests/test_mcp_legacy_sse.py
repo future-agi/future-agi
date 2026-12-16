@@ -603,7 +603,7 @@ def test_legacy_sse_async_before_send_respects_exchange_deadline(monkeypatch):
     proxy = MCPConnectorProxy()
     monkeypatch.setattr(proxy, "TIMEOUT", 0.1)
     try:
-        with pytest.raises(httpx.ReadTimeout):
+        with pytest.raises(httpx.TimeoutException):
             asyncio.run(
                 proxy._async_post_with_fallback(
                     _connector(auth_type="bearer", auth_header_value="ciphertext"),
