@@ -760,7 +760,7 @@ const REST_RUNTIME_FALLBACK_APPS = new Set([
 ]);
 
 export const CONNECTORS_RUNTIME_DOCS_URL =
-  "https://docs.futureagi.com/gateway/connectors#connectors-runtime";
+  "https://docs.futureagi.com/docs/command-center/features/connectors";
 
 export function isRestRuntimeUnconfigured(app) {
   if (!app) return false;
