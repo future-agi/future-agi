@@ -124,7 +124,6 @@ def test_detached_access_allowed_now_refuses_revoked_ordinary_login_token():
     )
     token = AuthToken.objects.create(
         user=user,
-        token=f"tok-{uuid4().hex}",
         auth_type=AuthTokenType.ACCESS,
         is_active=True,
     )
