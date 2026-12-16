@@ -44,7 +44,9 @@ MISSING = str(uuid.uuid4())
 DICTIONARIES = ("end_users_dict", "trace_sessions_dict")
 
 
-def _end_user(project, eid, user_id, *, version, user_type=None, user_hash="", deleted=0):
+def _end_user(
+    project, eid, user_id, *, version, user_type=None, user_hash="", deleted=0
+):
     return (project, eid, ORG, user_id, user_type, user_hash, T0, T0 + version, deleted)
 
 
@@ -73,7 +75,14 @@ def owned_db():
             client.execute(
                 eu_insert,
                 [
-                    _end_user(P1, EU["A"], "alice", version=one, user_type="email", user_hash="h-a"),
+                    _end_user(
+                        P1,
+                        EU["A"],
+                        "alice",
+                        version=one,
+                        user_type="email",
+                        user_hash="h-a",
+                    ),
                     _end_user(P1, EU["B"], "bob", version=one),
                     _end_user(P1, EU["C"], "carol-old", version=one),
                     _end_user(P2, EU["D"], "dave", version=one),
@@ -182,12 +191,20 @@ def test_resolve_end_user_fields_keeps_fk_semantics(readers):
     )
 
     assert got == {
-        str(EU["A"]): {"user_id": "alice", "user_id_type": "email", "user_id_hash": "h-a"},
+        str(EU["A"]): {
+            "user_id": "alice",
+            "user_id_type": "email",
+            "user_id_hash": "h-a",
+        },
         str(EU["B"]): missing,
         str(EU["D"]): missing,  # another project's row is not used
         # '' label and hash read as None; the Nullable type stays ''.
         str(EU["E"]): {"user_id": None, "user_id_type": "", "user_id_hash": None},
-        str(EU["F_NEW"]): {"user_id": "frank", "user_id_type": None, "user_id_hash": None},
+        str(EU["F_NEW"]): {
+            "user_id": "frank",
+            "user_id_type": None,
+            "user_id_hash": None,
+        },
         MISSING: missing,
     }
 
