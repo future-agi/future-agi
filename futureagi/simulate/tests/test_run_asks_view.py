@@ -603,7 +603,7 @@ def test_a_repeated_launch_with_the_same_key_returns_the_first_ask_at_the_runnin
 
     # A new launch with a different key is refused at the cap.
     refused = _launch(auth_client, run, requested=3, launch_key=uuid.uuid4())
-    assert refused.status_code == status.HTTP_429_TOO_MANY_REQUESTS, refused.data
+    assert refused.status_code == status.HTTP_409_CONFLICT, refused.data
     assert refused.data["code"] == "too_many_running"
 
     # Direct repeat with the same key returns the first ask.
