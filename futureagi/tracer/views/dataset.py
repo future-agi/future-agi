@@ -5,7 +5,6 @@ import structlog
 from django.conf import settings
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
-from tfc.utils.api_contracts import validated_request
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -25,6 +24,7 @@ from model_hub.views.utils.dataset_limit import (
     dataset_limit_check_failed_response,
     dataset_limit_reached_response,
 )
+from tfc.utils.api_contracts import validated_request
 from tfc.utils.api_serializers import DatasetLimitCheckFailedErrorSerializer
 from tfc.utils.base_viewset import BaseModelViewSetMixinWithUserOrg
 from tfc.utils.error_codes import get_error_message
