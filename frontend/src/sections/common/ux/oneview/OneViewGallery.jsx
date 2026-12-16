@@ -173,7 +173,7 @@ const ACTIONS = (log) => [
   {
     id: "diff",
     label: "Diff",
-    icon: "mdi:vector-difference",
+    icon: "solar:transfer-horizontal-linear",
     priority: 1,
     toggle: { on: true },
     shortcut: "diffToggle",
@@ -182,20 +182,20 @@ const ACTIONS = (log) => [
   {
     id: "review",
     label: "Review",
-    icon: "mdi:account-check-outline",
+    icon: "solar:user-check-linear",
     priority: 2,
     hideLabelBelow: 900,
     menu: [
       {
         id: "start",
         label: "Start here",
-        icon: "mdi:play",
+        icon: "solar:play-linear",
         run: () => log("Start here"),
       },
       {
         id: "queue",
         label: "Add to queue",
-        icon: "mdi:tray-plus",
+        icon: "solar:inbox-in-linear",
         run: () => log("Add to queue"),
       },
     ],
@@ -203,21 +203,21 @@ const ACTIONS = (log) => [
   {
     id: "edit",
     label: "Edit",
-    icon: "mdi:pencil-outline",
+    icon: "solar:pen-linear",
     priority: 3,
     run: () => log("Edit"),
   },
   {
     id: "csv",
     label: "Download CSV",
-    icon: "mdi:download-outline",
+    icon: "solar:download-minimalistic-linear",
     priority: 3,
     run: () => log("CSV"),
   },
   {
     id: "evals",
     label: "Add evaluations",
-    icon: "mdi:check-decagram-outline",
+    icon: "solar:check-circle-linear",
     priority: 3,
     disabled: true,
     reason: "Viewers can't add evaluations",
@@ -225,7 +225,7 @@ const ACTIONS = (log) => [
   {
     id: "run",
     label: "Run experiment",
-    icon: "mdi:play-circle-outline",
+    icon: "solar:play-circle-linear",
     priority: 1,
     variant: "primary",
     run: () => log("Run"),
@@ -338,7 +338,7 @@ export default function OneViewGallery() {
           Collapse all sections
         </Button>
         <IconButton aria-label="Close gallery" onClick={close}>
-          <Iconify icon="mdi:close" />
+          <Iconify icon="solar:close-linear" />
         </IconButton>
       </Stack>
 
@@ -639,7 +639,7 @@ export default function OneViewGallery() {
               {
                 id: "open",
                 label: "Open dataset",
-                icon: "mdi:open-in-app",
+                icon: "solar:square-top-down-linear",
                 shortcut: "open",
                 run: () => say(`Open ${id}`),
               },
@@ -650,7 +650,7 @@ export default function OneViewGallery() {
               {
                 id: "delete",
                 label: "Delete dataset",
-                icon: "mdi:trash-can-outline",
+                icon: "solar:trash-bin-trash-linear",
                 danger: true,
                 run: () => say("Delete"),
               },
