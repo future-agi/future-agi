@@ -1,5 +1,5 @@
 import { test, type APIRequestContext } from '@playwright/test';
-import { firstHopOptions } from './backend-transport';
+import { firstHopOptions, ipv4Loopback } from './backend-transport';
 
 type Method = 'get' | 'head' | 'post' | 'put' | 'patch' | 'delete';
 
@@ -63,7 +63,7 @@ export class ApiClient {
   /** The status and body whatever the status, for a flow that asserts a refusal or a 202. */
   async request<T = unknown>(method: Method, path: string, opts: RequestOptions = {}): Promise<{ status: number; body: T }> {
     const url = `${this.baseURL}${path}`;
-    const request = () => this.req[method](url, firstHopOptions(url, this.baseURL, {
+    const request = () => this.req[method](ipv4Loopback(url, this.baseURL), firstHopOptions(url, this.baseURL, {
       headers: { ...this.headers, ...opts.headers },
       params: opts.params,
       data: opts.data,

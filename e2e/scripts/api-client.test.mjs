@@ -222,6 +222,22 @@ test("local backend uses fresh sockets without replacing the cookie jar or repla
   assert.equal(await (await second.get(other.origin, { headers: { connection: "keep-alive" } })).text(), "true");
 });
 
+test("localhost backend calls dial IPv4 loopback and keep the close header", async (t) => {
+  const { backendRequestContext, ipv4Loopback } = await import(transportModule);
+  const seen = [];
+  const { client, context, origin } = await fixture(t, (req, res) => {
+    seen.push([req.headers.host, req.headers.connection]);
+    res.end("{}");
+  });
+  const local = origin.replace("127.0.0.1", "localhost");
+  await new ApiClient(context, local).get("/one");
+  await backendRequestContext(context, local, local).get("/two");
+  const port = new URL(origin).port;
+  assert.deepEqual(seen, [[`127.0.0.1:${port}`, "close"], [`127.0.0.1:${port}`, "close"]]);
+  assert.equal(ipv4Loopback("http://localhost:3100/x", local), "http://localhost:3100/x");
+  assert.equal(ipv4Loopback("/x", local, "http://localhost:3100"), "/x");
+});
+
 test("two backend calls can be in flight on the same context", async (t) => {
   const pending = [];
   const { client } = await fixture(t, (_req, res) => {

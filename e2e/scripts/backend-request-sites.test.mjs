@@ -69,10 +69,10 @@ test('shared backend boundaries still own the per-send transport header', () => 
   const required = {
     'lib/backend-transport.ts': [/name\.toLowerCase\(\) !== 'connection'/, /Connection: 'close'/, /url\.origin !== new URL\(backendURL\)\.origin/,
       /firstHopOptions\(url, backendURL, opts, baseURL\)/,
-      ...['get', 'head', 'post', 'put', 'patch', 'delete', 'fetch'].map(verb => new RegExp(`req\\.${verb}\\(url, options\\(url, opts\\)\\)`))],
+      ...['get', 'head', 'post', 'put', 'patch', 'delete', 'fetch'].map(verb => new RegExp(`req\\.${verb}\\(target\\(url\\), options\\(url, opts\\)\\)`))],
     'lib/backend-request.ts': [/use\(backendRequestContext\(request, E2E\.apiUrl, baseURL\)/, /backendRequestContext\(await request\.newContext\(options\)/,
       /route\.fetch\(firstHopOptions\(route\.request\(\), E2E\.apiUrl/],
-    'lib/api-client.ts': [/req\[method\]\(url, firstHopOptions\(url, this\.baseURL/],
+    'lib/api-client.ts': [/req\[method\]\(ipv4Loopback\(url, this\.baseURL\), firstHopOptions\(url, this\.baseURL/],
     'lib/scope-actors.ts': [/test as base, expect \} from '.\/backend-request'/, /return firstHopOptions\(E2E\.apiUrl, E2E\.apiUrl, \{ headers \}\)\.headers/, /headers: this\.headers\(actor\)/],
     'lib/fixtures.ts': [/test as base, expect \} from '.\/backend-request'/],
     'flows/auth/saml-tenant-isolation.spec.ts': [/expect, test \} from '..\/..\/lib\/backend-request'/],
