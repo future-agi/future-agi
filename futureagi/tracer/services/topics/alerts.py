@@ -702,6 +702,51 @@ def _fire(monitor, message, *, now, window_start, value, threshold) -> None:
         logger.exception("topic_alert_send_failed", monitor_id=str(monitor.id))
 
 
+EVAL_MEASURE_PREFIX = "eval:"
+EXPECTED_READ = 50
+
+
+def _same_number(request, topic_id, measure_id) -> bool:
+    """Whether an explanation's request measured what a topic alert reads:
+    this topic's measure, or the eval this measure is (``eval:<id>``), whose
+    marked change every chart of that eval shares."""
+    metric = (request or {}).get("metric") or {}
+    if metric.get("type") == "topic_measure":
+        return (
+            metric.get("id") == measure_id
+            and topic_id is not None
+            and str(metric.get("topic_id") or "").lower() == str(topic_id).lower()
+        )
+    evaluated = measure_id.removeprefix(EVAL_MEASURE_PREFIX)
+    if metric.get("type") == "eval_metric" and evaluated != measure_id:
+        return str(metric.get("id") or "").lower() == evaluated.lower()
+    return False
+
+
+def expected_step(project, topic_id, measure_id, since, until) -> bool:
+    """Whether a change marked as expected from an explanation of this same
+    number (``_same_number``) lands in ``[since, until)``. Marks are few: at
+    most ``EXPECTED_READ`` in the window are read, then their explanations
+    in one query."""
+    from tracer.models.why import EXPECTED, ChangeMarker, WhyExplanation
+
+    marks = ChangeMarker.no_workspace_objects.filter(
+        project_id=project.pk, kind=EXPECTED, at__gte=since, at__lt=until
+    ).values_list("metadata", flat=True)[:EXPECTED_READ]
+    ids = {
+        _uuid((metadata or {}).get("explanation_id"))
+        for metadata in marks
+        if isinstance(metadata, dict)
+    }
+    ids.discard(None)
+    if not ids:
+        return False
+    requests = WhyExplanation.no_workspace_objects.filter(
+        project_id=project.pk, id__in=ids
+    ).values_list("request", flat=True)
+    return any(_same_number(r, topic_id, measure_id) for r in requests)
+
+
 def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
     """Evaluates one topic monitor for the hourly sweep and sends its alert
     through the Observe senders (at most one message a day per monitor)."""
@@ -795,6 +840,10 @@ def process_topic_monitor(monitor: UserAlertMonitor, now) -> None:
         n = unit_count(project, topic_id, lens, window)
         n_before = unit_count(project, topic_id, lens, base)
         if n < MIN_UNITS or n_before < MIN_UNITS:
+            return None
+        # A step someone marked as expected in the days the drop compares is
+        # not a drop to send: it skips that step until it leaves them.
+        if expected_step(project, topic_id, measure_id, base[0], now):
             return None
         value = current_value(project, topic_id, lens, measure_id, window)
         before = current_value(project, topic_id, lens, measure_id, base)
