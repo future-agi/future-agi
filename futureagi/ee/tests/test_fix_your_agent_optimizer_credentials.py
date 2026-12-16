@@ -8,9 +8,8 @@ provider, or a saved JSON credential sent under a different teacher model.
 """
 
 import re
-from unittest.mock import Mock
-
 import socket
+from unittest.mock import Mock
 
 import pytest
 

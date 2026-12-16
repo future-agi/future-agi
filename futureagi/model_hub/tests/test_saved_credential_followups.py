@@ -14,14 +14,13 @@ Covers:
 
 import json
 import re
+import socket
 import sys
 import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import litellm
-import socket
-
 import pytest
 
 from agentic_eval.core_evals.run_prompt import litellm_response as lr_module
