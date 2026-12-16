@@ -134,7 +134,7 @@ def resolve_org_role(user, organization):
     # Fallback: legacy field (only for truly legacy accounts)
     # Users with deactivated memberships should NOT get this fallback.
     if user.organization_id and user.organization_id == organization.id:
-        has_any_membership = OrganizationMembership._base_manager.filter(
+        has_any_membership = OrganizationMembership.all_objects.filter(
             user=user, organization=organization
         ).exists()
         if not has_any_membership:
@@ -194,6 +194,84 @@ def lock_account_and_membership(organization, target_user, *, no_key=False):
         .order_by("pk")
         .first()
     )
+
+
+def lock_account_membership_and_seats(
+    organization,
+    target_user,
+    *,
+    workspace_ids=None,
+    no_key=False,
+):
+    """Lock ``target_user``'s account row, organization membership, and
+    workspace seats in canonical primary-key order inside a transaction.
+
+    Canonical multi-seat lock hierarchy shared with ``lock_member_role_rows``:
+    ``User (pk) -> OrganizationInvite (pk) -> OrganizationMembership (pk) ->
+    WorkspaceMembership (pk)``.
+
+    Returns ``(org_membership, workspace_seats)``.
+    """
+    from accounts.models.workspace import WorkspaceMembership
+
+    org_membership = lock_account_and_membership(
+        organization, target_user, no_key=no_key
+    )
+    seats_qs = WorkspaceMembership._base_manager.select_for_update(of=("self",)).filter(
+        user=target_user,
+        workspace__organization=organization,
+    )
+    if workspace_ids is not None:
+        seats_qs = seats_qs.filter(workspace_id__in=list(workspace_ids))
+    workspace_seats = list(seats_qs.order_by("pk"))
+    return org_membership, workspace_seats
+
+
+def lock_accounts_memberships_and_seats(
+    organization,
+    target_users,
+    *,
+    workspace_ids=None,
+    no_key=False,
+):
+    """Batch-lock multiple users' account rows, organization memberships, and
+    workspace seats in strict canonical primary-key order inside a transaction.
+
+    Acquires all rows of each table in PK order before moving to the next table:
+    ``ALL User (pk) -> ALL OrganizationMembership (pk) -> ALL WorkspaceMembership (pk)``.
+    This prevents AB-BA deadlocks when concurrent batch writers touch the same
+    set of users in different caller-supplied orders.
+
+    Returns ``(org_memberships_by_user_id, workspace_seats)``.
+    """
+    from accounts.models.workspace import WorkspaceMembership
+
+    user_ids = sorted({u.pk for u in target_users if u is not None})
+    if not user_ids:
+        return {}, []
+
+    list(
+        User.objects.select_for_update(no_key=True)
+        .filter(pk__in=user_ids)
+        .order_by("pk")
+    )
+    org_memberships = list(
+        OrganizationMembership.no_workspace_objects.select_for_update(no_key=no_key)
+        .filter(user_id__in=user_ids, organization=organization)
+        .order_by("pk")
+    )
+    org_memberships_by_user_id: dict[object, OrganizationMembership] = {}
+    for mem in org_memberships:
+        org_memberships_by_user_id.setdefault(mem.user_id, mem)
+
+    seats_qs = WorkspaceMembership._base_manager.select_for_update(of=("self",)).filter(
+        user_id__in=user_ids,
+        workspace__organization=organization,
+    )
+    if workspace_ids is not None:
+        seats_qs = seats_qs.filter(workspace_id__in=list(workspace_ids))
+    workspace_seats = list(seats_qs.order_by("pk"))
+    return org_memberships_by_user_id, workspace_seats
 
 
 def lock_account_and_owner_memberships(organization, target_user):
@@ -574,6 +652,7 @@ def persist_pending_org_invite(
     workspaces,
     invited_by,
     workspace_access=None,
+    accepted_by=None,
 ):
     """Create or refresh the PENDING OrganizationInvite for a newly invited user.
 
@@ -595,22 +674,25 @@ def persist_pending_org_invite(
         workspace_access = [
             {"workspace_id": str(w.id), "level": ws_level} for w in workspaces
         ]
+    defaults = {
+        "level": org_level,
+        "workspace_access": workspace_access,
+        "invited_by": invited_by,
+    }
+    if accepted_by is not None:
+        defaults["accepted_by"] = accepted_by
     invite, created = OrganizationInvite.objects.update_or_create(
         organization=organization,
         target_email=target_email,
         status=InviteStatus.PENDING,
-        defaults={
-            "level": org_level,
-            "workspace_access": workspace_access,
-            "invited_by": invited_by,
-        },
+        defaults=defaults,
     )
     if not created:
         invite.refresh_expiration()
     return invite
 
 
-def refresh_pending_invite_expiration(organization, email, *, actor):
+def refresh_pending_invite_expiration(organization, email, *, actor, user=None):
     """Reset the expiry of the matching PENDING OrganizationInvite for this
     email, if one exists (#2437), and return it.
 
@@ -627,11 +709,37 @@ def refresh_pending_invite_expiration(organization, email, *, actor):
     invitee has one, and that's fine: resending still just re-sends their
     email.
     """
-    invite = OrganizationInvite.objects.filter(
-        organization=organization,
-        target_email__iexact=email,
-        status=InviteStatus.PENDING,
-    ).first()
+    if user is not None:
+        invite = (
+            OrganizationInvite.pending_for(user)
+            .filter(organization=organization)
+            .first()
+        )
+    else:
+        from accounts.services.invite_identity import (
+            InviteAddressRefused,
+            resolve_invite_account,
+        )
+
+        try:
+            resolved_user = resolve_invite_account(email)
+        except InviteAddressRefused:
+            return None
+        if resolved_user is not None:
+            invite = (
+                OrganizationInvite.pending_for(resolved_user)
+                .filter(organization=organization)
+                .first()
+            )
+        else:
+            matches = list(
+                OrganizationInvite.objects.filter(
+                    organization=organization,
+                    target_email__iexact=email,
+                    status=InviteStatus.PENDING,
+                )[:2]
+            )
+            invite = matches[0] if len(matches) == 1 else None
     if invite is None:
         return None
     check_pending_invite_grant(
@@ -757,11 +865,16 @@ def build_invite_links(invites):
 def build_password_reset_link(uidb64, token):
     """Build the password-reset link for an already-issued uid/token pair.
 
-    Same URL reset_password.html renders. The uid and token are passed in rather
-    than derived here because the caller has already minted the AuthToken that
-    the token encodes — building a second one would leave a stray active token.
+    Same URL reset_password.html renders. Prefers the configured public
+    frontend origin (``FRONTEND_BASE_URL``) over ``APP_BASE_URL``. The uid and
+    token are passed in rather than derived here because the caller has already
+    minted the AuthToken that the token encodes — building a second one would
+    leave a stray active token.
     """
-    return f"{settings.APP_BASE_URL}/auth/jwt/verify/{uidb64}/{token}"
+    base_url = (
+        getattr(settings, "FRONTEND_BASE_URL", "") or settings.APP_BASE_URL
+    ).rstrip("/")
+    return f"{base_url}/auth/jwt/verify/{uidb64}/{token}"
 
 
 @dataclass(frozen=True)

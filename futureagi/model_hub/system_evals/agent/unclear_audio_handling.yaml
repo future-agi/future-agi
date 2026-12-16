@@ -1,5 +1,6 @@
 eval_id: 212
 name: unclear_audio_handling
+display_name: "Unclear Audio Handling"
 description: 'Evaluates, from call audio, how the agent handles unclear, cut-off, or silent user audio and background noise:
   asks the user to repeat instead of guessing, ignores background speech and media, and breaks out of repeat loops under persistent
   noise. Takes call audio only, because a transcript cannot show unclear audio or background speech.'

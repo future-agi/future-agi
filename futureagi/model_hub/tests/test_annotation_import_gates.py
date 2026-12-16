@@ -23,6 +23,7 @@ from model_hub.models.annotation_queues import (
     AnnotationQueueAnnotator,
     AnnotationQueueLabel,
     QueueItem,
+    QueueItemReviewComment,
     QueueItemReviewThread,
 )
 from model_hub.models.choices import (
@@ -219,6 +220,19 @@ def _request_changes_thread(item, organization, workspace, created_by, target):
         organization=organization,
         workspace=workspace,
         created_by=created_by,
+    )
+
+
+def _legacy_request_changes_comment(item, organization, workspace, reviewer, target):
+    return QueueItemReviewComment.objects.create(
+        queue_item=item,
+        thread=None,
+        reviewer=reviewer,
+        action=QueueItemReviewComment.ACTION_REQUEST_CHANGES,
+        target_annotator=target,
+        comment="Please rework this score.",
+        organization=organization,
+        workspace=workspace,
     )
 
 
@@ -584,6 +598,168 @@ class TestImportReviewGate:
         assert resp.status_code == status.HTTP_403_FORBIDDEN, resp.data
         assert "sent back to a different annotator" in str(resp.data)
         assert not _scores(item, label).exists()
+
+    @pytest.mark.parametrize("rework_kind", ["thread", "legacy_comment"])
+    def test_delegated_import_for_excluded_annotator_is_forbidden(
+        self, user, organization, workspace, rework_kind
+    ):
+        """A manager delegating an import must satisfy targeted-rework rules
+        for the target annotator whose scores are written, not only for itself."""
+        from model_hub.tests.annotation_queue_auth import (
+            create_workspace_member,
+            jwt_workspace_client,
+        )
+
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        manager = create_workspace_member(
+            organization, workspace, email_prefix="import-rework-manager"
+        )
+        rework_target = create_workspace_member(
+            organization, workspace, email_prefix="import-rework-target"
+        )
+        excluded_annotator = create_workspace_member(
+            organization, workspace, email_prefix="import-rework-excluded"
+        )
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        _add_queue_role(queue, rework_target, AnnotatorRole.ANNOTATOR.value)
+        _add_queue_role(queue, excluded_annotator, AnnotatorRole.ANNOTATOR.value)
+        item.assignments.create(user=rework_target)
+        item.assignments.create(user=excluded_annotator)
+        target_original = _original_score(item, label, rework_target)
+        excluded_original = _original_score(item, label, excluded_annotator)
+
+        if rework_kind == "thread":
+            _request_changes_thread(
+                item, organization, workspace, user, target=rework_target
+            )
+        else:
+            _legacy_request_changes_comment(
+                item, organization, workspace, user, target=rework_target
+            )
+
+        client = jwt_workspace_client(manager, organization, workspace)
+        url = _import_url(queue.id, item.id)
+
+        denied = client.post(
+            url,
+            {"annotator_id": str(excluded_annotator.id), **_payload(label)},
+            format="json",
+        )
+
+        assert denied.status_code == status.HTTP_403_FORBIDDEN, denied.data
+        assert "This item was sent back to a different annotator." in str(denied.data)
+        excluded_score = _scores(item, label, annotator=excluded_annotator).get()
+        assert excluded_score.pk == excluded_original.pk
+        assert excluded_score.value == "Negative"
+        assert excluded_score.score_source == "human"
+
+        allowed = client.post(
+            url,
+            {"annotator_id": str(rework_target.id), **_payload(label)},
+            format="json",
+        )
+
+        assert allowed.status_code == status.HTTP_200_OK, allowed.data
+        target_score = _scores(item, label, annotator=rework_target).get()
+        assert target_score.pk == target_original.pk
+        assert target_score.value == "Positive"
+        assert target_score.score_source == "imported"
+        excluded_score.refresh_from_db()
+        assert excluded_score.value == "Negative"
+        assert excluded_score.score_source == "human"
+
+    def test_delegated_import_for_excluded_manager_target_is_forbidden(
+        self, user, organization, workspace
+    ):
+        """Targeted rework applies to the delegated target annotator without
+        reviewer override even if that target also holds a manager queue role."""
+        from model_hub.tests.annotation_queue_auth import (
+            create_workspace_member,
+            jwt_workspace_client,
+        )
+
+        queue, item, label = _create_queue_item(
+            organization,
+            workspace,
+            user,
+            requires_review=True,
+            review_status="rejected",
+        )
+        rework_target = create_workspace_member(
+            organization, workspace, email_prefix="import-rework-annotator"
+        )
+        other_manager = create_workspace_member(
+            organization, workspace, email_prefix="import-rework-other-mgr"
+        )
+        _add_queue_role(queue, rework_target, AnnotatorRole.ANNOTATOR.value)
+        _add_queue_role(queue, other_manager, AnnotatorRole.MANAGER.value)
+        _request_changes_thread(
+            item, organization, workspace, user, target=rework_target
+        )
+
+        admin_client = jwt_workspace_client(user, organization, workspace)
+        url = _import_url(queue.id, item.id)
+
+        denied = admin_client.post(
+            url,
+            {"annotator_id": str(other_manager.id), **_payload(label)},
+            format="json",
+        )
+
+        assert denied.status_code == status.HTTP_403_FORBIDDEN, denied.data
+        assert "This item was sent back to a different annotator." in str(denied.data)
+        assert not _scores(item, label, annotator=other_manager).exists()
+
+        allowed = admin_client.post(
+            url,
+            {"annotator_id": str(rework_target.id), **_payload(label)},
+            format="json",
+        )
+
+        assert allowed.status_code == status.HTTP_200_OK, allowed.data
+        score = _scores(item, label, annotator=rework_target).get()
+        assert score.value == "Positive"
+        assert score.score_source == "imported"
+
+    def test_delegated_import_succeeds_when_global_rework_is_also_open(
+        self, user, organization, workspace
+    ):
+        """An open whole-item rework thread keeps delegated import open to any
+        queue annotator alongside a targeted thread."""
+        from model_hub.tests.annotation_queue_auth import (
+            create_workspace_member,
+            jwt_workspace_client,
+        )
+
+        queue, item, label = _create_queue_item(organization, workspace, user)
+        manager = create_workspace_member(
+            organization, workspace, email_prefix="import-global-rework-mgr"
+        )
+        rework_target = create_workspace_member(
+            organization, workspace, email_prefix="import-global-rework-t1"
+        )
+        other_annotator = create_workspace_member(
+            organization, workspace, email_prefix="import-global-rework-t2"
+        )
+        _add_queue_role(queue, manager, AnnotatorRole.MANAGER.value)
+        _add_queue_role(queue, rework_target, AnnotatorRole.ANNOTATOR.value)
+        _add_queue_role(queue, other_annotator, AnnotatorRole.ANNOTATOR.value)
+        _request_changes_thread(
+            item, organization, workspace, user, target=rework_target
+        )
+        _request_changes_thread(item, organization, workspace, user, target=None)
+
+        client = jwt_workspace_client(manager, organization, workspace)
+        resp = client.post(
+            _import_url(queue.id, item.id),
+            {"annotator_id": str(other_annotator.id), **_payload(label)},
+            format="json",
+        )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        score = _scores(item, label, annotator=other_annotator).get()
+        assert score.value == "Positive"
+        assert score.score_source == "imported"
 
 
 # ---------------------------------------------------------------------------

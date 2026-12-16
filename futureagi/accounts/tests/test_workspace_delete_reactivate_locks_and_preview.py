@@ -299,7 +299,14 @@ def test_single_dataset_eval_preview_passes_request_organization_to_every_worker
         recorded_orgs.append(kwargs.get("organization"))
         return {"output": 1.0, "reason": "ok", "status": "completed"}
 
-    client = _authed_client(owner, organization, workspace)
+    from accounts.services.token_service import issue_tokens
+
+    client = APIClient()
+    client.credentials(
+        HTTP_AUTHORIZATION=f"Bearer {issue_tokens(owner)['access']}",
+        HTTP_X_ORGANIZATION_ID=str(organization.id),
+        HTTP_X_WORKSPACE_ID=str(workspace.id),
+    )
     with patch(
         "model_hub.views.develop_dataset.process_eval_for_single_row",
         side_effect=fake_process_eval,

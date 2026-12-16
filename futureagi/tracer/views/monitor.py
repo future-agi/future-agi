@@ -21,8 +21,7 @@ from tfc.utils.api_serializers import ApiErrorResponseSerializer
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
-    no_rows_q,
-    withholds_workspace_rows,
+    no_workspace_q,
 )
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
@@ -143,10 +142,11 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
     def _workspace_scope_q(self, field_name="workspace"):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(**{field_name: workspace})
@@ -331,6 +331,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             raise
         except UserAlertMonitor.DoesNotExist:
             return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             # Server-side failure: 5xx, not a 400 that reads as a client bug.
             logger.error(f"Failed to get monitor details: {e}", exc_info=True)
@@ -393,6 +395,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.success_response(
                 {"message": f"{deleted_count} User Alerts deleted successfully"}
             )
+        except (ValidationError, ValueError):
+            return self._gm.bad_request("Invalid alert ID.")
         except Exception as e:
             return self._gm.internal_server_error_response(
                 f"Error occurred while deleting User Alerts: {str(e)}"
@@ -468,6 +472,8 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                 )
                 updated_instance.save(update_fields=["logs"])
                 return self._gm.success_response(serializer.data)
+        except (Http404, UserAlertMonitor.DoesNotExist):
+            return self._gm.not_found(get_error_message("MONITOR_NOT_FOUND"))
         except ValidationError as exc:
             detail = (
                 exc.message_dict
@@ -1063,10 +1069,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="alert__organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(alert__workspace=workspace)
@@ -1081,10 +1088,11 @@ class UserAlertMonitorLogView(BaseModelViewSetMixin, ModelViewSet):
     def _alert_workspace_scope_q(self):
         workspace = getattr(self.request, "workspace", None)
         if not workspace:
-            # A request that reads no workspace rows reads none here either.
-            if withholds_workspace_rows(self.request):
-                return no_rows_q()
-            return Q()
+            return no_workspace_q(
+                self.request,
+                organization=getattr(self.request, "organization", None),
+                organization_lookup="organization",
+            )
         if getattr(workspace, "is_default", False):
             return (
                 Q(workspace=workspace)

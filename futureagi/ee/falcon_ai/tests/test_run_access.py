@@ -177,6 +177,8 @@ def _run_turn(
             delivered,
         ),
     ):
+        # A bare mock would report a stop request to the run's stop watcher.
+        stream_buffer.return_value.is_stop_requested.return_value = False
         if agent_loop is not None:
             agent = agent_loop.return_value
             agent.run = agent_run
@@ -1789,3 +1791,135 @@ def test_cluster_analysis_reads_access_afresh_before_it_stores(
         stored=change is None,
         disconnect=disconnect,
     )
+
+
+@contextmanager
+def _removal_tried_at_access_read_inside_save(*access):
+    """Within the block, each in-transaction access read inside the answer save
+    first attempts the removal named by ``access`` from another DB connection
+    and records whether it committed before the save transaction finished.
+    """
+    from django.db import connection, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires row locks and lock_timeout")
+    original = FalconAIConsumer._detached_access_allowed_now
+    committed = []
+
+    def check_after_removal_attempt(self):
+        if transaction.get_connection().in_atomic_block:
+            committed.append(_removal_from_another_connection(*access))
+        return original(self)
+
+    with patch.object(
+        FalconAIConsumer, "_detached_access_allowed_now", check_after_removal_attempt
+    ):
+        yield committed
+
+
+@pytest.mark.parametrize("change", ACCESS_CHANGES)
+def test_access_rows_are_locked_before_the_access_read_during_answer_save(
+    change, user, organization, workspace
+):
+    """``_save_assistant_message`` acquires its access row locks before reading
+    access, so a concurrent removal started at entry to
+    ``_detached_access_allowed_now`` waits for the save transaction to commit."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    consumer = _open_socket(member)
+    access = (change, member, organization, workspace)
+
+    with _removal_tried_at_access_read_inside_save(*access) as committed:
+        sent, ran, statuses = _tool_turn(consumer, conversation)
+
+    assert committed == [False]
+    assert sent == ["text_delta", "tool_call_start", "done"]
+    assert ran == ["synthetic_tool"]
+    assert "cancelled" not in statuses
+    assert _saved_answers(conversation) == [ANSWER]
+    # Once the save commits, the row locks are released and the removal succeeds.
+    assert _removal_from_another_connection(*access) is True
+
+
+def _saml_change_commits_now(saml_change, token):
+    """Apply a SAML credential revocation or identity-provider update on a
+    separate database connection with a short lock timeout. Returns whether it
+    committed without blocking on a held row lock."""
+    from django.db import connection, connections, transaction
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '100ms'")
+            if saml_change == "saml_token_revoked":
+                AuthToken.objects.filter(id=token.id).update(is_active=False)
+            elif saml_change == "saml_idp_updated":
+                SAMLMetadataModel.no_workspace_objects.filter(
+                    pk=token.origin_idp_id
+                ).update(is_enabled=False)
+            else:
+                raise AssertionError(f"unknown saml_change {saml_change!r}")
+    except OperationalError as exc:
+        cause = exc.__cause__
+        code = getattr(cause, "sqlstate", None) or getattr(cause, "pgcode", None)
+        if code == "55P03":
+            return False
+        raise
+    finally:
+        connections.close_all()
+    return True
+
+
+def _saml_change_from_another_connection(saml_change, token):
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=1) as other:
+        return other.submit(_saml_change_commits_now, saml_change, token).result(
+            timeout=10
+        )
+
+
+@contextmanager
+def _saml_change_tried_at_access_read_inside_save(saml_change, token):
+    from django.db import connection, transaction
+
+    if connection.vendor != "postgresql":
+        pytest.skip("requires row locks and lock_timeout")
+    original = FalconAIConsumer._detached_access_allowed_now
+    committed = []
+
+    def check_after_saml_attempt(self):
+        if transaction.get_connection().in_atomic_block:
+            committed.append(_saml_change_from_another_connection(saml_change, token))
+        return original(self)
+
+    with patch.object(
+        FalconAIConsumer, "_detached_access_allowed_now", check_after_saml_attempt
+    ):
+        yield committed
+
+
+@pytest.mark.parametrize("saml_change", ["saml_token_revoked", "saml_idp_updated"])
+def test_saml_revocation_and_idp_update_wait_for_answer_save_lock(
+    saml_change, user, organization, workspace
+):
+    """On a SAML socket, both SAML credential revocation and identity-provider
+    updates wait for the answer-save lock, so the save observes a consistent
+    access decision before committing and subsequent checks see the change."""
+    member = _member(organization, [workspace])
+    conversation = _conversation(member, organization, workspace)
+    token, scope = _saml_sign_in(member, organization)
+    consumer = _open_socket(member, **scope)
+
+    with _saml_change_tried_at_access_read_inside_save(saml_change, token) as committed:
+        sent, ran, statuses = _tool_turn(consumer, conversation)
+
+    assert committed == [False]
+    assert sent == ["text_delta", "tool_call_start", "done"]
+    assert ran == ["synthetic_tool"]
+    assert "cancelled" not in statuses
+    assert _saved_answers(conversation) == [ANSWER]
+    # Locks are released on commit; the revocation / IdP update now succeeds
+    # and invalidates subsequent detached access checks.
+    assert _saml_change_from_another_connection(saml_change, token) is True
+    assert consumer._detached_access_allowed_now() is False

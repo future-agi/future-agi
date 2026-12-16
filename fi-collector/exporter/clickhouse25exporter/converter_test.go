@@ -1745,3 +1745,41 @@ func TestConvertTagTagsToTagsColumn(t *testing.T) {
 		}
 	})
 }
+
+func TestConvertTagTagsPropagatesToCuratedTrace(t *testing.T) {
+	projectID := "11111111-1111-4111-8111-111111111111"
+	traces := buildOTLPSpan()
+	rs := traces.ResourceSpans().At(0)
+	rs.Resource().Attributes().PutStr("fi.project_id", projectID)
+	ss := rs.ScopeSpans().At(0)
+	root := ss.Spans().At(0)
+	root.Attributes().PutStr("tag.tags", `["prod","canary"]`)
+
+	// Add a child span with an additional tag and a duplicate tag.
+	child := ss.Spans().AppendEmpty()
+	child.SetTraceID(root.TraceID())
+	child.SetSpanID([8]byte{0, 0, 0, 0, 0, 0, 0, 2})
+	child.SetParentSpanID(root.SpanID())
+	child.SetName("child-span")
+	child.SetStartTimestamp(root.StartTimestamp())
+	child.SetEndTimestamp(root.EndTimestamp())
+	child.Attributes().PutStr("tag.tags", `["canary","team:core"]`)
+
+	rows, ids, err := ConvertWithIdentities(context.Background(), traces, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rows[0]["tags"]; got != `["prod","canary"]` {
+		t.Fatalf("root spans.tags = %#v, want %q", got, `["prod","canary"]`)
+	}
+	if got := rows[1]["tags"]; got != `["canary","team:core"]` {
+		t.Fatalf("child spans.tags = %#v, want %q", got, `["canary","team:core"]`)
+	}
+	if len(ids.Traces()) != 1 {
+		t.Fatalf("expected 1 curated trace, got %d", len(ids.Traces()))
+	}
+	const wantTraceTags = `["prod","canary","team:core"]`
+	if got := ids.Traces()[0].Tags; got != wantTraceTags {
+		t.Fatalf("curated trace tags = %#v, want %q", got, wantTraceTags)
+	}
+}

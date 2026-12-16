@@ -202,11 +202,13 @@ func (w *Worker) Run(ctx context.Context, organizations func(context.Context) ([
 	var wg sync.WaitGroup
 	defer wg.Wait()
 
-	dispatch := func(org string) {
+	// dispatch reports false only when org has no Step in flight and every
+	// slot is taken: org was passed over for lack of a slot.
+	dispatch := func(org string) bool {
 		mu.Lock()
 		if _, busy := inFlight[org]; busy {
 			mu.Unlock()
-			return
+			return true
 		}
 		select {
 		case sem <- struct{}{}:
@@ -214,7 +216,7 @@ func (w *Worker) Run(ctx context.Context, organizations func(context.Context) ([
 			mu.Unlock()
 		default:
 			mu.Unlock()
-			return
+			return false
 		}
 		wg.Add(1)
 		go func(o string) {
@@ -227,12 +229,16 @@ func (w *Worker) Run(ctx context.Context, organizations func(context.Context) ([
 			}()
 			_, _ = w.Step(ctx, o)
 		}(org)
+		return true
 	}
 
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
-	// Rotate starting org index each poll tick so later orgs are never starved
-	// when len(orgs) > maxConc and earlier orgs saturate the semaphore.
+	// Each poll starts at the first org the previous poll passed over for lack
+	// of a slot, so that org is offered the next free slot before any org that
+	// was served. The start never moves past an org that got no slot: with
+	// more busy orgs than slots, every org still makes progress. When no org
+	// was passed over, the start rotates by one.
 	startIdx := 0
 	for {
 		if ctx.Err() != nil {
@@ -240,13 +246,21 @@ func (w *Worker) Run(ctx context.Context, organizations func(context.Context) ([
 		}
 		if orgs, err := organizations(ctx); err == nil && len(orgs) > 0 {
 			offset := startIdx % len(orgs)
+			passedOver := -1
 			for i := 0; i < len(orgs); i++ {
 				if ctx.Err() != nil {
 					return
 				}
-				dispatch(orgs[(offset+i)%len(orgs)])
+				idx := (offset + i) % len(orgs)
+				if !dispatch(orgs[idx]) && passedOver < 0 {
+					passedOver = idx
+				}
 			}
-			startIdx = (offset + 1) % len(orgs)
+			if passedOver >= 0 {
+				startIdx = passedOver
+			} else {
+				startIdx = (offset + 1) % len(orgs)
+			}
 		}
 		select {
 		case <-ctx.Done():

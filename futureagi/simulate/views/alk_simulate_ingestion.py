@@ -21,10 +21,12 @@ from django.core.files.uploadhandler import TemporaryFileUploadHandler
 from django.http import Http404
 from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404
+from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.exceptions import ParseError
 from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from accounts.authentication import APIKeyAuthentication
@@ -50,6 +52,7 @@ from simulate.services.alk_simulate_ingestion import (
     SDK_RESULT_SINK,
     ALKSimulateCallNotFoundError,
     ALKSimulateExecutionNotFoundError,
+    ALKSimulateIdempotencyConflictError,
     ALKSimulateIngestionError,
     create_alk_sim_call_execution_batch,
     create_alk_sim_test_execution,
@@ -65,6 +68,7 @@ from simulate.services.alk_simulate_ingestion import (
 from simulate.views.alk_recording_upload_asgi import recording_upload_limit_bytes
 from simulate.views.scoping import run_test_workspace_filter
 from tfc.utils.api_contracts import validated_request
+from tfc.utils.api_errors import build_error_envelope
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
 from tfc.utils.general_methods import GeneralMethods
 
@@ -245,6 +249,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             200: ALKSimulateProvisionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -258,6 +263,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             return self.gm.not_found("Organization not found")
 
         payload = request.validated_data
+        idempotency_key = request.headers.get("Idempotency-Key")
         try:
             run_test, scenarios, agent_definition = provision_alk_sim_run_test(
                 organization,
@@ -270,6 +276,12 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 description=payload.get("description", ""),
                 modality=payload.get("modality", "text"),
                 enable_tool_evaluation=payload.get("enable_tool_evaluation", False),
+                idempotency_key=idempotency_key,
+            )
+        except ALKSimulateIdempotencyConflictError as e:
+            return Response(
+                build_error_envelope(str(e), status_code=status.HTTP_409_CONFLICT),
+                status=status.HTTP_409_CONFLICT,
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
@@ -298,6 +310,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             200: ALKSimulateStartTestExecutionResponseSerializer,
             400: ApiTextErrorResponseSerializer,
             404: ApiTextErrorResponseSerializer,
+            409: ApiTextErrorResponseSerializer,
             500: ApiTextErrorResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -309,6 +322,7 @@ class ALKSimulateIngestionViewSet(ViewSet):
             return self.gm.not_found("Run test not found")
 
         payload = request.validated_data
+        idempotency_key = request.headers.get("Idempotency-Key")
         simulator_agent = None
         simulator_agent_id = payload.get("simulator_agent_id")
         if simulator_agent_id:
@@ -334,6 +348,12 @@ class ALKSimulateIngestionViewSet(ViewSet):
                 harness_job_id=payload.get("harness_job_id"),
                 # The caller's own runner records this execution's results.
                 result_sink=SDK_RESULT_SINK,
+                idempotency_key=idempotency_key,
+            )
+        except ALKSimulateIdempotencyConflictError as e:
+            return Response(
+                build_error_envelope(str(e), status_code=status.HTTP_409_CONFLICT),
+                status=status.HTTP_409_CONFLICT,
             )
         except ALKSimulateIngestionError as e:
             return self.gm.bad_request(str(e))
