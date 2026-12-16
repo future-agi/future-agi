@@ -21,6 +21,7 @@ import useSimulationAccess from "../hooks/useSimulationAccess";
 import { refusalText } from "./evals/refusalText";
 import BuildMissingInputForm from "./BuildMissingInputForm";
 import BuildPhaseTable from "./BuildPhaseTable";
+import NewerVersionRetry from "./NewerVersionRetry";
 import {
   BUILD_STEP_TOTAL,
   keptLine,
@@ -116,6 +117,9 @@ export default function BuildStoppedStrip({
   agentId,
   buildLog = null,
   onOpenLogs,
+  newerOffer = null,
+  providerImport = false,
+  newBuildHref = null,
 }) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -174,7 +178,12 @@ export default function BuildStoppedStrip({
   const allowRetry = publicFailure
     ? attribution !== "outside_scope" && actions.includes("retry")
     : Boolean(retryFrom);
-  const showRetry = !isNeedsInput && allowRetry;
+  const showCapabilityHint =
+    providerImport && publicFailure?.code === "entrypoint_ambiguous";
+  // Retry and resume reuse the stopped build's settings, so they would stop here again.
+  const needsNewBuild = showCapabilityHint;
+  const showRetry =
+    !isNeedsInput && allowRetry && !newerOffer && !needsNewBuild;
   const showAnswer = Boolean(
     publicFailure && actions.includes("answer") && onAnswer,
   );
@@ -213,9 +222,17 @@ export default function BuildStoppedStrip({
         failureSummary.action_hint),
   );
   const hasMidPipelineResume = Boolean(retryFrom && retryFrom !== "start");
+  const showStartOver =
+    !isNeedsInput &&
+    hasMidPipelineResume &&
+    allowRetry &&
+    !newerOffer &&
+    !needsNewBuild;
 
   const metaParts = [
-    step ? keptLine(step, counts, { designApproved, retryFrom }) : "",
+    step && !needsNewBuild
+      ? keptLine(step, counts, { designApproved, retryFrom })
+      : "",
     spent,
   ]
     .filter(Boolean)
@@ -269,6 +286,19 @@ export default function BuildStoppedStrip({
                 }}
               >
                 {message}
+                {showCapabilityHint && (
+                  <>
+                    {" "}
+                    {C.capabilityHint.before}
+                    <Box
+                      component="span"
+                      sx={{ fontWeight: 600, color: "text.primary" }}
+                    >
+                      {C.capabilityHint.field}
+                    </Box>
+                    {C.capabilityHint.after}
+                  </>
+                )}
               </Typography>
             )}
             <Stack
@@ -384,7 +414,23 @@ export default function BuildStoppedStrip({
               {C.answerQuestion}
             </Button>
           )}
-          {!isNeedsInput && hasMidPipelineResume && allowRetry && (
+          {needsNewBuild && newBuildHref && (
+            <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.retry}>
+              <span>
+                <Button
+                  size="small"
+                  variant="contained"
+                  color="primary"
+                  disabled={!canEdit}
+                  href={newBuildHref}
+                  sx={{ flexShrink: 0, whiteSpace: "nowrap" }}
+                >
+                  {C.newBuild}
+                </Button>
+              </span>
+            </ViewerLock>
+          )}
+          {showStartOver && (
             <ViewerLock locked={!canEdit} title={WORKSPACE_COPY.viewer.retry}>
               <span>
                 <Button
@@ -426,6 +472,14 @@ export default function BuildStoppedStrip({
             </ViewerLock>
           )}
         </Stack>
+
+        {newerOffer && !isNeedsInput && (
+          <NewerVersionRetry
+            envId={envId}
+            offer={newerOffer}
+            canEdit={canEdit}
+          />
+        )}
 
         {showCodeCallout && (
           <Box
@@ -590,4 +644,11 @@ BuildStoppedStrip.propTypes = {
   agentId: PropTypes.string,
   buildLog: PropTypes.object,
   onOpenLogs: PropTypes.func,
+  newerOffer: PropTypes.shape({
+    id: PropTypes.string.isRequired,
+    triggerAgentVersion: PropTypes.object,
+    facts: PropTypes.object,
+  }),
+  providerImport: PropTypes.bool,
+  newBuildHref: PropTypes.string,
 };

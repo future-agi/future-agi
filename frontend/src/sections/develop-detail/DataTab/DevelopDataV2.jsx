@@ -601,6 +601,12 @@ export const getAverageColumnConfig = (columns, tableRows) => {
 };
 const DATASET_ROWS_LIMIT = 30;
 const BATCH_SIZE = 3;
+// The grid only warms the saved-evals cache: fetch without polling and
+// without re-rendering this component when the result changes.
+const EVALS_LIST_WARMUP_OPTIONS = {
+  refetchInterval: false,
+  notifyOnChangeProps: [],
+};
 
 const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   const { role } = useAuthContext();
@@ -617,11 +623,16 @@ const DevelopDataV2 = ({ datasetId, viewOptions }) => {
   // Warm the saved-evals list cache for this dataset so per-cell renderers
   // (CustomCellRender) and the datapoint drawer can synchronously look up
   // the eval_type for an eval column. This is the same query key the
-  // EvaluationDrawer uses, so the request is deduped.
+  // EvaluationDrawer uses, so the request is deduped. The warm-up fetches
+  // once (and again on window focus or invalidation), does not poll, and does
+  // not re-render the grid, because cells read the cache synchronously. An
+  // open drawer keeps its own 5s polling on the same query.
   useEvalsList(
     _viewOptions.showEvals ? dataset : undefined,
     { eval_type: "user" },
     "dataset",
+    undefined,
+    EVALS_LIST_WARMUP_OPTIONS,
   );
   const isRefreshingColumns = useRef(false);
   const { setGridApi, setRefetchTable } = useDevelopDetailContext();

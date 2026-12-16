@@ -805,9 +805,9 @@ def test_oauth_start_reports_missing_client_so_ui_can_open_client_form():
     gw = MagicMock()
     gw.account_pools_request.return_value = (
         400,
-        {"error": {"message": "OAuth client is not configured for provider anthropic"}},
+        {"error": {"message": "OAuth client is not configured for provider google"}},
     )
-    req = factory.post("/s", {"provider": "anthropic"}, format="json")
+    req = factory.post("/s", {"provider": "google"}, format="json")
     with patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway", return_value=0):
         resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
     assert resp.data["error"]["code"] == "oauth_client_not_configured"
@@ -820,19 +820,24 @@ def test_oauth_start_replays_persisted_client_config_and_retries_once():
             400,
             {
                 "error": {
-                    "message": "OAuth client is not configured for provider anthropic"
+                    "message": "OAuth client is not configured for provider google"
                 }
             },
         ),
-        (200, {"authorization_url": "https://claude.ai/oauth/authorize?state=s1"}),
+        (
+            200,
+            {
+                "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?state=s1"
+            },
+        ),
     ]
-    req = factory.post("/s", {"provider": "anthropic"}, format="json")
+    req = factory.post("/s", {"provider": "google"}, format="json")
     with patch(
         f"{_VIEWS}.rehydrate_oauth_configs_to_gateway", return_value=1
     ) as replay:
         resp, _, _ = _call(AccountPoolsOAuthStartView, req, gw)
     assert resp.status_code == 200
-    assert resp.data["authorization_url"].startswith("https://claude.ai/")
+    assert resp.data["authorization_url"].startswith("https://accounts.google.com/")
     replay.assert_called_once()
     assert gw.account_pools_request.call_count == 2
 

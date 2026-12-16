@@ -618,6 +618,142 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
             in entries_by_id["pf-reading-tools"]["message"]
         )
 
+    def test_readiness_check_entries_name_the_check_and_say_why_it_failed(
+        self, monkeypatch
+    ):
+        """TH-14773: stored checks carry ``label``/``status``, so every row used to
+        read a bare "Check", and skipped checks were drawn as errors."""
+        started = timezone.now() - timedelta(minutes=2)
+        finished = timezone.now()
+        monkeypatch.setattr(
+            "simulate.services.sandbox_logs.load_sandbox_diagnostics",
+            lambda _key: {
+                "entrypoint_log": "reading step 1: Read (hrdesk/domain.py)",
+                "exit_code": 1,
+                "command_status": "failed",
+                "started_at": started.isoformat(),
+                "finished_at": finished.isoformat(),
+                "sandbox_id": "sbx-checks",
+            },
+        )
+        definition = SimpleNamespace(
+            id=uuid4(),
+            agent_name="hrdesk",
+            agent_type=AgentDefinition.AgentTypeChoices.TEXT,
+        )
+        runtime = SimpleNamespace(
+            agent_definition=definition,
+            agent_payload={},
+            preflight_status=Status.FAILED,
+            preflighted_at=finished,
+            check_started_at=started,
+            created_at=started,
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            source={
+                "kind": "github",
+                "repository": "acme/hrdesk",
+                "commit_sha": "b" * 40,
+            },
+            preflight_report={
+                "step": "done",
+                # Report-wide fields must not leak into another check's reason.
+                "missing": ["OPENAI_API_KEY"],
+                "invalid": ["ANTHROPIC_API_KEY"],
+                "reading": {"status": "stored", "message": "Reading stored"},
+                "checks": [
+                    {
+                        "id": "source",
+                        "label": "Source reachable",
+                        "status": "passed",
+                        "missing": [],
+                    },
+                    {
+                        "id": "credentials_present",
+                        "label": "Target credentials present",
+                        "status": "passed",
+                        "missing": [],
+                    },
+                    {
+                        "id": "credential_files",
+                        "label": "Credential files",
+                        "status": "failed",
+                        "missing": ["service-account.json"],
+                    },
+                    {
+                        "id": "credentials_valid",
+                        "label": "Credentials accepted by provider",
+                        "status": "failed",
+                        "missing": [],
+                        "reason_code": "unreachable",
+                    },
+                    {
+                        "id": "provider_target",
+                        "label": "Provider agent reachable",
+                        "status": "skipped",
+                        "missing": [],
+                    },
+                    # Older reports may lack a label: fall back to the id.
+                    {"id": "platform_dialer", "status": "skipped", "missing": []},
+                ],
+                "_diagnostics": {
+                    "object_key": "diag/checks",
+                    "sandbox_id": "sbx-checks",
+                    "started_at": started.isoformat(),
+                    "finished_at": finished.isoformat(),
+                    "exit_code": 1,
+                    "command_status": "failed",
+                },
+            },
+        )
+
+        class _FakeRuntimeQuery:
+            def filter(self, *_a, **_kw):
+                return self
+
+            def select_related(self, *_a, **_kw):
+                return self
+
+            def defer(self, *_a, **_kw):
+                return self
+
+            def first(self):
+                return runtime
+
+        monkeypatch.setattr(
+            HarnessAgentVersionRuntime, "no_workspace_objects", _FakeRuntimeQuery()
+        )
+        version_stub = SimpleNamespace(
+            id=uuid4(),
+            version_number=1,
+            version_name="v1",
+            created_at=started,
+            agent_definition=definition,
+        )
+        payload = build_version_preflight_sandbox_logs(version_stub)
+        steps_by_id = {step["id"]: step for step in payload["steps"]}
+        rows = {
+            e["id"]: (e["level"], e["message"])
+            for e in steps_by_id["readiness-check"]["entries"]
+            if e["id"].startswith("pf-check-")
+        }
+        assert rows == {
+            "pf-check-1": ("info", "Check passed: Source reachable"),
+            "pf-check-2": ("info", "Check passed: Target credentials present"),
+            "pf-check-3": (
+                "error",
+                "Check failed: Credential files. Missing required credential"
+                " files: service-account.json",
+            ),
+            "pf-check-4": (
+                "error",
+                "Check failed: Credentials accepted by provider. Couldn't reach"
+                " the provider to verify credentials (ANTHROPIC_API_KEY)."
+                " Retry the check.",
+            ),
+            "pf-check-5": ("info", "Check skipped: Provider agent reachable"),
+            "pf-check-6": ("info", "Check skipped: Platform dialer"),
+        }
+
     def test_read_version_unit_scopes_archive_and_returns_details(self, monkeypatch):
         full_archive = _make_tar_gz(
             {
@@ -741,6 +877,10 @@ class TestCallLimitDiagnosticsAndRecoveryUnit:
         )
         monkeypatch.setattr(agent_versions, "live_version_at", lambda *_a, **_kw: None)
         monkeypatch.setattr(agent_versions, "next_version_number", lambda _id: 2)
+        monkeypatch.setattr(agent_versions, "_code_digest", lambda *_a, **_kw: None)
+        monkeypatch.setattr(
+            agent_versions, "_record_code_digest", lambda *_a, **_kw: None
+        )
         monkeypatch.setattr(
             "simulate.services.harness_versioning.backfill.source_access",
             lambda _payload: "public",

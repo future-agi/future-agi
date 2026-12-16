@@ -44,7 +44,7 @@ func startReadinessGateway(t *testing.T, cfg string) *readinessGateway {
 	g := &readinessGateway{t: t, out: &bytes.Buffer{}}
 	port := freePort(t)
 	cfgPath := filepath.Join(t.TempDir(), "gateway.yaml")
-	if err := os.WriteFile(cfgPath, []byte(fmt.Sprintf(cfg, port)), 0o600); err != nil {
+	if err := os.WriteFile(cfgPath, []byte(withTestConnectorCatalog(fmt.Sprintf(cfg, port))), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-config", cfgPath)

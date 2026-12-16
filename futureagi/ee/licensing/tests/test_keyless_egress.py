@@ -326,22 +326,24 @@ def test_licensed_activation_payload_and_cache_unchanged(
     assert token.allowed_services == ["falcon"]
     assert token.allowed_models == ["falcon_ai"]
     assert token.is_expired is False
-    assert wire.attempts == [
-        (
-            "POST",
-            activation_client.get_activation_url(),
-            {
-                "json": {
-                    "instance_id": INSTANCE_ID,
-                    "version": "1.8.0",
-                    "license_key_hash": hashlib.sha256(
-                        license_key.encode()
-                    ).hexdigest(),
-                },
-                "timeout": 10.0,
-            },
-        )
-    ]
+    assert len(wire.attempts) == 1
+    method, url, kwargs = wire.attempts[0]
+    assert (method, url) == ("POST", activation_client.get_activation_url())
+    ts = kwargs["json"]["activation_timestamp"]
+    assert isinstance(ts, int) and abs(time.time() - ts) < 300
+    assert kwargs["json"] == {
+        "instance_id": INSTANCE_ID,
+        "version": "1.8.0",
+        "license_key": license_key,
+        "activation_timestamp": ts,
+        "activation_proof": hmac.new(
+            license_key.encode(),
+            f"futureagi-activation-v2:{INSTANCE_ID}:{ts}".encode(),
+            hashlib.sha256,
+        ).hexdigest(),
+    }
+    assert kwargs["timeout"] == 10.0
+    assert not kwargs.get("headers")
 
 
 def test_licensed_heartbeat_still_sends_signed_payload(wire, settings, monkeypatch):
@@ -366,7 +368,10 @@ def test_licensed_heartbeat_still_sends_signed_payload(wire, settings, monkeypat
     }
     assert payload["instance_id"] == INSTANCE_ID
     assert payload["license_id"] == "fixture-id"
-    secret = hashlib.sha256(b"fixture-license").hexdigest().encode()
+    from ee.licensing.validator import derive_heartbeat_key
+
+    secret = derive_heartbeat_key("fixture-license")
+    assert kwargs["headers"]["X-FutureAGI-Heartbeat-Key-Scheme"] == "hmac-v2"
     assert (
         kwargs["headers"]["X-FutureAGI-Heartbeat-Signature"]
         == hmac.new(secret, kwargs["content"], hashlib.sha256).hexdigest()

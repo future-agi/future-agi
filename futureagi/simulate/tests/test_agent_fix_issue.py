@@ -67,9 +67,10 @@ from simulate.services.harness_versioning import archives
 from simulate.services.harness_versioning.versions import suite_documents
 from simulate.services.hosted_harness import HostedHarnessError, create_hosted_job
 from simulate.services.hosted_harness_conversation import ensure_conversation
+from simulate.services.phone_telephony import PLATFORM_TELEPHONY_PAUSED
 from simulate.tests.harness_validation import prove_pair
 from simulate.tests.test_agent_fix_api import BASE as RUNS
-from simulate.tests.test_agent_fix_api import _out_of_credits
+from simulate.tests.test_agent_fix_api import _connect_github, _out_of_credits
 from simulate.tests.test_agent_fix_api import entitled as entitled
 from simulate.tests.test_agent_fix_services import (
     KEYS,
@@ -96,6 +97,7 @@ from simulate.tests.test_harness_versioning_backfill import (  # noqa: F401 - fi
 )
 from simulate.tests.test_harness_versioning_record import _authoring
 from simulate.tests.test_hosted_harness_channels import _payload
+from simulate.tests.test_platform_telephony_pause import _with_connector
 from tfc.middleware.workspace_context import workspace_context
 from tracer.models.project import Project
 from tracer.models.trace_error_analysis import ErrorClusterTraces, TraceErrorGroup
@@ -1683,6 +1685,33 @@ class TestRunEpoch:
         ]
         assert HostedHarnessJob.no_workspace_objects.count() == runs
 
+    def test_while_telephony_is_paused_a_launch_is_refused_before_the_suite_changes(
+        self, environment, issue, user, settings
+    ):
+        job, case = _in_review(environment, issue, user)
+        _with_connector(environment, "vapi")
+        settings.HARNESS_PLATFORM_TELEPHONY_PAUSED = True
+        suite = environment.suite_version_id
+        members = HarnessSuiteMember.no_workspace_objects.filter(suite_version_id=suite)
+        before = list(members.values_list("id", flat=True))
+
+        with (
+            patch.object(jobs, "add_to_suite") as added,
+            patch.object(jobs, "discard_open_cases") as discarded,
+            pytest.raises(HostedHarnessError) as refused,
+        ):
+            jobs.run_issue_job(job, case_ids=[str(case.id)], launch=LAUNCH, user=user)
+
+        # Without the early refusal the baseline's own refusal comes after both.
+        assert refused.value.code == PLATFORM_TELEPHONY_PAUSED
+        assert refused.value.status_code == 503
+        added.assert_not_called()
+        discarded.assert_not_called()
+        environment.refresh_from_db()
+        assert environment.suite_version_id == suite
+        assert list(members.values_list("id", flat=True)) == before
+        assert EvidenceImportCase.objects.get(id=case.id).status == "drafted"
+
     def test_the_drafts_join_the_suite_and_the_epoch_starts_from_the_baseline(
         self,
         environment,
@@ -2490,6 +2519,9 @@ class TestApi:
             source={"repository": "acme/agent", "ref": "refs/heads/main"},
             agent_payload={"source_access": {"installation_id": "42"}},
         )
+        connection = _connect_github(
+            environment.organization_id, environment.workspace_id, "42"
+        )
 
         with _roots(_sdk(traces)):
             body = auth_client.get(
@@ -2503,6 +2535,21 @@ class TestApi:
 
         # No run has checked a commit out yet, so none is asked for.
         assert body["ship"] == {"path": "pull_request", "blocked": None}
+
+        connection.delete()
+        with _roots(_sdk(traces)):
+            after = auth_client.get(
+                f"{ISSUES}/plan/",
+                {
+                    "cluster_id": issue.cluster_id,
+                    "project_id": str(issue.project_id),
+                    "environment_id": str(environment.id),
+                },
+            ).json()
+
+        assert after["ship"]["path"] == "pull_request"
+        assert after["ship"]["blocked"]["code"] == "github_installation_not_connected"
+        assert "download the patch instead" not in after["ship"]["blocked"]["message"]
 
     def _plan(self, auth_client, issue, environment=None):
         traces = _members(issue, 3)

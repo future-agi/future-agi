@@ -15,7 +15,7 @@ import { enqueueSnackbar } from "notistack";
 import PropTypes from "prop-types";
 import React, { useEffect } from "react";
 import { useForm } from "react-hook-form";
-import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useKnowledgeBaseDropdownList } from "src/api/knowledge-base/files";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import Iconify from "src/components/iconify";
 import axios, { endpoints } from "src/utils/axios";
@@ -37,7 +37,7 @@ export default function EditKnowledgeBaseNameDialog({
 
   const queryClient = useQueryClient();
 
-  const { data: knowledgeBaseList } = useKnowledgeBaseList();
+  const { data: knowledgeBaseList } = useKnowledgeBaseDropdownList();
 
   const currentKnowledge = knowledgeBaseList?.find(
     (option) => option.id === knowledgeId,
@@ -61,7 +61,7 @@ export default function EditKnowledgeBaseNameDialog({
     },
     onSuccess: (data) => {
       enqueueSnackbar(
-        `Knowledge base name has been update to ${data.data?.result?.name}`,
+        `Knowledge base name has been updated to ${data.data?.result?.name}`,
         { variant: "info" },
       );
       queryClient.invalidateQueries({ queryKey: ["knowledge-base"] });

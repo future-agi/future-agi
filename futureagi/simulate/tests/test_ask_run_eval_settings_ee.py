@@ -524,3 +524,66 @@ def test_binding_call_context_accepted_while_template_context_stays_refused(
             workspace=workspace,
         )
     assert call_refused.value.code == "eval_not_offered"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("enabled", [0, 1])
+def test_a_config_backed_ask_stores_the_model_of_the_version_it_grades(
+    organization,
+    workspace,
+    user,
+    run,
+    calls,
+    selection,
+    gate_passes,
+    queued,
+    agent_model,
+    settings,
+    enabled,
+):
+    """The template model a config-backed ask stores is the one its evaluator is built
+    from, so a grading with the switch on is not closed as changed: the saved version's
+    model when evaluators build from it, the row's otherwise."""
+    settings.EVAL_BUILD_FROM_VERSION_ENABLED = enabled
+    template = _make_agent_template(
+        organization,
+        workspace,
+        user,
+        model="turing_large",
+        config_model="turing_large",
+        version_model="claude-3-5-sonnet",
+    )
+    eval_config = SimulateEvalConfig.objects.create(
+        eval_template=template,
+        run_test=run.run_test,
+        name=template.name,
+        model="gpt-4o",
+        config={},
+    )
+    defn = ask_engine.configured_eval(
+        "q1",
+        template,
+        modality="voice",
+        mapping={"agent_prompt": "agent_instructions"},
+        eval_config=eval_config,
+        organization=organization,
+        workspace=workspace,
+    )
+    ask = ask_engine.launch_ask(
+        selection,
+        [defn],
+        organization=organization,
+        workspace_id=workspace.id,
+        asked_by=user,
+        accepted_credits=None,
+        accepted_answers=len(calls),
+        answers_required=True,
+    )
+
+    expected = "claude-3-5-sonnet" if enabled else "turing_large"
+    assert ask.questions[0]["template_model"] == expected
+
+    row = SimulateEvalResult.objects.filter(ask=ask).first()
+    ask_engine.grade_row(str(row.id))
+    row.refresh_from_db()
+    assert row.cause != "question_changed", (row.state, row.cause)

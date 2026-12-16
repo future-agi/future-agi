@@ -110,4 +110,40 @@ if (
 NODE
 fi
 
+node - "${TEMP_OUTPUT_PATH}" <<'NODE'
+const fs = require("fs");
+
+const [generatedPath] = process.argv.slice(2);
+const schema = JSON.parse(fs.readFileSync(generatedPath, "utf8"));
+const definitions = schema.definitions || {};
+const dangling = new Set();
+
+function scanRefs(node) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) scanRefs(item);
+    return;
+  }
+  if (typeof node.$ref === "string" && node.$ref.startsWith("#/definitions/")) {
+    const defName = node.$ref.slice("#/definitions/".length);
+    if (!Object.prototype.hasOwnProperty.call(definitions, defName)) {
+      dangling.add(defName);
+    }
+  }
+  for (const value of Object.values(node)) {
+    scanRefs(value);
+  }
+}
+
+scanRefs(schema);
+
+if (dangling.size > 0) {
+  const list = [...dangling].sort();
+  console.error(
+    `OpenAPI contract contains ${list.length} dangling #/definitions/ $ref(s): ${list.join(", ")}`,
+  );
+  process.exit(1);
+}
+NODE
+
 mv "${TEMP_OUTPUT_PATH}" "${OUTPUT_PATH}"

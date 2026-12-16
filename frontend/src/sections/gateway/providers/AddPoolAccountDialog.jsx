@@ -103,7 +103,7 @@ export default function AddPoolAccountDialog({
   defaultStrategy = "cache_sticky_balanced",
 }) {
   const theme = useTheme();
-  const [providerId, setProviderId] = useState("anthropic");
+  const [providerId, setProviderId] = useState("openai");
   const [scope, setScope] = useState("workspace_pool");
   const [label, setLabel] = useState("");
   const [oauthAccessToken, setOauthAccessToken] = useState("");
@@ -249,7 +249,7 @@ export default function AddPoolAccountDialog({
         setOauthSession(null);
         setShowClientConfig(true);
         setErrorMsg(
-          `No OAuth Client ID is configured for ${selectedProviderMeta.shortName} on this deployment. Add a Custom OAuth Client below before signing in.`,
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
         );
         return;
       }
@@ -279,7 +279,7 @@ export default function AddPoolAccountDialog({
       setErrorMsg(
         extractPoolError(
           err,
-          "Workspace OAuth client is not configured yet — add a Custom OAuth Client below or connect via Terminal / CLI.",
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
         ),
       );
     }
@@ -717,8 +717,8 @@ export default function AddPoolAccountDialog({
               <Collapse in={showCliConnect}>
                 <Stack spacing={1.25} sx={{ px: 1.5, pb: 1.5 }}>
                   <Typography variant="s3" color="text.secondary">
-                    Run this in your terminal for device-flow or local Claude
-                    Code / Codex CLI sessions:
+                    Run this in your terminal for device-flow or local Codex CLI
+                    sessions:
                   </Typography>
                   <Stack
                     direction="row"

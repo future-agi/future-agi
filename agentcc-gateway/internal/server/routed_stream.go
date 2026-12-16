@@ -56,7 +56,10 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 	// callCtx bounds an attempt only until its first chunk. The stream itself
 	// lives on the request context: failover cancels callCtx as soon as the
 	// attempt returns, which would otherwise end the stream after one chunk.
-	openStream := func(callCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error) error {
+	openStream := func(callCtx context.Context, callProvider providers.Provider, providerID string, kind models.AttemptKind, prev error, routed bool) error {
+		if refusal := h.scheduledDispatchRefusal(callCtx, rc); refusal != nil {
+			return routing.RejectDispatch(refusal)
+		}
 		beginCtx, finish, refusal := h.startAttempt(callCtx, rc, kind, h.attemptReason(prev), providerID, rc.Request.Model, credentialType(rc), callProvider)
 		if refusal != "" { // I3: an attempt past the deadline is never dispatched
 			return routing.SkipHop(prev, refusal)
@@ -86,6 +89,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		// request's context: a failed start here, a started stream's end by
 		// the stream's reader with firstChunkLatency.
 		started := time.Now()
+		markScheduledDispatch(callCtx)
 		candidateChunks, candidateErrCh := dispatchStreamChatCompletion(attemptCtx, rc, callProvider, &request)
 		if candidateChunks == nil {
 			attemptCancel()
@@ -96,6 +100,21 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		}
 
 		chunk, prefixes, err := waitForManagedStreamStart(beginCtx, candidateChunks, candidateErrCh, credentialType(rc) == models.CredentialManaged)
+		// Only routed failover attempts can switch providers before headers.
+		// On a direct stream, consume any queued terminal error into a saved
+		// channel so buffered output is relayed before the error.
+		if err == nil {
+			if queued := pendingStreamOutcome(candidateErrCh); queued != nil {
+				if routed {
+					err = queued
+				} else {
+					saved := make(chan error, 1)
+					saved <- queued
+					close(saved)
+					candidateErrCh = saved
+				}
+			}
+		}
 		stampProvider(err, providerID)
 		var usage *models.Usage
 		if chunk != nil {
@@ -148,10 +167,15 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 		ctx, release := withRequestDeadline(ctx, rc) // I3: a retry backoff ends at the request deadline
 		defer release()
 		originalModel := rc.Request.Model
+		originalOverride := rc.Flags.UpstreamOverride
+		originalGroupModel := rc.Flags.FallbackAccessGroupModel
 		orgID := rc.Metadata["org_id"]
 		h.planHedge(rc, orgCfg)
 
 		tryModelFallbacks := func(firstErr error) error {
+			if rejected := routing.DispatchRejection(firstErr); rejected != nil {
+				return rejected
+			}
 			if !shouldTryModelFallback(effectiveFailover, rc, orgCfg, firstErr) {
 				return firstErr
 			}
@@ -161,6 +185,11 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			// rc.Request.Model, which a provider failover has rewritten to a
 			// target's model_override.
 			modelChain := h.effectiveFallbackPlan(rc, rc.FallbackRoute())
+			if len(modelChain) > 0 {
+				if refusal := h.scheduledRequestedModelRefusal(ctx, rc); refusal != nil {
+					return refusal
+				}
+			}
 
 			lastErr, skipsBefore := firstErr, rc.SkippedHopCount()
 			for _, fbModel := range modelChain {
@@ -170,6 +199,18 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 					fbProvider, fbProviderID, resolvedModel, ok := h.admitModelFallbackExcluding(ctx, orgID, orgCfg, rc, fallbackModel, excluded)
 					if !ok || excluded[fbProviderID] {
 						break
+					}
+					if isScheduledReplay(ctx) {
+						refusal, stop := h.scheduledCandidateRefusal(ctx, rc, fallbackModel, resolvedModel, fbProviderID)
+						if stop {
+							return refusal
+						}
+						if refusal != nil {
+							excluded[fbProviderID] = true
+							continue
+						}
+						rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: fallbackModel, Upstream: resolvedModel}
+						rc.Flags.FallbackAccessGroupModel = fallbackModel
 					}
 
 					rc.Provider = fbProviderID
@@ -187,7 +228,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 						break
 					}
 					err := h.retryRoutedCall(ctx, orgCfg, false, fallbackKind(rc), lastErr, func(kind models.AttemptKind, previous error) error {
-						return openStream(ctx, fbProvider, fbProviderID, kind, previous)
+						return openStream(ctx, fbProvider, fbProviderID, kind, previous, false)
 					})
 					if err == nil {
 						servingLease = fbLease
@@ -229,7 +270,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				if of != nil {
 					started = time.Now()
 				}
-				err := openStream(callCtx, p, providerID, kind, hops.lastErr)
+				err := openStream(callCtx, p, providerID, kind, hops.lastErr, true)
 				hops.lastErr = err
 				if of != nil {
 					of.record(callCtx, targetID, started, err)
@@ -260,6 +301,13 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 				// instance gets a breaker of its own per (org, provider)
 				// (executeProviderFailover).
 				result, err = h.executeProviderFailover(h.withScheduledTargetGroups(ctx, rc), rc, fo, orgCfg, func(callCtx context.Context, providerID string, p providers.Provider, modelOverride string) error {
+					if modelOverride != "" {
+						rc.Flags.UpstreamOverride = models.UpstreamOverride{Logical: rc.Model, Upstream: modelOverride}
+						rc.Flags.FallbackAccessGroupModel = ""
+					} else {
+						rc.Flags.UpstreamOverride = originalOverride
+						rc.Flags.FallbackAccessGroupModel = originalGroupModel
+					}
 					return attempt(callCtx, providerID, providerID, p, modelFor(modelOverride))
 				}, &servingLease)
 			}
@@ -291,7 +339,7 @@ func (h *Handlers) openRoutedStream(ctx context.Context, rc *models.RequestConte
 			return tryModelFallbacks(admitErr)
 		}
 		if err := h.retryRoutedCall(ctx, orgCfg, defaultRetry, models.AttemptPrimary, nil, func(kind models.AttemptKind, previous error) error {
-			return openStream(ctx, provider, rc.Provider, kind, previous)
+			return openStream(ctx, provider, rc.Provider, kind, previous, false)
 		}); err != nil {
 			directLease.Complete(ctx, err)
 			return tryModelFallbacks(err)

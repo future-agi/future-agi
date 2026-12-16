@@ -483,6 +483,22 @@ test("the committed durations split the real spec files into CI shards of simila
   assert.deepEqual(SPEC_GLOBS, ["flows/**/*.spec.ts", "harness/**/*.spec.ts"]);
 });
 
+test("the README states the shard counts the workflow sets", () => {
+  const workflow = parseYaml(
+    readFileSync(
+      new URL("../../.github/workflows/e2e-ci.yml", import.meta.url),
+      "utf8",
+    ),
+  );
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8")
+    .replace(/\s+/g, " ");
+  for (const name of ["E2E_SHARDS", "E2E_STANDALONE_SHARDS"]) {
+    const stated = readme.match(new RegExp("`" + name + "`[^,;]*?, currently (\\d+)"));
+    assert.ok(stated, `README names ${name} with its current count`);
+    assert.equal(stated[1], workflow.env[name], name);
+  }
+});
+
 // --- parity ---------------------------------------------------------------
 
 const spec = (file, line, title, results) => ({
@@ -2065,7 +2081,10 @@ test("the E2E gate also requires the Skills receipts, or nothing needed to run",
     );
   }
   // Every Skills job must pass; the registered journeys only when this run selected any.
-  const check = receipts.steps[0];
+  const check = receipts.steps.find(
+    (step) => step.name === "Every Skills job finished as this run requires",
+  );
+  assert.ok(check, "missing Skills receipts gate step");
   const result = (overrides, journeys) => {
     const needs = Object.fromEntries(
       receipts.needs.map((id) => [id, { result: "success" }]),

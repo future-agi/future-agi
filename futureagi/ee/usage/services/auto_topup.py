@@ -122,11 +122,12 @@ def configure_auto_topup(
 
 def _require_current_consent(version: str, actor: User | None) -> None:
     """Refuse, before any write, an outdated version or a missing actor."""
+    from agentcc.services.auto_reload_consent import require_consent_actor
+
     from agentcc.auto_reload_terms import (
         AutoReloadConsentError,
         require_current_consent_version,
     )
-    from agentcc.services.auto_reload_consent import require_consent_actor
 
     try:
         require_current_consent_version(version)

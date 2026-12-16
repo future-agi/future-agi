@@ -288,7 +288,7 @@ func TestBuildRecord_MidStreamClientCanceled(t *testing.T) {
 	rc := newRC()
 	rc.IsStream = true
 	rc.Response = &models.ChatCompletionResponse{}
-	rc.Metadata["outcome"] = "cancelled"
+	rc.Metadata["stream_outcome"] = "cancelled"
 
 	rec := buildRecord(rc, enabledCfg())
 
@@ -395,6 +395,51 @@ func TestBuildRecord_MetadataExcludesAuthorization(t *testing.T) {
 	}
 	if rec.Metadata["custom_tag"] != "prod" {
 		t.Errorf("Metadata[custom_tag] = %q, want %q", rec.Metadata["custom_tag"], "prod")
+	}
+}
+
+// Metadata holding a credential under any name stays out of the record, while
+// counts and identifiers the log needs are kept. A credential under a name
+// that is not shaped like one, such as key metadata copied in as key_<name>,
+// is recognised by its value.
+func TestBuildRecord_MetadataExcludesCredentialEntries(t *testing.T) {
+	providerKey := "sk-" + strings.Repeat("p", 24)
+	rc := newRC()
+	rc.Metadata["x-api-key"] = "synthetic-gateway-key"
+	rc.Metadata["key_webhook_secret"] = "synthetic-signing-value"
+	rc.Metadata["forwarded"] = "Bearer synthetic-gateway-key"
+	rc.Metadata["key_openai"] = providerKey
+	rc.Metadata["input_tokens"] = "12"
+	rc.Metadata["auth_key_id"] = "key-1"
+	rc.Metadata["key_region"] = "eu-west-1"
+
+	rec := buildRecord(rc, enabledCfg())
+
+	raw, err := json.Marshal(rec)
+	if err != nil {
+		t.Fatalf("marshal record: %v", err)
+	}
+	for _, secret := range []string{"synthetic-gateway-key", "synthetic-signing-value", providerKey} {
+		if strings.Contains(string(raw), secret) {
+			t.Errorf("%q reached the log record", secret)
+		}
+	}
+	if rec.Metadata["input_tokens"] != "12" || rec.Metadata["auth_key_id"] != "key-1" || rec.Metadata["key_region"] != "eu-west-1" {
+		t.Errorf("Metadata = %v, want input_tokens, auth_key_id and key_region kept", rec.Metadata)
+	}
+	if rc.Metadata["x-api-key"] == "" {
+		t.Error("the request's own metadata was changed")
+	}
+}
+
+func TestBuildRecord_MetadataNilWhenOnlyCredentials(t *testing.T) {
+	rc := newRC()
+	rc.Metadata["authorization"] = "Bearer synthetic-gateway-key"
+
+	rec := buildRecord(rc, enabledCfg())
+
+	if rec.Metadata != nil {
+		t.Errorf("Metadata = %v, want nil", rec.Metadata)
 	}
 }
 
@@ -1209,4 +1254,52 @@ func TestSanitizeHeaders_StarsEveryCredentialHeader(t *testing.T) {
 	if got := out["Content-Type"]; len(got) != 1 || got[0] != "application/json" {
 		t.Errorf("Content-Type = %v, want it left alone", got)
 	}
+}
+
+// A header outside the fixed list whose name is shaped like a credential is
+// starred too; an ordinary header is kept.
+func TestSanitizeHeaders_StarsCredentialShapedNames(t *testing.T) {
+	in := map[string][]string{
+		"X-Secret-Key":   {"synthetic-secret"},
+		"X-Access-Token": {"synthetic-token"},
+		"X-Request-Id":   {"req-1"},
+	}
+
+	out := sanitizeHeaders(in)
+
+	for _, name := range []string{"X-Secret-Key", "X-Access-Token"} {
+		if got := out[name]; len(got) != 1 || got[0] != "***" {
+			t.Errorf("%s = %v, want it starred", name, got)
+		}
+	}
+	if got := out["X-Request-Id"]; len(got) != 1 || got[0] != "req-1" {
+		t.Errorf("X-Request-Id = %v, want it left alone", got)
+	}
+}
+
+// A vector-store write or a run on the assistant's own model has no model and
+// no chat request, but it is an endpoint's call and must be logged; only a
+// request that names no endpoint is skipped.
+func TestProcessResponse_LogsEndpointCallWithoutModel(t *testing.T) {
+	handler, cleanup := installCapturingLogger()
+	defer cleanup()
+
+	cfg := enabledCfg()
+	cfg.BufferSize = 10
+	cfg.Workers = 1
+	p := New(cfg, nil)
+
+	rc := newRC()
+	rc.Model = ""
+	rc.Request = nil
+	rc.EndpointType = "vector_stores"
+	p.ProcessResponse(context.Background(), rc)
+	p.Close()
+
+	for i := 0; i < handler.count(); i++ {
+		if handler.get(i).Message == "request.trace" {
+			return
+		}
+	}
+	t.Fatal("a vector-store call was not logged")
 }

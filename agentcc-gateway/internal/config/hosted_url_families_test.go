@@ -28,6 +28,10 @@ var hostedURLRefusals = []hostedURLCase{
 	{"compatible", "https://[::7f00:1]", hostedRefusesPrivate},
 	{"compatible", "https://[::a00:1]", hostedRefusesPrivate},
 	{"compatible", "https://[::a9fe:a9fe]", hostedRefusesPrivate},
+	// netguard forbids every IPv4-compatible and Teredo address, whatever
+	// IPv4 address it carries, so these forms of 8.8.8.8 are refused too.
+	{"compatible", "https://[::808:808]", hostedRefusesPrivate},
+	{"teredo", "https://[2001:0:808:808::f7f7:f7f7]", hostedRefusesPrivate},
 	{"reserved", "https://0.0.0.1", hostedRefusesPrivate},
 	{"reserved", "https://224.0.0.1", hostedRefusesPrivate},
 	{"reserved", "https://[ff02::1]", hostedRefusesPrivate},
@@ -90,8 +94,6 @@ var hostedURLPublicControls = []string{
 	"https://kubernetes.io",
 	"https://kube-system.org",
 	"https://private.example.org",
-	"https://[::808:808]",
-	"https://[2001:0:808:808::f7f7:f7f7]",
 	"https://api.openai.com",
 	"https://openrouter.ai/api",
 	"https://upstream.synthetic.invalid",

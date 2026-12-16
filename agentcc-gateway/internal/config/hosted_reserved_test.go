@@ -20,7 +20,8 @@ func hostedReservedAddressCases() []hostedAddressCase {
 		{"fec0::", true}, {"fec0::1", true}, {"feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true},
 		{"2001:db8::", true}, {"2001:db8::1", true}, {"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", true},
 		{"2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"2001:db9::", false},
-		{"fe7f::1", false}, {"2606:4700:4700::1111", false},
+		// fe00::/9 is reserved by the IETF; netguard classes it private.
+		{"fe7f::1", true}, {"2606:4700:4700::1111", false},
 	}
 	for _, tc := range []hostedAddressCase{
 		{"198.18.0.0", true}, {"198.18.0.1", true}, {"198.19.255.255", true},
@@ -39,11 +40,17 @@ func hostedReservedAddressCases() []hostedAddressCase {
 			fmt.Sprintf("::ffff:%x:%x", hi, lo),
 			fmt.Sprintf("64:ff9b::%x:%x", hi, lo),
 			fmt.Sprintf("2002:%x:%x::1", hi, lo),
+		} {
+			cases = append(cases, hostedAddressCase{literal, tc.hostedOnly})
+		}
+		// netguard forbids every IPv4-compatible and Teredo address, so these
+		// forms are refused whatever IPv4 address they carry.
+		for _, literal := range []string{
 			fmt.Sprintf("::%x:%x", hi, lo),
 			fmt.Sprintf("2001:0:%x:%x::f7f7:f7f7", hi, lo), // Teredo server, public client
 			fmt.Sprintf("2001:0:808:808::%x:%x", ^hi, ^lo), // public server, Teredo client
 		} {
-			cases = append(cases, hostedAddressCase{literal, tc.hostedOnly})
+			cases = append(cases, hostedAddressCase{literal, true})
 		}
 	}
 	return cases

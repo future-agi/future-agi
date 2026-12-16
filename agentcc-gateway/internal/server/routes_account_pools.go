@@ -182,23 +182,32 @@ func isAccountPoolAdminRole(role string) bool {
 }
 
 func (s *Server) matchesAdminHeaderToken(r *http.Request) bool {
-	if s == nil || s.cfg == nil || s.cfg.Admin.Token == "" {
+	if s == nil {
+		return false
+	}
+	cfg := s.currentConfig()
+	if cfg == nil {
 		return false
 	}
 	hdr := strings.TrimSpace(r.Header.Get("X-Gateway-Admin-Token"))
 	if hdr == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(hdr), []byte(s.cfg.Admin.Token)) == 1
+	if cfg.Admin.Token != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.Token)) == 1 {
+		return true
+	}
+	if cfg.Admin.PreviousToken != "" && subtle.ConstantTimeCompare([]byte(hdr), []byte(cfg.Admin.PreviousToken)) == 1 {
+		return true
+	}
+	return false
 }
 
 func (s *Server) matchesAdminBearerToken(r *http.Request) bool {
-	if s == nil || s.cfg == nil || s.cfg.Admin.Token == "" {
+	if s == nil {
 		return false
 	}
-	authHdr := r.Header.Get("Authorization")
-	expected := "Bearer " + s.cfg.Admin.Token
-	return subtle.ConstantTimeCompare([]byte(authHdr), []byte(expected)) == 1
+	_, ok := s.matchAdminBearer(r.Header.Get("Authorization"))
+	return ok
 }
 
 // isTrustedAccountPoolProxy reports whether this request authenticated with a
@@ -486,6 +495,9 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 }
 
 func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
+	if !h.accountPoolMgr.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return nil, "", false, nil
+	}
 	selReq := accountpool.SelectRequest{
 		Model:      model,
 		ExcludeIDs: excludeIDs,
@@ -713,12 +725,18 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		}
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
+			if status == http.StatusUnauthorized {
+				h.accountPoolMgr.MarkReauthRequired(accountID, true)
+			}
 		}
 		return
 	}
 
 	if explicitStatus >= 400 {
 		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
+		if explicitStatus == http.StatusUnauthorized {
+			h.accountPoolMgr.MarkReauthRequired(accountID, true)
+		}
 		return
 	}
 

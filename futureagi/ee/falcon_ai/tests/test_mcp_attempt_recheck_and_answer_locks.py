@@ -26,6 +26,7 @@ class _FakeConnector:
     oauth_token = None
     oauth_token_expires_at = None
     oauth_refresh_token = None
+    discovered_tools = [{"name": "search", "annotations": {"readOnlyHint": True}}]
 
 
 def test_mcp_proxy_before_send_stops_fallback_and_retry_sync():

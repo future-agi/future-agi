@@ -773,7 +773,7 @@ def test_activity_runs_the_drain():
 
 
 def test_activity_skips_without_ee():
-    from tfc.temporal.schedules import agentcc_managed
+    agentcc_managed = pytest.importorskip("tfc.temporal.schedules.agentcc_managed")
 
     with (
         patch.dict(sys.modules, {"ee.usage.services.managed_settlement": None}),

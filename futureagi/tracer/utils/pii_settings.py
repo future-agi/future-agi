@@ -1,38 +1,71 @@
 """
 Per-project PII redaction settings with Django cache.
 
-A project is looked up the way trace ingestion resolves it: by name, trace type,
-organization and workspace, since only that whole set is unique.
+The setting is name-wide: a name is redacted when any live project with that
+name in the same organization and workspace has redaction on, whatever its
+trace type. A batch without a workspace is resolved in the organization's
+default workspace. A stored project without a workspace is resolved among the
+other projects without one and in the default workspace (see
+``project_workspace``), so it is never redacted less than before.
+
+The collector resolves a name the same way, except that for a project without
+a workspace it reads only the other projects without one. It also reads a
+hidden simulation project's setting from its agent's production and provider
+projects. That rule is not needed here because no backend ingest path writes
+spans into a hidden simulation project: ``get_or_create_project`` refuses
+reserved simulation names, every ingest path resolves projects through the
+managers that leave simulation projects out, and the keys that send simulation
+spans (``ingest`` and ``platform_emit``) are refused by the API. Simulation
+spans reach storage only through the collector.
 
 If lookup fails, redact projects whose settings could not be resolved.
 """
 
 from collections.abc import Iterable
+from enum import Enum
+from typing import Final
 from uuid import UUID
 
 import structlog
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 
 from tracer.models.project import PROJECT_TYPES, Project
 
 logger = structlog.get_logger(__name__)
 
-_CACHE_TTL = 300  # 5 minutes
+_CACHE_TTL = 300  # 5 minutes, for a name that is redacted
+# A name that is not redacted is cached briefly. A change that turns redaction
+# on can miss its cache delete (a read that raced the write, or a process that
+# does not know this key), and this bounds how long such an entry is served.
+_OFF_CACHE_TTL = 30
 _TRACE_TYPES = tuple(choice for choice, _label in PROJECT_TYPES)
 # A batch without a workspace is stored in the organization's default workspace.
 _DEFAULT_WORKSPACE = "default"
+_NULL_WORKSPACE_KEY = "null"
 
 
-def _trace_type(project_type: str | None) -> str:
-    """Return the trace type ingestion stores a span's project type under."""
-    if project_type is not None and project_type in _TRACE_TYPES:
-        return project_type
-    return "experiment"
+class _NullWorkspace(Enum):
+    NULL = "null"
 
 
-def _cache_key(org_id: str, workspace: str, trace_type: str, project_name: str) -> str:
+# The workspace of a stored project that has none (a legacy organization-wide
+# row). Its name is read among the projects without a workspace and in the
+# default workspace.
+NULL_WORKSPACE: Final = _NullWorkspace.NULL
+
+
+def _cache_key(org_id: str, workspace: str, project_name: str) -> str:
     # The name goes last: it is the only part that can contain ":".
+    return f"pii_redaction:v3:{org_id}:{workspace}:{project_name}"
+
+
+def _typed_cache_key(
+    org_id: str, workspace: str, trace_type: str, project_name: str
+) -> str:
+    # Per-type key that older workers read and write during a rolling deploy. It
+    # holds the setting of one trace type only, so it is never read here.
     return f"pii_redaction:v2:{org_id}:{workspace}:{trace_type}:{project_name}"
 
 
@@ -41,61 +74,89 @@ def _legacy_cache_key(org_id: str, project_name: str) -> str:
     return f"pii_redaction:{org_id}:{project_name}"
 
 
+def _workspace_key(workspace_id: UUID | str | _NullWorkspace | None) -> str:
+    if workspace_id is NULL_WORKSPACE:
+        return _NULL_WORKSPACE_KEY
+    return str(workspace_id) if workspace_id else _DEFAULT_WORKSPACE
+
+
+def project_workspace(project: Project) -> UUID | str | _NullWorkspace:
+    """The workspace to resolve a stored project's setting in.
+
+    A project without a workspace is resolved among the other projects without
+    one and in the organization's default workspace.
+    """
+    workspace_id = project.workspace_id
+    return workspace_id if workspace_id else NULL_WORKSPACE
+
+
 def _lookup(
-    identities: set[tuple[str, str]],
+    names: set[str],
     org_id: str,
-    workspace_id: UUID | str | None,
-) -> dict[tuple[str, str], bool]:
-    """Read the setting of each (name, trace_type) in the batch's workspace."""
-    rows = Project.no_workspace_objects.filter(
-        name__in={name for name, _type in identities},
-        trace_type__in={trace_type for _name, trace_type in identities},
+    workspace_id: UUID | str | _NullWorkspace | None,
+) -> dict[str, bool]:
+    """Read the setting of each name in the batch's workspace, any trace type."""
+    # Hidden simulation projects count too: every live project with the name.
+    rows = Project.with_simulation.filter(
+        deleted=False,
+        name__in=names,
         organization_id=org_id,
     )
-    if workspace_id:
+    if workspace_id is NULL_WORKSPACE:
+        # A project without a workspace belongs to the default workspace as well,
+        # so a name redacted there or among the other projects without one is
+        # redacted. This never redacts less than reading the default workspace.
+        rows = rows.filter(
+            Q(workspace__isnull=True)
+            | Q(workspace__is_default=True, workspace__is_active=True)
+        )
+    elif workspace_id:
         rows = rows.filter(workspace_id=workspace_id)
     else:
         rows = rows.filter(workspace__is_default=True, workspace__is_active=True)
 
     # A successful lookup also resolves missing projects (redaction off).
-    resolved = dict.fromkeys(identities, False)
-    for row in rows.values("name", "trace_type", "metadata"):
-        identity = (row["name"], row["trace_type"])
-        if identity in resolved:
+    resolved = dict.fromkeys(names, False)
+    for row in rows.values("name", "metadata"):
+        name = row["name"]
+        if name in resolved:
             metadata = row.get("metadata") or {}
             enabled = bool(metadata.get("pii_redaction_enabled", False))
-            # More than one match is redacted if any of them has redaction on.
-            resolved[identity] = resolved[identity] or enabled
+            # Any project with the name that has redaction on redacts the name.
+            resolved[name] = resolved[name] or enabled
     return resolved
 
 
 def get_pii_settings_for_projects(
     projects: set[tuple[str, str | None]],
     org_id: str,
-    workspace_id: UUID | str | None = None,
+    workspace_id: UUID | str | _NullWorkspace | None = None,
 ) -> dict[str, bool]:
     """Return a mapping of project_name → pii_redaction_enabled.
 
     *projects* holds the batch's (project_name, project_type) pairs and
-    *workspace_id* its workspace (``None`` is the organization's default one), so
-    each pair names the project ingestion stores those spans in. A name sent with
-    more than one project type is redacted if any of those projects has it on.
+    *workspace_id* its workspace (``None`` is the organization's default one,
+    ``NULL_WORKSPACE`` the projects without a workspace together with the
+    default one).
+    The project type does not decide: a name is redacted when any live project
+    with that name in the organization and workspace has redaction on, of any
+    trace type.
 
     Checks Django cache first, bulk-queries DB for cache misses.
     """
-    workspace = str(workspace_id) if workspace_id else _DEFAULT_WORKSPACE
+    workspace = _workspace_key(workspace_id)
     # The DB compares names as strings, so a non-string name must match as one too.
-    identities = {(str(name), _trace_type(kind)) for name, kind in projects}
-    settings: dict[tuple[str, str], bool] = {}
-    uncached: set[tuple[str, str]] = set()
+    names = {str(name) for name, _kind in projects}
+    settings: dict[str, bool] = {}
+    uncached: set[str] = set()
 
     # 1. Check cache
-    for name, trace_type in identities:
-        cached = cache.get(_cache_key(org_id, workspace, trace_type, name))
+    for name in names:
+        cached = cache.get(_cache_key(org_id, workspace, name))
         if cached is not None:
-            settings[(name, trace_type)] = cached
+            settings[name] = cached
         else:
-            uncached.add((name, trace_type))
+            uncached.add(name)
 
     # 2. Bulk DB lookup for cache misses
     if uncached:
@@ -106,18 +167,16 @@ def get_pii_settings_for_projects(
             # Redact unresolved projects for this batch only; retry lookup next time.
             resolved = dict.fromkeys(uncached, True)
         else:
-            for (name, trace_type), enabled in resolved.items():
-                key = _cache_key(org_id, workspace, trace_type, name)
+            for name, enabled in resolved.items():
+                key = _cache_key(org_id, workspace, name)
+                ttl = _CACHE_TTL if enabled else _OFF_CACHE_TTL
                 try:
-                    cache.set(key, enabled, _CACHE_TTL)
+                    cache.set(key, enabled, ttl)
                 except Exception:  # noqa: BLE001 - cache writes are best effort
                     logger.warning("pii_settings_cache_write_failed")
         settings.update(resolved)
 
-    result: dict[str, bool] = {}
-    for (name, _type), enabled in settings.items():
-        result[name] = result.get(name, False) or enabled
-    return result
+    return settings
 
 
 def invalidate_pii_cache(
@@ -127,16 +186,24 @@ def invalidate_pii_cache(
 ) -> None:
     """Invalidate cached PII settings for every project with this name.
 
-    Clears both trace types in *workspace_id* and in the default-workspace entry,
-    which batches sent without a workspace use.
+    Clears the name's entry in *workspace_id*, the default-workspace entry, which
+    batches sent without a workspace use, and the entry for projects without a
+    workspace, which also reads the default workspace, along with the per-type
+    and name-only entries older workers use.
     """
     workspaces = [_DEFAULT_WORKSPACE]
     if workspace_id:
         workspaces.append(str(workspace_id))
-    keys = [_legacy_cache_key(org_id, project_name)]
+    # Always cleared: the no-workspace entry also depends on the default
+    # workspace, and a project's workspace may or may not be the default one.
+    keys = [
+        _legacy_cache_key(org_id, project_name),
+        _cache_key(org_id, _NULL_WORKSPACE_KEY, project_name),
+    ]
     for workspace in workspaces:
+        keys.append(_cache_key(org_id, workspace, project_name))
         for trace_type in _TRACE_TYPES:
-            keys.append(_cache_key(org_id, workspace, trace_type, project_name))
+            keys.append(_typed_cache_key(org_id, workspace, trace_type, project_name))
     cache.delete_many(keys)
 
 
@@ -145,7 +212,7 @@ def invalidate_pii_cache_on_commit(
 ) -> None:
     """Invalidate each (org_id, project_name, workspace_id) once the write commits.
 
-    Creating, renaming or deleting a project changes which project a name refers
+    Creating, renaming or deleting a project changes which projects a name refers
     to, so a setting cached for that name before the write must not outlive it.
     Outside a transaction the cache is cleared at once.
     """

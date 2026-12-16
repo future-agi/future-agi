@@ -9,6 +9,7 @@ import logging
 import re
 import shlex
 import zlib
+from bisect import bisect_left
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,11 +20,14 @@ from django.utils import timezone
 from minio.error import S3Error
 
 from simulate.models import HostedHarnessAttempt
+from simulate.services.hosted_sandbox.guest_files import read_file_head
+from simulate.services.private_key_redaction import redact_private_keys
 from tfc.settings.settings import UPLOAD_BUCKET_NAME
 from tfc.utils.storage_client import get_storage_client
 
 logger = logging.getLogger("simulate.hosted_harness_diagnostics")
 
+_ENTRYPOINT_COMMAND_ID_FILE = "/run/futureagi/entrypoint-command-id"
 _ENTRYPOINT_LOG_LIMIT_BYTES = 2 * 1024 * 1024
 _PROCESS_LOG_LIMIT_BYTES = 4 * 1024 * 1024
 _EPHEMERAL_LOG_LIMIT_BYTES = 512 * 1024
@@ -67,18 +71,23 @@ _SENSITIVE_ASSIGNMENT = re.compile(
     (?:(?<=")[^"\n]+|(?<=')[^'\n]+|[^"',}\s]+)
     """
 )
+# A value that is already the private key mask is kept whole, not cut to its first word.
 _ENV_SECRET_ASSIGNMENT = re.compile(
     r"\b([A-Z0-9_]*(?:KEY|SECRET|TOKEN|PASSWORD|PASSWD|PASSPHRASE)S?\s*=\s*[\"']?)"
+    r"(?!\[REDACTED PRIVATE KEY\](?:[\s\"',;&]|$))"
     r"(?:(?<=\")[^\"\n]+|(?<=')[^'\n]+|[^\s\"'=,;&][^\s\"',;&]*)"
 )
 _BASIC_AUTH = re.compile(
     r"(?i)(authorization[\"']?\s*[:=]\s*[\"']?basic\s+)[A-Za-z0-9+/=._~-]+"
 )
-_PRIVATE_KEY = re.compile(
-    r"-----BEGIN [^-\n]*PRIVATE KEY-----"
-    r"(?:.*?-----END [^-\n]*PRIVATE KEY-----|[A-Za-z0-9+/=\s]*)",
-    re.DOTALL,
-)
+# Private key blocks are found by _redact_private_keys. A lazy BEGIN...END pattern
+# scanned to the end of the text for every BEGIN header without an END (quadratic).
+# The lookaheads list every header, including one that starts in the dashes of the
+# header before it, which a plain finditer would skip. A BEGIN header with no END
+# after it is redacted with the base64 and whitespace run that follows it.
+_PRIVATE_KEY_BEGIN = re.compile(r"(?=(-----BEGIN [^-\n]*PRIVATE KEY-----))")
+_PRIVATE_KEY_END = re.compile(r"(?=(-----END [^-\n]*PRIVATE KEY-----))")
+_PRIVATE_KEY_BODY = re.compile(r"[A-Za-z0-9+/=\s]*")
 _JWT_TOKEN = re.compile(
     r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"
 )
@@ -162,11 +171,15 @@ class SandboxDiagnostics:
 
 
 def redaction_values(
-    values: Mapping[str, Any], *, extra: Iterable[str] = ()
+    values: Mapping[str, Any],
+    *more: Mapping[str, Any],
+    extra: Iterable[str] = (),
 ) -> tuple[str, ...]:
     from simulate.services.harness_credentials import decode_credential_file
 
-    selected = [str(value) for value in values.values() if value]
+    selected = [
+        str(value) for source in (values, *more) for value in source.values() if value
+    ]
     for value in tuple(selected):
         credential_file = decode_credential_file(value)
         if credential_file is not None:
@@ -175,7 +188,7 @@ def redaction_values(
             text = credential_file[1].decode("utf-8", errors="replace")
             selected.extend((text, text.strip()))
     selected.extend(str(value) for value in extra if value)
-    return tuple(selected)
+    return tuple(dict.fromkeys(selected))
 
 
 def cache_attempt_redaction_values(
@@ -235,11 +248,38 @@ def _normalize_log_text(text: str) -> str:
     return without_ansi.translate(_CONTROL_CHARACTER_TRANSLATION)
 
 
+def _redact_private_keys(text: str) -> str:
+    """Replace each private key block, scanning left to right as re.sub does.
+
+    A block runs from a BEGIN header through the first END header that starts at or
+    after the header's end. With no such END it runs through the base64 and
+    whitespace characters right after the header, which may be none. A header that
+    starts inside an earlier block is skipped.
+    """
+    ends = [(match.start(1), match.end(1)) for match in _PRIVATE_KEY_END.finditer(text)]
+    end_starts = [end_start for end_start, _ in ends]
+    parts: list[str] = []
+    covered = 0
+    for begin in _PRIVATE_KEY_BEGIN.finditer(text):
+        head, header_end = begin.span(1)
+        if head < covered:
+            continue
+        parts.extend((text[covered:head], "[REDACTED PRIVATE KEY]"))
+        index = bisect_left(end_starts, header_end)
+        if index < len(ends):
+            covered = ends[index][1]
+        else:
+            body = _PRIVATE_KEY_BODY.match(text, header_end)
+            covered = body.end() if body else header_end
+    parts.append(text[covered:])
+    return "".join(parts)
+
+
 def _redact(text: str, secret_fragments: Iterable[str]) -> str:
     redacted = _normalize_log_text(text)
     for secret in secret_fragments:
         redacted = redacted.replace(secret, "[REDACTED]")
-    redacted = _PRIVATE_KEY.sub("[REDACTED PRIVATE KEY]", redacted)
+    redacted = redact_private_keys(redacted)
     redacted = _URL_CREDENTIALS.sub(r"\1[REDACTED]\2", redacted)
     redacted = _BASIC_AUTH.sub(r"\1[REDACTED]", redacted)
     redacted = _BEARER_TOKEN.sub(r"\1[REDACTED]", redacted)
@@ -310,6 +350,11 @@ def _command_logs(sandbox: Any, session_id: str, command_id: str) -> str:
     )
 
 
+def entrypoint_command_id(sandbox: Any, timeout: int) -> str:
+    body = read_file_head(sandbox, _ENTRYPOINT_COMMAND_ID_FILE, 4096, timeout=timeout)
+    return body.decode().strip()
+
+
 def poll_sandbox_diagnostics(
     attempt: HostedHarnessAttempt,
     sandbox: Any,
@@ -331,11 +376,7 @@ def poll_sandbox_diagnostics(
     errors: list[str] = []
     if command_id is None:
         try:
-            command_id = (
-                sandbox.fs.download_file("/run/futureagi/entrypoint-command-id", 30)
-                .decode()
-                .strip()
-            )
+            command_id = entrypoint_command_id(sandbox, 30)
         except Exception as exc:  # noqa: BLE001 - external diagnostics are fail-open
             errors.append(f"command_id:{type(exc).__name__}")
 

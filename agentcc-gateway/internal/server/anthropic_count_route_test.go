@@ -83,6 +83,7 @@ func TestAnthropicCountRouteIdenticalToMessages(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := make(chan countRouteCall, 8)
 			cfg := config.DefaultConfig()
+			cfg.Routing.ProviderLock = config.ProviderLockConfig{Enabled: true}
 			off := false
 			for _, id := range []string{"alpha", "beta"} {
 				up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -5,7 +5,6 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
 import PropTypes from "prop-types";
 import React, { useState } from "react";
 import Iconify from "src/components/iconify";
@@ -17,7 +16,7 @@ import {
   useDeleteApiKey,
   DELETE_MODAL_TYPE,
 } from "src/hooks/use-delete-api-key";
-import { ConfirmDialog } from "src/components/custom-dialog";
+import { ClosableDialog, ConfirmDialog } from "src/components/custom-dialog";
 import { LoadingButton } from "@mui/lab";
 import SvgColor from "../../../../components/svg-color/svg-color";
 
@@ -95,7 +94,8 @@ const ConfigureKeys = ({ open, onClose }) => {
                 startAdornment: (
                   <InputAdornment position="start">
                     <Iconify
-                      icon="solar:magnifier-linear" width={16}
+                      icon="solar:magnifier-linear"
+                      width={16}
                       sx={{ color: "text.disabled" }}
                     />
                   </InputAdornment>

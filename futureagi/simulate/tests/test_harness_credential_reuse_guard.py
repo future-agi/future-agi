@@ -68,6 +68,9 @@ def test_same_submitted_values_reuse_parent_version_without_fork(
 ):
     caplog.set_level(logging.INFO)
     connected = _connected_from_agents_page(user, workspace)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=connected.version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
     versions_before = AgentVersion.no_workspace_objects.filter(
         agent_definition=connected.definition
     ).count()
@@ -312,6 +315,9 @@ def test_guard_off_keeps_existing_reuse_behavior(
 ):
     settings.HARNESS_CREDENTIAL_REUSE_GUARD_ENABLED = False
     connected = _connected_from_agents_page(user, workspace)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=connected.version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
     versions_before = AgentVersion.no_workspace_objects.filter(
         agent_definition=connected.definition
     ).count()
@@ -399,6 +405,9 @@ def test_idempotent_replay_does_not_create_duplicate_child_version(
     gates,  # noqa: F811
 ):
     connected = _connected_from_agents_page(user, workspace)
+    HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version=connected.version
+    ).update(preflight_status=HarnessAgentVersionRuntime.PreflightStatus.PASSED)
     gates.probe.return_value = [
         ProbeResult(
             "openai",

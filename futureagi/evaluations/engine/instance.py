@@ -297,7 +297,9 @@ def _get_credentials_and_model(model, organization_id, workspace_id=None):
         credential_provider = "openrouter"
 
     if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
+        raise MissingProviderKeyError(
+            credential_provider or model_manager.credential_provider or ""
+        )
     if not credential_provider:
         # Saved credentials with no provider can't be sent to a known provider.
         raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
@@ -467,7 +469,8 @@ def prepare_eval_config(
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
         else:
-            config["output_type"] = raw_output
+            # An unset output reads as Pass/Fail, as the generic path does.
+            config["output_type"] = raw_output or "Pass/Fail"
         config["choices"] = eval_template.choices or (
             list(eval_template.choice_scores.keys())
             if eval_template.choice_scores
@@ -498,7 +501,9 @@ def prepare_eval_config(
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
         template_model_cfg = eval_template.config.get("model")
-        model_switched = bool(model and model != template_model_cfg)
+        model_switched = bool(
+            model and template_model_cfg and model != template_model_cfg
+        )
         config["provider"] = (
             None if model_switched else eval_template.config.get("provider")
         )
@@ -610,7 +615,6 @@ def _get_decision_api_key(model, organization_id, workspace_id):
         LiteLLMModelManager,
         MissingProviderKeyError,
     )
-
     from ee.decisions.errors import DecisionGatewayError
     from ee.jev.client import JevGatewayError
     from evaluations.decision_models import get_decision_model
@@ -954,11 +958,33 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if config and eval_type_id not in ("AgentEvaluator", "CustomPromptEvaluator"):
+    if eval_type_id == "DeterministicEvaluator":
+        if config is None:
+            config = {}
+        template_org = getattr(effective_template, "organization", None)
+        template_ws = getattr(effective_template, "workspace", None)
+        resolved_org = organization_id
+        if not resolved_org:
+            if template_org is not None:
+                resolved_org = template_org.id
+            else:
+                resolved_org = getattr(effective_template, "organization_id", None)
+        if organization_id is not None or workspace_id is not None:
+            resolved_ws = workspace_id
+        elif template_ws is not None:
+            resolved_ws = template_ws.id
+        else:
+            resolved_ws = getattr(effective_template, "workspace_id", None)
+        config["organization_id"] = str(resolved_org) if resolved_org else None
+        config["workspace_id"] = str(resolved_ws) if resolved_ws else None
+        config.pop("user_id", None)
+    elif config and eval_type_id not in ("AgentEvaluator", "CustomPromptEvaluator"):
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
         config.pop("user_id", None)
-    elif config and eval_type_id == "CustomPromptEvaluator":
+    elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
+        # A user id in a stored or request-supplied configuration never names
+        # the member an evaluator acts as.
         config.pop("user_id", None)
 
     # Pass template_format only to evaluators that support it (via **kwargs)

@@ -255,6 +255,7 @@ function RunTraceTableStub({
   rerunDisabledReason,
   onRerunScenarios,
   onRerunInRun,
+  onRerunEvalsInRun,
   onAskCalls,
   askDisabledReason,
 }) {
@@ -298,6 +299,7 @@ function RunTraceTableStub({
       )}
       <span>{`ask-off:${askDisabledReason ?? "-"}`}</span>
       {onRerunInRun && <span>rerun-in-run</span>}
+      {onRerunEvalsInRun && <span>rerun-evals-in-run</span>}
       <button
         type="button"
         onClick={() => onOpenCall({ id: "c1", simulationCallType: "voice" })}
@@ -319,6 +321,7 @@ RunTraceTableStub.propTypes = {
   rerunDisabledReason: PropTypes.string,
   onRerunScenarios: PropTypes.func,
   onRerunInRun: PropTypes.func,
+  onRerunEvalsInRun: PropTypes.func,
   onAskCalls: PropTypes.func,
   askDisabledReason: PropTypes.string,
 };
@@ -547,7 +550,7 @@ const renderDetail = ({
   return render(
     <ThemeProvider theme={theme}>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={initialEntries}>
+        <MemoryRouter useTransitions={false} initialEntries={initialEntries}>
           <LocationProbe />
           <RunDetail
             env={ENV}
@@ -920,6 +923,7 @@ describe("RunDetail", () => {
     expect(screen.queryByRole("button", { name: /Run again/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "rerun ticked" })).toBeNull();
     expect(screen.queryByText("rerun-in-run")).toBeNull();
+    expect(screen.queryByText("rerun-evals-in-run")).toBeNull();
     expect(screen.queryByRole("button", { name: "Debug failures" })).toBeNull();
     stubTickable = true;
   });
@@ -3003,5 +3007,143 @@ describe("RunDetail — asking about ticked calls", () => {
         "ask-off:Wait for this run to finish before asking about its trials.",
       ),
     ).toBeInTheDocument();
+  });
+});
+
+describe("RunDetail — waiting for capacity", () => {
+  it("shows Waiting for capacity with ordinal queue position and notice for platform capacity", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 3,
+          reason: "platform_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+
+    expect(
+      screen.getByText("Waiting for capacity · 3rd in line"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      "Waiting for capacity — 3rd in line. Your run will start automatically when a sandbox frees up.",
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeInTheDocument();
+  });
+
+  it("tailors notice copy when waiting on org capacity and hides it once stopping", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    const { unmount } = renderDetail();
+
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      "Waiting for capacity — 2nd in line for your organization. Your run will start automatically when a slot frees up.",
+    );
+    unmount();
+
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "cancelling",
+        runState: "stop_requested",
+        executionStatus: "cancelling",
+        stop: { status: "requested", kind: "sandbox" },
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    expect(screen.queryByTestId("run-capacity-queue-notice")).toBeNull();
+  });
+
+  it("shows a plain-English warning notice when max wait is exceeded while keeping Stop enabled", () => {
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 3,
+          reason: "platform_capacity",
+          max_wait_seconds: 900,
+          wait_exceeded: true,
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    const { unmount } = renderDetail();
+
+    expect(
+      screen.getByTestId("run-capacity-wait-exceeded-notice"),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /Waiting longer than expected/i,
+    );
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /15 minutes/,
+    );
+    expect(screen.getByTestId("run-capacity-queue-notice")).toHaveTextContent(
+      /3rd in line/,
+    );
+    expect(
+      screen.getByRole("button", { name: "Stop simulation" }),
+    ).toBeEnabled();
+    unmount();
+
+    useRunDetail.mockReturnValue({
+      identity: {
+        ...IDENTITY,
+        status: "running",
+        runState: "waiting_for_capacity",
+        executionStatus: "pending",
+        stoppable: true,
+        capacityQueue: {
+          state: "waiting_for_capacity",
+          position: 2,
+          reason: "org_capacity",
+          max_wait_seconds: null,
+          wait_exceeded: true,
+        },
+      },
+      stats: STATS,
+      isLoading: false,
+    });
+    renderDetail();
+    const fallbackNotice = screen.getByTestId("run-capacity-queue-notice");
+    expect(fallbackNotice).toHaveTextContent(/Waiting longer than expected/i);
+    expect(fallbackNotice).not.toHaveTextContent(/NaN/);
   });
 });
