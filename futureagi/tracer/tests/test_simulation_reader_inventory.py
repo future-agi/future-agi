@@ -2259,6 +2259,26 @@ _FILED_BY_MODULE: dict[str, dict[str, Filing]] = {
             ),
         ),
     },
+    "tracer.services.clickhouse.value_recording_gate": {
+        "_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing span values across exact attribute "
+                "detail, system filter values, and dashboard breakdowns, read for "
+                "the authorized project ids passed in"
+            ),
+        ),
+        "_TAG_SOURCE_TRACES_SQL": filed(
+            PROJECT_SET,
+            CHILDREN_ATTRIBUTE_PICKERS,
+            why=(
+                "source traces of URL-bearing tag values for system filter values "
+                "and dashboard breakdowns, read for the authorized project ids "
+                "passed in"
+            ),
+        ),
+    },
     "tracer.services.derived_metrics.backfill": {
         "_older_history_end": filed(
             ROW_DRIVEN,
