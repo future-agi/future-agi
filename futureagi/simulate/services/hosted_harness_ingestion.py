@@ -2736,6 +2736,67 @@ def live_web_run_metrics_from_rows(
     }
 
 
+MAX_DOCUMENT_LAYER_ELEMENTS = 200
+MAX_DOCUMENT_LAYERS_BYTES = 256 * 1024
+
+
+def _json_byte_size(value: Any) -> int:
+    return len(
+        json.dumps(value, separators=(",", ":"), ensure_ascii=False, default=str).encode(
+            "utf-8"
+        )
+    )
+
+
+def _bound_document_layers(
+    raw: Any,
+    *,
+    max_elements: int = MAX_DOCUMENT_LAYER_ELEMENTS,
+    max_bytes: int = MAX_DOCUMENT_LAYERS_BYTES,
+) -> dict[str, Any] | list[Any] | None:
+    """Copy and bound ``document_layers`` from a visual timeline to at most
+    ``max_elements`` (200) elements and ``max_bytes`` (256 KB) serialized."""
+    if isinstance(raw, list):
+        items = list(raw[:max_elements])
+        if _json_byte_size(items) <= max_bytes:
+            return items
+        lo, hi = 0, len(items)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if _json_byte_size(items[:mid]) <= max_bytes:
+                lo = mid
+            else:
+                hi = mid - 1
+        return items[:lo]
+    if isinstance(raw, Mapping):
+        doc = dict(raw)
+        raw_elements = doc.get("elements")
+        truncated = False
+        if isinstance(raw_elements, list):
+            elements = list(raw_elements[:max_elements])
+            if len(raw_elements) > max_elements:
+                truncated = True
+            doc["elements"] = elements
+            if truncated:
+                doc["truncated"] = True
+            if _json_byte_size(doc) <= max_bytes:
+                return doc
+            lo, hi = 0, len(elements)
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                candidate = {**doc, "elements": elements[:mid], "truncated": True}
+                if _json_byte_size(candidate) <= max_bytes:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            bounded = {**doc, "elements": elements[:lo], "truncated": True}
+            return bounded if _json_byte_size(bounded) <= max_bytes else None
+        if _json_byte_size(doc) <= max_bytes:
+            return doc
+        return None
+    return None
+
+
 def _ingest_hosted_visual_artifacts(
     artifacts: list[HostedHarnessArtifact],
     metadata: dict[str, Any],
@@ -2785,6 +2846,17 @@ def _ingest_hosted_visual_artifacts(
                     visual["remote_browser"] = sanitized_rb
                 else:
                     parsed_tl.pop("remote_browser", None)
+            if isinstance(parsed_tl, dict):
+                if "document_layers" in parsed_tl:
+                    parsed_tl = dict(parsed_tl)
+                    bounded_layers = _bound_document_layers(
+                        parsed_tl.get("document_layers")
+                    )
+                    if bounded_layers is not None:
+                        parsed_tl["document_layers"] = bounded_layers
+                        visual["document_layers"] = bounded_layers
+                    else:
+                        parsed_tl.pop("document_layers", None)
             visual["timeline"] = parsed_tl
             if isinstance(parsed_tl, dict):
                 if parsed_tl.get("surface"):

@@ -2,7 +2,11 @@
 
 from rest_framework import serializers
 
-from simulate.serializers.rl_evaluations import RlEvaluationPolicySerializer
+from simulate.serializers.rl_evaluations import (
+    RlEvaluationPerHarnessSerializer,
+    RlEvaluationPolicySerializer,
+)
+from simulate.serializers.rl_runs import RlHarnessSerializer
 
 
 class RlUiRunsQuerySerializer(serializers.Serializer):
@@ -30,6 +34,10 @@ class RlUiHeldOutSummarySerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     coverage_too_low = serializers.BooleanField()
+    harnesses = serializers.ListField(child=serializers.CharField(), required=False)
+    per_harness = serializers.DictField(
+        child=RlEvaluationPerHarnessSerializer(), required=False, allow_null=True
+    )
 
 
 class RlUiRunsListQuerySerializer(RlUiRunsQuerySerializer):
@@ -143,6 +151,10 @@ class RlUiRunHeldOutItemSerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     coverage_too_low = serializers.BooleanField()
+    harnesses = serializers.ListField(child=serializers.CharField(), required=False)
+    per_harness = serializers.DictField(
+        child=RlEvaluationPerHarnessSerializer(), required=False, allow_null=True
+    )
 
 
 class RlUiRunDetailSerializer(serializers.Serializer):
@@ -166,6 +178,7 @@ class RlUiHeldOutStartRequestSerializer(serializers.Serializer):
     agent_prompt = serializers.CharField(
         required=False, allow_blank=True, max_length=8000
     )
+    harness = RlHarnessSerializer(required=False, allow_null=True)
 
 
 class RlUiHeldOutSerializer(serializers.Serializer):
@@ -185,6 +198,11 @@ class RlUiHeldOutSerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     ci95 = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     coverage_too_low = serializers.BooleanField()
+    harnesses = serializers.ListField(child=serializers.CharField(), required=False)
+    per_harness = serializers.DictField(
+        child=RlEvaluationPerHarnessSerializer(), required=False, allow_null=True
+    )
+    mean_reward = serializers.FloatField(required=False, allow_null=True)
     started_at = serializers.DateTimeField()
     ended_at = serializers.DateTimeField(allow_null=True)
 
@@ -315,6 +333,10 @@ class RlUiSupportSerializer(serializers.Serializer):
     outside_agent = RlUiOutsideAgentSupportSerializer()
     hosted_agent = RlUiHostedAgentSupportSerializer()
     held_out = RlUiHeldOutSupportSerializer()
+    world_runtime = serializers.CharField(
+        required=False, allow_null=True, allow_blank=True
+    )
+    unserved = serializers.DictField(child=serializers.CharField(), required=False)
 
 
 class RlUiScenarioFailureSerializer(serializers.Serializer):
@@ -376,6 +398,7 @@ class RlUiAttemptRowSerializer(serializers.Serializer):
     credits = serializers.CharField(allow_null=True)
     opened_at = serializers.DateTimeField(allow_null=True)
     finished_at = serializers.DateTimeField(allow_null=True)
+    harness = serializers.CharField(required=False, allow_null=True)
 
 
 class RlUiAttemptListSerializer(serializers.Serializer):
@@ -418,6 +441,7 @@ class RlUiAttemptDetailSerializer(serializers.Serializer):
     replay = RlUiAttemptReplayItemSerializer(many=True)
     not_scored_reason = serializers.CharField(allow_null=True)
     has_log = serializers.BooleanField()
+    harness = serializers.CharField(required=False, allow_null=True)
 
 
 class RlUiAttemptLogLineSerializer(serializers.Serializer):

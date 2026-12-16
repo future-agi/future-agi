@@ -9,6 +9,7 @@ import { paths } from "src/routes/paths";
 import { BUILD_PARAM } from "../buildDrawer/buildDraft";
 import { useEnvironmentRuns } from "src/api/simulate-environments/runs";
 import { useEnvironmentFixRuns } from "src/api/simulate-environments/fixRuns";
+import { useRlAccess } from "src/api/simulate-environments/rlAccess";
 import {
   unsavedScenarioCount,
   useDrafts,
@@ -20,6 +21,7 @@ import ActorsTab from "./actors/ActorsTab";
 import ScenariosStep from "./scenarios/ScenariosStep";
 import EvalsStep from "./evals/EvalsStep";
 import RunsSummary from "./runs/summary/RunsSummary";
+import TrainingTab from "./training/TrainingTab";
 import SettingsPanel from "./settings/SettingsPanel";
 import VersionsPanel from "./versions/VersionsPanel";
 import ImprovementsPanel from "./improvements/ImprovementsPanel";
@@ -142,6 +144,14 @@ export default function WorkspacePanels({
     fixCount > 0 ||
     (fixesLoading && tab === "improvements") ||
     (backed && !!fixesError);
+  const {
+    data: rlAccess,
+    isLoading: rlAccessLoading,
+  } = useRlAccess(env?.id, {
+    enabled: Boolean(backed && env?.id),
+  });
+  const showTraining =
+    Boolean(rlAccess?.locked) || (rlAccessLoading && tab === "training");
   // Versions appears while versioning is on or an upstream benchmark update is available.
   const showVersions = Boolean(
     env?.versioning?.enabled || env?.upstreamUpdate?.available,
@@ -151,6 +161,7 @@ export default function WorkspacePanels({
   const tabs = WORKSPACE_TABS.filter(
     (t) =>
       (t.id !== "runs" || showRuns) &&
+      (t.id !== "training" || showTraining) &&
       (t.id !== "improvements" || showImprovements) &&
       (t.id !== "versions" || showVersions) &&
       (t.id !== "actors" || Boolean(env?.actorsTab)) &&
@@ -382,6 +393,8 @@ export default function WorkspacePanels({
             onGo={go}
           />
         );
+      case "training":
+        return <TrainingTab env={env} />;
       case "improvements":
         return <ImprovementsPanel env={env} />;
       case "versions":

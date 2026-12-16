@@ -1747,6 +1747,9 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
     allowed_sites = visual_map.get("allowed_sites")
     if allowed_sites is None and isinstance(timeline, Mapping):
         allowed_sites = timeline.get("allowed_sites")
+    document_layers = visual_map.get("document_layers")
+    if document_layers is None and isinstance(timeline, Mapping):
+        document_layers = timeline.get("document_layers")
     surface = visual_map.get("surface")
 
     screenshots: list[dict[str, Any]] = []
@@ -1766,7 +1769,41 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
                 shot_out["url"] = resolved_shot_url
             screenshots.append(shot_out)
 
-    if not any([video_url, timeline, screenshots, cua_guards, surface]):
+    final_render_url: str | None = None
+    raw_final_render = visual_map.get("final_render")
+    if isinstance(raw_final_render, Mapping):
+        fr_key = raw_final_render.get("object_key")
+        final_render_url = _resolve_media_url(
+            str(raw_final_render.get("url") or ""),
+            fr_key if isinstance(fr_key, str) else None,
+        )
+    elif isinstance(visual_map.get("final_render_url"), str) or isinstance(
+        visual_map.get("final_render_object_key"), str
+    ):
+        fr_key = visual_map.get("final_render_object_key")
+        final_render_url = _resolve_media_url(
+            str(visual_map.get("final_render_url") or ""),
+            fr_key if isinstance(fr_key, str) else None,
+        )
+    if not final_render_url:
+        for shot in reversed(screenshots):
+            if str(shot.get("frame_kind") or "").strip().lower() == "final_render":
+                shot_url = shot.get("url")
+                if isinstance(shot_url, str) and shot_url:
+                    final_render_url = shot_url
+                    break
+
+    if not any(
+        [
+            video_url,
+            timeline,
+            screenshots,
+            cua_guards,
+            surface,
+            document_layers,
+            final_render_url,
+        ]
+    ):
         return None
 
     steps = (
@@ -1924,6 +1961,8 @@ def build_visual_evidence(call_execution: Any) -> dict[str, Any] | None:
         "site_changes": list(site_changes) if isinstance(site_changes, list) else [],
         "allowed_sites": list(allowed_sites or []),
         "action_counts": action_counts,
+        "document_layers": document_layers,
+        "final_render_url": final_render_url or None,
     }
     if remote_browser is not None:
         evidence["remote_browser"] = remote_browser

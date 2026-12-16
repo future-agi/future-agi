@@ -18,6 +18,7 @@ import {
 } from "@mui/material";
 import Iconify from "src/components/iconify";
 import { TruncTooltip } from "../../scenarios/ScenarioTableCells";
+import DocumentLayersPanel from "./DocumentLayersPanel";
 
 const SPEEDS = [0.5, 1, 2];
 
@@ -1847,6 +1848,14 @@ export default function VisualReplayPane({
           </Table>
         </Box>
       )}
+
+      {/* Document layers & final render */}
+      {(visualEvidence.document_layers || visualEvidence.final_render_url) && (
+        <DocumentLayersPanel
+          documentLayers={visualEvidence.document_layers}
+          finalRenderUrl={visualEvidence.final_render_url}
+        />
+      )}
     </Stack>
   );
 }
@@ -1905,6 +1914,11 @@ VisualReplayPane.propTypes = {
     surface_measurement_status: PropTypes.string,
     measurement_status: PropTypes.string,
     bot_challenge_step: PropTypes.number,
+    document_layers: PropTypes.oneOfType([
+      PropTypes.object,
+      PropTypes.arrayOf(PropTypes.object),
+    ]),
+    final_render_url: PropTypes.string,
   }),
   turns: PropTypes.arrayOf(PropTypes.object),
   onOpenProviderReplay: PropTypes.func,

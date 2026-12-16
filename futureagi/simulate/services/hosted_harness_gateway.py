@@ -6887,78 +6887,107 @@ class HostedHarnessGateway:
             )
         simulator_only_hosts: set[str] = set()
         all_secrets_map = dict(secrets_map)
+        is_cli_harness = bool(
+            policy is not None and (payload.get("metadata") or {}).get("cli_harness")
+        )
         if policy is not None:
-            # The agent's model is the trainer's: the provider hosts its own keys and model base
-            # URLs would open stay closed, even when the customer lists one, so it cannot answer
-            # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
-            # host stay open, as do hosts the run itself needs at the sandbox firewall (the
-            # trainer's, the simulator's providers and gateway, Platform).
-            # The agent's own target_provider model keys are left out of secrets.json, and the
-            # agent process's egress allowlist drops simulator-only provider/gateway/Vertex hosts.
             policy_host = _hostname_from_url(policy[0])
-            simulator_hosts = _provider_egress_domains(simulator_env)
-            gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
-            if gateway_host:
-                simulator_hosts.add(gateway_host)
-            needed = simulator_hosts | {policy_host, platform_host}
-            model_secrets = {
-                name: value
-                for name, value in secrets_map.items()
-                if _is_target_model_secret(name)
-                or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
-            }
-            allowed_domains -= _provider_egress_domains(model_secrets) - needed
-            if policy_host:
-                allowed_domains.add(policy_host)
-            secrets_map = {
-                name: value
-                for name, value in secrets_map.items()
-                if name == POLICY_SECRET_ALIAS or not _is_target_model_secret(name)
-            }
-            kept_agent_hosts = _provider_egress_domains(
-                {
+            if is_cli_harness:
+                # Multi-harness Path B (Track B S1-S3): strict two-host sandbox allowlist
+                # (trainer + Platform), empty agent proxy allowlist, no simulator credentials,
+                # and fail-closed refusal when ALK_HOSTED_EGRESS_UNRESTRICTED is enabled.
+                if bool(getattr(settings, "ALK_HOSTED_EGRESS_UNRESTRICTED", False)):
+                    raise HostedHarnessError(
+                        "cli_harness_unrestricted_egress_refused",
+                        "CLI harness runs require sandbox egress enforcement; disable "
+                        "ALK_HOSTED_EGRESS_UNRESTRICTED.",
+                        status_code=422,
+                    )
+                allowed_domains = _normalize_egress_domains(
+                    [h for h in (policy_host, platform_host) if h]
+                )
+                simulator_only_hosts = set(allowed_domains)
+                simulator_env = {}
+                secrets_map = {
                     name: value
                     for name, value in secrets_map.items()
-                    if not _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+                    if name == POLICY_SECRET_ALIAS
                 }
-            )
-            customer_egress_input = (payload.get("security") or {}).get(
-                "allowed_egress_domains"
-            ) or []
-            if isinstance(customer_egress_input, str):
-                customer_egress_input = [customer_egress_input]
-            customer_hosts = _normalize_egress_domains(customer_egress_input)
-            sim_model_secrets = {
-                name: value
-                for name, value in simulator_env.items()
-                if _is_target_model_secret(str(name).upper().removeprefix("SIMULATOR_"))
-                or _MODEL_BASE_URL_ALIAS.fullmatch(
-                    str(name).upper().removeprefix("SIMULATOR_")
+            else:
+                # The agent's model is the trainer's: the provider hosts its own keys and model base
+                # URLs would open stay closed, even when the customer lists one, so it cannot answer
+                # without the trainer. A tool's base URL (CRM_BASE_URL) and any other customer-listed
+                # host stay open, as do hosts the run itself needs at the sandbox firewall (the
+                # trainer's, the simulator's providers and gateway, Platform).
+                # The agent's own target_provider model keys are left out of secrets.json, and the
+                # agent process's egress allowlist drops simulator-only provider/gateway/Vertex hosts.
+                simulator_hosts = _provider_egress_domains(simulator_env)
+                gateway_host = _hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))
+                if gateway_host:
+                    simulator_hosts.add(gateway_host)
+                needed = simulator_hosts | {policy_host, platform_host}
+                model_secrets = {
+                    name: value
+                    for name, value in secrets_map.items()
+                    if _is_target_model_secret(name)
+                    or _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+                }
+                allowed_domains -= _provider_egress_domains(model_secrets) - needed
+                if policy_host:
+                    allowed_domains.add(policy_host)
+                secrets_map = {
+                    name: value
+                    for name, value in secrets_map.items()
+                    if name == POLICY_SECRET_ALIAS or not _is_target_model_secret(name)
+                }
+                kept_agent_hosts = _provider_egress_domains(
+                    {
+                        name: value
+                        for name, value in secrets_map.items()
+                        if not _MODEL_BASE_URL_ALIAS.fullmatch(str(name).upper())
+                    }
                 )
-            }
-            protected_model_hosts = (
-                _provider_egress_domains(model_secrets)
-                | _provider_egress_domains(sim_model_secrets)
-                | set(_model_hosts(all_secrets_map, simulator_env))
-                | {
-                    host
-                    for host in (
-                        _hostname_from_url(simulator_env.get("ALK_CLAUDE_GATEWAY_URL")),
+                customer_egress_input = (payload.get("security") or {}).get(
+                    "allowed_egress_domains"
+                ) or []
+                if isinstance(customer_egress_input, str):
+                    customer_egress_input = [customer_egress_input]
+                customer_hosts = _normalize_egress_domains(customer_egress_input)
+                sim_model_secrets = {
+                    name: value
+                    for name, value in simulator_env.items()
+                    if _is_target_model_secret(
+                        str(name).upper().removeprefix("SIMULATOR_")
                     )
-                    if host
+                    or _MODEL_BASE_URL_ALIAS.fullmatch(
+                        str(name).upper().removeprefix("SIMULATOR_")
+                    )
                 }
-            )
-            protected_model_hosts.update(
-                host
-                for host in simulator_hosts | kept_agent_hosts | customer_hosts
-                if _is_model_api_host(host)
-            )
-            simulator_only_hosts = (
-                {host for host in simulator_hosts if host}
-                - (kept_agent_hosts - protected_model_hosts)
-                - (customer_hosts - protected_model_hosts)
-                - ({policy_host} if policy_host else set())
-            )
+                protected_model_hosts = (
+                    _provider_egress_domains(model_secrets)
+                    | _provider_egress_domains(sim_model_secrets)
+                    | set(_model_hosts(all_secrets_map, simulator_env))
+                    | {
+                        host
+                        for host in (
+                            _hostname_from_url(
+                                simulator_env.get("ALK_CLAUDE_GATEWAY_URL")
+                            ),
+                        )
+                        if host
+                    }
+                )
+                protected_model_hosts.update(
+                    host
+                    for host in simulator_hosts | kept_agent_hosts | customer_hosts
+                    if _is_model_api_host(host)
+                )
+                simulator_only_hosts = (
+                    {host for host in simulator_hosts if host}
+                    - (kept_agent_hosts - protected_model_hosts)
+                    - (customer_hosts - protected_model_hosts)
+                    - ({policy_host} if policy_host else set())
+                )
         # Validate customer inputs independently so their existing API-level cap and
         # private-host protection remain fail-closed; the resolved cap is checked
         # after wildcard minimization and provider/connector additions.
@@ -6974,7 +7003,7 @@ class HostedHarnessGateway:
         # so it takes neither the package hosts nor their cap. A failure is recorded at the
         # launch stage below.
         install_egress_error: HostedHarnessError | None = None
-        if installs_agent_packages and not certify and not unrestricted:
+        if installs_agent_packages and not certify and not unrestricted and not is_cli_harness:
             try:
                 allowed_domains = _with_package_install_egress(
                     allowed_domains, max_domains=self.client.max_egress_domains
@@ -6986,7 +7015,7 @@ class HostedHarnessGateway:
         # the document exactly as they were.
         # A run that fails at launch plans no export, so no hidden project or key is made
         # for it.
-        if install_egress_error is not None:
+        if install_egress_error is not None or is_cli_harness:
             export_plan = _ExportPlan()
         else:
             export_plan = _plan_observability_export(
@@ -7238,12 +7267,13 @@ class HostedHarnessGateway:
 
             # Mint after stale-attempt cleanup and slot/stop checks so deferrals do not
             # orphan keys and superseded cleanup cannot revoke this attempt's key.
-            simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
-                simulator_env,
-                run_id=ephemeral_key_run_id,
-                ttl_seconds=ttl_seconds,
-                extra_models=(hosted_agent_model,) if hosted_agent_model else (),
-            )
+            if not is_cli_harness:
+                simulator_env, minted_key_id = _mint_ephemeral_sandbox_key(
+                    simulator_env,
+                    run_id=ephemeral_key_run_id,
+                    ttl_seconds=ttl_seconds,
+                    extra_models=(hosted_agent_model,) if hosted_agent_model else (),
+                )
 
             # Phase B: Create provider sandbox before registering attempt so 429 burns 0 attempts.
             sandbox = None
@@ -7780,7 +7810,8 @@ class HostedHarnessGateway:
                     ).encode(),
                     authoring_secrets_path,
                 )
-            simulator_env["ALK_SIMULATOR_FUNDING"] = "platform"
+            if not is_cli_harness:
+                simulator_env["ALK_SIMULATOR_FUNDING"] = "platform"
             sandbox.fs.upload_file(
                 json.dumps(
                     simulator_env, sort_keys=True, separators=(",", ":")

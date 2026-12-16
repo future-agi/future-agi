@@ -34,6 +34,12 @@ export const WORKSPACE_TABS = [
     icon: "solar:play-circle-linear",
     badge: "runs",
   },
+  // Shown when rl-access indicates the environment is locked for trainers.
+  {
+    id: "training",
+    label: "Training",
+    icon: "solar:graph-up-linear",
+  },
   // Shown only once the environment has a fix (Fix my agent).
   {
     id: "improvements",
@@ -73,7 +79,7 @@ export const WORKSPACE_TAB_GROUPS = [
   {
     id: "runs",
     label: "Runs",
-    children: ["runs", "improvements"],
+    children: ["runs", "training", "improvements"],
     badge: "runs",
   },
   // Shown only when the environment has versioning switched on.
@@ -1397,6 +1403,8 @@ export const BUILD_QUESTION_COPY = {
 
 export const TAB_UNAVAILABLE_COPY = {
   runs: "Runs opens once this environment has a run. Showing the Overview.",
+  training:
+    "Training opens once this environment is locked for trainers. Showing the Overview.",
   improvements:
     "Epochs opens once an Epoch has run here. Showing the Overview.",
   versions: "History is off for this environment. Showing the Overview.",

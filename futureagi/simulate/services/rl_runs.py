@@ -40,7 +40,7 @@ from simulate.models import (
 )
 from simulate.models.chat_message import ChatMessageModel
 from simulate.models.harness_versioning import HarnessLockedVersion, TaskSplit
-from simulate.services import rl_sessions
+from simulate.services import rl_harness, rl_sessions
 from simulate.services.harness_environment import environment_name
 from simulate.services.harness_versioning.locked_versions import locked_version_splits
 from simulate.services.hosted_harness import TERMINAL_JOB_STATES, HostedHarnessError
@@ -75,6 +75,8 @@ TRAINER_POLICY_UNREACHABLE_MESSAGE = (
 )
 # A receipt scored under another definition than ours: its verdict is not our reward.
 REWARD_DEFINITION_MISMATCH = "reward_definition_mismatch"
+# A harness run whose receipt did not record a CLI harness execution (e.g. older ALK ran own agent).
+HARNESS_NOT_RUN = "harness_not_run"
 _POLICY_SECRET_PREFIX = "rl-policy:"
 # Source kinds whose code we run in the sandbox. ``remote`` is an HTTP endpoint and ``provider``
 # a provider-hosted agent, whose model we cannot reach.
@@ -161,6 +163,49 @@ def _require_eligible(environment: HostedHarnessJob) -> None:
         + ", so it cannot be run as one.",
         422,
     )
+
+
+def _require_harness_eligible(environment: HostedHarnessJob) -> None:
+    """Refuse a CLI-harness Path B run when the flag is off or the environment is not an
+    eligible coding benchmark (container_shell, repo_patch_swe, or harbor_bundle; never CTF)."""
+    if not getattr(settings, "RL_CLI_HARNESS", False):
+        raise _refuse(
+            "cli_harness_unavailable",
+            "Multi-harness Path B runs are not enabled for this deployment.",
+            422,
+        )
+    from simulate.services.public_benchmarks import benchmark_release_metadata
+
+    meta = benchmark_release_metadata(environment)
+    if meta is None:
+        raise _refuse(
+            "harness_environment_ineligible",
+            "CLI harness runs require a locked coding benchmark environment "
+            "(container_shell, repo_patch_swe, or harbor_bundle).",
+            422,
+        )
+    benchmark_id = str(meta.get("benchmark_id") or "").strip().lower()
+    category = str(meta.get("category") or "").strip().lower()
+    runner_kind = str(meta.get("runner_kind") or "").strip().lower()
+    world_runtime = str(meta.get("world_runtime") or "").strip().lower()
+    if (
+        benchmark_id in rl_harness.EXCLUDED_BENCHMARK_IDS
+        or "ctf" in benchmark_id
+        or category == "ctf"
+        or "ctf" in world_runtime
+    ):
+        raise _refuse(
+            "harness_ctf_unsupported",
+            "CLI harness runs do not support CTF benchmarks.",
+            422,
+        )
+    if runner_kind not in rl_harness.ELIGIBLE_RUNNER_KINDS:
+        raise _refuse(
+            "harness_environment_ineligible",
+            f"CLI harness runs support container_shell, repo_patch_swe, and harbor_bundle "
+            f"benchmarks; this environment uses {runner_kind or 'unknown'!r}.",
+            422,
+        )
 
 
 def _lock_matches_digest(lock: HarnessLockedVersion, release_digest: str) -> bool:
@@ -337,7 +382,11 @@ def start_run(
     for task in task_specs or ():
         rl_sessions.require_train_task(roster, task)
     environment = lock.environment
-    _require_eligible(environment)
+    harness = body.get("harness")
+    if harness is not None:
+        _require_harness_eligible(environment)
+    else:
+        _require_eligible(environment)
     # Its calls bill as a simulation's do (the run's usage reports); out of credits, it never starts.
     rl_sessions.require_rl_usage(lock, environment.organization_id)
     platform_base_url = public_base_url(request, error_status=503)
@@ -397,6 +446,20 @@ def start_run(
         # The key that started it: disabling or deleting it stops the run.
         "rl_api_key_id": _key_id(request),
     }
+    if harness is not None:
+        selected_tasks = (
+            list(task_specs)
+            if task_specs
+            else sorted(
+                key for key, split_name in roster.items() if split_name == TaskSplit.TRAIN
+            )
+        )
+        harness_assignments = rl_harness.assignments(
+            selected_tasks, roster, harness["names"], trials
+        )
+        extra_metadata["cli_harness"] = rl_harness.build_cli_harness_metadata(
+            harness, harness_assignments
+        )
     if training_run is not None:
         extra_metadata["training_run_id"] = str(training_run.id)
         extra_metadata["training_run"] = training_run.name
@@ -652,6 +715,31 @@ def reward(
     return REWARDS.get(status), None
 
 
+def receipt_reward(
+    run: HostedHarnessJob, receipt: Any
+) -> tuple[float | None, str | None]:
+    """Unified reward calculation for a receipt, enforcing ``harness_not_run`` when the run
+    requested a CLI harness and the receipt reports none."""
+    if receipt is None:
+        return None, None
+    body = receipt.body or {}
+    call = body.get("call") or {}
+    cli_harness_requested = bool(
+        ((run.payload or {}).get("metadata") or {}).get("cli_harness")
+    )
+    if cli_harness_requested and receipt.status in REWARDS:
+        cli_meta = call.get("cli_harness")
+        if not isinstance(cli_meta, Mapping) or not str(
+            cli_meta.get("harness") or ""
+        ).strip():
+            return None, HARNESS_NOT_RUN
+    return reward(
+        receipt.status,
+        call.get("policy_calls"),
+        call.get("reward_definition"),
+    )
+
+
 def _provenance(run: HostedHarnessJob, task: str) -> dict[str, Any]:
     """What was scored: the locked environment and suite versions, by content hash."""
     lock = _locked(run)
@@ -705,6 +793,9 @@ def _episode(
         "grading": None,
         "transcript": None,
         "policy_calls": None,
+        "harness": None,
+        "tool_calls": None,
+        "stop_reason": None,
     }
     if receipt is None:
         return episode
@@ -739,12 +830,16 @@ def _episode(
     )
     policy_calls = call.get("policy_calls")
     reward_definition = call.get("reward_definition")
-    value, code = reward(receipt.status, policy_calls, reward_definition)
+    value, code = receipt_reward(run, receipt)
+    harness_name, tool_calls_count, stop_reason = rl_harness.episode_harness_info(body)
     episode.update(
         attempt_number=attempt_number,
         attempt_id=attempt_id,
         reward=value,
         policy_calls=policy_calls,
+        harness=harness_name,
+        tool_calls=tool_calls_count,
+        stop_reason=stop_reason,
         grading={
             "graded": value is not None,
             "status": receipt.status,
@@ -1269,10 +1364,7 @@ def _attempt_status(
     receipt = getattr(execution, "receipt", None)
     value = None
     if receipt is not None:
-        call = (receipt.body or {}).get("call") or {}
-        value, _ = reward(
-            receipt.status, call.get("policy_calls"), call.get("reward_definition")
-        )
+        value, _ = receipt_reward(run, receipt)
     if value is not None:
         return "complete", value, None
     # A cancelled run's unfinished episodes also get a receipt with no reward: the cancel,
@@ -1365,6 +1457,7 @@ def attempt_rows(
 
 
 __all__ = [
+    "HARNESS_NOT_RUN",
     "POLICY_NOT_CALLED",
     "POLICY_NOT_ROUTED",
     "POLICY_NOT_ROUTED_MESSAGE",
@@ -1380,6 +1473,7 @@ __all__ = [
     "forget_ended_policy_keys",
     "policy_launch",
     "policy_model",
+    "receipt_reward",
     "reward",
     "run_of",
     "run_view",

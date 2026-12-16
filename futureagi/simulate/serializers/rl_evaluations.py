@@ -5,7 +5,7 @@ only once terminal); the split is not a field."""
 from rest_framework import serializers
 
 from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
-from simulate.serializers.rl_runs import RlReleaseRefSerializer
+from simulate.serializers.rl_runs import RlHarnessSerializer, RlReleaseRefSerializer
 
 
 class RlEvaluationPolicySerializer(serializers.Serializer):
@@ -38,6 +38,19 @@ class RlEvaluationRequestSerializer(serializers.Serializer):
     agent_prompt = serializers.CharField(
         required=False, allow_blank=True, max_length=8000
     )
+    harness = RlHarnessSerializer(required=False, allow_null=True)
+
+
+class RlEvaluationPerHarnessSerializer(serializers.Serializer):
+    graded = serializers.IntegerField()
+    passed = serializers.IntegerField()
+    failed = serializers.IntegerField()
+    ungraded = serializers.IntegerField()
+    pass_rate = serializers.FloatField(allow_null=True)
+    pass_rate_wilson_95 = serializers.ListField(
+        child=serializers.FloatField(), allow_null=True
+    )
+    mean_tool_calls = serializers.FloatField(allow_null=True)
 
 
 class RlEvaluationProvenanceSerializer(serializers.Serializer):
@@ -75,6 +88,13 @@ class RlEvaluationSerializer(serializers.Serializer):
     pass_rate = serializers.FloatField(allow_null=True)
     pass_rate_wilson_95 = serializers.ListField(
         child=serializers.FloatField(), allow_null=True
+    )
+    mean_reward = serializers.FloatField(required=False, allow_null=True)
+    harnesses = serializers.ListField(
+        child=serializers.CharField(), required=False, default=list
+    )
+    per_harness = serializers.DictField(
+        child=RlEvaluationPerHarnessSerializer(), required=False, allow_null=True
     )
     coverage_too_low = serializers.BooleanField()
     limited_validation = serializers.BooleanField()
