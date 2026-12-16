@@ -81,18 +81,19 @@ class AgentccGuardrailPolicyViewSet(
             policy = save()
             config = get_or_create_org_config(org)
             global_write = "global" in (old_scope, new_scope)
-            # Refuse creating or turning on a Future AGI check without a Protect
-            # Template where push runs it. Only this policy's rows are
-            # rewritten, and they must be stored before the sync reads them.
-            saved_checks = copy.deepcopy(policy.checks)
-            prepare_key_policy_eval_ids(policy, before)
-            if global_write:
-                # The active config holds the org-wide checks that ran.
-                prepare_global_policy_eval_ids(
-                    org.pk, policy, config.guardrails, before=before
-                )
-            if policy.checks != saved_checks:
-                policy.save(update_fields=["checks", "updated_at"])
+            if isinstance(policy, AgentccGuardrailPolicy):
+                # Refuse creating or turning on a Future AGI check without a Protect
+                # Template where push runs it. Only this policy's rows are
+                # rewritten, and they must be stored before the sync reads them.
+                saved_checks = copy.deepcopy(policy.checks)
+                prepare_key_policy_eval_ids(policy, before)
+                if global_write:
+                    # The active config holds the org-wide checks that ran.
+                    prepare_global_policy_eval_ids(
+                        org.pk, policy, config.guardrails, before=before
+                    )
+                if policy.checks != saved_checks:
+                    policy.save(update_fields=["checks", "updated_at"])
             if global_write:
                 # Never push from inside the transaction. The global sync only
                 # updates the active config; validation may still reject it.
@@ -370,8 +371,14 @@ class AgentccGuardrailPolicyViewSet(
                 if config is False:
                     return False
                 validate_org_config(config)
-            # Never push from inside the transaction.
-            synced = push_org_config(str(org.id), config)
+            # Never push from inside the transaction. Deliver the active version
+            # under its lock so a newer version committed after this sync wins.
+            try:
+                synced, pushed = push_active_org_config(org, push_org_config)
+            except ActiveVersionConflictError:
+                synced = False
+            else:
+                synced = synced and pushed == config.version
             if synced:
                 logger.info(
                     "guardrail_sync_success",
