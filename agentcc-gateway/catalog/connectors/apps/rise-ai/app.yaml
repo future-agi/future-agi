@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "rise-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Rise.ai"
 description: "Ecommerce gift card, store credit, and branded loyalty wallet platform for DTC merchants."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.rise.ai/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.rise.ai/"

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "clerk"
-version: "1.0.0"
+version: "1.0.1"
 name: "Clerk"
 description: "Manage application users, B2B organizations, and invitations via the Clerk Backend REST API v1."
 vendor:
@@ -20,7 +20,8 @@ tags:
 docsUrl: "https://clerk.com/docs/reference/backend-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://clerk.com/docs/reference/backend-api"

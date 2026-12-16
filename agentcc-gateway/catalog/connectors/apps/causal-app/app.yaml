@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "causal-app"
-version: "1.0.0"
+version: "1.0.1"
 name: "Causal"
 description: "Interactive financial and operational scenario modeling with live warehouse sync."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.causal.app"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.causal.app"

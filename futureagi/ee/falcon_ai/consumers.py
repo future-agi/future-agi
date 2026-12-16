@@ -69,10 +69,11 @@ MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
 ATTACHMENT_READ_TIMEOUT_SECONDS = 10
 ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
 _ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
-# Bounded global pool plus per-organization concurrency cap so slow reads for
-# one organization cannot exhaust the pool for other organizations.
+# Bounded global pool plus per-organization and per-socket concurrency caps so
+# slow reads for one socket or organization cannot exhaust the pool for others.
 ATTACHMENT_READ_MAX_WORKERS = 16
 MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG = 4
+MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET = 2
 _ATTACHMENT_READ_EXECUTOR = ThreadPoolExecutor(
     max_workers=ATTACHMENT_READ_MAX_WORKERS, thread_name_prefix="falcon-attachment"
 )
@@ -1066,11 +1067,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return
         rows: list[QuerySet[Any]] = []
         token: QuerySet[Any] | None = None
-        if getattr(self, "scope", {}).get("auth_scope") is not None:
-            # The ASGI scope is untyped; the lookup takes whatever id it carries.
-            auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
-            if auth_token_id is not None:
-                token = AuthToken.objects.filter(pk=auth_token_id)
+        scope = getattr(self, "scope", {}) or {}
+        # The ASGI scope is untyped; the lookup takes whatever id it carries.
+        auth_token_id: Any = scope.get("auth_token_id")
+        if auth_token_id is not None:
+            token = AuthToken.objects.filter(pk=auth_token_id)
+            if scope.get("auth_scope") is not None:
                 idp_id = token.values_list("origin_idp_id", flat=True).first()
                 rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
         org_id = self.organization_id or (
@@ -1743,13 +1745,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         )
             await database_sync_to_async(stream_buffer.set_status)("error")
             try:
-                await self.send_json(
+                await buffered_send(
                     {
                         "type": "error",
                         "data": {
                             "error": (
-                                "An internal error occurred while processing your request. "
-                                "Please try again."
+                                "An internal error occurred and the response could not be completed. "
+                                "Any text shown is partial. Please retry."
                             ),
                             "conversation_id": conversation_id,
                         },
@@ -1969,10 +1971,33 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return False
         if not organization_membership_is_active(user.id, org_id):
             return False
-        if getattr(self, "scope", {}).get("auth_scope") is not None:
+        scope = getattr(self, "scope", {}) or {}
+        if scope.get("auth_scope") is not None:
             if not self._saml_sign_in_valid_now():
                 return False
+        elif scope.get("auth_token_id") is not None:
+            if not self._ordinary_sign_in_valid_now():
+                return False
         return self._workspace_allowed_now()
+
+    def _ordinary_sign_in_valid_now(self) -> bool:
+        """Whether a non-SAML socket's AuthToken row is still active for this user."""
+        from accounts.models.auth_token import AuthToken
+
+        user = self.user
+        if user is None:
+            return False
+        auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
+        if auth_token_id is None:
+            return True
+        try:
+            return AuthToken.objects.filter(
+                id=auth_token_id,
+                user_id=user.id,
+                is_active=True,
+            ).exists()
+        except (TypeError, ValueError):
+            return False
 
     def _saml_sign_in_valid_now(self) -> bool:
         """Whether the socket's SAML credential still passes the socket's rules."""
@@ -2360,6 +2385,22 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         error_type=type(exc).__name__,
                     )
 
+    def _get_socket_attachment_semaphore(
+        self, loop: asyncio.AbstractEventLoop
+    ) -> asyncio.Semaphore:
+        sem_map: (
+            weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]
+            | None
+        ) = getattr(self, "_socket_attachment_semaphores", None)
+        if sem_map is None:
+            sem_map = weakref.WeakKeyDictionary()
+            self._socket_attachment_semaphores = sem_map
+        sem = sem_map.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET)
+            sem_map[loop] = sem
+        return sem
+
     async def _await_attachment_read(self, falcon_file, deadline):
         """The image as base64 text, or None when the read fails or runs late.
 
@@ -2369,6 +2410,15 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         its response, and its result is discarded.
         """
         loop = asyncio.get_running_loop()
+        socket_sem = self._get_socket_attachment_semaphore(loop)
+        try:
+            await asyncio.wait_for(
+                socket_sem.acquire(), max(0.0, deadline - loop.time())
+            )
+        except TimeoutError as exc:
+            self._log_unreadable_attachment(falcon_file, exc)
+            return None
+
         org = getattr(self, "organization", None)
         org_key = str(
             getattr(org, "id", None)
@@ -2378,8 +2428,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         try:
             await asyncio.wait_for(org_sem.acquire(), max(0.0, deadline - loop.time()))
         except TimeoutError as exc:
+            socket_sem.release()
             self._log_unreadable_attachment(falcon_file, exc)
             return None
+        except BaseException:
+            socket_sem.release()
+            raise
 
         started = loop.create_future()
 
@@ -2395,18 +2449,23 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 deadline=time.monotonic() + ATTACHMENT_READ_TIMEOUT_SECONDS,
             )
 
-        def _release_slot(_done_future):
+        def _release_slots(_done_future):
+            def _release():
+                org_sem.release()
+                socket_sem.release()
+
             try:
-                loop.call_soon_threadsafe(org_sem.release)
+                loop.call_soon_threadsafe(_release)
             except RuntimeError:
                 pass
 
         try:
             future = _ATTACHMENT_READ_EXECUTOR.submit(read)
-        except Exception:
+        except BaseException:
             org_sem.release()
+            socket_sem.release()
             raise
-        future.add_done_callback(_release_slot)
+        future.add_done_callback(_release_slots)
         try:
             await asyncio.wait_for(started, max(0.0, deadline - loop.time()))
             timeout = min(
