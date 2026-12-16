@@ -306,6 +306,8 @@ async def _convert_audio_url_to_s3_async_with_size(
                 None, assert_url_host_public, audio_url
             )
 
+        from tfc.utils.storage_client import storage_endpoint_address
+
         # Async download
         audio_bytes = await download_audio_from_url_async(
             audio_url,
@@ -314,6 +316,7 @@ async def _convert_audio_url_to_s3_async_with_size(
             call_id=auth_call_id,
             artifact_type=artifact_type,
             pinned=True,
+            refuse_address=storage_endpoint_address,
         )
         object_key = _rehost_object_key(
             object_key_base, _detected_audio_extension(audio_bytes)
@@ -471,6 +474,8 @@ def convert_audio_url_to_s3_sync(
             if not audio_url:
                 return "", 0
             # Unauthenticated sync download via shared outbound URL guard with size limit
+            from tfc.utils.storage_client import storage_endpoint_address
+
             try:
                 response = safe_fetch(
                     audio_url,
@@ -478,6 +483,7 @@ def convert_audio_url_to_s3_sync(
                     timeout=DOWNLOAD_TIMEOUT,
                     follow_redirects=True,
                     max_bytes=MAX_AUDIO_FILE_SIZE,
+                    refuse_address=storage_endpoint_address,
                 )
             except BodyTooLarge as exc:
                 raise ValueError(

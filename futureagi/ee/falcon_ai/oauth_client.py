@@ -26,9 +26,14 @@ from ee.falcon_ai.credentials import (
     encrypt_falcon_token,
     require_persistent_key,
 )
-from ee.falcon_ai.mcp_proxy import check_connector_call_address, on_future_agi_cloud
+from ee.falcon_ai.mcp_proxy import (
+    ConnectorAddressRefused,
+    check_connector_call_address,
+    on_future_agi_cloud,
+)
 from ee.falcon_ai.models import ConnectorChanged, MCPConnector
 from ee.falcon_ai.oauth_registration import registration_operation, save_registration
+from tfc.utils.ssrf_guard import SsrfBlocked
 
 
 def _authorization_server_changed(previous: dict, current: dict) -> bool:
@@ -349,7 +354,9 @@ def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) ->
         previous = metadata if isinstance(metadata, dict) else {}
         metadata = discover_oauth_metadata(connector.server_url)
         connector.oauth_server_metadata = metadata
-        if _authorization_server_changed(previous, metadata):
+        # With nothing cached before, this is the first discovery, not a move:
+        # a client the owner entered for this connector is kept.
+        if previous and _authorization_server_changed(previous, metadata):
             # A different authorization server: the client registration and
             # any grant came from the previous one, so start both again.
             connector.oauth_client_id = ""
@@ -667,7 +674,7 @@ def get_valid_access_token(connector, *, before_save=None) -> str:
                         raise
         except MCPConnector.DoesNotExist:
             lost = True
-        except FalconCredentialError:
+        except (FalconCredentialError, ConnectorAddressRefused, SsrfBlocked):
             raise
         except (outbound.ResponseTooLarge, outbound.ResponseEncoded) as exc:
             logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
