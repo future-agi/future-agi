@@ -2276,3 +2276,27 @@ def test_policy_only_evaluation_returns_per_task_counts(trainer, lock, monkeypat
         "failed": 1,
         "ungraded": 1,
     }
+
+
+def test_blind_evaluation_session_never_stores_or_relays_weighted_reward(
+    trainer, lock, provider, checkpoint, kicked
+):
+    """U69: open_session_for(test_evaluation=..., weighted_reward=...) keeps '' and create_body omits it."""
+    evaluation = _evaluation(_start(trainer, {"checkpoint_id": "ckpt-u69"}))
+    playable = rl_sessions.Playable.of(lock)
+    session = rl_sessions.open_session_for(
+        playable,
+        organization=evaluation.organization,
+        api_key=None,
+        test_evaluation=evaluation,
+        weighted_reward=rl_sessions.WEIGHTED_REWARD_V1,
+    )
+    assert session.weighted_reward == ""
+    assert "weighted_reward" not in rl_sessions.create_body(
+        session, {"task_spec": "t1"}
+    )
+    # Even if forced on the model row, create_body still refuses for test_evaluation sessions.
+    session.weighted_reward = rl_sessions.WEIGHTED_REWARD_V1
+    assert "weighted_reward" not in rl_sessions.create_body(
+        session, {"task_spec": "t1"}
+    )

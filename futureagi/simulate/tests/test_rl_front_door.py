@@ -2343,3 +2343,101 @@ class TestRlAccessContract:
 
         assert ReadyRlAccessView.__doc__
         assert ReadyRlAccessView.swagger_schema is None
+
+
+class TestWeightedRewardOptIn:
+    """U64-U68, U73: weighted reward session opt-in, validation, and /create relay."""
+
+    def test_rlsession_weighted_reward_default_is_empty(self, lock):
+        session = RlSession.no_workspace_objects.create(
+            organization=lock.environment.organization,
+            locked_version=lock,
+            sandbox_token="t-default",
+            last_seen_at=timezone.now(),
+            expires_at=timezone.now(),
+        )
+        assert session.weighted_reward == ""
+
+    def test_create_session_with_known_weighted_reward_stores_it(
+        self, trainer, lock, provider
+    ):
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD=rl_sessions.WEIGHTED_REWARD_V1,
+            **STREAM,
+        )
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.weighted_reward == rl_sessions.WEIGHTED_REWARD_V1
+
+    def test_create_session_with_unknown_weighted_reward_is_400_and_creates_no_row(
+        self, trainer, lock, provider
+    ):
+        before = RlSession.no_workspace_objects.count()
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD="futureagi.reward.weighted_subgoals.v9",
+        )
+        assert resp.status_code == 400
+        assert resp.json()["error"] == "weighted_reward_invalid"
+        assert RlSession.no_workspace_objects.count() == before
+
+    @pytest.mark.parametrize("header_value", [None, "", "   "])
+    def test_create_session_without_or_blank_weighted_reward_defaults_empty(
+        self, trainer, lock, provider, header_value
+    ):
+        kwargs = {"HTTP_X_DEPLOYMENT": ENV, **STREAM}
+        if header_value is not None:
+            kwargs["HTTP_X_FI_WEIGHTED_REWARD"] = header_value
+        resp = trainer.post(f"{BASE}/create_session", **kwargs)
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+        session = RlSession.no_workspace_objects.get(id=sid)
+        assert session.weighted_reward == ""
+
+    def test_create_relays_session_weighted_reward_and_record_start_does_not_receive_it(
+        self, trainer, lock, provider, monkeypatch
+    ):
+        resp = trainer.post(
+            f"{BASE}/create_session",
+            HTTP_X_DEPLOYMENT=ENV,
+            HTTP_X_FI_WEIGHTED_REWARD=rl_sessions.WEIGHTED_REWARD_V1,
+            **STREAM,
+        )
+        assert resp.status_code == 200, _content(resp)
+        sid = dict(_events(_content(resp)))["task_id"]
+
+        seen_vetted = []
+        orig_record_start = rl_sessions.record_start
+
+        def spy_record_start(session, vetted, playable):
+            seen_vetted.append(dict(vetted))
+            return orig_record_start(session, vetted, playable)
+
+        monkeypatch.setattr(rl_sessions, "record_start", spy_record_start)
+
+        created = _create(trainer, sid, {"split": "train", "index": 0})
+        assert created.status_code == 200, created.content
+        assert (
+            provider.server.created["weighted_reward"] == rl_sessions.WEIGHTED_REWARD_V1
+        )
+        assert seen_vetted and "weighted_reward" not in seen_vetted[0]
+
+    def test_create_drops_client_weighted_reward_when_session_did_not_ask(
+        self, trainer, lock, provider
+    ):
+        sid = _open(trainer)
+        created = _create(
+            trainer,
+            sid,
+            {
+                "split": "train",
+                "index": 0,
+                "weighted_reward": rl_sessions.WEIGHTED_REWARD_V1,
+            },
+        )
+        assert created.status_code == 200, created.content
+        assert "weighted_reward" not in provider.server.created
