@@ -3,7 +3,6 @@ import {
   Box,
   Button,
   Divider,
-  Drawer,
   IconButton,
   Typography,
 } from "@mui/material";
@@ -24,7 +23,7 @@ import { enqueueSnackbar } from "src/components/snackbar";
 import { ShowComponent } from "src/components/show";
 import { PersonaChatSettings } from "src/sections/persona/PersonaCreateEdit/PersonaChatSettings";
 import { AGENT_TYPES } from "src/sections/agents/constants";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const EditPersonaForm = ({
   editPersona,
@@ -147,15 +146,16 @@ const EditPersona = ({
 }) => {
   const simulationType =
     params?.colDef?.col?.metadata?.simulationType ?? AGENT_TYPES.VOICE;
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
-      open={open}
-      onClose={onClose}
-      sx={coveredDrawerSx(covered)}
-    >
-      <Box sx={{ width: "700px", height: "100vh", position: "relative" }}>
+    <SideDrawer size="lg" open={open} onClose={onClose}>
+      <Box
+        sx={{
+          width: "700px",
+          maxWidth: "100%",
+          height: "100vh",
+          position: "relative",
+        }}
+      >
         <IconButton
           onClick={onClose}
           sx={{
@@ -177,7 +177,7 @@ const EditPersona = ({
           />
         )}
       </Box>
-    </Drawer>
+    </SideDrawer>
   );
 };
 

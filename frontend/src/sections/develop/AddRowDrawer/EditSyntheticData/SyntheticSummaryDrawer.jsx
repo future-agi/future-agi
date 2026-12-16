@@ -4,7 +4,6 @@ import {
   Button,
   DialogContent,
   Divider,
-  Drawer,
   IconButton,
   Skeleton,
   Stack,
@@ -26,7 +25,7 @@ import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import { useDatasetOriginStore } from "../../../develop-detail/states";
 import CustomDialog from "../../../develop-detail/Common/CustomDialog/CustomDialog";
 import { getDatasetQueryOptions } from "src/api/develop/develop-detail";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const titleProps = {
   variant: "s1",
@@ -318,23 +317,17 @@ export default function SyntheticSummaryDrawer() {
     });
   }, [setOpenConfirmEdit, setOpenEditDrawer, setOpenSummaryDrawer]);
 
-  const covered = useDrawerCovered(openSummaryDrawer);
   return (
     <>
-      <Drawer
-        anchor="right"
+      <SideDrawer
+        size="sm"
         open={openSummaryDrawer}
-        sx={coveredDrawerSx(covered)}
         onClose={() => setOpenSummaryDrawer(false)}
         PaperProps={{
           sx: {
             height: "100vh",
             position: "fixed",
             zIndex: 10,
-            borderRadius: "0px !important",
-            backgroundColor: "background.paper",
-            minWidth: "480px",
-            maxWidth: "480px",
           },
         }}
         ModalProps={{
@@ -414,7 +407,7 @@ export default function SyntheticSummaryDrawer() {
             </Button>
           </Stack>
         </Box>
-      </Drawer>
+      </SideDrawer>
       {/* <EditSyntheticDataDrawer
         open={openEditDrawer}
         onClose={() => setOpenEditDrawer(false)}

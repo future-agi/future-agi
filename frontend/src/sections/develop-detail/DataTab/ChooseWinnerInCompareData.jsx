@@ -1,7 +1,6 @@
 import {
   Box,
   Button,
-  Drawer,
   IconButton,
   Stack,
   Typography,
@@ -17,7 +16,7 @@ import { LoadingButton } from "@mui/lab";
 import WeightSlider from "src/sections/project/ChooseWinner/WeightSlider";
 import WeightSliderSection from "src/sections/project/ChooseWinner/WeightSliderSection";
 import { enqueueSnackbar } from "notistack";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 
 const ChooseProjectExperimentWinnerDrawerChild = ({
   onClose,
@@ -191,20 +190,16 @@ const ChooseWinnerInCompareData = ({
   setIsChooseWinnerSelected,
   setDataAfterChooseWinner,
 }) => {
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={open}
-      sx={coveredDrawerSx(covered)}
       // onClose={onClose}
       PaperProps={{
         sx: {
           height: "100vh",
           position: "fixed",
           zIndex: 99,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -225,7 +220,7 @@ const ChooseWinnerInCompareData = ({
         setDataAfterChooseWinner={setDataAfterChooseWinner}
         setIsChooseWinnerSelected={setIsChooseWinnerSelected}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 

@@ -2,7 +2,6 @@ import React, { useState, useMemo, useEffect } from "react";
 import PropTypes from "prop-types";
 import {
   Box,
-  Drawer,
   IconButton,
   Typography,
   Button,
@@ -27,7 +26,7 @@ import { FormSelectField } from "src/components/FormSelectField";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import { getRequestErrorMessage } from "src/utils/errorUtils";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
+import SideDrawer from "src/components/side-drawer";
 import {
   syntheticDataColumnEventFields,
   syntheticDataEventFields,
@@ -269,21 +268,16 @@ const SyntheticDataDrawer = ({
 
   const knowledgeBaseDropdownDisabled = Boolean(knowledgeId);
 
-  const covered = useDrawerCovered(open);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size={openDescription ? "lg" : "md"}
       open={open}
-      sx={coveredDrawerSx(covered)}
       onClose={onCloseClick}
       PaperProps={{
         sx: {
           height: "100vh",
-          // width: "480px",
           position: "fixed",
           zIndex: 9999,
-          borderRadius: "8px",
-          backgroundColor: "background.paper",
         },
       }}
       ModalProps={{
@@ -492,7 +486,7 @@ const SyntheticDataDrawer = ({
         title="Confirm Action"
         message="Are you sure you want to close?"
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
