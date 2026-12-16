@@ -140,7 +140,8 @@ export function buildModelQuickstartSnippets({
     },
     cli: {
       label: "Omega CLI",
-      code: `# Stream a live response directly from your terminal
+      code: `${pyHint}
+# Stream a live response directly from your terminal
 omega chat --model "${modelId}" \\
   --temperature ${temperature} \\
   --max-tokens ${maxTokens} \\

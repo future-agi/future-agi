@@ -169,10 +169,10 @@ function ModelDetailContent({ id, data }) {
 
   const note = notPushedNote(row);
   const routesUnknown = (unverified || providersPending) && row.access === ACCESS.NONE;
-  const resolvedSnippetBase = gatewayEndpoint(data.baseUrl, {
+  const resolvedEndpoint = gatewayEndpoint(data.baseUrl, {
     hosted: data.hosted,
     deploymentModeConfirmed: data.deploymentModeConfirmed,
-  }).url;
+  });
   return (
     <GatewayPageFrame title={row.name} documentTitle={`${row.name} · Models`} back={back}>
       <Summary row={row} unverified={unverified || providersPending} />
@@ -200,13 +200,37 @@ function ModelDetailContent({ id, data }) {
       </CustomTabs>
       {routesUnknown && providersPending && <Skeleton variant="rounded" height={88} />}
       {!routesUnknown && tab === "overview" && (row.uncatalogued
-        ? <OrgServedOverview row={row} baseUrl={resolvedSnippetBase} onTryInPlayground={() => setTab(null, "try")} />
-        : <ModelOverview row={row} baseUrl={resolvedSnippetBase} onTryInPlayground={() => setTab(null, "try")} />)}
+        ? (
+          <OrgServedOverview
+            row={row}
+            baseUrl={resolvedEndpoint.url}
+            endpoint={resolvedEndpoint}
+            reportedBaseUrl={data.baseUrl}
+            hosted={data.hosted}
+            deploymentModeConfirmed={data.deploymentModeConfirmed}
+            onTryInPlayground={() => setTab(null, "try")}
+          />
+        )
+        : (
+          <ModelOverview
+            row={row}
+            baseUrl={resolvedEndpoint.url}
+            endpoint={resolvedEndpoint}
+            reportedBaseUrl={data.baseUrl}
+            hosted={data.hosted}
+            deploymentModeConfirmed={data.deploymentModeConfirmed}
+            onTryInPlayground={() => setTab(null, "try")}
+          />
+        ))}
       {!routesUnknown && tab === "try" && (
         <ModelTryIt
           row={row}
           gatewayId={data.gatewayId}
-          baseUrl={resolvedSnippetBase}
+          baseUrl={resolvedEndpoint.url}
+          endpoint={resolvedEndpoint}
+          reportedBaseUrl={data.baseUrl}
+          hosted={data.hosted}
+          deploymentModeConfirmed={data.deploymentModeConfirmed}
           state={tryState}
           onStateChange={setTryState}
           onOpenApi={() => setTab(null, "api")}
@@ -223,6 +247,8 @@ function ModelDetailContent({ id, data }) {
           gatewayId={data.gatewayId}
           row={row}
           baseUrl={data.baseUrl}
+          endpoint={resolvedEndpoint}
+          reportedBaseUrl={data.baseUrl}
           hosted={data.hosted}
           deploymentModeConfirmed={data.deploymentModeConfirmed}
           retryDeploymentMode={data.retryDeploymentMode}

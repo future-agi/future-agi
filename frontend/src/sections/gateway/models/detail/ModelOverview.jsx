@@ -24,6 +24,8 @@ import { InclusivePricingTable } from "../InclusivePriceViews";
 import useCardLayout from "../../components/useCardLayout";
 import StackedRowCards from "../../components/StackedRowCards";
 import { buildModelQuickstartSnippets, ProviderLogoBadge } from "./providerBrand";
+import GatewayEndpointAlert from "./GatewayEndpointAlert";
+import { isPlaceholderEndpoint, resolveModelEndpoint } from "./endpointResolver";
 
 const DASH = "—";
 
@@ -270,10 +272,27 @@ HeroCard.propTypes = {
   onTryInPlayground: PropTypes.func,
 };
 
-function QuickstartCodeCard({ row, baseUrl }) {
+function QuickstartCodeCard({
+  row,
+  baseUrl,
+  endpoint: endpointProp,
+  reportedBaseUrl,
+  hosted,
+  deploymentModeConfirmed,
+}) {
   const [lang, setLang] = useState("python");
   const [copied, setCopied] = useState(false);
-  const snippets = buildModelQuickstartSnippets({ modelId: row.id, baseUrl });
+  const resolvedEndpoint = resolveModelEndpoint({
+    endpoint: endpointProp,
+    baseUrl,
+    hosted,
+    deploymentModeConfirmed,
+  });
+  const showEndpointHint = isPlaceholderEndpoint(resolvedEndpoint);
+  const snippets = buildModelQuickstartSnippets({
+    modelId: row.id,
+    baseUrl: resolvedEndpoint.url,
+  });
   const current = snippets[lang];
 
   const handleCopy = () => {
@@ -352,6 +371,16 @@ function QuickstartCodeCard({ row, baseUrl }) {
       >
         {current.code}
       </Box>
+      {showEndpointHint && (
+        <Box sx={{ px: 2, pt: 1.25 }}>
+          <GatewayEndpointAlert
+            endpoint={resolvedEndpoint}
+            reportedBaseUrl={reportedBaseUrl ?? baseUrl}
+            deploymentModeConfirmed={deploymentModeConfirmed}
+            testId="quickstart-endpoint-note"
+          />
+        </Box>
+      )}
       <Box
         data-testid="quickstart-key-hint"
         sx={{
@@ -381,6 +410,10 @@ function QuickstartCodeCard({ row, baseUrl }) {
 QuickstartCodeCard.propTypes = {
   row: PropTypes.object.isRequired,
   baseUrl: PropTypes.string,
+  endpoint: PropTypes.object,
+  reportedBaseUrl: PropTypes.string,
+  hosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
 };
 
 function Pricing({ row }) {
@@ -611,12 +644,27 @@ function Capabilities({ row }) {
 
 Capabilities.propTypes = { row: PropTypes.object.isRequired };
 
-export function OrgServedOverview({ row, baseUrl, onTryInPlayground }) {
+export function OrgServedOverview({
+  row,
+  baseUrl,
+  endpoint,
+  reportedBaseUrl,
+  hosted,
+  deploymentModeConfirmed,
+  onTryInPlayground,
+}) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard row={row} baseUrl={baseUrl} />
+      <QuickstartCodeCard
+        row={row}
+        baseUrl={baseUrl}
+        endpoint={endpoint}
+        reportedBaseUrl={reportedBaseUrl}
+        hosted={hosted}
+        deploymentModeConfirmed={deploymentModeConfirmed}
+      />
       <Box
         sx={{
           display: "grid",
@@ -638,15 +686,34 @@ export function OrgServedOverview({ row, baseUrl, onTryInPlayground }) {
 OrgServedOverview.propTypes = {
   row: PropTypes.object.isRequired,
   baseUrl: PropTypes.string,
+  endpoint: PropTypes.object,
+  reportedBaseUrl: PropTypes.string,
+  hosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
   onTryInPlayground: PropTypes.func,
 };
 
-export default function ModelOverview({ row, baseUrl, onTryInPlayground }) {
+export default function ModelOverview({
+  row,
+  baseUrl,
+  endpoint,
+  reportedBaseUrl,
+  hosted,
+  deploymentModeConfirmed,
+  onTryInPlayground,
+}) {
   const routes = modelRoutes(row);
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <HeroCard row={row} onTryInPlayground={onTryInPlayground} />
-      <QuickstartCodeCard row={row} baseUrl={baseUrl} />
+      <QuickstartCodeCard
+        row={row}
+        baseUrl={baseUrl}
+        endpoint={endpoint}
+        reportedBaseUrl={reportedBaseUrl}
+        hosted={hosted}
+        deploymentModeConfirmed={deploymentModeConfirmed}
+      />
       <Box
         sx={{
           display: "grid",
@@ -674,5 +741,9 @@ export default function ModelOverview({ row, baseUrl, onTryInPlayground }) {
 ModelOverview.propTypes = {
   row: PropTypes.object.isRequired,
   baseUrl: PropTypes.string,
+  endpoint: PropTypes.object,
+  reportedBaseUrl: PropTypes.string,
+  hosted: PropTypes.bool,
+  deploymentModeConfirmed: PropTypes.bool,
   onTryInPlayground: PropTypes.func,
 };
