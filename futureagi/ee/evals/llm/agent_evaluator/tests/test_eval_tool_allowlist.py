@@ -215,7 +215,7 @@ def test_eval_connector_tools_offer_only_read_only_tools():
         output_type="Pass/Fail",
         agent_mode="auto",
         organization_id="00000000-0000-4000-8000-000000000010",
-        tools_config={"connectors": [connector_id]},
+        tools={"connectors": [connector_id]},
     )
     context = ToolContext(user=None, organization=None, workspace=None)
     fake_org = SimpleNamespace(id="00000000-0000-4000-8000-000000000010")
