@@ -20,14 +20,14 @@ export default function NavBrandRow({ showCollapse = true }) {
       direction="row"
       alignItems="center"
       justifyContent="space-between"
-      sx={{ mb: "4px", pr: 1, columnGap: "8px" }}
+      sx={{ mb: "4px", pr: "4px", columnGap: "8px" }}
       data-testid="omega-nav-brand-row"
     >
       <ProductSwitcher />
       {showCollapse && (
         <IconButton
           aria-label="Collapse sidebar"
-          size="medium"
+          size="small"
           onClick={() =>
             settings.onUpdate(
               "themeLayout",
