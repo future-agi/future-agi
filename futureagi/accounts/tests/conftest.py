@@ -76,7 +76,7 @@ def _bypass_plan_entitlement_check_for_accounts_tests():
         yield
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def deliver_reset_mail_inline(monkeypatch):
     """Exercise link issuance/confirmation without a live Temporal server."""
     from accounts.services import password_reset
