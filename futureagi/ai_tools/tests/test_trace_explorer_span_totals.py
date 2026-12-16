@@ -6,7 +6,7 @@ many spans it left out. Runs on the real database; the span store is a stub.
 """
 
 import uuid
-from types import SimpleNamespace
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,25 +18,52 @@ from ai_tools.tools.web.trace_explorer import (
     clear_context_data,
     load_context_data,
 )
+from model_hub.tests.test_eval_playground_call_recording_gate import (
+    evidence_execute_for,
+)
+from tracer.services import simulation_recordings
+from tracer.services.clickhouse.v2.span_reader import CHSpan
 
 SPAN_TOTAL = 51
 
 
 def _spans(project_id):
     """51 root spans in start-time order; only the last one is an error."""
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
     return [
-        SimpleNamespace(
+        CHSpan(
             id=f"span-{i:02d}",
             project_id=project_id,
+            trace_id="trace-1",
+            parent_span_id="",
             name=f"step-{i:02d}",
             observation_type="llm",
-            status="ERROR" if i == SPAN_TOTAL - 1 else "OK",
-            status_message="boom" if i == SPAN_TOTAL - 1 else "",
+            operation_name="chat",
+            start_time=now,
+            end_time=now,
             latency_ms=1,
             model="test-model",
+            provider="openai",
+            prompt_tokens=1,
+            completion_tokens=0,
             total_tokens=1,
             cost=0.0,
-            parent_span_id=None,
+            status="ERROR" if i == SPAN_TOTAL - 1 else "OK",
+            status_message="boom" if i == SPAN_TOTAL - 1 else "",
+            org_id=None,
+            project_version_id=None,
+            end_user_id=None,
+            trace_session_id=None,
+            prompt_version_id=None,
+            prompt_label_id=None,
+            custom_eval_config_id=None,
+            input="",
+            output="",
+            tags="[]",
+            span_events="[]",
+            metadata="{}",
+            resource_attrs="{}",
+            attributes_extra="{}",
         )
         for i in range(SPAN_TOTAL)
     ]
@@ -50,6 +77,11 @@ def session_trace(tool_context, monkeypatch):
     cm = MagicMock()
     cm.__enter__.return_value = reader
     monkeypatch.setattr("tracer.services.clickhouse.v2.get_reader", lambda: cm)
+    monkeypatch.setattr(
+        simulation_recordings,
+        "evidence_execute",
+        evidence_execute_for({"trace-1": [({}, {}, {})]}),
+    )
     eval_id = str(uuid.uuid4())
     load_context_data(eval_id, "session", {"traces": [{"id": "trace-1"}]})
     yield eval_id, reader, project
@@ -103,8 +135,8 @@ def test_larger_limit_agrees_on_trace_counts_and_omits_nothing(
     assert not capped.is_error, capped.content
     assert not full.is_error, full.content
     for result in (capped, full):
-        assert "(51 spans, 1 errors in the whole trace)" in (
-            result.content.splitlines()[0]
+        assert (
+            "(51 spans, 1 errors in the whole trace)" in result.content.splitlines()[0]
         )
         assert result.data["span_count"] == 51
         assert result.data["error_count"] == 1
