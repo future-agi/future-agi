@@ -12,6 +12,7 @@ import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
 import { semanticCloud } from "../../conversationLayout";
+import TopicMap from "../../topic/TopicMap";
 
 const decide = vi.hoisted(() => vi.fn());
 vi.mock("../../api/reviewApi", () => ({
@@ -31,6 +32,10 @@ vi.mock("../../api/topicSessionsApi", () => ({
   useTranscript: () => ({ data: null, isLoading: false }),
 }));
 vi.mock("notistack", () => ({ enqueueSnackbar: vi.fn() }));
+const reads = vi.hoisted(() => ({ map: null }));
+vi.mock("../liveApi", () => ({
+  useLiveRead: () => ({ data: reads.map, isLoading: false, isError: false }),
+}));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const day = (i) => `2026-12-${String(i + 1).padStart(2, "0")}`;
@@ -87,6 +92,8 @@ const payload = {
     cluster("Refunds", {
       size: 12480,
       lobes: [{ id: "Refunds:fail", name: "Prompt v2.4 part", size: 300 }],
+      neighbors: ["Promo code"],
+      subtopics: [{ id: "late", name: "Late refund", sessions: 7000 }],
     }),
     cluster("Promo code", { size: 9000 }),
     cluster("sug:1", {
@@ -105,7 +112,11 @@ const payload = {
     cluster("other", { kind: "other", color_index: 8, topic_id: null }),
   ],
   points: [
-    ...dots("Refunds", 12, -6, { lobe_id: "Refunds:fail" }),
+    ...dots("Refunds", 6, -6, { lobe_id: "Refunds:fail" }),
+    ...dots("Refunds", 6, -7, { sub_topic_id: "late" }).map((p) => ({
+      ...p,
+      id: `${p.id}-late`,
+    })),
     ...dots("Promo code", 10, 0),
     ...dots("sug:1", 6, 6),
     ...dots("other", 5, 3, { placed: true }),
@@ -211,6 +222,45 @@ describe("live conversation map", () => {
       within(how).getByRole("button", { name: "Group settings" }),
     );
     expect(onSettings).toHaveBeenCalled();
+  });
+
+  it("draws a topic page's topic by subtopic among its faded neighbours", () => {
+    view({ size: "topic", topicId: "Refunds" });
+    expect(
+      screen.getByRole("button", { name: "Colour by: Subtopic" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "2D" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(screen.getByText("Nearby")).toBeInTheDocument();
+    expect(screen.queryByText("Show me")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "More map options" }),
+    ).toBeNull();
+    expect(screen.getByText("12,480 sessions · 1 dot ≈ 90")).toBeVisible();
+    // Only the topic and its nearest topic are drawn.
+    expect(screen.queryByText(/Price match request/)).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Late refund, 7,000 sessions" }),
+    ).toBeInTheDocument();
+  });
+
+  it("says when a topic has no map yet", () => {
+    reads.map = { meta: { state: "ok" }, clusters: [], points: [] };
+    render(
+      <ThemeProvider theme={theme}>
+        <TopicMap
+          projectId="p1"
+          lens="want"
+          topicId="t1"
+          range={{ end: "2026-12-14T00:00:00Z" }}
+        />
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByText("Map appears when this topic finishes sorting"),
+    ).toBeInTheDocument();
   });
 
   it("opens a suggestion with the Review queue's decisions", async () => {

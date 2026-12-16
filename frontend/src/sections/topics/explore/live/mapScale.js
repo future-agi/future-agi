@@ -97,9 +97,11 @@ export function groupColor(group, lens, theme, colors = mapColors(theme)) {
   return seriesColor(theme, group.index);
 }
 
-export function colorOptions(lens, attrKeys = []) {
+export function colorOptions(lens, attrKeys = [], topicPage = false) {
   const options = [
-    { id: "topic", label: LENS_TOPIC_LABEL[lens] ?? "Topic" },
+    topicPage
+      ? { id: "subtopic", label: "Subtopic" }
+      : { id: "topic", label: LENS_TOPIC_LABEL[lens] ?? "Topic" },
     { id: "outcome", label: "How it ended" },
   ];
   if (lens === "feel")
@@ -272,6 +274,39 @@ function attrScale(groups, key, story, colors, theme) {
   };
 }
 
+// A topic page colours its topic's dots by subtopic (the biggest six, the
+// failing part's first, so it gets the strongest hue) and leaves the
+// nearby topics in the context grey.
+function subtopicScale(groups, focus, colors, theme) {
+  const own = groups.find((g) => g.topic.id === focus);
+  const tally = new Map();
+  const failing = new Map();
+  for (const p of own?.points ?? []) {
+    const id = p.subtopic?.id;
+    if (!id) continue;
+    tally.set(id, (tally.get(id) ?? 0) + weight(p));
+    if (p.lobeId) failing.set(id, (failing.get(id) ?? 0) + 1);
+  }
+  const order = [...tally.keys()].sort((a, b) => tally.get(b) - tally.get(a));
+  const byFailing = [...failing.keys()];
+  byFailing.sort((a, b) => failing.get(b) - failing.get(a));
+  const first = byFailing[0];
+  if (first) order.splice(0, 0, ...order.splice(order.indexOf(first), 1));
+  const hue = (i) => seriesColor(theme, CATEGORY_ORDER[i]);
+  const top = order.slice(0, TOP_VALUES);
+  const colorFor = new Map(top.map((id, i) => [id, hue(i)]));
+  return {
+    id: "subtopic",
+    kind: "subtopic",
+    items: [],
+    valueOf: (p) => p.subtopic?.id ?? null,
+    colorOf: (p, g) => {
+      if ((g?.topic.id ?? p.source?.id) !== focus) return colors.context;
+      return colorFor.get(p.subtopic?.id) ?? colors.other;
+    },
+  };
+}
+
 // A colour part way from `from` to `to` (hex colours), for the day ramp
 // and number ranges.
 export function mixColor(from, to, t) {
@@ -295,11 +330,17 @@ export function mixColor(from, to, t) {
  * (a gradient from the first to the last day). `colorOf(point, group)`
  * colours a dot and `valueOf(point)` names its legend item.
  */
-export function mapScale({ colorBy, lens, groups, theme, meta = {} }) {
+export function mapScale({ colorBy, lens, groups, theme, meta = {}, focus }) {
   const colors = mapColors(theme);
   const byGroup = new Map(
     groups.map((g) => [g.topic.id, groupColor(g, lens, theme, colors)]),
   );
+  // On a topic page the nearby topics stay in the context grey.
+  if (focus) {
+    for (const g of groups) {
+      if (g.topic.id !== focus) byGroup.set(g.topic.id, colors.context);
+    }
+  }
   const group = {
     id: "topic",
     kind: "group",
@@ -308,6 +349,8 @@ export function mapScale({ colorBy, lens, groups, theme, meta = {} }) {
     colorOf: (p, g) => byGroup.get(g?.topic.id ?? p.source?.id) ?? colors.other,
     groupColor: (g) => byGroup.get(g.topic.id) ?? colors.other,
   };
+  if (colorBy === "subtopic" && focus)
+    return { ...group, ...subtopicScale(groups, focus, colors, theme) };
   if (colorBy === "outcome") {
     const labels = meta.outcome_labels ?? {};
     return {

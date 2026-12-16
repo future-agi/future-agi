@@ -40,6 +40,29 @@ export function lobeRings(group) {
   return rings;
 }
 
+/**
+ * Suggestions merged from the map, until the next sort run moves their
+ * dots: each one's dots on screen, ringed (dotted), labelled "Moving into
+ * <topic>" and drawn in that topic's colour.
+ */
+export function moveRings(projected, moves) {
+  if (!moves?.length) return [];
+  const where = new Map();
+  for (const group of projected) {
+    for (const p of group.points) where.set(p.id, p);
+  }
+  const rings = [];
+  for (const move of moves) {
+    const dots = [...move.ids].map((id) => where.get(id)).filter(Boolean);
+    if (!dots.length) continue;
+    const x = dots.reduce((s, p) => s + p.x, 0) / dots.length;
+    const y = dots.reduce((s, p) => s + p.y, 0) / dots.length;
+    const r = Math.max(...dots.map((p) => Math.hypot(p.x - x, p.y - y))) + 6;
+    rings.push({ key: `move:${move.into.id}`, into: move.into, x, y, r });
+  }
+  return rings;
+}
+
 /** A group's count on its label: its exact size, else what is drawn. */
 export function groupCount(group, exact) {
   if (exact && Number.isFinite(group.topic.size)) return group.topic.size;
@@ -69,6 +92,42 @@ function priorityOf(id, kind, rank, { selected, hovered, answerId }) {
   return 60 - rank;
 }
 
+// The subtopics of a topic page's topic: one label each at the middle of
+// its dots, placed outside the topic's halo on a leader line.
+function subtopicLabels(group) {
+  const parts = new Map();
+  for (const p of group.points) {
+    if (!p.subtopic?.id || p.lobeId) continue;
+    const part = parts.get(p.subtopic.id) ?? { sub: p.subtopic, dots: [] };
+    part.dots.push(p);
+    parts.set(p.subtopic.id, part);
+  }
+  const labels = [];
+  for (const { sub, dots } of parts.values()) {
+    if (dots.length < 3) continue;
+    const x = dots.reduce((s, p) => s + p.x, 0) / dots.length;
+    const y = dots.reduce((s, p) => s + p.y, 0) / dots.length;
+    const drawn = Math.round(dots.reduce((s, p) => s + (p.sessions ?? 1), 0));
+    const count = Number.isFinite(sub.sessions) ? sub.sessions : drawn;
+    labels.push({
+      key: `sub:${sub.id}`,
+      owner: `sub:${sub.id}`,
+      kind: "sub",
+      group,
+      name: sub.name,
+      count,
+      x,
+      y,
+      r: group.radius,
+      ring: true,
+      w: labelWidth(sub.name, formatCount(count)),
+      h: 18,
+      priority: 70,
+    });
+  }
+  return labels;
+}
+
 /**
  * Who gets a label and what it says: the biggest groups (18 on the full
  * map), every suggested or sorting group, new topics, the "Show me" groups,
@@ -88,6 +147,7 @@ export function labelCandidates({
   focusLobe,
   width,
   height,
+  focusTopic,
 }) {
   const ranked = projected.filter((g) => g.topic.kind !== "other");
   ranked.sort((a, b) => (b.topic.size ?? 0) - (a.topic.size ?? 0));
@@ -118,7 +178,9 @@ export function labelCandidates({
       kind === "behaviour" && topic.shortName ? topic.shortName : topic.name;
     const extra = labelExtra(topic, count, whole);
     const w = labelWidth(name, extra) + (callout ? 12 : 0);
-    if (always || (zoom > ZOOM_ALL && inView)) {
+    // A topic page names its topic's subtopics around it, not the topic.
+    if (id === focusTopic) out.push(...subtopicLabels(group));
+    else if (always || (zoom > ZOOM_ALL && inView)) {
       out.push({
         key: id,
         owner: id,
@@ -139,7 +201,8 @@ export function labelCandidates({
       });
     }
     const parts =
-      showLobes && (zoom > ZOOM_PARTS || id === selected || focusLobe);
+      showLobes &&
+      (zoom > ZOOM_PARTS || id === selected || id === focusTopic || focusLobe);
     if (!parts) continue;
     for (const ring of group.rings ?? []) {
       if (focusLobe && ring.lobe.id !== focusLobe && id !== selected) continue;

@@ -646,6 +646,8 @@ export function MapView({
   onSettings,
   projectId,
   canWrite = false,
+  size = "full",
+  topicId = null,
 }) {
   const { days } = model;
   const theme = useTheme();
@@ -656,12 +658,14 @@ export function MapView({
     () => ({ ...model.meta, refreshed_at: model.refreshedAt ?? null }),
     [model.meta, model.refreshedAt],
   );
-  const [colorId, setMode] = useState("topic");
+  // The full map opens tilted; a topic page's map opens flat.
+  const full = size === "full";
+  const [colorId, setMode] = useState(topicId ? "subtopic" : "topic");
   const [fieldId, setFieldId] = useState("");
-  const [is3d, setIs3d] = useState(true);
+  const [is3d, setIs3d] = useState(full);
   // Dots that land on the same pixel are spread apart, keeping their ids.
   const spread = true;
-  const [camera, setCamera] = useState(HOME);
+  const [camera, setCamera] = useState(full ? HOME : FLAT);
   const [selection, setSelection] = useState({});
   const [selecting, setSelecting] = useState(false);
   const [chosen, setChosen] = useState(null);
@@ -673,6 +677,7 @@ export function MapView({
   const [focus, setFocus] = useState(null);
   const [focusLobe, setFocusLobe] = useState(null);
   const [reading, setReading] = useState(null);
+  const [moves, setMoves] = useState([]);
   const how = usePopover();
   const fly = useFlight(camera, setCamera);
   useSpin(spatial && spin && is3d, setCamera);
@@ -690,10 +695,18 @@ export function MapView({
     setMode((m) => (m === "sentiment" && lens !== "feel" ? "topic" : m));
     fly(is3d ? HOME : FLAT);
   }, [lens, fly, is3d]);
+  // A topic page draws its topic and up to three nearest topics.
+  const isFocus = (g) => g.topic.topic_id === topicId || g.topic.id === topicId;
+  const focus = topicId ? model.groups.find(isFocus) : null;
+  const focusId = focus?.topic.id ?? null;
   const sources = useMemo(() => {
     const ids = new Set(shown.map((t) => t.id));
-    return model.groups.filter((g) => ids.has(g.topic.id));
-  }, [model.groups, shown]);
+    const all = model.groups.filter((g) => ids.has(g.topic.id));
+    if (!focusId) return all;
+    const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
+    const keep = new Set([focusId, ...(near ?? []).slice(0, 3)]);
+    return all.filter((g) => keep.has(g.topic.id));
+  }, [model.groups, shown, focusId]);
   const fields = useMemo(() => mapFields(sources), [sources]);
   const versions = useMemo(
     () =>
@@ -723,9 +736,16 @@ export function MapView({
   const scale = useMemo(
     () =>
       spatial
-        ? mapScale({ colorBy: colorId, lens, groups: sources, theme, meta })
+        ? mapScale({
+            colorBy: colorId,
+            lens,
+            groups: sources,
+            theme,
+            meta,
+            focus: focusId,
+          })
         : null,
-    [spatial, colorId, lens, sources, theme, meta],
+    [spatial, colorId, lens, sources, theme, meta, focusId],
   );
   const visible = useMemo(() => {
     const result = new Map();
@@ -809,7 +829,8 @@ export function MapView({
   const drawnSessions = Math.round(
     [...visible.values()].flat().reduce((sum, p) => sum + weightOf(p), 0),
   );
-  const total = Number.isFinite(meta.total) ? meta.total : drawnSessions;
+  let total = Number.isFinite(meta.total) ? meta.total : drawnSessions;
+  if (focus && Number.isFinite(focus.topic.size)) total = focus.topic.size;
   let shownSessions = total;
   if (Number.isFinite(meta.matched)) shownSessions = meta.matched;
   if (!exact) shownSessions = drawnSessions;
@@ -828,6 +849,14 @@ export function MapView({
   const marks = scale
     ? legendMarks({ groups: sources, lens, scale, showOther, theme })
     : [];
+  // A topic page's legend keeps the one word its map needs.
+  if (focusId)
+    marks.unshift({
+      id: "nearby",
+      label: "Nearby",
+      color: status.neutral.border,
+      tip: "The nearest topics, faded",
+    });
   const home = is3d ? HOME : FLAT;
   const fit = () => {
     setFocusLobe(null);
@@ -906,13 +935,14 @@ export function MapView({
         value={colorId}
         attrKeys={meta.attr_keys ?? []}
         storyKey={meta.story_key}
+        topicPage={Boolean(focusId)}
         onChange={(next) => {
           setMode(next);
           setIsolated(null);
         }}
       />
       {dimToggle}
-      {selectButton}
+      {!focusId && selectButton}
       <Tooltip title="Fit the view (F)" arrow>
         <Button color="inherit" size="small" onClick={fit}>Fit</Button>
       </Tooltip>
@@ -927,14 +957,16 @@ export function MapView({
         hosted={Boolean(slots)}
       />
       <HowButton popover={how} />
-      <MapMore
-        showOther={showOther}
-        onShowOther={setShowOther}
-        spin={reducedMotion() ? null : { on: spin, allowed: is3d }}
-        onSpin={setSpin}
-        list={listOpen}
-        onList={setListOpen}
-      />
+      {!focusId && (
+        <MapMore
+          showOther={showOther}
+          onShowOther={setShowOther}
+          spin={reducedMotion() ? null : { on: spin, allowed: is3d }}
+          onSpin={setSpin}
+          list={listOpen}
+          onList={setListOpen}
+        />
+      )}
     </>
   );
 
@@ -1114,10 +1146,13 @@ export function MapView({
             </Stack>
           )}
           {spatial ? (
-            <ShowMe
-              highlights={meta.highlights ?? []}
-              onPick={(link) => flyTo(link.cluster_id, link.lobe_id)}
-            />
+            !focusId && (
+              <ShowMe
+                highlights={meta.highlights ?? []}
+                max={full ? 3 : 2}
+                onPick={(link) => flyTo(link.cluster_id, link.lobe_id)}
+              />
+            )
           ) : (
             <Stack
               {...row}
@@ -1175,6 +1210,9 @@ export function MapView({
               onFly={fly}
               onFit={fit}
               onPickLobe={(id, lobeId) => flyTo(id, lobeId)}
+              size={size}
+              focusTopic={focusId}
+              moves={moves}
               onOpenPoint={
                 spatial && projectId
                   ? (point, group) => setReading({ point, group })
@@ -1202,6 +1240,12 @@ export function MapView({
                 canWrite={canWrite}
                 onClose={clear}
                 onOpenTopic={onOpenTopic}
+                onMerged={(points, into) =>
+                  setMoves((now) => [
+                    ...now,
+                    { ids: new Set(points.map((p) => p.id)), into },
+                  ])
+                }
               />
             )}
             {selected && !(spatial && selected.kind === "emerging") && (
@@ -1297,6 +1341,9 @@ MapView.propTypes = {
   onSettings: PropTypes.func,
   projectId: PropTypes.string,
   canWrite: PropTypes.bool,
+  // "topic" on a topic page, with the topic (`topicId`) drawn by subtopic.
+  size: PropTypes.oneOf(["full", "card", "topic"]),
+  topicId: PropTypes.string,
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

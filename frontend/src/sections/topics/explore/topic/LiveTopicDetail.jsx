@@ -54,6 +54,7 @@ import { CLOSE_LOOP_ID } from "./CloseLoop";
 import TopicConversations from "./TopicConversations";
 import TopicFacts, { headerChips } from "./TopicFacts";
 import TopicMenu from "./TopicMenu";
+import TopicMap from "./TopicMap";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
 
 const row = {
@@ -83,9 +84,9 @@ const COMPARED = {
 // and falls-short topics read as the design does (metrics, chart, Close the
 // loop, then the breakdown); a silent failure leads with the breakdown,
 // since only behaviour shows it.
-const DEFAULT_ORDER = ["time", "loop", "cause", "bd", "subs"];
+const DEFAULT_ORDER = ["time", "loop", "cause", "bd", "map", "subs"];
 const STORY_ORDER = {
-  silent: ["bd", "time", "loop", "cause", "subs"],
+  silent: ["bd", "map", "time", "loop", "cause", "subs"],
   concentrated: DEFAULT_ORDER,
   falls_short: DEFAULT_ORDER,
   default: DEFAULT_ORDER,
@@ -1315,6 +1316,14 @@ function ScopedTopic({ cohort, filters, start, end }) {
         unit={unit}
         measureLabel={value?.label}
         silent={data.story === "silent"}
+      />
+    ),
+    map: (
+      <TopicMap
+        projectId={projectId}
+        lens={lens}
+        topicId={topicId}
+        range={range}
       />
     ),
   };

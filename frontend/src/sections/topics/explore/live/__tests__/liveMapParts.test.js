@@ -30,6 +30,7 @@ import {
   groupCount,
   labelCandidates,
   lobeRings,
+  moveRings,
 } from "../mapLayers";
 import { mapGroupings } from "../liveModel";
 
@@ -307,6 +308,19 @@ describe("labels and marks", () => {
     expect(ring).toMatchObject({ x: 102, y: 100, dots: 4 });
     expect(groupCount(failing, true)).toBe(7);
     expect(groupCount(failing, false)).toBe(8);
+  });
+
+  it("rings a merged suggestion's dots until the sort run moves them", () => {
+    const points = [
+      { id: "a", x: 10, y: 10 },
+      { id: "b", x: 30, y: 10 },
+      { id: "c", x: 500, y: 500 },
+    ];
+    const into = { id: "promo", name: "Promo code" };
+    const moves = [{ ids: new Set(["a", "b"]), into }];
+    const [ring] = moveRings([{ points }], moves);
+    expect(ring).toMatchObject({ x: 20, y: 10, r: 16, into });
+    expect(moveRings([{ points }], [])).toEqual([]);
   });
 
   it("draws recent dots hollow and keeps cards clear of the label", () => {

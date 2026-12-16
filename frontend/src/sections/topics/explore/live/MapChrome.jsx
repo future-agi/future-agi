@@ -185,11 +185,18 @@ AttributePicker.propTypes = {
 
 /** Colour by: the group, how it ended, how they felt (feelings map only),
  * any attribute (a searchable picker) or the day. */
-export function ColourBy({ lens, value, attrKeys, storyKey, onChange }) {
+export function ColourBy({
+  lens,
+  value,
+  attrKeys,
+  storyKey,
+  topicPage = false,
+  onChange,
+}) {
   const [anchor, setAnchor] = useState(null);
   const [picker, setPicker] = useState(null);
   const button = useRef(null);
-  const options = colorOptions(lens, attrKeys);
+  const options = colorOptions(lens, attrKeys, topicPage);
   const attr = value.startsWith("attr:") ? value.slice(5) : null;
   const found = options.find((o) => o.id === value) ?? options[0];
   const current = attr ? attrName(attr) : found.label;
@@ -251,6 +258,7 @@ ColourBy.propTypes = {
   value: PropTypes.string.isRequired,
   attrKeys: PropTypes.array.isRequired,
   storyKey: PropTypes.string,
+  topicPage: PropTypes.bool,
   onChange: PropTypes.func.isRequired,
 };
 

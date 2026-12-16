@@ -29,6 +29,7 @@ import {
   groupCount,
   labelCandidates,
   lobeRings,
+  moveRings,
   wholeLobe,
 } from "./live/mapLayers";
 import { mapColors } from "./live/mapScale";
@@ -226,6 +227,9 @@ function labelLocations(groups, width, height, selected) {
   return boxes;
 }
 
+// The smaller maps' canvas heights: an Explore card and a topic page.
+const SMALL = { card: 348, topic: 288 };
+
 // The groups in size order, for Tab and Shift-Tab.
 const sizeOf = (group) => group.topic.size ?? group.points.length;
 const bySize = (groups) => [...groups].sort((a, b) => sizeOf(b) - sizeOf(a));
@@ -257,6 +261,9 @@ export default function ConversationPlot({
   onFit,
   onPickLobe,
   onOpenPoint,
+  size = "full",
+  focusTopic = null,
+  moves = null,
 }) {
   const theme = useTheme();
   const surface = useRef(null);
@@ -305,6 +312,20 @@ export default function ConversationPlot({
   const groupColor = (group) =>
     scale?.groupColor?.(group) ?? seriesColor(theme, group.index);
   const hovered = hover?.group?.topic.id;
+  // Merged suggestions, until the sort run moves them: their dots take the
+  // target topic's colour inside a dotted ring.
+  const moving = useMemo(
+    () => moveRings(projected, moves),
+    [projected, moves],
+  );
+  const movedTo = useMemo(() => {
+    const out = new Map();
+    for (const move of moves ?? []) {
+      const target = projected.find((g) => g.topic.topic_id === move.into.id);
+      for (const id of move.ids) out.set(id, target);
+    }
+    return out;
+  }, [projected, moves]);
   const labels = useMemo(() => {
     if (compact) return projected.slice(0, 24).map((group) => ({ group }));
     if (!spatial) return labelLocations(projected, width, height, selected);
@@ -326,6 +347,8 @@ export default function ConversationPlot({
     const plain = !selected && !isolated;
     const candidates = labelCandidates({
       projected,
+      mode: size,
+      focusTopic,
       zoom: camera.zoom,
       selected,
       hovered,
@@ -337,6 +360,23 @@ export default function ConversationPlot({
       width,
       height,
     }).map((c) => ({ ...c, remember: plain && c.remember }));
+    for (const ring of moving) {
+      const name = `Moving into ${ring.into.name}`;
+      candidates.push({
+        key: ring.key,
+        owner: ring.key,
+        kind: "move",
+        group: { topic: { id: ring.key, name, flags: {} } },
+        name,
+        x: ring.x,
+        y: ring.y,
+        r: ring.r,
+        ring: true,
+        w: name.length * 6.8 + 10,
+        h: 18,
+        priority: 85,
+      });
+    }
     return placeLabels(candidates, obstacles, width, height, memo.current);
   }, [
     compact,
@@ -353,6 +393,9 @@ export default function ConversationPlot({
     showLobes,
     focusLobe,
     isolated,
+    size,
+    focusTopic,
+    moving,
   ]);
   const crosshair = projected
     .find((g) => g.topic.id === selected)
@@ -488,6 +531,7 @@ export default function ConversationPlot({
     });
   };
   const pickLabel = (label) => {
+    if (label.kind === "sub" || label.kind === "move") return;
     if (label.lobe && onPickLobe) onPickLobe(label.owner, label.lobe.id);
     else onPick(label.owner);
   };
@@ -499,10 +543,24 @@ export default function ConversationPlot({
   const fill = theme.palette.mode === "dark" ? 0.62 : 1;
   const opacityOf = (p) => {
     if (isolated && !isolated.has(scale?.valueOf(p))) return 0.12;
+    // A topic page fades the nearby topics around its own.
+    if (focusTopic && p.source?.id !== focusTopic) return 0.3;
     if (p.entering && motion) return 0.85 * motion.progress;
     return 0.85;
   };
+  const dotColor = (p, group, color) => {
+    const target = movedTo.get(p.id);
+    if (target && scale?.id === "topic") return groupColor(target);
+    return scale?.colorOf(p, group) ?? color;
+  };
+  const dimmed = (label) =>
+    (Boolean(selected) && label.owner !== selected) ||
+    (Boolean(focusTopic) && label.kind === "group");
   const dotSize = (group) => Math.max(3, Math.min(7, 4 * group.scale));
+  let canvas = spatial
+    ? "clamp(370px, 51vh, 610px)"
+    : "clamp(340px, 48vh, 540px)";
+  if (SMALL[size]) canvas = SMALL[size];
   const hoverAvoid = hover?.avoid;
   const leads = spatial && !compact ? labels.filter((label) => label.lead) : [];
   const unitMany = meta.unit_label?.many ?? "sessions";
@@ -522,10 +580,8 @@ export default function ConversationPlot({
         minWidth: 0,
         position: "relative",
         overflow: "hidden",
-        minHeight: { xs: 340, md: spatial ? 450 : 410 },
-        height: spatial
-          ? "clamp(370px, 51vh, 610px)"
-          : "clamp(340px, 48vh, 540px)",
+        minHeight: SMALL[size] ?? { xs: 340, md: spatial ? 450 : 410 },
+        height: canvas,
         "&:focus-visible": {
           outline: (t) => `2px solid ${t.palette.border.focus}`,
           outlineOffset: -2,
@@ -694,13 +750,26 @@ export default function ConversationPlot({
                 ))}
               <MapDots
                 points={group.points}
-                colorOf={(p) => scale?.colorOf(p, group) ?? color}
+                colorOf={(p) => dotColor(p, group, color)}
                 size={dotSize(group)}
                 opacityOf={opacityOf}
               />
             </g>
           );
         })}
+        {moving.map((ring) => (
+          <circle
+            key={ring.key}
+            cx={ring.x}
+            cy={ring.y}
+            r={ring.r}
+            fill="none"
+            stroke={theme.palette.text.disabled}
+            strokeWidth={1.25}
+            strokeDasharray="0.5 3"
+            strokeLinecap="round"
+          />
+        ))}
         {box && selecting && (
           <rect
             {...box}
@@ -726,7 +795,7 @@ export default function ConversationPlot({
             key={label.key}
             label={label}
             unit={unitMany}
-            dim={Boolean(selected) && label.owner !== selected}
+            dim={dimmed(label)}
             selecting={selecting}
             onHover={hoverLabel}
             onClick={() => pickLabel(label)}
@@ -923,4 +992,9 @@ ConversationPlot.propTypes = {
   onFit: PropTypes.func,
   onPickLobe: PropTypes.func,
   onOpenPoint: PropTypes.func,
+  // The map's size ("full", "card", "topic") and a topic page's topic.
+  size: PropTypes.string,
+  focusTopic: PropTypes.string,
+  // Suggestions merged here: {ids, into: {id, name}}.
+  moves: PropTypes.array,
 };

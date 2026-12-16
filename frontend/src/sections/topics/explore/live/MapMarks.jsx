@@ -63,9 +63,10 @@ export function MapLabel({ label, dim, unit, onClick, onHover, selecting }) {
   const callout = kind === "emerging" || kind === "added";
   const since = topic.since ? ` · ${topic.since}` : "";
   const what = kind === "lobe" ? `${name}, failing part` : name;
+  const moving = kind === "move";
   return (
     <ButtonBase
-      aria-label={`${what}, ${formatCount(count)} ${unit}`}
+      aria-label={moving ? name : `${what}, ${formatCount(count)} ${unit}`}
       aria-pressed={kind === "lobe" ? undefined : Boolean(label.selected)}
       onClick={onClick}
       onMouseEnter={() => onHover(label)}
@@ -116,7 +117,7 @@ export function MapLabel({ label, dim, unit, onClick, onHover, selecting }) {
           Sorting
         </Typography>
       )}
-      {!callout && (
+      {!callout && !moving && (
         <Typography
           component="span"
           variant="s3"
