@@ -125,11 +125,18 @@ def request_list(monkeypatch, page_read, analytics):
 
 
 def assert_unavailable(
-    outcome, route, reason, phase, exc_class=None, ch_code=None, message=UNAVAILABLE
+    outcome,
+    route,
+    reason,
+    phase,
+    exc_class=None,
+    ch_code=None,
+    message=UNAVAILABLE,
+    code="service_unavailable",
 ):
     response, logs = outcome
     assert response.status_code == 503
-    assert response.data["code"] == "service_unavailable"
+    assert response.data["code"] == code
     assert response.data["result"] == message
     assert [e for e in logs if e["event"] == "span_list_unavailable"] == [
         {
@@ -203,7 +210,17 @@ def test_strict_total(request_list, route):
     with bound_contextvars(workspace_id="ambient-workspace", request_id="ambient-id"):
         outcome = request_list(route, strict=True)
         assert get_contextvars()["workspace_id"] == "ambient-workspace"
-    assert_unavailable(outcome, route, "strict_total_refused", "response")
+    if route == "observe":
+        assert_unavailable(
+            outcome,
+            route,
+            "strict_total_refused",
+            "response",
+            message=spans.EXACT_TOTAL_UNAVAILABLE_MESSAGE,
+            code=spans.EXACT_TOTAL_UNAVAILABLE_CODE,
+        )
+    else:
+        assert_unavailable(outcome, route, "strict_total_refused", "response")
     response, logs = request_list(route)
     assert response.status_code == 200
     assert not any(e["event"] == "span_list_unavailable" for e in logs)

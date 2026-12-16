@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "ahasend"
-version: "1.0.0"
+version: "1.0.1"
 name: "AhaSend"
 description: "High-speed transactional email API designed for low-latency alerts, receipts, and auth emails."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://ahasend.com/docs/api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://ahasend.com/docs/api"
