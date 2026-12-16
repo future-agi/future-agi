@@ -497,6 +497,9 @@ func (m *Manager) HasMatchingAccount(caller Caller, model string) bool {
 		if a == nil || a.Paused || !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
 		}
+		if IsCodexAccount(a) && !CodexSubscriptionEnabled() {
+			continue
+		}
 		if accountSupportsModel(a, wantModel) {
 			return true
 		}
@@ -547,6 +550,10 @@ func CanAccess(caller Caller, acct *Account) bool {
 	if acct.WorkspaceID == "" || acct.WorkspaceID != caller.WorkspaceID {
 		return false
 	}
+	// Codex subscriptions are strictly owner-only, even if stored as workspace_pool.
+	if IsCodexAccount(acct) {
+		return caller.UserID != "" && caller.UserID == acct.OwnerUserID
+	}
 	switch acct.Scope {
 	case ScopePersonal:
 		return caller.UserID != "" && caller.UserID == acct.OwnerUserID
@@ -565,6 +572,9 @@ func CanMutate(caller Caller, acct *Account) bool {
 	}
 	if acct.WorkspaceID == "" || acct.WorkspaceID != caller.WorkspaceID {
 		return false
+	}
+	if IsCodexAccount(acct) {
+		return caller.UserID != "" && caller.UserID == acct.OwnerUserID
 	}
 	if caller.IsAdmin {
 		// Workspace admins can manage workspace_pool accounts and their own personal accounts,
@@ -619,6 +629,9 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
 	}
+	if IsExplicitCodexProvider(provider, req.OAuthProvider) && scope != ScopePersonal {
+		return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
+	}
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
 		return nil, ErrForbidden
 	}
@@ -653,11 +666,15 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 	oauthProv := strings.TrimSpace(req.OAuthProvider)
 	tokenURL := ""
 	if IsOAuthAuthType(authType) {
-		if oauthProv == "" {
+		if oauthProv == "" && !strings.EqualFold(provider, "openai") {
 			oauthProv = NormalizeOAuthProviderID(provider)
 		}
 		if spec, ok := BuiltinOAuthProviders()[oauthProv]; ok {
 			tokenURL = spec.TokenURL
+		} else if strings.EqualFold(provider, "openai") {
+			if spec, ok := BuiltinOAuthProviders()["openai-codex"]; ok {
+				tokenURL = spec.TokenURL
+			}
 		}
 	}
 
@@ -667,13 +684,21 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		ExpiresAt:    req.TokenExpiresAt,
 		TokenURL:     tokenURL,
 	}
-	if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
+	if IsOAuthAuthType(authType) && (IsExplicitCodexProvider(provider, oauthProv) || strings.EqualFold(provider, "openai")) {
 		claims := ExtractOpenAICodexClaims("", accessToken)
 		mat.ChatGPTAccountID = claims.ChatGPTAccountID
 		mat.PlanType = claims.PlanType
 		mat.Email = claims.Email
-		if mat.ClientID == "" {
-			mat.ClientID = OpenAICodexClientID()
+		if claims.ChatGPTAccountID != "" && oauthProv == "" {
+			oauthProv = "openai-codex"
+		}
+		if (IsExplicitCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "") && scope != ScopePersonal {
+			return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
+		}
+		if IsExplicitCodexProvider(provider, oauthProv) || claims.ChatGPTAccountID != "" {
+			if mat.ClientID == "" {
+				mat.ClientID = OpenAICodexClientID()
+			}
 		}
 	}
 	if mat.ActiveSecret() == "" {
@@ -697,7 +722,7 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 		if err != nil {
 			return nil, err
 		}
-	} else if IsOAuthAuthType(authType) && NormalizeOAuthProviderID(oauthProv) == "openai-codex" {
+	} else if IsOAuthAuthType(authType) && (IsExplicitCodexProvider(provider, oauthProv) || mat.ChatGPTAccountID != "") {
 		modelsList = codexFallbackModels()
 	} else {
 		modelsList = DefaultModelsForProvider(provider)
@@ -758,6 +783,14 @@ func (m *Manager) CreateAccount(caller Caller, req CreateAccountRequest) (*Accou
 func (m *Manager) CreateAccountFromOAuth(pending *oauthPendingState, mat CredentialMaterial) (*AccountView, error) {
 	if pending == nil {
 		return nil, ErrInvalidInput
+	}
+	if IsExplicitCodexProvider(pending.TargetProv, pending.Provider) || pending.Provider == "openai-codex" || strings.TrimSpace(mat.ChatGPTAccountID) != "" {
+		if pending.Scope != ScopePersonal {
+			return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
+		}
+		if !CodexSubscriptionEnabled() {
+			return nil, fmt.Errorf("%w: OpenAI Codex subscription OAuth is disabled (set AGENTCC_CODEX_SUBSCRIPTION_ENABLED=true to enable)", ErrUnsupportedProvider)
+		}
 	}
 	if IsDisallowedOAuthProvider(pending.Provider) || IsDisallowedOAuthProvider(pending.TargetProv) ||
 		IsDisallowedAnthropicOAuthToken(mat.AccessToken) || IsDisallowedAnthropicOAuthToken(mat.RefreshToken) ||
@@ -881,10 +914,21 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.Label = v
 			}
 		}
+		if req.OAuthProvider != nil {
+			op := strings.TrimSpace(*req.OAuthProvider)
+			if IsDisallowedOAuthProvider(op) {
+				return fmt.Errorf("%w: Anthropic subscription OAuth is not supported; configure an Anthropic API key in Gateway Providers", ErrUnsupportedProvider)
+			}
+			acct.OAuthProvider = op
+		}
+		isCodexAcct := IsCodexAccount(acct)
 		if req.Scope != nil && strings.TrimSpace(string(*req.Scope)) != "" {
 			sc, err := NormalizeScope(*req.Scope)
 			if err != nil {
 				return fmt.Errorf("%w: invalid scope", ErrInvalidInput)
+			}
+			if isCodexAcct && sc != ScopePersonal {
+				return fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
 			}
 			if (sc == ScopeWorkspacePool || acct.Scope == ScopeWorkspacePool) && !caller.IsAdmin {
 				return ErrForbidden
@@ -893,6 +937,8 @@ func (m *Manager) UpdateAccount(caller Caller, id string, req UpdateAccountReque
 				acct.OwnerUserID = caller.UserID
 			}
 			acct.Scope = sc
+		} else if isCodexAcct && req.OAuthProvider != nil && acct.Scope != ScopePersonal {
+			return fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
 		}
 		if req.Paused != nil {
 			acct.Paused = *req.Paused
@@ -1388,6 +1434,10 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 	if err != nil {
 		return nil, fmt.Errorf("%w: invalid scope", ErrInvalidInput)
 	}
+	isCodexReq := isCodexOAuthTarget(req.Provider, req.OAuthProvider)
+	if isCodexReq && scope != ScopePersonal {
+		return nil, fmt.Errorf("%w: ChatGPT/Codex subscriptions are restricted to personal scope", ErrInvalidInput)
+	}
 	if scope == ScopeWorkspacePool && !caller.IsAdmin {
 		return nil, ErrForbidden
 	}
@@ -1408,6 +1458,9 @@ func (m *Manager) StartOAuthAuthorization(caller Caller, req OAuthStartRequest) 
 		req.Models = validated
 	}
 	provKey := NormalizeOAuthProviderID(req.Provider)
+	if provKey == "" && strings.TrimSpace(req.OAuthProvider) != "" {
+		provKey = NormalizeOAuthProviderID(req.OAuthProvider)
+	}
 	spec, hasSpec := m.oauth.SpecFor(provKey)
 	if provKey != "custom-oidc" && hasSpec {
 		// Reject custom auth_url/token_url overrides on built-in providers BEFORE
@@ -2225,6 +2278,14 @@ func (m *Manager) eligibleCandidates(caller Caller, req SelectRequest) []scoredC
 	for _, a := range raw {
 		if !IsOAuthAuthType(a.AuthType) || !CanAccess(caller, a) {
 			continue
+		}
+		if IsCodexAccount(a) {
+			if !CodexSubscriptionEnabled() {
+				continue
+			}
+			if caller.UserID == "" || a.OwnerUserID != caller.UserID {
+				continue
+			}
 		}
 		if IsDisallowedOAuthProvider(a.Provider) || IsDisallowedOAuthProvider(a.OAuthProvider) {
 			continue

@@ -123,12 +123,12 @@ describe("ConnectedAccountsPage", () => {
   });
 
   describe("durability and honesty", () => {
-    const accountsResponse = (accounts) => {
+    const accountsResponse = (accounts, extra = {}) => {
       const base = axios.get.getMockImplementation();
       axios.get.mockImplementation((url) => {
         const normalized = String(url || "").replace(/\/+$/, "");
         if (normalized === "/agentcc/account-pools") {
-          return Promise.resolve({ data: { accounts } });
+          return Promise.resolve({ data: { accounts, ...extra } });
         }
         if (normalized === "/agentcc/account-pools/policy") {
           return Promise.resolve({
@@ -217,20 +217,30 @@ describe("ConnectedAccountsPage", () => {
     });
 
     it("opens the OAuth client form when the provider has no client app", async () => {
-      accountsResponse([]);
-      axios.post.mockRejectedValue({
-        error: {
-          code: "oauth_client_not_configured",
-          message: "No OAuth client app is configured for this provider yet.",
-        },
+      const originalProtocol = window.location.protocol;
+      const locSpy = vi.spyOn(window, "location", "get").mockReturnValue({
+        ...window.location,
+        protocol: "https:",
       });
-      renderPage();
-      fireEvent.click(await screen.findByText("Connect OAuth Account"));
-      fireEvent.click(screen.getByText("Continue with OAuth"));
-      expect(await screen.findByLabelText("Client ID")).toBeTruthy();
-      expect(
-        screen.getByText("No OAuth client app is configured for this provider yet."),
-      ).toBeTruthy();
+      try {
+        accountsResponse([]);
+        axios.post.mockRejectedValue({
+          error: {
+            code: "oauth_client_not_configured",
+            message: "No OAuth client app is configured for this provider yet.",
+          },
+        });
+        renderPage();
+        fireEvent.click(await screen.findByText("Connect OAuth Account"));
+        fireEvent.click(screen.getByText("Continue with OAuth"));
+        expect(await screen.findByLabelText("Client ID")).toBeTruthy();
+        expect(
+          screen.getByText("No OAuth client app is configured for this provider yet."),
+        ).toBeTruthy();
+      } finally {
+        locSpy.mockRestore();
+        expect(window.location.protocol).toBe(originalProtocol);
+      }
     });
 
     it("explains the HTTPS requirement up front on plain http installs", async () => {
@@ -238,22 +248,66 @@ describe("ConnectedAccountsPage", () => {
       renderPage();
       fireEvent.click(await screen.findByText("Connect OAuth Account"));
       fireEvent.mouseDown(screen.getByLabelText("OAuth Provider"));
-      fireEvent.click(await screen.findByText("Google Gemini (OAuth)"));
+      fireEvent.click(await screen.findByRole("option", { name: "Google Gemini (OAuth)" }));
       expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
       expect(
         screen.getByText("Continue with OAuth").closest("button").disabled,
       ).toBe(true);
     });
 
-    it("toggles workspace sharing of Codex subscriptions", async () => {
+    it("hides Codex sign-in and sharing toggle when not configured or disabled", async () => {
       accountsResponse([]);
-      axios.put = vi.fn().mockResolvedValue({ data: {} });
       renderPage();
-      fireEvent.click(await screen.findByRole("checkbox"));
+      await screen.findByText("No OAuth accounts connected yet.");
+      expect(
+        screen.queryByText(/Allow sharing one personal Codex/i),
+      ).toBeNull();
+      expect(screen.queryByRole("checkbox")).toBeNull();
+
+      fireEvent.click(screen.getByText("Connect OAuth Account"));
+      fireEvent.mouseDown(screen.getByLabelText("OAuth Provider"));
+      expect(screen.queryByRole("option", { name: "OpenAI Codex (OAuth)" })).toBeNull();
+      expect(screen.getByRole("option", { name: "Google Gemini (OAuth)" })).toBeTruthy();
+    });
+
+    it("hides Codex sign-in when switch is on but OAuth client is unconfigured", async () => {
+      accountsResponse([], {
+        codex_subscription_enabled: false,
+        codex_oauth_configured: false,
+        oauth_providers: [{ id: "gemini" }],
+      });
+      renderPage();
+      await screen.findByText("No OAuth accounts connected yet.");
+      fireEvent.click(screen.getByText("Connect OAuth Account"));
+      fireEvent.mouseDown(screen.getByLabelText("OAuth Provider"));
+      expect(screen.queryByRole("option", { name: "OpenAI Codex (OAuth)" })).toBeNull();
+    });
+
+    it("shows Codex sign-in locked to personal scope only when enabled and configured", async () => {
+      accountsResponse([], {
+        codex_subscription_enabled: true,
+        codex_oauth_configured: true,
+        oauth_providers: [{ id: "openai-codex" }, { id: "gemini" }],
+      });
+      axios.post.mockResolvedValue({ data: {} });
+      renderPage();
+      fireEvent.click(await screen.findByText("Connect OAuth Account"));
+      expect(await screen.findByText("OpenAI Codex (OAuth)")).toBeTruthy();
+
+      const scopeSelect = screen.getByLabelText("Scope");
+      expect(scopeSelect.getAttribute("aria-disabled")).toBe("true");
+      expect(scopeSelect.textContent).toBe("Personal");
+      fireEvent.mouseDown(scopeSelect);
+      expect(screen.queryByRole("option", { name: "Workspace" })).toBeNull();
+
+      fireEvent.click(screen.getByText("Continue with OAuth"));
       await waitFor(() =>
-        expect(axios.put).toHaveBeenCalledWith(
-          expect.stringContaining("/agentcc/account-pools/policy"),
-          { allow_shared_codex_subscriptions: true },
+        expect(axios.post).toHaveBeenCalledWith(
+          expect.stringContaining("/agentcc/account-pools/oauth/start"),
+          expect.objectContaining({
+            provider: "openai-codex",
+            scope: "personal",
+          }),
         ),
       );
     });

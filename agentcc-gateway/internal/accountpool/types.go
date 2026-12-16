@@ -46,10 +46,10 @@ const (
 type AccountStatus string
 
 const (
-	StatusActive  AccountStatus = "active"
-	StatusPaused  AccountStatus = "paused"
-	StatusCooling AccountStatus = "cooling"
-	StatusCapped  AccountStatus = "capped"
+	StatusActive         AccountStatus = "active"
+	StatusPaused         AccountStatus = "paused"
+	StatusCooling        AccountStatus = "cooling"
+	StatusCapped         AccountStatus = "capped"
 	StatusExpired        AccountStatus = "expired"
 	StatusReauthRequired AccountStatus = "reauth_required"
 )
@@ -380,6 +380,7 @@ type OAuthClientConfigView struct {
 type UpdateAccountRequest struct {
 	Label         *string   `json:"label,omitempty"`
 	Scope         *Scope    `json:"scope,omitempty"`
+	OAuthProvider *string   `json:"oauth_provider,omitempty"`
 	Paused        *bool     `json:"paused,omitempty"`
 	Models        []string  `json:"models,omitempty"`
 	Priority      *int      `json:"priority,omitempty"`

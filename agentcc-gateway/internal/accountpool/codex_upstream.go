@@ -14,10 +14,6 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/models"
 )
 
-const (
-	codexOriginatorHeader = "codex_cli_rs"
-)
-
 // IsCodexOAuthAccount reports whether acct/creds represent an OpenAI Codex OAuth
 // subscription account that should route through the ChatGPT Codex Responses backend.
 func IsCodexOAuthAccount(acct *Account, creds CredentialMaterial) bool {
@@ -237,7 +233,7 @@ func (p *CodexUpstreamProvider) doRequest(ctx context.Context, req *models.ChatC
 		httpReq.Header.Set("ChatGPT-Account-Id", p.chatGPTAccountID)
 	}
 	httpReq.Header.Set("OpenAI-Beta", codexOpenAIBetaHeader)
-	httpReq.Header.Set("originator", codexOriginatorHeader)
+	httpReq.Header.Set("originator", DefaultCodexOriginator)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "text/event-stream")
 

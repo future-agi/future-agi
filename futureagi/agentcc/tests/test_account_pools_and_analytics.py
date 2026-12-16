@@ -62,9 +62,9 @@ def test_post_codex_oauth_account_normalizes_and_persists():
         "/agentcc/account-pools",
         {
             "provider": "codex",
-            "label": "Team Codex",
+            "label": "Personal Codex",
             "auth_type": "oauth",
-            "scope": "workspace",
+            "scope": "personal",
             "credentials": {"access_token": "tok_codex"},
         },
         format="json",
@@ -77,8 +77,8 @@ def test_post_codex_oauth_account_normalizes_and_persists():
             "account": {
                 "id": "acc_codex_1",
                 "provider": "openai-codex",
-                "label": "Team Codex",
-                "scope": "workspace",
+                "label": "Personal Codex",
+                "scope": "personal",
             }
         },
     )
@@ -91,10 +91,6 @@ def test_post_codex_oauth_account_normalizes_and_persists():
             "agentcc.views.account_pools.gateway_client.get_gateway_client",
             return_value=gw,
         ),
-        patch(
-            "agentcc.views.account_pools.get_persisted_pool_policy",
-            return_value={"allow_shared_codex_subscriptions": True},
-        ),
         patch("agentcc.views.account_pools.persist_account_record") as mock_persist,
     ):
         resp = AccountPoolsCollectionView.as_view()(req)
@@ -102,6 +98,7 @@ def test_post_codex_oauth_account_normalizes_and_persists():
     sent_body = gw.account_pools_request.call_args.kwargs["json_body"]
     assert sent_body["provider"] == "openai-codex"
     assert sent_body["oauth_provider"] == "openai-codex"
+    assert sent_body["scope"] == "personal"
     mock_persist.assert_called_once()
     assert mock_persist.call_args.args[:2] == ("org-1", "acc_codex_1")
 
@@ -690,14 +687,17 @@ def test_policy_get_replays_persisted_choice_to_restarted_gateway():
     ]
     stored = {"fallback_to_byok": False, "allow_shared_codex_subscriptions": True}
     req = factory.get("/agentcc/account-pools/policy")
-    with patch.object(persistence, "get_persisted_pool_policy", return_value=stored):
+    with patch.object(
+        persistence,
+        "get_persisted_pool_policy",
+        return_value={"fallback_to_byok": False},
+    ):
         resp, _, _ = _call(AccountPoolsPolicyView, req, gw, policy=stored)
     assert resp.status_code == 200
     assert resp.data["fallback_to_byok"] is False
-    assert resp.data["allow_shared_codex_subscriptions"] is True
+    assert "allow_shared_codex_subscriptions" not in resp.data
     put_call = gw.account_pools_request.call_args_list[1]
     assert put_call.args[0] == "PUT"
-    # The Django-owned flag is never sent to the gateway.
     assert put_call.kwargs["json_body"] == {"fallback_to_byok": False}
 
 
@@ -723,23 +723,20 @@ def test_policy_get_serves_persisted_choice_when_gateway_down():
     assert resp.data["source"] == "persisted"
 
 
-def test_policy_put_codex_sharing_flag_is_admin_only_and_not_forwarded():
+def test_policy_put_rejects_removed_codex_sharing_flag():
     gw = MagicMock()
     body = {"allow_shared_codex_subscriptions": True}
-    member, _, _ = _call(
-        AccountPoolsPolicyView,
-        factory.put("/p", body, format="json"),
-        gw,
-        role="member",
-    )
-    assert member.status_code == 403
-    admin, persist_policy, _ = _call(
-        AccountPoolsPolicyView, factory.put("/p", body, format="json"), gw, role="admin"
-    )
-    assert admin.status_code == 200
-    assert admin.data["allow_shared_codex_subscriptions"] is True
+    for role in ("member", "admin"):
+        resp, persist_policy, _ = _call(
+            AccountPoolsPolicyView,
+            factory.put("/p", body, format="json"),
+            gw,
+            role=role,
+        )
+        assert resp.status_code == 400
+        assert resp.data["error"]["code"] == "codex_personal_scope_only"
+        persist_policy.assert_not_called()
     gw.account_pools_request.assert_not_called()
-    persist_policy.assert_called_once_with("org-1", body)
 
 
 def test_policy_put_failure_is_not_persisted():
@@ -751,37 +748,121 @@ def test_policy_put_failure_is_not_persisted():
     persist_policy.assert_not_called()
 
 
-def test_codex_workspace_scope_blocked_until_admin_opts_in():
-    body = {
-        "provider": "openai-codex",
-        "auth_type": "oauth",
-        "scope": "workspace",
-        "credentials": {"access_token": "tok"},
-    }
-    resp, gw, _ = _create(body)
-    assert resp.status_code == 403
-    assert resp.data["error"]["code"] == "codex_workspace_sharing_disabled"
+@pytest.mark.parametrize("codex_value", ["codex", "openai-codex", "chatgpt"])
+@pytest.mark.parametrize("field_mode", ["provider", "oauth_provider"])
+@pytest.mark.parametrize("bad_scope", ["workspace", "workspace_pool"])
+def test_codex_workspace_create_and_patch_return_400_on_both_provider_forms(
+    codex_value, field_mode, bad_scope
+):
+    base_fields = (
+        {"provider": codex_value}
+        if field_mode == "provider"
+        else {"provider": "openai", "oauth_provider": codex_value}
+    )
+    resp, gw, _ = _create(
+        {
+            **base_fields,
+            "auth_type": "oauth",
+            "scope": bad_scope,
+            "credentials": {"access_token": "tok"},
+        }
+    )
+    assert resp.status_code == 400
+    assert resp.data["error"]["code"] == "codex_personal_scope_only"
     gw.account_pools_request.assert_not_called()
 
-    personal, _, _ = _create({**body, "scope": "personal"})
+    # PATCH changing scope of a persisted Codex account to workspace returns 400.
+    persisted_row = {
+        "id": "acc_codex_existing",
+        "scope": "personal",
+        **(
+            {"provider": codex_value, "oauth_provider": ""}
+            if field_mode == "provider"
+            else {"provider": "openai", "oauth_provider": codex_value}
+        ),
+    }
+    patch_req = factory.patch(
+        "/agentcc/account-pools/acc_codex_existing",
+        {"scope": bad_scope},
+        format="json",
+    )
+    force_authenticate(patch_req, user=_fake_user())
+    with (
+        patch(
+            f"{_VIEWS}._verified_caller_context",
+            return_value=(("org-1", "user-1", "owner"), None),
+        ),
+        patch(f"{_VIEWS}.gateway_client.get_gateway_client", return_value=gw),
+        patch(f"{_VIEWS}.list_persisted_accounts", return_value=[persisted_row]),
+    ):
+        patch_resp = AccountPoolsDetailView.as_view()(
+            patch_req, account_id="acc_codex_existing"
+        )
+    assert patch_resp.status_code == 400
+    assert patch_resp.data["error"]["code"] == "codex_personal_scope_only"
+    gw.account_pools_request.assert_not_called()
+
+
+def test_codex_personal_create_succeeds():
+    personal, _, _ = _create(
+        {
+            "provider": "openai",
+            "oauth_provider": "openai-codex",
+            "auth_type": "oauth",
+            "scope": "personal",
+            "credentials": {"access_token": "tok"},
+        }
+    )
     assert personal.status_code == 201
 
 
-def test_codex_workspace_oauth_start_and_exchange_are_gated():
+@pytest.mark.parametrize("codex_value", ["codex", "openai-codex", "chatgpt"])
+@pytest.mark.parametrize("field_mode", ["provider", "oauth_provider"])
+def test_codex_workspace_oauth_start_and_exchange_return_400_on_both_provider_forms(
+    codex_value, field_mode
+):
     gw = MagicMock()
-    start = factory.post(
-        "/s", {"provider": "codex", "scope": "workspace"}, format="json"
+    provider_fields = (
+        {"provider": codex_value}
+        if field_mode == "provider"
+        else {"provider": "openai", "oauth_provider": codex_value}
     )
-    resp, _, _ = _call(AccountPoolsOAuthStartView, start, gw)
-    assert resp.status_code == 403
+    start = factory.post("/s", {**provider_fields, "scope": "workspace"}, format="json")
+    start_resp, _, _ = _call(AccountPoolsOAuthStartView, start, gw)
+    assert start_resp.status_code == 400
+    assert start_resp.data["error"]["code"] == "codex_personal_scope_only"
+
     exchange = factory.post(
         "/e",
-        {"provider": "openai-codex", "scope": "workspace", "code": "c"},
+        {**provider_fields, "scope": "workspace", "code": "c"},
         format="json",
     )
-    resp, _, _ = _call(AccountPoolOAuthExchangeView, exchange, gw)
-    assert resp.status_code == 403
+    exch_resp, _, _ = _call(AccountPoolOAuthExchangeView, exchange, gw)
+    assert exch_resp.status_code == 400
+    assert exch_resp.data["error"]["code"] == "codex_personal_scope_only"
     gw.account_pools_request.assert_not_called()
+
+
+def test_list_fails_closed_for_codex_sign_in_when_gateway_omits_or_disables_flags():
+    gw = MagicMock()
+    gw.account_pools_request.return_value = (
+        200,
+        {
+            "accounts": [{"id": "a1", "auth_type": "oauth", "owner_user_id": "u-1"}],
+            "oauth_providers": [{"id": "openai-codex"}, {"id": "gemini"}],
+        },
+    )
+    req = factory.get("/agentcc/account-pools")
+    with (
+        patch(f"{_VIEWS}.rehydrate_oauth_configs_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_org_policy_to_gateway"),
+        patch(f"{_VIEWS}.rehydrate_org_accounts_to_gateway"),
+    ):
+        resp, _, _ = _call(AccountPoolsCollectionView, req, gw)
+    assert resp.status_code == 200
+    assert resp.data["codex_subscription_enabled"] is False
+    assert resp.data["codex_oauth_configured"] is False
+    assert [p["id"] for p in resp.data["oauth_providers"]] == ["gemini"]
 
 
 def test_oauth_start_explains_https_requirement():

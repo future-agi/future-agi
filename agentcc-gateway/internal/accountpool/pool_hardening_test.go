@@ -795,7 +795,7 @@ func TestW22_RealModelRefreshHonestReportingAndTicker(t *testing.T) {
 		Label:            "Codex ChatGPT Plus",
 		AuthType:         AuthTypeOAuth2,
 		OAuthProvider:    "openai-codex",
-		Scope:            ScopeWorkspacePool,
+		Scope:            ScopePersonal,
 		OAuthAccessToken: "oa-codex-static-9999",
 	})
 	if err != nil {
