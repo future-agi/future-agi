@@ -21,7 +21,7 @@ def test_frame_span_payload_expands_fence_and_escapes_closing_tag() -> None:
 
     assert framed.startswith('<span_data field="output" role="data-only">\n`````\n')
     assert framed.endswith("\n`````\n</span_data>")
-    assert "<\/span_data>" in framed
+    assert r"<\/span_data>" in framed
     assert framed.count("</span_data>") == 1
 
 
@@ -84,5 +84,5 @@ def test_read_trace_span_frames_all_sections_and_preserves_verbatim_text() -> No
     assert '<span_data field="metadata" role="data-only">' in result.content
     assert '<span_data field="events" role="data-only">' in result.content
     assert "````\nuser ``` input\n````" in result.content
-    assert "model <\/span_data> output" in result.content
+    assert r"model <\/span_data> output" in result.content
     assert result.content.count("</span_data>") == 4
