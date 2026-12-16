@@ -7,6 +7,7 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
     input_too_large_refusal,
@@ -641,7 +642,7 @@ def _run_eval(
             eval_cost = result.cost or {}
             token_usage = result.token_usage or {}
             raw_llm_cost = eval_cost.get("total_cost")
-            llm_cost = raw_llm_cost or 0
+            llm_cost = known_total_cost(eval_cost, model=model)
             cost_unknown = (
                 raw_llm_cost is None and eval_cost.get("pricing_source") == "unknown"
             )

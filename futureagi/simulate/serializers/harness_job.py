@@ -26,9 +26,11 @@ from simulate.credential_validation import (
     MAX_AGENT_ENV_NAMES,
     MAX_CHOICE_NAMES,
     MAX_ENV_CHOICES,
+    STORED_PREFIX_ERROR,
     check_credential_values,
     check_variable_values,
     filter_user_environment_names,
+    has_encrypted_prefix,
     is_runner_reserved_environment,
     is_sensitive_environment_name,
     usable_env_choices,
@@ -391,6 +393,8 @@ class HarnessSourceSerializer(serializers.Serializer):
                 "(or credential_values / agent.secret_refs): "
                 f"{', '.join(sensitive)}"
             )
+        if any(has_encrypted_prefix(item) for item in values.values()):
+            raise serializers.ValidationError(STORED_PREFIX_ERROR)
         return values
 
     def validate(self, attrs):

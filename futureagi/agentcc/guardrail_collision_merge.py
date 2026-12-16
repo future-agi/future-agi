@@ -23,7 +23,8 @@ from agentcc.guardrail_config_validation import (
     gateway_check_action,
 )
 
-_ACTION_RANK = {"log": 0, "warn": 1, "block": 2}
+# Strongest first, as the gateway ranks outcomes: block > redact > warn > log.
+_ACTION_RANK = {"log": 0, "warn": 1, "redact": 2, "block": 3}
 _SENSITIVITY_RANK = {"low": 0, "medium": 1, "high": 2}
 _RANK_TO_SENSITIVITY = {0: "low", 1: "medium", 2: "high"}
 _REMEDIATION_MODES = frozenset({"block", "mask", "redact", "hash"})
@@ -907,7 +908,9 @@ def merge_colliding_entries(
 
     Returns ``(merged_entry, unmerged_fields)``.
     """
-    views = [_collision_view(entry, default_action) for entry in entries]
+    views = [
+        _collision_view(entry, default_action, canonical_name) for entry in entries
+    ]
     live = [i for i, view in enumerate(views) if view["enabled"]]
     pool = live or list(range(len(entries)))
     top = max(_ACTION_RANK[views[i]["action"]] for i in pool)
@@ -965,13 +968,15 @@ def merge_colliding_entries(
     return merged, []
 
 
-def _collision_view(entry: Any, default_action: str) -> dict[str, Any]:
+def _collision_view(
+    entry: Any, default_action: str, canonical_name: str | None = None
+) -> dict[str, Any]:
     view = entry if isinstance(entry, dict) else {}
     enabled = view.get("enabled", True)
     action = view.get("action", default_action)
     return {
         "enabled": enabled if isinstance(enabled, bool) else True,
-        "action": gateway_check_action(action),
+        "action": gateway_check_action(action, canonical_name),
     }
 
 

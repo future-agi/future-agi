@@ -17,6 +17,7 @@ from accounts.models.workspace import Workspace
 # back from this module — a cycle that surfaces under settings where the
 # ClickHouse client warms up at startup. Keep it lazy.
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from common.utils.data_injection import normalize as _di_normalize
 from evaluations.api_call_log import record_eval_call_error
 from evaluations.engine.refusals import (
@@ -1356,7 +1357,7 @@ def _emit_eval_billing(
         billing_config = BillingConfig.get()
         _cost_dict = result.cost or {}
         _raw_llm_cost = _cost_dict.get("total_cost")
-        _llm_cost = _raw_llm_cost or 0
+        _llm_cost = known_total_cost(_cost_dict)
         _cost_unknown = (
             _raw_llm_cost is None and _cost_dict.get("pricing_source") == "unknown"
         )
