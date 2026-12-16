@@ -8,12 +8,12 @@ import Typography from "@mui/material/Typography";
 import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import {
+  POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
 } from "../../providers/hooks/useAccountPools";
 
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev.
-const POOL_MODELS_ROUTES_AVAILABLE = false;
 
 export default function ConnectedAccountModelsStrip() {
   const modelsQuery = useAccountPoolModels({

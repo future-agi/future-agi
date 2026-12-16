@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "shufti-pro"
-version: "1.0.0"
+version: "1.0.1"
 name: "Shufti Pro"
 description: "Global AI identity verification covering 240+ territories for KYC, KYB, AML, and biometrics."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.shuftipro.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.shuftipro.com/"

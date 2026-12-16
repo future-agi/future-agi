@@ -35,6 +35,12 @@ const GATEWAY_MODELS_LOGS = gatewayException(
 const GATEWAY_ACCOUNT_POOLS = gatewayException(
   "AI Gateway account-pool model discovery and test routes; backend Swagger regeneration pending.",
 );
+const GATEWAY_BILLING_CREDITS = gatewayException(
+  "AI Gateway managed-credits billing summary route; dev does not serve /agentcc/managed-credits/ yet (tracked in #11757).",
+);
+const GATEWAY_PROVIDER_CREDENTIAL_TEST = gatewayException(
+  "AI Gateway provider credential test route (/agentcc/provider-credentials/{id}/test/); tracked backend endpoint work in #11723.",
+);
 
 const modelHubException = (reason) =>
   Object.freeze({
@@ -114,6 +120,8 @@ export const API_CONTRACT_EXCEPTIONS = Object.freeze({
   "/agentcc/account-pools/models": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/test": GATEWAY_ACCOUNT_POOLS,
   "/agentcc/account-pools/models/refresh": GATEWAY_ACCOUNT_POOLS,
+  "/agentcc/managed-credits/": GATEWAY_BILLING_CREDITS,
+  "/agentcc/provider-credentials/{id}/test/": GATEWAY_PROVIDER_CREDENTIAL_TEST,
   "/tracer/dataset/preview_sources/": Object.freeze({
     group: "tracer",
     status: API_CONTRACT_EXCEPTION_STATUSES.ACTIVE_UNCONTRACTED,
