@@ -516,7 +516,7 @@ def test_a_repeated_launch_with_the_same_key_returns_the_first_ask_at_the_runnin
     """At the running-ask cap, repeating a launch with the same launch_key returns
     the original ask instead of failing with too_many_running."""
     limit = engine.MAX_RUNNING_ASKS_PER_ORG
-    key = "repeat-at-cap-key"
+    key = uuid4()
     with TestCase.captureOnCommitCallbacks(execute=True):
         first = launch_ask(
             selection,
