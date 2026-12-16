@@ -2013,7 +2013,7 @@ class Migration(migrations.Migration):
 
     def test_sql_declared_fk_remains_installed_after_state_only_removal(self):
         sql = "ALTER TABLE cold_events ADD COLUMN event_id int REFERENCES hot_events"
-        add = migrations.AddField("coldevent", "event", self.event_fk())
+        add = migrations.AddField("coldevent", "event", self.event_fk(null=True))
         for operations in (
             [migrations.RunSQL(sql, state_operations=[add])],
             [
