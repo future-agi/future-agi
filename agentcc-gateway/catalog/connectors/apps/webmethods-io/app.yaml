@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "webmethods-io"
-version: "1.0.0"
+version: "1.0.1"
 name: "webMethods.io"
 description: "Enterprise hybrid iPaaS orchestrating cloud workflows, B2B EDI, and API gateways."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.webmethods.io"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.webmethods.io"
