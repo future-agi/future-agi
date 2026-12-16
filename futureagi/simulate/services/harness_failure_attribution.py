@@ -242,7 +242,17 @@ _RECEIPT_FAILURE_COPY: Mapping[str, str] = {
     "target_agent_stalled": "The agent stopped responding during the trial.",
     "agent_stalled": "The agent stopped responding during the trial.",
     "evidence_unmeasured": "This trial couldn't be scored because required evidence wasn't recorded.",
+    "vapi_target_id_unavailable": (
+        "This voice environment has no Vapi assistant to call. Build a new environment"
+        " from this agent to fix it."
+    ),
 }
+
+
+def receipt_failure_copy(code: Any) -> str | None:
+    """The customer copy for a per-trial receipt failure code, when there is one."""
+    return _RECEIPT_FAILURE_COPY.get(code) if isinstance(code, str) else None
+
 
 ATTRIBUTION_TITLES: Mapping[Attribution, str] = {
     Attribution.OUTSIDE_SCOPE: "This agent isn't supported yet",
