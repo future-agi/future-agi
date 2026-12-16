@@ -59,8 +59,7 @@ def observe(actors):
     }
     # The preview's discovery read: id, trace_id, trace_session_id, name, start.
     reader._client.query.return_value.result_rows = [
-        (root.id, root.trace_id, root.trace_session_id, "root", start)
-        for root in roots
+        (root.id, root.trace_id, root.trace_session_id, "root", start) for root in roots
     ]
 
     def session_fields(ids, **kwargs):
@@ -70,11 +69,13 @@ def observe(actors):
             for sid in map(str, ids)
         }
 
-    with patch("tracer.services.clickhouse.v2.get_reader") as export_reader, patch(
-        "tracer.services.dataset_sources.get_reader"
-    ) as source_reader, patch(
-        "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
-        side_effect=session_fields,
+    with (
+        patch("tracer.services.clickhouse.v2.get_reader") as export_reader,
+        patch("tracer.services.dataset_sources.get_reader") as source_reader,
+        patch(
+            "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
+            side_effect=session_fields,
+        ),
     ):
         export_reader.return_value.__enter__.return_value = reader
         source_reader.return_value.__enter__.return_value = reader

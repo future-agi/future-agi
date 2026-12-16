@@ -357,7 +357,9 @@ def _session_export(project, ids):
             if str(root.project_id) == project_id and sid in grouped:
                 grouped[sid].append(root)
         if any(not roots for roots in grouped.values()):
-            raise ValidationError("One or more sessions were not found in this project.")
+            raise ValidationError(
+                "One or more sessions were not found in this project."
+            )
         if sum(len(roots) for roots in grouped.values()) > MAX_SESSION_TURNS:
             raise ValidationError(
                 f"Sessions have more than {MAX_SESSION_TURNS} turns. Select fewer."
@@ -374,7 +376,12 @@ def _session_export(project, ids):
         _check_payload(spans.values())
         aggregates = reader.aggregate_by_session_ids(ids, project_id=project_id)
     users = resolve_user_ids(
-        {str(r.end_user_id) for roots in grouped.values() for r in roots if r.end_user_id}
+        {
+            str(r.end_user_id)
+            for roots in grouped.values()
+            for r in roots
+            if r.end_user_id
+        }
     )
     sent = resolve_session_fields(ids, project_id=project_id)
     rows = []
@@ -396,7 +403,9 @@ def _session_export(project, ids):
         rows.append(
             {
                 # The session id the trace sent; a session without one keeps its own.
-                "session_id": str((sent.get(sid) or {}).get("external_session_id") or sid),
+                "session_id": str(
+                    (sent.get(sid) or {}).get("external_session_id") or sid
+                ),
                 "user_id": users.get(user) if user else None,
                 "metrics": aggregates.get(sid, {}),
                 "turns": turns,
