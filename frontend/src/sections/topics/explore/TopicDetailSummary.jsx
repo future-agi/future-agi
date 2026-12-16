@@ -287,6 +287,7 @@ export function DetailChart({
     (group, i) => i > 0 && group.date <= releases[i - 1].last,
   );
   const markers = releases.slice(1).filter((group) => group.index >= 0);
+  const releasedOn = (day) => markers.find((group) => group.date === day);
   const y = (r) => 100 * (1 - share(r));
   const path = linePath(series, x, y, smooth);
   // A smooth line shows a dot only where it is read, and on a day with no
@@ -321,8 +322,11 @@ export function DetailChart({
           {lineLabel}
         </Typography>
         {selection ? (
-          <Typography variant="s1" sx={numbers}>
+          <Typography variant="s1" sx={numbers} data-testid="detail-readout">
             {pointLabel(selection)}
+            {/* The hovered day's release, as the chart's line names it. */}
+            {releasedOn(selection.day) &&
+              ` · Release: ${releasedOn(selection.day).label}`}
           </Typography>
         ) : periodShown && rate ? (
           <Typography
