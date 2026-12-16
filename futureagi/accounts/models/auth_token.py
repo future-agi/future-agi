@@ -44,10 +44,11 @@ class AuthToken(BaseModel):
     origin_idp_generation = models.IntegerField(null=True, blank=True)
     refresh_family = models.UUIDField(null=True, blank=True)
     # When FutureAGI itself last checked this person's credential interactively
-    # (password, passkey, second factor, or step-up re-auth) for this ACCESS
-    # row, set from the server clock (or a verified IdP auth_time on SSO step-up).
-    # A refresh, an SSO/invite sign-in, a support session, and a reset link leave
-    # it null. The Omega session exchange enforces recency against this timestamp.
+    # (password, passkey or a second factor) for the session this ACCESS row is.
+    # Only those sign-in steps write it, with the server clock. A refresh, an SSO
+    # or invite sign-in, a support session and a reset link leave it null. The
+    # Omega session exchange refuses a browser token whose check is missing or
+    # too old (accounts.omega_session_authentication).
     interactive_auth_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):

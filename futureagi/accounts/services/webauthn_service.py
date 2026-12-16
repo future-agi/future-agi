@@ -151,15 +151,12 @@ def verify_registration(user, credential_response, expected_challenge, name=""):
     return credential
 
 
-def get_authentication_options(user=None, require_user_verification=None):
+def get_authentication_options(user=None):
     """Generate WebAuthn authentication options.
     If user provided: include their credential IDs as allowCredentials.
     If None (passwordless): empty allowCredentials for discoverable credentials.
-    require_user_verification: None means required only when user is None.
     Returns: (options_json_dict, challenge_bytes)
     """
-    if require_user_verification is None:
-        require_user_verification = user is None
     allow_credentials = []
     if user:
         existing_creds = WebAuthnCredential.objects.filter(user=user)
@@ -173,15 +170,15 @@ def get_authentication_options(user=None, require_user_verification=None):
             except Exception:
                 pass
 
-    # Passwordless sign-in and step-up have no other factor, so the
-    # authenticator must verify the person (PIN or biometric). As a second
-    # factor after the password, a touch-only security key is still enough.
+    # Passwordless sign-in has no other factor, so the authenticator must
+    # verify the person (PIN or biometric). As a second factor after the
+    # password, a touch-only security key is still enough.
     options = generate_authentication_options(
         rp_id=_get_rp_id(),
         allow_credentials=allow_credentials if allow_credentials else None,
         user_verification=(
             UserVerificationRequirement.REQUIRED
-            if require_user_verification
+            if user is None
             else UserVerificationRequirement.PREFERRED
         ),
     )
@@ -208,15 +205,10 @@ def get_authentication_options(user=None, require_user_verification=None):
     return options_json, options.challenge
 
 
-def verify_authentication(
-    credential_response, expected_challenge, user=None, require_user_verification=None
-):
+def verify_authentication(credential_response, expected_challenge, user=None):
     """Verify the WebAuthn authentication response.
-    require_user_verification: None means required only when user is None.
     Returns: (user, credential)
     """
-    if require_user_verification is None:
-        require_user_verification = user is None
     # Look up credential by credential_id from response
     raw_id = credential_response.get("rawId") or credential_response.get("id", "")
 
@@ -232,8 +224,8 @@ def verify_authentication(
         expected_origin=_get_allowed_origins(),
         credential_public_key=base64url_to_bytes(credential.public_key),
         credential_current_sign_count=credential.sign_count,
-        # Passwordless sign-in and step-up must carry the verified flag.
-        require_user_verification=require_user_verification,
+        # Passwordless sign-in (no user given) must carry the verified flag.
+        require_user_verification=user is None,
     )
 
     # Update sign count and last used

@@ -9,12 +9,7 @@ from tfc.utils.path_redaction import redact_token_path
 
 # Paths whose query carries a credential: SSO callbacks, and the signed
 # tokens in notification unsubscribe and snooze links.
-_QUERY_DROPPED_PREFIXES = (
-    "/saml2_auth/",
-    "/accounts/notifications/",
-    # The SSO step-up callback carries the IdP code and the one-time state.
-    "/accounts/step-up/sso/callback/",
-)
+_QUERY_DROPPED_PREFIXES = ("/saml2_auth/", "/accounts/notifications/")
 
 
 class CallbackRequestMiddleware(RequestMiddleware):

@@ -23,10 +23,6 @@ PROTOCOL_COMPATIBILITY_ALLOWLIST = {
         "The internal Omega trigger admission route answers Omega EE in the "
         "exact {error} machine shape it parses."
     ),
-    Path("futureagi/accounts/views/step_up.py"): (
-        "The step-up re-auth endpoints return {error, error_code} per "
-        "StepUpErrorResponseSerializer so the client distinguishes invalid/unavailable/rate-limited."
-    ),
 }
 
 RAW_ERROR_DEBT_BY_FILE = {

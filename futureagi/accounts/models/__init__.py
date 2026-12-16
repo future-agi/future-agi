@@ -14,7 +14,6 @@ from accounts.models.gcp_marketplace import (
 from accounts.models.organization import Organization
 from accounts.models.organization_invite import OrganizationInvite
 from accounts.models.recovery_code import RecoveryCode
-from accounts.models.sso_step_up_state import SsoStepUpState
 from accounts.models.totp_device import UserTOTPDevice
 from accounts.models.user import CustomUserManager, OrgApiKey, User
 from accounts.models.webauthn_credential import WebAuthnCredential
