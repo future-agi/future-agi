@@ -959,6 +959,28 @@ def _apply_ws_level_change(
     ws_level: int,
 ) -> int | None:
     """Set one seat's level in the role edit transaction and return its old level."""
+    if actor_level < Level.ADMIN:
+        if ws_level >= Level.WORKSPACE_ADMIN:
+            raise MemberRoleUpdateError("WS_ROLE_ASSIGN_FORBIDDEN", status_code=403)
+        locked_seats = list(
+            WorkspaceMembership._base_manager.select_for_update(of=("self",))
+            .filter(
+                workspace_id=workspace_id,
+                user_id__in=[actor.pk, target_membership.user_id],
+            )
+            .order_by("pk")
+        )
+        actor_seat = next(
+            (
+                row
+                for row in locked_seats
+                if row.user_id == actor.pk and row.is_active and not row.deleted
+            ),
+            None,
+        )
+        if actor_seat is None or not seat_admits_workspace_admin(actor_seat):
+            raise MemberRoleUpdateError("WS_ADMIN_REQUIRED", status_code=403)
+
     defaults = _active_ws_membership_defaults(ws_level, target_membership, actor)
     # Include deleted seats and seats outside the request's current workspace.
     # get_or_create retries on the same locking queryset if another insert wins.
