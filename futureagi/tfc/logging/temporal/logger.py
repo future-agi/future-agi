@@ -29,7 +29,7 @@ import structlog
 import temporalio.activity
 import temporalio.workflow
 
-from ..processors import add_otel_context, add_pid_and_tid
+from ..processors import add_otel_context, add_pid_and_tid, drop_user_email
 from ..sentry import with_sentry_log_fields
 from ..ws_privacy import (
     install_websocket_redaction,
@@ -103,6 +103,7 @@ def configure_temporal_logging():
         add_otel_context,
         scrub_ws_arguments,
         scrub_ws_event,
+        drop_user_email,
     ]
 
     renderer = (
@@ -143,12 +144,13 @@ def bind_context(**kwargs):
     Example:
         bind_context(
             user_id="123",
-            user_email="user@example.com",
             organization_id="org_456",
             workspace_id="ws_789",
         )
     """
-    structlog.contextvars.bind_contextvars(**kwargs)
+    kwargs.pop("user_email", None)
+    if kwargs:
+        structlog.contextvars.bind_contextvars(**kwargs)
 
 
 def clear_context():

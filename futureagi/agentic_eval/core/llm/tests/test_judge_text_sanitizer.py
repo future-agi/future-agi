@@ -256,3 +256,63 @@ def test_agent_evaluator_client_stream_completion_sanitizes_messages(monkeypatch
     assert NON_HTTP_REFS[0] not in sent
     assert WITHHELD_REFERENCE_PLACEHOLDER in sent
     assert EXTERNAL_HTTP_URL in sent
+
+
+def test_withhold_judge_text_references_matches_dot_and_escape_glued_own_buckets():
+    dot_glued = "Listen.futureagi.s3.us-east-2.amazonaws.com/recordings/call-1.wav now."
+    cleaned_dot = withhold_judge_text_references(dot_glued)
+    assert "futureagi.s3.us-east-2.amazonaws.com" not in cleaned_dot
+    assert cleaned_dot == f"Listen.{WITHHELD_REFERENCE_PLACEHOLDER} now."
+
+    esc_glued = r"\xfutureagi.s3.amazonaws.com/recordings/call-2.wav"
+    cleaned_esc = withhold_judge_text_references(esc_glued)
+    assert "futureagi.s3.amazonaws.com" not in cleaned_esc
+    assert WITHHELD_REFERENCE_PLACEHOLDER in cleaned_esc
+
+    gcs_glued = "See.storage.googleapis.com/futureagi/recordings/call-3.wav."
+    cleaned_gcs = withhold_judge_text_references(gcs_glued)
+    assert "storage.googleapis.com/futureagi" not in cleaned_gcs
+    assert cleaned_gcs == f"See.{WITHHELD_REFERENCE_PLACEHOLDER}."
+
+
+def test_withhold_judge_text_references_keeps_distinct_hyphen_or_alnum_prefixed_buckets():
+    other_hyphen = "my-futureagi.s3.amazonaws.com/public/doc.pdf"
+    other_alnum = "otherfutureagi.s3.amazonaws.com/public/doc.pdf"
+    assert withhold_judge_text_references(other_hyphen) == other_hyphen
+    assert withhold_judge_text_references(other_alnum) == other_alnum
+
+
+def test_eval_orchestrator_build_multimodal_content_withholds_own_storage_media():
+    from ee.agenthub.eval_orchestrator.orchestrator import EvalOrchestrator
+
+    media = [
+        {"type": "image", "url": OWN_S3_URL},
+        {"type": "audio", "url": OWN_GCS_URL},
+        {"type": "pdf", "url": OWN_MINIO_URL},
+        {"type": "image", "url": "s3://futureagi/tempcust/org-1/img.png"},
+        {"type": "image", "url": EXTERNAL_HTTP_URL},
+    ]
+    blocks = EvalOrchestrator._build_multimodal_content(
+        f"Check {OWN_S3_URL} and {EXTERNAL_HTTP_URL}",
+        media,
+    )
+
+    serialized = json.dumps(blocks)
+    assert OWN_S3_URL not in serialized
+    assert OWN_GCS_URL not in serialized
+    assert OWN_MINIO_URL not in serialized
+    assert "s3://futureagi/tempcust/org-1/img.png" not in serialized
+    assert EXTERNAL_HTTP_URL in serialized
+    # External image remains an image_url block; own-storage/non-HTTP entries are withheld text.
+    image_blocks = [b for b in blocks if b.get("type") == "image_url"]
+    assert image_blocks == [
+        {"type": "image_url", "image_url": {"url": EXTERNAL_HTTP_URL}}
+    ]
+    file_blocks = [b for b in blocks if b.get("type") == "file"]
+    assert file_blocks == []
+    withheld_blocks = [
+        b
+        for b in blocks
+        if b.get("type") == "text" and b.get("text") == WITHHELD_REFERENCE_PLACEHOLDER
+    ]
+    assert len(withheld_blocks) == 4
