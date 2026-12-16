@@ -1332,20 +1332,22 @@ class AddApiColumnView(APIView):
         except Exception as exc:
             # A handled per-cell failure: never log or return str(exc), whose
             # text can hold the request URL with resolved Secret params.
-            error = classify_api_call_error(exc, after_response=response is not None)
-            if error is None:
+            classified = classify_api_call_error(
+                exc, after_response=response is not None
+            )
+            if classified is None:
                 logger.exception(
                     "api_column_call_unexpected_error", error_type=type(exc).__name__
                 )
-                error = UNEXPECTED_API_CALL_ERROR
+                classified = UNEXPECTED_API_CALL_ERROR
             else:
                 logger.warning(
                     "api_column_call_failed",
-                    reason=error.code,
+                    reason=classified.code,
                     error_type=type(exc).__name__,
-                    status_code=error.status_code,
+                    status_code=classified.status_code,
                 )
-            return error.message, error.value_infos()
+            return classified.message, classified.value_infos()
 
     @validated_request(
         request_serializer=AddApiColumnRequestSerializer,
