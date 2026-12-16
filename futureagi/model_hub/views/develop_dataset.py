@@ -274,6 +274,12 @@ from model_hub.utils.annotation_queue_helpers import (
     TEXT_FILTER_LOOKUPS,
     or_text_filter_q,
 )
+from model_hub.utils.api_column_errors import (
+    UNEXPECTED_API_CALL_ERROR,
+    ApiColumnCellError,
+    classify_api_call_error,
+    handled_api_column_error,
+)
 from model_hub.utils.api_column_request import (
     VECTOR_DB_UNAVAILABLE_MESSAGE,
     VECTOR_DB_URL_SUB_TYPES,
@@ -11493,6 +11499,8 @@ class AddApiColumnView(APIView):
             scope = dataset if dataset is not None else dataset_for_cell(cell)
             return resolve_secret_value(secret_id, scope)
 
+        # Set once the request returns, so a later failure reads as a bad response.
+        response = None
         try:
             # Process parameters
             processed_params = {}
@@ -11566,7 +11574,16 @@ class AddApiColumnView(APIView):
                 )
                 if raise_errors:
                     raise ApiColumnError(message)
-                return message, {"response_status": response.status_code}
+                http_error = ApiColumnCellError(
+                    "http_error", message, response.status_code
+                )
+                logger.warning(
+                    "api_column_call_failed",
+                    reason=http_error.code,
+                    error_type="HTTPError",
+                    status_code=http_error.status_code,
+                )
+                return http_error.message, http_error.value_infos()
             text = response_text(response)
 
             # Process response based on output_type
@@ -11586,10 +11603,27 @@ class AddApiColumnView(APIView):
         except ApiColumnError as e:
             if raise_errors:
                 raise
-            return str(e), {"response_status": 400}
-        except Exception as e:
-            logger.exception(f"API call error: {str(e)}")
-            return str(e), {"response_status": 400}
+            error = handled_api_column_error(e)
+            return error.message, error.value_infos()
+        except Exception as exc:
+            # A handled per-cell failure: never log or return str(exc), whose
+            # text can hold the request URL with resolved Secret params.
+            classified = classify_api_call_error(
+                exc, after_response=response is not None
+            )
+            if classified is None:
+                logger.exception(
+                    "api_column_call_unexpected_error", error_type=type(exc).__name__
+                )
+                classified = UNEXPECTED_API_CALL_ERROR
+            else:
+                logger.warning(
+                    "api_column_call_failed",
+                    reason=classified.code,
+                    error_type=type(exc).__name__,
+                    status_code=classified.status_code,
+                )
+            return classified.message, classified.value_infos()
 
     def post(self, request, dataset_id, *args, **kwargs):
         try:
@@ -11704,14 +11738,23 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
             cell = future_to_cell[future]
             try:
                 value, value_infos = future.result()
-                cell.value = value
-                cell.value_infos = json.dumps(value_infos) if value_infos else None
-                new_cells.append(cell)
-                total_processed += 1
+                if value_infos and "reason" in value_infos:
+                    cell.value = None
+                    cell.value_infos = json.dumps(value_infos)
+                    cell.status = CellStatus.ERROR.value
+                    new_cells.append(cell)
+                    failed_cells += 1
+                else:
+                    cell.value = value
+                    cell.value_infos = json.dumps(value_infos) if value_infos else None
+                    cell.status = CellStatus.PASS.value
+                    new_cells.append(cell)
+                    total_processed += 1
             except ApiColumnError as e:
                 failed_cells += 1
+                error = handled_api_column_error(e)
                 cell.value = None
-                cell.value_infos = json.dumps({"reason": str(e)})
+                cell.value_infos = json.dumps(error.value_infos())
                 cell.status = CellStatus.ERROR.value
                 new_cells.append(cell)
             except Exception as e:
@@ -11721,7 +11764,12 @@ def add_api_column_async(config, dataset_id, concurrency, new_column_id):
     # Bulk create all cells
     if new_cells:
         Cell.objects.bulk_create(new_cells)
-    Column.objects.filter(id=new_column_id).update(status=StatusType.COMPLETED.value)
+    column_status = StatusType.COMPLETED
+    if failed_cells:
+        column_status = (
+            StatusType.PARTIAL_COMPLETED if total_processed else StatusType.FAILED
+        )
+    Column.objects.filter(id=new_column_id).update(status=column_status.value)
     # insert_embeddings_task.delay(column_ids=[str(new_column_id)])
 
 
