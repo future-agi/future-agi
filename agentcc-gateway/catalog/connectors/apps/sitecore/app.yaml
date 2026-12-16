@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sitecore"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sitecore XM Cloud"
 description: "Enterprise SaaS composable CMS and DXP managing multi-site experiences, pages, and deployments."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://doc.sitecore.com/xmc/en/developers/xm-cloud/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://doc.sitecore.com/xmc/en/developers/xm-cloud/"

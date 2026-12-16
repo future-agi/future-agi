@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "walmart-marketplace"
-version: "1.0.0"
+version: "1.0.1"
 name: "Walmart Marketplace"
 description: "Walmart Marketplace Seller API managing catalog items, pricing, WFS inventory, and orders."
 vendor:
@@ -23,7 +23,8 @@ tags:
 docsUrl: "https://developer.walmart.com/doc/us/mp/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.walmart.com/doc/us/mp/"
