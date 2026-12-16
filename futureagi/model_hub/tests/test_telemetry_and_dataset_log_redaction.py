@@ -1,7 +1,6 @@
 """Regression tests for telemetry body exclusion and dataset/prompt log hygiene."""
 
 import json
-import uuid
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -38,12 +37,12 @@ def _span_attributes(span) -> dict:
         ),
         (
             "put",
-            f"/model-hub/api-keys/{uuid.uuid4()}/",
+            "/model-hub/api-keys/11111111-1111-4111-8111-111111111111/",
             {"provider": "vertex_ai", "config_json": {"private_key": KEY_CANARY}},
         ),
         (
             "patch",
-            f"/model-hub/api-keys/{uuid.uuid4()}/",
+            "/model-hub/api-keys/22222222-2222-4222-8222-222222222222/",
             {"provider": "openai", "key": KEY_CANARY},
         ),
         (
@@ -53,7 +52,7 @@ def _span_attributes(span) -> dict:
         ),
         (
             "patch",
-            f"/tracer/alerts/metric/{uuid.uuid4()}/",
+            "/tracer/alerts/metric/33333333-3333-4333-8333-333333333333/",
             {"webhook_url": WEBHOOK_CANARY},
         ),
         (
