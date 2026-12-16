@@ -12,7 +12,6 @@ import structlog
 from huggingface_hub import HfApi, constants, hf_hub_download
 from huggingface_hub.utils import RepositoryNotFoundError, _http
 from sentence_transformers import SentenceTransformer
-from transformers.utils import hub as transformers_hub
 
 from app.utils.request_params import (
     MAX_MODULES_JSON_BYTES,
@@ -316,19 +315,16 @@ _hub_load_lock = threading.Lock()
 
 def _construct_offline(path: str, **kwargs) -> _BuiltInModulesOnly:
     hub_offline = constants.HF_HUB_OFFLINE
-    transformers_offline = transformers_hub._is_offline_mode
-    backend = _http._GLOBAL_BACKEND_FACTORY
+    client_factory = _http._GLOBAL_CLIENT_FACTORY
     try:
         constants.HF_HUB_OFFLINE = True
-        transformers_hub._is_offline_mode = True
-        # Hub 0.24.6 chooses its offline adapter at session creation. Drop
-        # sessions cached during fetch and use the flag-aware default factory.
-        _http.configure_http_backend()
+        # Drop cached HTTP clients from the fetch phase and use the default
+        # client factory, whose request hook enforces constants.HF_HUB_OFFLINE.
+        _http.set_client_factory(_http.default_client_factory)
         return _BuiltInModulesOnly(path, trust_remote_code=False, **kwargs)
     finally:
         constants.HF_HUB_OFFLINE = hub_offline
-        transformers_hub._is_offline_mode = transformers_offline
-        _http.configure_http_backend(backend)  # Also drops cached offline sessions.
+        _http.set_client_factory(client_factory)
 
 
 def _load_checked(model: str) -> SentenceTransformer:

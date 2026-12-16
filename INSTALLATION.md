@@ -791,7 +791,7 @@ value you pass wins. Every image's build arguments are in
 | `WITH_UV`            | `true` / `false`         | `uv` and `uvx` in the image, for images built on top of this one that install more packages                                                                                                                                                                                                                                                                                                                                      |
 
 The model-serving image (`futureagi/model_serving/Dockerfile.oss`) takes
-`TORCH_BACKEND`: `cpu` by default, `cu124` for the CUDA build that releases
+`TORCH_BACKEND`: `cpu` by default, `cu126` for the CUDA build that releases
 publish as `futureagi/serving:<version>-gpu`.
 
 ---
