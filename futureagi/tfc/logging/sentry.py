@@ -244,6 +244,27 @@ _USAGE_FIELDS = frozenset(
         "token_count",
     }
 )
+# Hosted-harness failure correlation (simulate.services.harness_failure_attribution).
+# Copied, not imported, to keep this module free of app imports;
+# simulate/tests/test_harness_failure_attribution.py pins them to the source.
+# Validated by key and exact format across events (never free text);
+# _diagnostic_fields / structlog records still drop correlation IDs.
+_HARNESS_ATTRIBUTIONS = frozenset(
+    {"outside_scope", "user_actionable", "platform_internal"}
+)
+_HARNESS_PUBLIC_CODES = frozenset(
+    "agent_crashed_on_start chat_ingress_unsupported compose_unsupported "
+    "credentials_missing credentials_rejected dependency_exited "
+    "dependency_install_failed design_unfinished design_waiting "
+    "egress_blocked entrypoint_ambiguous env_var_missing internal_error "
+    "language_unsupported lockfile_out_of_sync python_extra_missing "
+    "python_version_unsupported question_unanswered secret_in_repo "
+    "source_folder_unusable source_schema_unsupported source_unreachable "
+    "tool_not_bound voice_transport_unsupported".split()
+)
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_INCIDENT_REF = re.compile(r"HX-[0-9A-HJKMNP-TV-Z]{8}")
+_EXIT_CODE = re.compile(r"none|0|-?[1-9][0-9]{0,2}")
 _USAGE_ASSIGNMENT = r"(?<![\w.-])(?:" + "|".join(sorted(_USAGE_FIELDS)) + r")="
 _USAGE_COUNT = re.compile(_USAGE_ASSIGNMENT + r"[0-9]{1,18}(?=$|[ )])")
 # Match every percent sign so unsupported directives cannot shift argument indices.
@@ -395,6 +416,40 @@ def _http_status_tag(value: object) -> str | None:
     if type(value) is str and re.fullmatch(r"[1-5][0-9]{2}", value):
         return value
     return None
+
+
+def _exit_code_tag(value: str) -> bool:
+    # POSIX exit codes / signal codes in [-255, 255] or "none"; out-of-range
+    # values fail closed.
+    return bool(_EXIT_CODE.fullmatch(value)) and (
+        value == "none" or abs(int(value)) <= 255
+    )
+
+
+_CORRELATION_TAGS: dict[str, Callable[[str], object]] = {
+    "attribution": _HARNESS_ATTRIBUTIONS.__contains__,
+    "code": _HARNESS_PUBLIC_CODES.__contains__,
+    "exit_code": _exit_code_tag,
+    "incident_ref": _INCIDENT_REF.fullmatch,
+}
+_CORRELATION_EXTRA: dict[str, Callable[[str], object]] = {
+    "job_id": _UUID.fullmatch,
+    "attempt_id": _UUID.fullmatch,
+}
+
+
+def _correlation_fields(
+    fields: object, rules: dict[str, Callable[[str], object]]
+) -> dict:
+    if type(fields) is not dict:
+        return {}
+    return {
+        key: fields[key]
+        for key, valid in rules.items()
+        if type(fields.get(key)) is str
+        and len(fields[key]) <= 64
+        and valid(fields[key])
+    }
 
 
 def _is_grpc_framework_logger(name: Any) -> bool:
@@ -735,7 +790,8 @@ def _scrub_trace_and_tags(event: dict, *, feed_pass: str | None = None) -> None:
         children = (_span_structure(span) for span in spans if type(span) is dict)
         event["spans"] = [child for child in children if _has_span_ids(child)]
     # Scope tags reach errors as well as transactions. Never forward arbitrary
-    # correlation identifiers (including Temporal workflow IDs) on either.
+    # correlation identifiers (including Temporal workflow IDs) on either; only
+    # closed-vocabulary and strictly format-validated correlation tags pass.
     if "tags" in event:
         tags = event["tags"]
         event["tags"] = {
@@ -747,6 +803,7 @@ def _scrub_trace_and_tags(event: dict, *, feed_pass: str | None = None) -> None:
             code = _http_status_tag(tags.get("http.status_code"))
             if code is not None:
                 event["tags"]["http.status_code"] = code
+            event["tags"].update(_correlation_fields(tags, _CORRELATION_TAGS))
     if "contexts" in event:
         # set_context accepts arbitrary text, including on the root transaction.
         # Read trace independently: Profile.to_json needs its ID even when an
@@ -938,7 +995,11 @@ def _diagnostic_fields(fields: object, grpc_logger: bool) -> dict:
 
 def _scrub_extra(event: dict, grpc_logger: bool) -> None:
     if "extra" in event:
-        event["extra"] = _diagnostic_fields(event["extra"], grpc_logger)
+        extra = event["extra"]
+        event["extra"] = {
+            **_diagnostic_fields(extra, grpc_logger),
+            **_correlation_fields(extra, _CORRELATION_EXTRA),
+        }
 
 
 _REQUEST_EVENTS = ("request_started", "request_finished", "request_failed")
