@@ -127,6 +127,10 @@ def format_eval_value(result_data, eval_template):
     return value
 
 
+class MissingEvalResult(ValueError):
+    """The evaluator did not return a result that can be formatted."""
+
+
 def extract_raw_result(eval_result, eval_template):
     """
     Extract the standard response dict from a raw evaluator result.
@@ -134,9 +138,8 @@ def extract_raw_result(eval_result, eval_template):
     All evaluators return an object with eval_results[0] containing the
     actual data. This normalizes it into the standard dict used everywhere.
 
-    Empty ``eval_results`` and ``eval_results[0]`` wrapped in an extra list
-    (``[[{...}]]``) are handled — some evaluator subclasses return that
-    shape and would otherwise crash callers with IndexError / AttributeError.
+    Some evaluators wrap the first result in an extra list (``[[{...}]]``).
+    Raise MissingEvalResult rather than formatting an absent verdict as a pass.
 
     Args:
         eval_result: The raw return value from eval_instance.run()
@@ -146,12 +149,22 @@ def extract_raw_result(eval_result, eval_template):
         Dict with keys: data, failure, reason, runtime, model, metrics,
                        metadata, output
     """
-    eval_results = getattr(eval_result, "eval_results", None) or []
-    first = eval_results[0] if eval_results else {}
+    from collections.abc import Mapping
+
+    eval_results = getattr(eval_result, "eval_results", None)
+    first = (
+        eval_results[0]
+        if isinstance(eval_results, list | tuple) and eval_results
+        else None
+    )
     if isinstance(first, list):
-        first = first[0] if first else {}
-    if first is None:
-        first = {}
+        first = first[0] if first else None
+    # False and zero are valid grades. Runtime or metadata alone isn't a grade.
+    if not isinstance(first, Mapping) or not any(
+        first.get(key) not in (None, "", [], {})
+        for key in ("failure", "data", "metrics", "reason")
+    ):
+        raise MissingEvalResult("The evaluator returned no result.")
     template_config = getattr(eval_template, "config", None) or {}
     return {
         "data": first.get("data"),
