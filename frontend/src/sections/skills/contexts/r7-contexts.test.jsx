@@ -123,9 +123,13 @@ it('matches list action order, search and Filter controls and resets paging when
   renderLibrary(<ContextLibraryView {...library} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [context] } }} filters={{ page: 1, pageSize: 25 }} onFilterChange={change} />);
   expect(screen.getByRole('button', { name: 'Import AGENTS.md' }).compareDocumentPosition(screen.getByRole('button', { name: 'New agent context' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(screen.getByRole('textbox', { name: 'Search agent contexts' })).toHaveAttribute('placeholder', 'Search agent contexts');
-  // One toolbar row, as on the Skills library: the search box, then Filter. Tag and Label are rows in the Filter panel,
-  // and the headers sort, so no select sits beside the box.
-  expect(screen.getByRole('button', { name: /^Filter/ })).toHaveTextContent(/^Filter$/);
+  // One toolbar row, as on the Skills library: the search box, then Tracing's Filter pill. Tag and Label are rows in the
+  // Filter panel, and the headers sort, so no select sits beside the box. With no tag or label the pill reads "Filter"
+  // alone, with no dot.
+  const filter = screen.getByRole('button', { name: /^Filter/ });
+  expect(filter).toHaveAccessibleName('Filter');
+  expect(filter).toHaveTextContent(/^Filter$/);
+  expect(filter.querySelector('.MuiBadge-dot:not(.MuiBadge-invisible)')).toBeNull();
   for (const name of ['Tag', 'Label', 'Sort', 'Sort by']) expect(screen.queryByRole('combobox', { name })).not.toBeInTheDocument();
   expect(screen.queryByPlaceholderText('Any tag')).not.toBeInTheDocument();
   expect(screen.getByText('Sam Rivera')).toBeVisible();

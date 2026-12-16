@@ -1,12 +1,34 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { enqueueSnackbar } from 'notistack';
 import { render } from 'src/utils/test-utils';
 import ContextLibraryView from './ContextLibraryView';
-import { filterChips, filterFields, filtersToRows, rowsToFilters } from './contextFilters';
+import ContextAuthoringController from './ContextAuthoringController';
+import { FILTER_CATEGORY_ICONS, FILTER_CATEGORY_LABELS, filterChips, filterFields, filtersToRows, readSavedFilters, removeSavedFilters, rowsToFilters, savedFiltersKey, writeSavedFilters } from './contextFilters';
 
 // Presentation-only role signal; an author in the Skills scope (the server stays the authority).
 vi.mock('../utils/access', () => ({ useSkillsAccess: () => ({ ready: true, sameScope: true, isViewer: false, canWrite: true, canAdmin: false }) }));
+// Only the toast is replaced, as on the Skills library.
+vi.mock('notistack', async (importOriginal) => ({ ...(await importOriginal()), enqueueSnackbar: vi.fn() }));
+// Ask AI's answer, and the field list the panel last gave it.
+const ai = vi.hoisted(() => ({ parse: vi.fn(), schema: [] }));
+vi.mock('src/hooks/use-ai-filter', () => ({ useAIFilter: (schema) => { ai.schema = schema; return { parseQuery: ai.parse, loading: false, error: null }; } }));
+// The controller over a ready Skills scope and a context list double that keeps the filters it was asked for.
+const controller = vi.hoisted(() => ({ filters: null, rows: [] }));
+vi.mock('src/api/skills/testing', async (importOriginal) => ({ ...(await importOriginal()), useSkillV11Scope: () => ({ scope: {}, identity: 'org:workspace:author', current: { current: 'org:workspace:author' }, queryIdentity: { current: 'org:workspace:author' }, enabled: true, headers: {} }) }));
+vi.mock('src/api/skills/context-authoring', async (importOriginal) => ({
+  ...(await importOriginal()),
+  contextAuthoringReady: () => true,
+  useContexts: (filters) => { controller.filters = filters; return { data: { count: controller.rows.length, page: 1, pageSize: 25, results: controller.rows }, isFetching: false }; },
+  useCreateContext: () => ({ mutateAsync: vi.fn() }),
+}));
+// The editor side of the controller never renders here.
+vi.mock('../editor/SkillEditorSession', () => ({ default: () => null }));
+vi.mock('./ContextTestsPanel', () => ({ default: () => null }));
+vi.mock('./ContextDraftSwitch', () => ({ default: () => null }));
+// Filters saved from the chips row would come back in every later test.
+beforeEach(() => { vi.clearAllMocks(); localStorage.clear(); controller.filters = null; controller.rows = []; });
 // The real Filter panel behind a double that keeps the props it got last, so a test can read which element the panel
 // opens next to (as library/library.test.jsx does).
 const panelProps = vi.hoisted(() => ({ last: null }));
@@ -31,6 +53,16 @@ function renderLibrary(filters = START, rows = [contextRow()]) {
 // Selectors copied from library/library.test.jsx, which drives the same panel.
 // The open panel is modal and hides the rest of the page from the accessibility tree.
 const filterButton = () => screen.getByRole('button', { name: /^Filter/, hidden: true });
+// Tracing's red dot on the Filter pill, there while any filter is set.
+const filterDot = () => filterButton().querySelector('.MuiBadge-dot:not(.MuiBadge-invisible)');
+// Ask AI in the open panel: the page's own example, a sentence and Enter. The mocked answer comes at once.
+const AI_PLACEHOLDER = "Ask AI — e.g. 'production contexts tagged support'";
+const askAi = (text) => {
+  const box = screen.getByPlaceholderText(AI_PLACEHOLDER);
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: 'Enter' });
+};
+const saveButton = () => screen.getByRole('button', { name: 'Save', hidden: true });
 const searchBox = () => screen.getByRole('textbox', { name: 'Search agent contexts', hidden: true });
 const chip = (column) => document.querySelector(`[data-filter-chip-column="${column}"]`);
 const removeChip = (column) => fireEvent.click(chip(column).querySelector('.MuiChip-deleteIcon'));
@@ -60,23 +92,49 @@ describe('Agent contexts library filters', () => {
   it('has one toolbar row: the search box and Filter', () => {
     renderLibrary();
     expect(searchBox()).toHaveAttribute('placeholder', 'Search agent contexts');
+    // Tracing's Filter pill: the word alone, and no dot while nothing is set.
+    expect(filterButton()).toHaveAccessibleName('Filter');
     expect(filterButton()).toHaveTextContent(/^Filter$/);
+    expect(filterButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(filterDot()).toBeNull();
+    // The pill is the button's own look; the panel never gets it.
+    expect(panelProps.last).not.toHaveProperty('appearance');
     // Tag and Label are rows in the Filter panel and the headers sort, so no other control sits beside the box.
     for (const name of ['Tag', 'Label', 'Sort', 'Sort by']) expect(screen.queryByRole('combobox', { name })).toBeNull();
     // No chips row while nothing is set.
     expect(document.querySelector('[data-filter-chip-column]')).toBeNull();
   });
 
-  it('opens the panel on Basic | Query from the Filter button, without Ask AI, offering Tag and Label only', () => {
+  it('opens the panel on Ask AI and Basic | Query from the Filter button, offering Tag and Label in their categories', () => {
     renderLibrary();
     fireEvent.click(filterButton());
     expect(filterButton()).toHaveAttribute('aria-expanded', 'true');
+    // Ask AI with an example from this page, working from the panel's own fields rather than Tracing's trace data.
+    expect(screen.getByPlaceholderText(AI_PLACEHOLDER)).toBeInTheDocument();
+    expect(panelProps.last).toMatchObject({ showAi: true, aiGrounding: 'schema', aiPlaceholder: AI_PLACEHOLDER, categoryLabels: FILTER_CATEGORY_LABELS, categoryIcons: FILTER_CATEGORY_ICONS });
     expect(screen.getByRole('tab', { name: 'Basic' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: 'Query' })).toBeInTheDocument();
-    // No Skills backend turns a sentence into these filters.
-    expect(screen.queryByPlaceholderText(/Ask AI/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Property' }));
     expect([...document.querySelectorAll('[data-filter-property-option]')].map((option) => option.getAttribute('data-filter-property-option'))).toEqual(['tag', 'label']);
+    // Tracing's category sidebar: Tag under Context, Label under Release, each with its count.
+    expect(['All', 'Context', 'Release'].map((category) => screen.getByLabelText(`${category} property count`).textContent)).toEqual(['2', '1', '1']);
+    expect(document.querySelector('[data-filter-property-option="tag"]')).toHaveAttribute('data-filter-property-category', 'context');
+    expect(document.querySelector('[data-filter-property-option="label"]')).toHaveAttribute('data-filter-property-category', 'release');
+  });
+
+  it('turns an Ask AI answer into the Tag and Label rows, from page 1', async () => {
+    ai.parse.mockResolvedValue([{ field: 'tag', operator: 'is', value: 'support' }, { field: 'label', operator: 'is', value: 'production' }]);
+    const change = renderLibrary();
+    fireEvent.click(filterButton());
+    // Label's fixed values go to Ask AI as plain values; Tag's suggestions are only the loaded rows' tags, so none go.
+    expect(ai.schema.find((field) => field.field === 'label').choices).toEqual(['production', 'staging']);
+    expect(ai.schema.find((field) => field.field === 'tag')).not.toHaveProperty('choices');
+    askAi('production contexts tagged support');
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith({ ...START, tag: 'support', label: 'production', page: 1 }));
+    // One request with the sentence alone: no trace project and no trace-value lookup.
+    expect(ai.parse).toHaveBeenCalledTimes(1);
+    expect(ai.parse.mock.lastCall[0]).toBe('production contexts tagged support');
+    expect(ai.parse.mock.lastCall[1]?.smart).toBeFalsy();
   });
 
   it('suggests the rows\' tags, one tag at a time', () => {
@@ -116,7 +174,10 @@ describe('Agent contexts library filters', () => {
     const change = renderLibrary(filters);
     expect(chip('tag')).toHaveTextContent(/Tag\s*=\s*support/);
     expect(chip('label')).toHaveTextContent(/Label\s*=\s*staging/);
-    expect(filterButton()).toHaveTextContent('Filter2');
+    // As on Tracing the pill reads "Filter" alone with its dot; its name keeps the count.
+    expect(filterButton()).toHaveTextContent(/^Filter$/);
+    expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
+    expect(filterDot()).not.toBeNull();
     removeChip('tag');
     expect(change).toHaveBeenLastCalledWith({ ...filters, tag: '', page: 1 });
     removeChip('label');
@@ -222,6 +283,121 @@ describe('Agent contexts library filters', () => {
     expect(change).toHaveBeenLastCalledWith({ ...START, sort: 'name', order: 'desc', page: 1 });
   });
 
+  describe('Save on the chips row', () => {
+    const key = savedFiltersKey(scopeKey);
+    const saved = () => JSON.parse(localStorage.getItem(key));
+    // Real state, so a saved and then changed filter shows on screen.
+    const renderStateful = (initial) => {
+      function StatefulLibrary() {
+        const [filters, setFilters] = useState(initial);
+        return <ContextLibraryView scopeKey={scopeKey} query={{ scopeKey, data: { count: 1, page: 1, pageSize: 25, results: [contextRow()] } }} filters={filters} onFilterChange={setFilters} importActions={{ onCreate: vi.fn() }} />;
+      }
+      render(<StatefulLibrary />);
+    };
+
+    it('saves the tag and label for this scope, hides the chips until they change, and Clear forgets them', async () => {
+      renderStateful({ ...START, search: 'refund', tag: 'support', label: 'staging' });
+      fireEvent.click(saveButton());
+      expect(enqueueSnackbar).toHaveBeenCalledWith('Filters saved', { variant: 'success' });
+      // The tag and label only: never the search text, sort or page.
+      expect(saved()).toEqual({ tag: 'support', label: 'staging' });
+      // As on Tracing the chips row hides, and the pill still marks the filters.
+      expect(chip('tag')).toBeNull();
+      expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
+      // The hidden row took the focused Save with it, so the Filter pill has the focus.
+      expect(filterButton()).toHaveFocus();
+      // Their first change brings the chips row back.
+      fireEvent.click(filterButton());
+      fireEvent.click(valueTrigger('label'));
+      fireEvent.click(valueOption('production'));
+      await waitFor(() => expect(chip('label')).toHaveTextContent(/Label\s*=\s*production/));
+      expect(chip('tag')).not.toBeNull();
+      closePanel(valueTrigger('label'));
+      closePanel(valueTrigger('label'));
+      await waitFor(() => expect(filterButton()).toHaveAttribute('aria-expanded', 'false'));
+      // The chips row's Clear forgets the saved ones, as on Tracing.
+      fireEvent.click(document.querySelector('[data-filter-chips-action="clear"]'));
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(chip('tag')).toBeNull();
+    });
+
+    it('opens with the chips row hidden while the filters on screen are the saved ones', () => {
+      localStorage.setItem(key, JSON.stringify({ tag: 'support', label: '' }));
+      renderStateful({ ...START, tag: 'support', label: '' });
+      expect(chip('tag')).toBeNull();
+      expect(filterButton()).toHaveAccessibleName('Filter, 1 active');
+    });
+
+    it('forgets the saved filters with the empty list\'s Clear filters, since the chips row is hidden', () => {
+      localStorage.setItem(key, JSON.stringify({ tag: 'missing' }));
+      const change = renderLibrary({ ...START, tag: 'missing', label: '' }, []);
+      expect(chip('tag')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(localStorage.getItem(key)).toBeNull();
+      expect(change).toHaveBeenLastCalledWith({ ...START, search: '', tag: '', label: '', page: 1 });
+    });
+
+    it('says so, and keeps the chips row, when the browser won\'t store the filters', () => {
+      renderLibrary({ ...START, tag: 'support' });
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError'); });
+      try {
+        fireEvent.click(saveButton());
+        expect(enqueueSnackbar).toHaveBeenCalledWith("Couldn't save filters in this browser.", { variant: 'error' });
+        expect(enqueueSnackbar).not.toHaveBeenCalledWith('Filters saved', expect.anything());
+        expect(chip('tag')).not.toBeNull();
+      } finally {
+        setItem.mockRestore();
+      }
+    });
+
+    it('starts the controller\'s library from the filters saved for its scope, and nothing else', async () => {
+      controller.rows = [contextRow()];
+      // The controller's scope key: the Skills identity, the screen and the library.
+      localStorage.setItem(savedFiltersKey('org:workspace:author:agent_context:library'), JSON.stringify({ tag: 'support', label: 'production', search: 'refund', page: 3 }));
+      render(<ContextAuthoringController mode="library" />);
+      // The first request already carries them; the search, sort and paging start fresh.
+      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc', tag: 'support', label: 'production' });
+      expect(chip('tag')).toBeNull();
+      expect(filterButton()).toHaveAccessibleName('Filter, 2 active');
+      // A change brings the chips row back.
+      fireEvent.click(filterButton());
+      fireEvent.click(valueTrigger('label'));
+      fireEvent.click(valueOption('staging'));
+      await waitFor(() => expect(controller.filters).toMatchObject({ tag: 'support', label: 'staging', page: 1 }));
+      await waitFor(() => expect(chip('label')).toHaveTextContent(/Label\s*=\s*staging/));
+    });
+
+    it('forgets the saved filters when the panel\'s Clear all empties it, so the controller\'s next library starts with none', async () => {
+      // The view under the controller's own scope key, with real state.
+      const controllerScope = 'org:workspace:author:agent_context:library';
+      const controllerKey = savedFiltersKey(controllerScope);
+      function StatefulLibrary() {
+        const [filters, setFilters] = useState({ ...START, tag: 'support', label: 'staging' });
+        return <ContextLibraryView scopeKey={controllerScope} query={{ scopeKey: controllerScope, data: { count: 1, page: 1, pageSize: 25, results: [contextRow()] } }} filters={filters} onFilterChange={setFilters} importActions={{ onCreate: vi.fn() }} />;
+      }
+      const view = render(<StatefulLibrary />);
+      fireEvent.click(saveButton());
+      expect(JSON.parse(localStorage.getItem(controllerKey))).toEqual({ tag: 'support', label: 'staging' });
+      expect(chip('tag')).toBeNull();
+      // The chips row is hidden, so the panel's own Clear all is the way to clear them.
+      fireEvent.click(filterButton());
+      fireEvent.click(document.querySelector('[data-filter-panel-action="clear"]'));
+      expect(localStorage.getItem(controllerKey)).toBeNull();
+      await waitFor(() => expect(filterButton()).toHaveAccessibleName('Filter'));
+      view.unmount();
+      controller.rows = [contextRow()];
+      render(<ContextAuthoringController mode="library" />);
+      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc' });
+      expect(filterButton()).toHaveAccessibleName('Filter');
+    });
+
+    it('starts the controller\'s library with no filters when another scope saved them', () => {
+      localStorage.setItem(savedFiltersKey('org:workspace:someone-else:agent_context:library'), JSON.stringify({ tag: 'support' }));
+      render(<ContextAuthoringController mode="library" />);
+      expect(controller.filters).toEqual({ page: 1, pageSize: 25, sort: 'updated', order: 'desc' });
+    });
+  });
+
   describe('on a phone', () => {
     afterEach(() => vi.unstubAllGlobals());
 
@@ -250,6 +426,55 @@ describe('contextFilters', () => {
     expect(label.options.map((option) => option.value)).toEqual(['production', 'staging', 'canary']);
     expect(filterFields().map((field) => field.id)).toEqual(['tag', 'label']);
     expect(filterFields({ label: 'staging' })[1].options.map((option) => option.value)).toEqual(['production', 'staging']);
+  });
+
+  it('puts Tag under Context and Label under Release in the picker\'s sidebar, each with a Solar icon', () => {
+    expect(filterFields().map((field) => field.category)).toEqual(['context', 'release']);
+    expect(FILTER_CATEGORY_LABELS).toEqual({ context: 'Context', release: 'Release' });
+    for (const key of Object.keys(FILTER_CATEGORY_LABELS)) expect(FILTER_CATEGORY_ICONS[key]).toMatch(/^solar:[a-z0-9-]+-linear$/);
+  });
+
+  describe('saved filters', () => {
+    const KEY = savedFiltersKey('org:workspace:author:agent_context:library');
+    // A browser's localStorage, as far as these helpers use it, and one that refuses storage.
+    const memoryStorage = (entries = {}) => {
+      const data = new Map(Object.entries(entries));
+      return { data, getItem: (name) => (data.has(name) ? data.get(name) : null), setItem: (name, value) => data.set(name, String(value)), removeItem: (name) => data.delete(name) };
+    };
+    const refusing = { getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('QuotaExceededError'); }, removeItem() { throw new Error('SecurityError'); } };
+
+    it('names this screen and the scope', () => {
+      expect(KEY).toBe('skills.contexts.filters:org:workspace:author:agent_context:library');
+      expect(savedFiltersKey('')).toBeNull();
+    });
+
+    it('stores the tag and label alone and reads them back checked as panel rows are', () => {
+      const storage = memoryStorage();
+      expect(writeSavedFilters(KEY, { page: 3, search: 'refund', sort: 'name', tag: ' support ', label: 'staging' }, { storage })).toBe(true);
+      expect(JSON.parse(storage.data.get(KEY))).toEqual({ tag: 'support', label: 'staging' });
+      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: 'support', label: 'staging' });
+      removeSavedFilters(KEY, { storage });
+      expect(storage.data.has(KEY)).toBe(false);
+      // An edited entry gives back only string tags and labels.
+      storage.data.set(KEY, JSON.stringify({ tag: { name: 'support' }, label: ' production ', search: 'refund' }));
+      expect(readSavedFilters(KEY, { storage })).toEqual({ tag: '', label: 'production' });
+    });
+
+    it.each([
+      ['nothing', null],
+      ['not JSON', '{tag'],
+      ['a list', JSON.stringify(['support'])],
+      ['no tag or label', JSON.stringify({ tag: ' ', label: '' })],
+    ])('brings back nothing from %s', (_name, stored) => {
+      expect(readSavedFilters(KEY, { storage: memoryStorage(stored === null ? {} : { [KEY]: stored }) })).toBeNull();
+    });
+
+    it('does nothing, and says so, where the browser refuses storage', () => {
+      expect(writeSavedFilters(KEY, { tag: 'support' }, { storage: refusing })).toBe(false);
+      expect(readSavedFilters(KEY, { storage: refusing })).toBeNull();
+      expect(() => removeSavedFilters(KEY, { storage: refusing })).not.toThrow();
+      expect(writeSavedFilters(null, { tag: 'support' }, { storage: memoryStorage() })).toBe(false);
+    });
   });
 
   it('turns filters into panel rows and chips, and panel rows back into one tag and one label', () => {

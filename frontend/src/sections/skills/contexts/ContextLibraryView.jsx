@@ -1,5 +1,6 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
+import { enqueueSnackbar } from 'notistack';
 import { Avatar, Box, Button, IconButton, Link, ListItemIcon, Menu, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TableSortLabel, Typography, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { DataTablePagination } from 'src/components/data-table';
@@ -18,7 +19,7 @@ import FilterChips from 'src/sections/projects/LLMTracing/FilterChips';
 import { CardSort } from 'src/sections/gateway/mcp/components/CardParts';
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from 'src/theme/sizes';
 import ContextImportDialog from './ContextImportDialog';
-import { filterChips, filterFields, filtersToRows, rowsToFilters } from './contextFilters';
+import { FILTER_CATEGORY_ICONS, FILTER_CATEGORY_LABELS, filterChips, filterFields, filtersToRows, readSavedFilters, removeSavedFilters, rowsToFilters, savedFiltersKey, writeSavedFilters } from './contextFilters';
 import CapabilityNotice from '../components/CapabilityNotice';
 import { stackedTableSx } from '../components/responsiveTable';
 import { useSkillsAccess } from '../utils/access';
@@ -46,6 +47,8 @@ const libraryTableSx = (theme) => {
 };
 // Says what the object is: "Agents" sits two rows above it in the sidebar and means something else.
 const DESCRIPTION = 'An agent context bundles instructions with the exact skill versions an agent loads.';
+// Ask AI's example, from this page, as the design system asks.
+const AI_PLACEHOLDER = "Ask AI — e.g. 'production contexts tagged support'";
 // Header sorting, as on the Skills library: Name and Updated sort on the server from their headers. The list API also
 // sorts by `created`, but its rows carry no created time for a Created column, so no control offers that order.
 const SORTS = ['updated', 'name'];
@@ -74,8 +77,26 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
   const [importOpen, setImportOpen] = useState(Array.isArray(proposedLinks) && proposedLinks.length > 0);
   const [menu, setMenu] = useState(null);
   const [filterOpen, setFilterOpen] = useState(false);
+  // The Filter pill itself, which takes the focus after Save.
+  const filterTriggerRef = useRef(null);
   // The chip or "+" the panel opens next to, as on Tracing; null opens it under the Filter button.
   const [panelAnchor, setPanelAnchor] = useState(null);
+  // Tracing's Save on the chips row, kept in this browser under savedKey: the tag and label only. While the filters on
+  // screen are the ones saved, or the ones the controller brought back from there, the chips row is hidden, as on
+  // Tracing; their first change shows it again, and it stays shown.
+  const savedKey = savedFiltersKey(scopeKey);
+  const chipFilters = JSON.stringify([filters.tag || '', filters.label || '']);
+  const [savedChips, setSavedChips] = useState(() => {
+    const saved = readSavedFilters(savedKey);
+    return saved && JSON.stringify([saved.tag, saved.label]) === chipFilters ? chipFilters : null;
+  });
+  const chipsSaved = savedChips === chipFilters;
+  const lastChipFilters = useRef(chipFilters);
+  useEffect(() => {
+    if (lastChipFilters.current === chipFilters) return;
+    lastChipFilters.current = chipFilters;
+    if (savedChips !== chipFilters) setSavedChips(null);
+  }, [chipFilters, savedChips]);
   const scoped = query.scopeKey === scopeKey;
   const data = scoped ? query.data : null;
   const rows = data?.results || [];
@@ -89,7 +110,12 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
   const filtered = state === 'filtered-empty' || Boolean(filters.search || filters.tag || filters.label);
   const outOfRange = empty && !filtered && (data?.page ?? filters.page ?? 1) > 1;
   const firstRun = empty && !filtered && !outOfRange && !waiting && !error && !denied;
-  const clearFilters = () => onFilterChange?.({ ...filters, search: '', tag: '', label: '', page: 1 });
+  // The empty state's Clear filters also forgets the saved tag and label, which may be what left the list empty while
+  // the chips row is hidden.
+  const clearFilters = () => {
+    removeSavedFilters(savedKey);
+    onFilterChange?.({ ...filters, search: '', tag: '', label: '', page: 1 });
+  };
   const change = (key, value) => onFilterChange?.({ ...filters, [key]: value, page: 1 });
   const production = (context) => context.labels?.find((label) => label.name === 'production')?.version;
   const productionCount = rows.filter((context) => production(context) != null).length;
@@ -109,9 +135,12 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
   const sortBy = (column) => onFilterChange?.({ ...filters, sort: column, order: sortedColumn === column && order === 'asc' ? 'desc' : 'asc', page: 1 });
   // Every filter comes from the panel's rows, from page 1.
   // A value cleared in the panel takes its chip away, so the panel moves under the Filter button in the same render.
+  // Rows that leave no tag and no label (the panel's Clear all among them) forget the saved ones too, as Tracing's empty
+  // panel apply does; otherwise the controller would bring back what was just cleared on the next visit.
   const applyPanel = (nextRows) => {
     const next = rowsToFilters(nextRows);
     if (filterChips(next).length < chips.length) setPanelAnchor(null);
+    if (!next.tag && !next.label) removeSavedFilters(savedKey);
     onFilterChange?.({ ...filters, ...next, page: 1 });
   };
   // The Filter button opens the panel under itself.
@@ -124,10 +153,24 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
     setPanelAnchor(anchorEl || null);
     setFilterOpen(true);
   };
-  // The chips row's Clear removes the tag and the label and leaves the search text alone.
+  // The chips row's Clear removes the tag and the label and leaves the search text alone. As on Tracing, it forgets the
+  // saved ones too.
   const clearChips = () => {
     setPanelAnchor(null);
+    removeSavedFilters(savedKey);
     onFilterChange?.({ ...filters, tag: '', label: '', page: 1 });
+  };
+  // The chips row's Save, as on Tracing: no dialog, the tag and label on screen are stored and the row hides. The toast
+  // says so only once they are stored. The hidden row takes the focused Save button with it, so focus moves to the
+  // Filter pill.
+  const saveChips = () => {
+    if (!writeSavedFilters(savedKey, filters)) {
+      enqueueSnackbar("Couldn't save filters in this browser.", { variant: 'error' });
+      return;
+    }
+    setSavedChips(chipFilters);
+    filterTriggerRef.current?.focus();
+    enqueueSnackbar('Filters saved', { variant: 'success' });
   };
   // Removing a chip starts again from page 1.
   const removeChip = (index) => {
@@ -157,15 +200,16 @@ function Library({ scopeKey, query, filters = {}, onFilterChange, onOpen, import
           Filter panel; sorting is on the Name and Updated headers. */}
       <ListToolbar useFlexGap alignItems="center" sx={{ flexWrap: 'wrap', rowGap: 1 }}>
         <FormSearchField placeholder="Search agent contexts" autoComplete="off" inputProps={{ 'aria-label': 'Search agent contexts' }} searchQuery={filters.search || ''} onChange={(event) => change('search', event.target.value)} sx={{ width: { sm: 280 }, flex: { xs: 1, sm: 'none' }, minWidth: 0 }} />
-        {/* Basic | Query, as on Tracing. Tag and Label each take one row or one token, with one value and "is" only,
-            which is all the list API takes. A chip or "+" anchors the panel to itself. Ask AI stays off: no Skills
-            backend turns a sentence into these filters. */}
-        <FilterButton fields={fields} value={panelRows} onChange={applyPanel} open={filterOpen} onOpenChange={changeFilterOpen} showAi={false} {...(panelAnchor ? { anchorEl: panelAnchor } : {})} />
+        {/* Tracing's Filter pill and panel: Ask AI, then Basic | Query, with the property picker's category sidebar.
+            Tag and Label each take one row or one token, with one value and "is" only, which is all the list API
+            takes. A chip or "+" anchors the panel to itself. Ask AI turns a sentence into those two rows from the
+            panel's own fields and the tags loaded here. */}
+        <FilterButton appearance="pill" triggerRef={filterTriggerRef} fields={fields} value={panelRows} onChange={applyPanel} open={filterOpen} onOpenChange={changeFilterOpen} showAi aiGrounding="schema" aiPlaceholder={AI_PLACEHOLDER} categoryLabels={FILTER_CATEGORY_LABELS} categoryIcons={FILTER_CATEGORY_ICONS} {...(panelAnchor ? { anchorEl: panelAnchor } : {})} />
       </ListToolbar>
       {/* Chips repeat the filter values: no PostHog autocapture or replay of them. The strip drops its own side
           padding, as the pagination does, so the chips line up with the box and the table. */}
-      {chips.length > 0 && <Box className="ph-no-capture" sx={{ minWidth: 0, '& > .MuiBox-root': { px: 0 } }}>
-        <FilterChips extraFilters={chips} onRemoveFilter={removeChip} onClearAll={clearChips} onAddFilter={openPanelAt} onChipClick={(_index, anchorEl) => openPanelAt(anchorEl)} />
+      {chips.length > 0 && !chipsSaved && <Box className="ph-no-capture" sx={{ minWidth: 0, '& > .MuiBox-root': { px: 0 } }}>
+        <FilterChips extraFilters={chips} onRemoveFilter={removeChip} onClearAll={clearChips} onSave={saveChips} onAddFilter={openPanelAt} onChipClick={(_index, anchorEl) => openPanelAt(anchorEl)} />
       </Box>}
     </Box>}
     {waiting ? <ContentSkeleton variant="rows" /> : denied ? <ErrorState title="You don't have access to agent contexts." detail="You don't have access to agent contexts in this workspace. Ask a workspace admin." /> : error ? <ErrorState title="Couldn't load agent contexts." detail="Check your connection and try again." onRetry={query.refetch} /> : outOfRange ? <EmptyState variant="no-results" title="This page is no longer available" description="Your filters are kept." action={<Button variant="outlined" onClick={() => onFilterChange?.({ ...filters, page: 1 })}>Go to first page</Button>} /> : empty ? filtered ? <EmptyState variant="no-results" title="No contexts match these filters" onClearFilters={clearFilters} /> : <EmptyState variant="first-run" icon="solar:folder-with-files-linear" title="Create your first agent context" description="Combine standing instructions with linked skills, then review and release them together." action={canWrite && <Button color="primary" variant="contained" disabled={!importActions} onClick={() => setImportOpen(true)}>Create agent context</Button>} secondaryAction={canWrite && <Button variant="outlined" disabled={!importActions} onClick={() => setImportOpen(true)}>Import AGENTS.md</Button>} /> : <>
