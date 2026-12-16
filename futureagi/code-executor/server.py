@@ -441,7 +441,8 @@ def _run_nsjail_bounded(
                     continue
                 if not chunk:
                     selector.unregister(key.fileobj)
-                    key.fileobj.close()
+                    stream = proc.stdout if key.data == "stdout" else proc.stderr
+                    stream.close()
                     continue
                 total_bytes += len(chunk)
                 if total_bytes > budget:
