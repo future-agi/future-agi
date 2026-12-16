@@ -978,7 +978,7 @@ export default function AskRunView({
   initialQuestion,
 }) {
   const navigate = useNavigate();
-  const here = useLocation();
+  const runPlace = useLocation();
   const canRun = useCanStartRuns();
   const { inHub } = useInsightsHub();
   const { user } = useSafeAuthContext();
@@ -1376,7 +1376,7 @@ export default function AskRunView({
                     ...(inHub && {
                       back: {
                         label: "Back to the answers",
-                        href: `${here.pathname}${here.search}`,
+                        href: `${runPlace.pathname}${runPlace.search}`,
                         from: `From Ask: ${question.question}`,
                       },
                     }),
