@@ -23,6 +23,10 @@
     Showing {{ users|length }} of {{ total_count }} matching user{{ total_count|pluralize }}.
     {% if truncated %}<strong>Result list is capped at {{ limit }} — refine your search to see the rest.</strong>{% endif %}
   </p>
+  <p class="sos-count">
+    A copied link works once, only in this browser profile, and expires after {{ link_ttl_seconds }} seconds.
+    It does not open in another browser, a private window, or on another person's machine.
+  </p>
 
   <table class="sos-table">
     <thead>
@@ -49,7 +53,8 @@
               <button type="submit" class="sos-btn-login">SOS Login</button>
             </form>
             <button type="button" class="sos-btn-copy"
-                    data-user-id="{{ user.id }}" data-email="{{ user.email }}">Copy Link</button>
+                    data-user-id="{{ user.id }}" data-email="{{ user.email }}"
+                    title="One-time link. It opens only in this browser profile, within {{ link_ttl_seconds }} seconds.">Copy link (this browser, {{ link_ttl_seconds }} s)</button>
           </td>
         </tr>
       {% empty %}

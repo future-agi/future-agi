@@ -149,13 +149,24 @@ def issue_tokens(
 
 
 @transaction.atomic
-def issue_sos_tokens(user):
-    """Issue a support pair without changing other sessions or pending invites.
+def issue_sos_tokens(user, *, include_refresh=True):
+    """Issue an SOS impersonation session without changing other sessions or invites.
 
-    Both rows carry ``SOS_ORIGIN``, so the session is never taken for the
-    user's own sign-in.
+    Minted rows carry ``SOS_ORIGIN``, so the session is never taken for the
+    user's own sign-in. Set ``include_refresh=False`` for short access-only
+    browser-bound handoffs.
     """
     user = lock_current_user(user)
+    if not include_refresh:
+        return {
+            "refresh": None,
+            "access": _mint(
+                user,
+                AuthTokenType.ACCESS,
+                AUTH_TOKEN_EXPIRATION_TIME_IN_MINUTES * 60,
+                auth_origin=SOS_ORIGIN,
+            ),
+        }
     family = uuid.uuid4()
     refresh_token, refresh_row = _mint_with_row(
         user,

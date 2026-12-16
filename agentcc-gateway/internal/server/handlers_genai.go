@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/futureagi/agentcc-gateway/internal/credentials"
 	"github.com/futureagi/agentcc-gateway/internal/genaifmt"
 	"github.com/futureagi/agentcc-gateway/internal/middleware"
 	"github.com/futureagi/agentcc-gateway/internal/models"
@@ -211,12 +210,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 	// organization's, or the gateway's), and on this route the client's
 	// x-goog-api-key is its gateway key, which the provider would otherwise
 	// send to Google in place of the provider's.
-	googleHeaders := make(map[string]string)
-	for key := range r.Header {
-		if (len(key) > 6 && key[:7] == "X-Goog-" || len(key) > 6 && key[:7] == "x-goog-") && !credentials.IsHeader(key) {
-			googleHeaders[key] = r.Header.Get(key)
-		}
-	}
+	googleHeaders := genaifmt.ForwardedHeaders(r.Header)
 
 	// embedContent and countTokens are native-only (no canonical equivalent).
 	// Route them to the native provider, or 501 if not available.

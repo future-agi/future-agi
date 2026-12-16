@@ -169,6 +169,22 @@ class TestSOSLoginAdminSearch:
         ).context_data
         assert user in by_org["users"]
 
+    def test_copy_link_button_states_it_is_browser_bound_and_short_lived(
+        self, sos_admin, sos_operator, user
+    ):
+        from accounts.services.handoff_exchange import HANDOFF_CODE_TTL_SECONDS
+
+        response = sos_admin.sos_login_view(
+            _request(
+                RequestFactory().get, f"{CHANGELIST_URL}?q={user.email}", sos_operator
+            )
+        )
+        assert response.context_data["link_ttl_seconds"] == HANDOFF_CODE_TTL_SECONDS
+        html = response.render().content.decode()
+        assert f"Copy link (this browser, {HANDOFF_CODE_TTL_SECONDS} s)" in html
+        assert "only in this browser profile" in html
+        assert ">Copy Link<" not in html
+
     def test_inactive_users_are_excluded(self, sos_admin, sos_operator, organization):
         inactive = User.objects.create(
             email=f"gone-{uuid.uuid4().hex[:8]}@futureagi.com",
@@ -219,8 +235,9 @@ class TestSOSLoginAdminSession:
         assert response.status_code == 302
         assert "/sos?" in response["Location"]
         assert "app.futureagi.com" in response["Location"]
-        assert "access=" in response["Location"]
-        assert "refresh=" in response["Location"]
+        assert "code=" in response["Location"]
+        assert "access=" not in response["Location"]
+        assert "refresh=" not in response["Location"]
 
     def test_mints_one_access_and_one_refresh_token_for_the_target(
         self, sos_admin, sos_operator, user, settings
@@ -243,7 +260,7 @@ class TestSOSLoginAdminSession:
             AuthToken.objects.filter(
                 user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
             ).count()
-            == 1
+            == 0
         )
         assert AuthToken.objects.filter(user=sos_operator).count() == 0
 
@@ -261,7 +278,6 @@ class TestSOSLoginAdminSession:
         minted = AuthToken.objects.filter(user=user, is_active=True)
         assert sorted(minted.values_list("auth_type", "auth_origin")) == [
             (AuthTokenType.ACCESS.value, SOS_ORIGIN),
-            (AuthTokenType.REFRESH.value, SOS_ORIGIN),
         ]
 
     def test_does_not_revoke_the_targets_existing_session(
@@ -369,7 +385,18 @@ class TestSOSLoginAdminSession:
 
         assert response.status_code == 302
         assert "/sos?" in response["Location"]
-        assert AuthToken.objects.filter(user=target).count() == 2
+        assert (
+            AuthToken.objects.filter(
+                user=target, auth_type=AuthTokenType.ACCESS.value, is_active=True
+            ).count()
+            == 1
+        )
+        assert (
+            AuthToken.objects.filter(
+                user=target, auth_type=AuthTokenType.REFRESH.value, is_active=True
+            ).count()
+            == 0
+        )
 
 
 @pytest.mark.django_db
@@ -391,8 +418,9 @@ class TestSOSCopyLink:
         assert response.status_code == 200
         url = json.loads(response.content)["url"]
         assert "app.futureagi.com/sos?" in url
-        assert "access=" in url
-        assert "refresh=" in url
+        assert "code=" in url
+        assert "access=" not in url
+        assert "refresh=" not in url
 
     def test_mints_a_token_pair_for_the_target(
         self, sos_admin, sos_operator, user, settings
@@ -418,7 +446,7 @@ class TestSOSCopyLink:
             AuthToken.objects.filter(
                 user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
             ).count()
-            == 1
+            == 0
         )
 
     def test_rejects_get(self, sos_admin, sos_operator):
@@ -531,7 +559,7 @@ class TestSOSRefusesStaffAndSuperuserTargets:
     def test_build_sos_handoff_url_refuses_privileged_target(
         self, sos_operator, organization, settings, flags
     ):
-        from accounts.services.sos_service import build_sos_handoff_url
+        from accounts.services.sos_service import build_bound_sos_handoff
 
         settings.APP_URL = "app.futureagi.com"
         settings.APP_BASE_URL = "https://app.futureagi.com"
@@ -546,11 +574,13 @@ class TestSOSRefusesStaffAndSuperuserTargets:
         tokens_before = AuthToken.objects.filter(user=target).count()
 
         with capture_logs() as logs:
-            url, error = build_sos_handoff_url(
+            url, code, binder, error = build_bound_sos_handoff(
                 str(target.id), source="django_admin", operator=sos_operator
             )
 
         assert url is None
+        assert code is None
+        assert binder is None
         assert error
         assert AuthToken.objects.filter(user=target).count() == tokens_before
         assert not any(entry.get("event") == "sos_login_started" for entry in logs)
@@ -611,3 +641,83 @@ class TestSOSRefusesStaffAndSuperuserTargets:
         assert regular.id in returned_ids
         assert staff_user.id not in returned_ids
         assert super_user.id not in returned_ids
+
+
+@pytest.mark.django_db
+class TestSOSBrowserBoundHandoffRedeem:
+    def test_sos_handoff_redeem_refuses_different_client_without_binder_cookie(
+        self, sos_admin, sos_operator, user, settings
+    ):
+        from urllib.parse import parse_qs, urlparse
+
+        from rest_framework.test import APIClient
+
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        request = _request(
+            RequestFactory().post,
+            COPY_LINK_URL,
+            sos_operator,
+            {"user_id": str(user.id)},
+        )
+        copy_response = sos_admin.copy_sos_link_view(request)
+        assert copy_response.status_code == 200
+        url = json.loads(copy_response.content)["url"]
+        code = parse_qs(urlparse(url).query)["code"][0]
+        assert "access=" not in url and "refresh=" not in url
+
+        # A different client without the issuing browser's HttpOnly binder cookie is refused,
+        # even when spoofing the Origin header.
+        other_client = APIClient()
+        refused = other_client.post(
+            "/accounts/handoff/redeem/",
+            {"code": code, "kind": "sos"},
+            format="json",
+            HTTP_ORIGIN="https://app.futureagi.com",
+        )
+        assert refused.status_code == 400
+
+    def test_sos_handoff_redeem_succeeds_once_with_issuing_browser_binder(
+        self, sos_admin, sos_operator, user, settings
+    ):
+        from urllib.parse import parse_qs, urlparse
+
+        from rest_framework.test import APIClient
+
+        settings.APP_URL = "app.futureagi.com"
+        settings.APP_BASE_URL = "https://app.futureagi.com"
+        request = _request(
+            RequestFactory().post,
+            LOGIN_URL,
+            sos_operator,
+            {"user_id": str(user.id)},
+        )
+        redirect_response = sos_admin.start_sos_session_view(request)
+        assert redirect_response.status_code == 302
+        code = parse_qs(urlparse(redirect_response["Location"]).query)["code"][0]
+        assert len(redirect_response.cookies) == 1
+        cookie_name = next(iter(redirect_response.cookies.keys()))
+        cookie_val = redirect_response.cookies[cookie_name].value
+
+        browser_client = APIClient()
+        ok_resp = browser_client.post(
+            "/accounts/handoff/redeem/",
+            {"code": code, "kind": "sos"},
+            format="json",
+            HTTP_ORIGIN="https://app.futureagi.com",
+            HTTP_COOKIE=f"{cookie_name}={cookie_val}",
+        )
+        assert ok_resp.status_code == 200
+        body = ok_resp.json()
+        assert body["access"]
+        assert body["refresh"] is None
+
+        # Single use: replay fails even with the same binder cookie.
+        replay = browser_client.post(
+            "/accounts/handoff/redeem/",
+            {"code": code, "kind": "sos"},
+            format="json",
+            HTTP_ORIGIN="https://app.futureagi.com",
+            HTTP_COOKIE=f"{cookie_name}={cookie_val}",
+        )
+        assert replay.status_code == 400

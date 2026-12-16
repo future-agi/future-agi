@@ -259,6 +259,19 @@ describe("A support login in a tab that already shows an account", () => {
     sessionStorage.clear();
     localStorage.setItem("accessToken", TOKEN);
     opened = [];
+    // The support login page redeems its one-time code for the session.
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url, init) =>
+        String(url).includes("/accounts/handoff/redeem/")
+          ? Promise.resolve({
+              ok: true,
+              json: async () => ({ access: "support-access", refresh: null }),
+            })
+          : realFetch(url, init),
+      ),
+    );
     vi.stubGlobal(
       "WebSocket",
       class {
@@ -300,11 +313,7 @@ describe("A support login in a tab that already shows an account", () => {
         <AuthProvider>
           <Capture />
           {supportLogin ? (
-            <MemoryRouter
-              initialEntries={[
-                "/sos?access=support-access&refresh=support-refresh",
-              ]}
-            >
+            <MemoryRouter initialEntries={["/sos?code=support-code"]}>
               <SOSLoginPage />
             </MemoryRouter>
           ) : null}
@@ -320,9 +329,11 @@ describe("A support login in a tab that already shows an account", () => {
     // The support login stores its tokens, forgets the earlier account and
     // reads the support session; a socket opened meanwhile waits.
     view.rerender(tree(true));
-    expect(localStorage.getItem("accessToken")).toBe("support-access");
+    await waitFor(() =>
+      expect(localStorage.getItem("accessToken")).toBe("support-access"),
+    );
     expect(sessionStorage.getItem(SS_KEY_USER_ID)).toBeNull();
-    expect(axios.get).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(axios.get).toHaveBeenCalledTimes(2));
     const socket = openSocketWithToken(
       "ws://test/ws/connect/",
       "support-access",
