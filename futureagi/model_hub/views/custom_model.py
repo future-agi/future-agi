@@ -48,6 +48,7 @@ from model_hub.utils.custom_model_credentials import (
     MODEL_PROVIDER_MISMATCH,
     MODEL_VALIDATION_FAILED,
     CustomModelCredentialError,
+    api_base_url_error,
     bedrock_api_keys,
     custom_model_credential_error,
     disallowed_credential_fields,
@@ -396,6 +397,16 @@ class CustomAIModelCreateView(APIView):
 
             elif str(model_provider).strip().lower() == "azure":
                 normalized = normalize_azure_custom_model_config(config_json)
+                raw_api_base = config_json.get("api_base") or config_json.get("apiBase")
+                if (
+                    not key
+                    and isinstance(raw_api_base, str)
+                    and raw_api_base.strip()
+                    and not normalized.get("api_base")
+                ):
+                    base_error = api_base_url_error(raw_api_base)
+                    if base_error:
+                        return self._gm.bad_request(base_error)
                 required_keys = ["api_base", "api_key"]
                 if normalized.get("azure_endpoint_type") != "foundry":
                     required_keys.append("api_version")

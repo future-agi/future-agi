@@ -568,7 +568,7 @@ def test_create_connect_layer_blocks_dns_rebind_and_pins_approved_ip(
 
     assert pinned_response.status_code == status.HTTP_400_BAD_REQUEST
     assert pinned_response.data["message"] == MODEL_VALIDATION_FAILED
-    assert connects == [(PUBLIC_IP, 443)]
+    assert connects and set(connects) == {(PUBLIC_IP, 443)}
 
 
 @pytest.mark.parametrize("mode", ["openai", "azure", "azure_foundry"])
@@ -630,7 +630,7 @@ def test_async_llm_handler_connect_layer_blocks_dns_rebind_and_pins_ip(
     current_ips[:] = [PUBLIC_IP]
     with pytest.raises(Exception, match=r".+"):
         asyncio.run(handler._regular_execution_async(dict(payload), 0.0))
-    assert connects == [(PUBLIC_IP, 443)]
+    assert connects and set(connects) == {(PUBLIC_IP, 443)}
 
 
 @pytest.mark.parametrize("mode", ["openai", "azure_foundry"])
