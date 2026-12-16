@@ -21,8 +21,6 @@ class Migration(migrations.Migration):
     dependencies = [
         ("accounts", "0043_merge_0041_authtoken_refresh_family_and_0042"),
         ("model_hub", "0134_provider_key_auth_email_claim"),
-        ("simulate", "0186_alk_simulate_idempotency"),
-        ("tracer", "0157_errorfeedalertrule_db_defaults"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 
