@@ -18,7 +18,11 @@ import {
 import { Icon } from "@iconify/react";
 import { enqueueSnackbar } from "notistack";
 import axiosInstance from "src/utils/axios";
-import { getBillingV2Endpoint } from "src/sections/settings/BillingV2/retentionConstants";
+import {
+  DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS,
+  getBillingV2Endpoint,
+  normalizeLogStorageMode,
+} from "src/sections/settings/BillingV2/retentionConstants";
 import { GATEWAY_MONO } from "../utils/fonts";
 import { useConfirmRemoval } from "../hooks/useConfirmRemoval";
 import { useGatewayAdmin } from "../hooks/useGatewayAdmin";
@@ -65,7 +69,9 @@ const SecurityConfigTab = ({
         if (!active) return;
         const payload = res?.data?.result ?? res?.data ?? {};
         if (typeof payload.gateway_log_storage_mode === "string") {
-          setLogStorageMode(payload.gateway_log_storage_mode);
+          setLogStorageMode(
+            normalizeLogStorageMode(payload.gateway_log_storage_mode),
+          );
         }
       })
       .catch(() => {
@@ -352,9 +358,13 @@ const SecurityConfigTab = ({
           inputProps={{ "data-testid": "gateway-log-storage-mode-select" }}
           sx={{ minWidth: 320 }}
         >
-          <MenuItem value="raw_050">Store full request logs (default)</MenuItem>
-          <MenuItem value="redacted_050">Store redacted request logs</MenuItem>
-          <MenuItem value="off">Off — do not store request logs</MenuItem>
+          {DEFAULT_GATEWAY_LOG_STORAGE_OPTIONS.map((option) => (
+            <MenuItem key={option.key} value={option.key}>
+              {option.key === "off"
+                ? "Off: do not store request logs"
+                : option.label}
+            </MenuItem>
+          ))}
         </TextField>
       </Paper>
 
