@@ -4,7 +4,6 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { GATEWAY_MONO } from "../utils/fonts";
 
 const STRATEGY_LABELS = {
   cache_sticky_balanced: "Cache-sticky balanced",
@@ -78,7 +77,6 @@ export default function ConnectedAccountTestResult({ result }) {
   return (
     <Stack spacing={1.25} data-testid="connected-test-result">
       <Box
-        component="pre"
         data-testid="connected-test-reply"
         sx={{
           m: 0,
@@ -88,11 +86,11 @@ export default function ConnectedAccountTestResult({ result }) {
           borderColor: "divider",
           bgcolor: "background.default",
           typography: "s1",
+          fontFamily: "inherit",
           whiteSpace: "pre-wrap",
           wordBreak: "break-word",
           maxHeight: 220,
           overflowY: "auto",
-          fontFamily: GATEWAY_MONO,
         }}
       >
         {result.reply ||
