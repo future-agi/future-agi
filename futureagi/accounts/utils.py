@@ -1318,7 +1318,7 @@ class ReportingDeliveryError(RuntimeError):
 def _new_invite_reporting_state():
     return {
         "status": "pending",
-        "destinations": {name: "pending" for name in _INVITE_REPORT_DESTINATIONS},
+        "destinations": dict.fromkeys(_INVITE_REPORT_DESTINATIONS, "pending"),
     }
 
 
@@ -1335,7 +1335,7 @@ def _invite_reporting_state(config):
     if config.get(LEGACY_INVITE_SIGNUP_REPORTED_KEY) is True:
         return {
             "status": "complete",
-            "destinations": {name: "sent" for name in _INVITE_REPORT_DESTINATIONS},
+            "destinations": dict.fromkeys(_INVITE_REPORT_DESTINATIONS, "sent"),
         }
     return _new_invite_reporting_state()
 
