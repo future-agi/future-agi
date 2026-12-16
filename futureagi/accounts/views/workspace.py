@@ -399,7 +399,11 @@ class WorkspaceManagementView(APIView):
     )
     @transaction.atomic
     def post(self, request, *args, **kwargs):
-        """Create a new workspace"""
+        """Create a new workspace.
+
+        Requires an active Admin or Owner organization membership; an account without an active Admin/Owner membership or legacy admin
+        role in the resolved organization fails closed with HTTP 403.
+        """
         if kwargs.get("workspace_id"):
             return self._gm.bad_request(
                 "Workspace detail POST is not supported; use /accounts/workspaces/ to create a workspace"
@@ -516,6 +520,21 @@ class WorkspaceManagementView(APIView):
             if workspace_invite_has_deactivated_account(emails):
                 return self._gm.bad_request(get_error_message("CANNOT_INVITE_ADDRESS"))
 
+            # Lock every user row found by requested email (including accounts
+            # in other organizations) in canonical pk order before the org lock.
+            normalized_emails = sorted(
+                {e.strip().lower() for e in emails if isinstance(e, str) and e.strip()}
+            )
+            if normalized_emails:
+                email_q = Q()
+                for normalized_email in normalized_emails:
+                    email_q |= Q(email__iexact=normalized_email)
+                list(
+                    User.objects.select_for_update(no_key=True)
+                    .filter(email_q)
+                    .order_by("pk")
+                )
+
             # Create new workspace under a per-org row lock so concurrent
             # requests cannot race past the active workspace plan limit.
             with transaction.atomic():
@@ -552,9 +571,13 @@ class WorkspaceManagementView(APIView):
             failed_users = []
             other_org_users: list[dict[str, str]] = []
             pending_emails: list[tuple[str, str, dict, list[str], str]] = []
+            seen_emails: set[str] = set()
             for email in emails:
                 # Addresses are stored lower-case, as the other invite paths do.
                 email = email.strip().lower()
+                if email in seen_emails:
+                    continue
+                seen_emails.add(email)
                 try:
                     # Find user by email in the organization. Two accounts
                     # that differ only by case are never resolved by picking
