@@ -559,6 +559,8 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
     the media blocks need no second request. A body over
     ``_KEPT_MEDIA_MAX_BYTES`` is not kept; the media blocks fetch it as before.
     """
+    import requests
+
     from agentic_eval.core.utils.functions import (
         _MEDIA_DOWNLOAD_TIMEOUT_SECONDS,
         _URL_SNIFF_BYTES,
@@ -580,7 +582,7 @@ def _sniff_and_keep_url(url: str, kept_media: dict) -> str | None:
         raise MediaNotAccessibleError(
             "Media URL is not accessible (blocked by outbound policy)"
         ) from exc
-    except Exception:
+    except (requests.RequestException, ValueError, OSError):
         return "text"
 
     if response.status_code not in (200, 206):
