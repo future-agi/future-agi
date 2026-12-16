@@ -192,6 +192,7 @@ from simulate.services.call_rerun import (
 from simulate.services.eval_analytics import kpi_eval_rows
 from simulate.services.eval_config_edit import (
     EvalConfigEditRefused,
+    has_own_mapping,
     resolve_eval_groups,
     resolve_eval_templates,
     update_eval_config,
@@ -6016,8 +6017,17 @@ class UpdateEvalConfigView(APIView):
             # it. Asked before the save, so a refusal writes nothing.
             artifact_level = harness_artifact_level(run_test.id)
             eval_name = eval_config.name or "This evaluation"
+            harness_run = is_harness_run_test(run_test.id)
+            if harness_run and not has_own_mapping(eval_config):
+                return self._gm.bad_request(
+                    f"{eval_name} is set by the harness and can't be edited here."
+                )
 
             def keeps_what_it_reads(edited):
+                if harness_run and not has_own_mapping(edited):
+                    raise EvalConfigEditRefused(
+                        f"{eval_name} needs at least one input mapped"
+                    )
                 if run or "mapping" in validated:
                     require_recording_if_mapped(
                         eval_name, edited.mapping, artifact_level
