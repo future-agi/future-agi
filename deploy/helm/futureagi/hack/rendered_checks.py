@@ -1089,7 +1089,7 @@ def by_name(docs: list[dict], kind: str) -> dict[str, dict]:
 # Enterprise and hardened operations (license, SSO, proxy, CA, air-gap,
 # ExternalSecrets, Reloader, OpenShift)
 # ---------------------------------------------------------------------------
-PYTHON_COMPONENTS = ("backend", "bootstrap")
+PYTHON_COMPONENTS = ("backend", "bootstrap", "post-rollout")
 CA_PATH = "/etc/futureagi/ca/ca.crt"
 PROXY_VARS = (
     "HTTP_PROXY",
