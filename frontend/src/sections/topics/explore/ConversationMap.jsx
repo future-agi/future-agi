@@ -120,7 +120,7 @@ function useSpin(on, setCamera) {
 
 // The live map's camera, 2D or 3D and the sides its labels took outlive a
 // remount (a filter change, a visit to another page) for the session, one
-// per project, map size and topic page.
+// per project, map size, topic page and grouping.
 const VIEWS = new Map();
 function savedView(key) {
   if (!VIEWS.has(key)) VIEWS.set(key, { memo: new Map() });
@@ -672,7 +672,7 @@ export function MapView({
   );
   // The full map opens tilted; a topic page's map opens flat.
   const full = size === "full";
-  const viewKey = `${projectId ?? ""}|${size}|${topicId ?? ""}`;
+  const viewKey = `${projectId ?? ""}|${size}|${topicId ?? ""}|${lens}`;
   const saved = useMemo(
     () => (spatial ? savedView(viewKey) : null),
     [spatial, viewKey],

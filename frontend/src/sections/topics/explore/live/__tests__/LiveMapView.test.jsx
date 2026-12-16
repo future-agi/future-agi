@@ -389,6 +389,26 @@ describe("live conversation map", () => {
     );
   });
 
+  it("merges a suggestion, the topic it sits next to first", async () => {
+    decide.mockReset();
+    decide.mockResolvedValue({});
+    view();
+    fireEvent.click(
+      screen.getByRole("button", { name: /Price match request, 1,180/ }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Merge into/ }));
+    const menu = screen.getByRole("menu", { name: "Merge into" });
+    const rows = within(menu).getAllByRole("menuitem");
+    expect(rows[0]).toHaveTextContent("Promo code");
+    expect(rows[1]).toHaveTextContent("Refunds");
+    fireEvent.click(rows[0]);
+    await vi.waitFor(() =>
+      expect(decide).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "merge", into: "Promo code" }),
+      ),
+    );
+  });
+
   it("names the map from its answer line", () => {
     const meta = { ...payload.meta, answer: { text: "Refunds · 30% failed" } };
     const named = semanticCloud({ ...payload, meta }, 7);
