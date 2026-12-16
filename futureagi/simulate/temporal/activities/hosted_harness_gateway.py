@@ -245,7 +245,7 @@ async def launch_hosted_harness_job(
 ) -> HostedHarnessLaunchOutput:
     from simulate.models import HostedHarnessJob
     from simulate.services.harness_versioning.assembly import CertifyWaitRequired
-    from simulate.services.hosted_harness import HostedHarnessError
+    from simulate.services.hosted_harness import HostedHarnessError, check_launch_cycle
     from simulate.services.hosted_harness_gateway import (
         HostedHarnessGateway,
         _LaunchCancelled,
@@ -283,6 +283,7 @@ async def launch_hosted_harness_job(
                     type="HostedHarnessNonRetryableError",
                     non_retryable=True,
                 )
+            check_launch_cycle(job, input.cycle_start)
             gateway = HostedHarnessGateway()
             params = inspect.signature(gateway.launch).parameters
             accepts_var_kw = any(
@@ -386,7 +387,10 @@ async def record_hosted_harness_launch_failure(
     from simulate.services.harness_versioning.assembly import (
         release_certify_claim_best_effort,
     )
-    from simulate.services.hosted_harness import project_terminal_job_onto_run
+    from simulate.services.hosted_harness import (
+        launch_cycle,
+        project_terminal_job_onto_run,
+    )
 
     def _fail(job: HostedHarnessJob) -> HostedHarnessLaunchRecoveryOutput:
         job.state = HostedHarnessJob.State.FAILED
@@ -465,6 +469,19 @@ async def record_hosted_harness_launch_failure(
                 outcome = HostedHarnessLaunchRecoveryOutput(
                     state=HostedHarnessJob.State.CANCELED
                 )
+            elif (
+                input.cycle_start is not None and launch_cycle(job) != input.cycle_start
+            ):
+                try:
+                    release_slot(
+                        input.slot_id,
+                        reason="superseded",
+                        fence_expired=True,
+                        allow_active=False,
+                    )
+                except Exception:  # noqa: BLE001 - best-effort slot release on superseded launch
+                    pass
+                return HostedHarnessLaunchRecoveryOutput(state="superseded")
             elif job.state in {
                 HostedHarnessJob.State.COMPLETED,
                 HostedHarnessJob.State.FAILED,
