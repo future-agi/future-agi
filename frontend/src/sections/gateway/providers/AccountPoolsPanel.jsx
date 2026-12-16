@@ -47,6 +47,7 @@ import {
 import useAccountPoolPolicy from "./hooks/useAccountPoolPolicy";
 import {
   extractPoolError,
+  POOL_MODELS_ROUTES_AVAILABLE,
   useAccountPoolModels,
   useAccountPools,
   useDeletePoolAccount,
@@ -57,7 +58,6 @@ import {
 
 // Backend routes GET /agentcc/account-pools/models and POST /agentcc/account-pools/models/refresh
 // are not yet installed on dev (the GET path falls into account-pools/<account_id> -> 405).
-const POOL_MODELS_ROUTES_AVAILABLE = false;
 
 // Django forwards strategy and fallback_to_byok via PUT /-/account-pools/policy,
 // whereas the gateway routes only GET/POST on dev (405 Method Not Allowed).
