@@ -39,7 +39,8 @@ type KeyACL struct {
 	// AllowedModels and AllowedProviders are comma lists; empty allows any.
 	AllowedModels    string
 	AllowedProviders string
-	// Internal service keys are exempt from AllowedProviders, as on chat.
+	// Internal marks an internal service key; AllowedProviders still applies
+	// whenever explicitly configured on the key.
 	Internal bool
 	// Groups are the key's access groups, checked by GroupCheck when both
 	// are set.

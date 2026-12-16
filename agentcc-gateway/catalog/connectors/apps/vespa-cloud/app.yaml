@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "vespa-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Vespa Cloud"
 description: "Large-scale hybrid lexical, tensor, and vector search and ML ranking engine."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.vespa.ai"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.vespa.ai"

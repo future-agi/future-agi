@@ -23,6 +23,7 @@ from agentic_eval.core.utils.model_config import ModelConfigs
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_evals.grounded.similarity import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import EvalConfigError
+from agentic_eval.core_evals.fi_utils.token_count_helper import known_total_cost
 from analytics.utils import (
     MixpanelEvents,
     MixpanelSources,
@@ -544,6 +545,17 @@ def _resolve_column_reference(column_ref, dataset_id):
         return Column.objects.get(name=column_ref, dataset_id=dataset_id)
     except Column.DoesNotExist:
         return None
+    except Column.MultipleObjectsReturned:
+        logger.warning(
+            "Multiple columns named %r in dataset %s; selecting earliest column deterministically",
+            column_ref,
+            dataset_id,
+        )
+        return (
+            Column.objects.filter(name=column_ref, dataset_id=dataset_id)
+            .order_by("created_at", "id")
+            .first()
+        )
 
 
 # Special mapping value keys for experiment eval context
@@ -1077,6 +1089,7 @@ class EvaluationRunner:
         feedback_ids: list[str] | None = None
         organization_id = self.organization_id
         workspace_id = None
+        dataset = None
         if self.optimize is not None:
             from model_hub.utils.optimization_scope import optimization_feedback_ids
 
@@ -1525,8 +1538,10 @@ class EvaluationRunner:
             billing_config = None
             if BillingConfig is not None:
                 billing_config = BillingConfig.get()
-            eval_cost = getattr(eval_instance, "cost", {})
-            llm_cost = eval_cost.get("total_cost", 0)
+            eval_cost = getattr(eval_instance, "cost", None) or {}
+            llm_cost = known_total_cost(
+                eval_cost, model=getattr(self.user_eval_metric, "model", None)
+            )
             per_run_fee = billing_config.get_eval_per_run_fee() if billing_config else 0
             actual_cost = llm_cost + per_run_fee
             _token_usage = getattr(eval_instance, "token_usage", {})
@@ -1540,7 +1555,7 @@ class EvaluationRunner:
 
                 _model = self.user_eval_metric.model or "unknown"
                 _fallback = calculate_total_cost(_model, _token_usage)
-                _fallback_cost = _fallback.get("total_cost", 0)
+                _fallback_cost = _fallback.get("total_cost") or 0
             except Exception:
                 pass
 
@@ -2131,7 +2146,11 @@ class EvaluationRunner:
                 },
             )
         except Exception as e:
-            logger.exception(f"Error updating or creating cell: {str(e)}")
+            logger.error(
+                "eval_runner_cell_upsert_failed",
+                error_type=type(e).__name__,
+                exception_traceback=sanitized_exception_traceback(e),
+            )
             # The result was not stored, so the cell keeps its RUNNING state.
             # Fail the row so the caller finishes it instead of counting it as
             # a success.
@@ -3717,7 +3736,7 @@ class EvaluationRunner:
         return all_rows_declined
 
     def _all_eval_cells_declined(self, dataset):
-        """True when every eval result cell of this metric in ``dataset``
+        """True when every active eval result cell of this metric in ``dataset``
         holds the usage limit error.
 
         An experiment has one eval column per output column and a batch run
@@ -3725,28 +3744,47 @@ class EvaluationRunner:
         the run. Reason columns share the source_id suffix and are left out.
         """
         metric_id = str(self.user_eval_metric_id)
-        cells = Cell.objects.filter(
-            models.Q(
-                column__source=SourceChoices.EVALUATION.value,
-                column__source_id=metric_id,
-            )
-            | models.Q(
-                column__source__in=[
+        suffix = f"-sourceid-{metric_id}"
+        eval_column_ids = [
+            col_id
+            for col_id, source, source_id in Column.objects.filter(
+                dataset=dataset,
+                deleted=False,
+                source__in=[
+                    SourceChoices.EVALUATION.value,
                     SourceChoices.EXPERIMENT_EVALUATION.value,
                     SourceChoices.OPTIMISATION_EVALUATION.value,
                 ],
-                column__source_id__endswith=f"-sourceid-{metric_id}",
-            ),
+            ).values_list("id", "source", "source_id")
+            if (
+                source == SourceChoices.EVALUATION.value
+                and str(source_id or "") == metric_id
+            )
+            or (
+                source
+                in (
+                    SourceChoices.EXPERIMENT_EVALUATION.value,
+                    SourceChoices.OPTIMISATION_EVALUATION.value,
+                )
+                and str(source_id or "").endswith(suffix)
+            )
+        ]
+        if not eval_column_ids:
+            return False
+        cells = Cell.objects.filter(
             dataset=dataset,
-            column__deleted=False,
+            column_id__in=eval_column_ids,
             deleted=False,
+            row__deleted=False,
         )
         # A result or a running row settles it without reading every cell.
         if cells.exclude(status=CellStatus.ERROR.value).exists():
             return False
+        value_infos_list = list(cells.values_list("value_infos", flat=True))
+        if not value_infos_list:
+            return False
         return all(
-            _holds_usage_limit_error(value_infos)
-            for value_infos in cells.values_list("value_infos", flat=True)
+            _holds_usage_limit_error(value_infos) for value_infos in value_infos_list
         )
 
     def _process_and_create_cell(self, row, mappings, dataset, column):
@@ -3833,7 +3871,7 @@ class EvaluationRunner:
 
             # Single aggregation query to get all counts at once
             counts = Cell.objects.filter(
-                column=column, dataset=dataset, deleted=False
+                column=column, dataset=dataset, deleted=False, row__deleted=False
             ).aggregate(
                 total=Count("id"),
                 passed=Count("id", filter=Q(status=CellStatus.PASS.value)),
@@ -3881,16 +3919,28 @@ class EvaluationRunner:
 
                 if not self.cancel_event:
                     # A run whose every row the usage limiter declined ends
-                    # FAILED; each cell holds the reason.
+                    # FAILED; each cell holds the reason. Never let a racing
+                    # COMPLETED write overwrite an already-settled FAILED status.
                     final_status = (
                         StatusType.FAILED.value
                         if all_rows_declined
                         else StatusType.COMPLETED.value
                     )
-                    self.user_eval_metric.status = final_status
-                    UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
-                        status=final_status
+                    if all_rows_declined:
+                        logger.warning(
+                            "evaluation_run_usage_declined",
+                            eval_id=str(self.user_eval_metric_id),
+                        )
+                    filter_args = (
+                        (~models.Q(status=StatusType.FAILED.value),)
+                        if final_status == StatusType.COMPLETED.value
+                        else ()
                     )
+                    updated = UserEvalMetric.objects.filter(
+                        *filter_args, id=self.user_eval_metric_id
+                    ).update(status=final_status)
+                    if updated is None or updated:
+                        self.user_eval_metric.status = final_status
                     logger.info(
                         f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                     )
@@ -3984,7 +4034,11 @@ class EvaluationRunner:
             logger.info(
                 f"run_prompt [update_cell done] self.cancel_event: {self.cancel_event} ----------"
             )
-            if not self.cancel_event:
+            # For batch runs (row_ids is not None), _check_and_update_eval_status
+            # writes the terminal metric status once every cell has completed;
+            # writing here would mark non-final batches COMPLETED early or
+            # overwrite a terminal FAILED status when tasks finish out of order.
+            if not self.cancel_event and row_ids is None:
                 # A run whose every row the usage limiter declined ends FAILED;
                 # each cell holds the plan message and usage code.
                 final_status = (
@@ -3997,10 +4051,16 @@ class EvaluationRunner:
                         "evaluation_run_usage_declined",
                         eval_id=str(self.user_eval_metric_id),
                     )
-                self.user_eval_metric.status = final_status
-                UserEvalMetric.objects.filter(id=self.user_eval_metric_id).update(
-                    status=final_status
+                filter_args = (
+                    (~models.Q(status=StatusType.FAILED.value),)
+                    if final_status == StatusType.COMPLETED.value
+                    else ()
                 )
+                updated = UserEvalMetric.objects.filter(
+                    *filter_args, id=self.user_eval_metric_id
+                ).update(status=final_status)
+                if updated is None or updated:
+                    self.user_eval_metric.status = final_status
                 logger.info(
                     f"Eval Metric Status Updated {self.user_eval_metric.id} ----------"
                 )

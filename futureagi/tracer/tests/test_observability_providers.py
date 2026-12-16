@@ -1865,9 +1865,11 @@ def _retell_bind(selected, *, key, assistant, provider="retell"):
     row = ProviderCredentials.objects.create(
         agent_version=selected,
         provider_type=provider,
-        api_key=key,
+        api_key="" if isinstance(key, str) and key.startswith("enc::") else key,
         assistant_id=assistant,
     )
+    if isinstance(key, str) and key.startswith("enc::"):
+        ProviderCredentials.no_workspace_objects.filter(pk=row.pk).update(api_key=key)
     row.refresh_from_db()
     snapshot = {
         **selected.configuration_snapshot,
