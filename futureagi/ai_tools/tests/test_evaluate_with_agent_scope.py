@@ -496,7 +496,9 @@ class TestOrchestratorKnowledgeBaseWorkspaceScope:
                 organization_id=str(sibling_workspace_context.organization_id),
                 workspace=sibling_workspace,
             ),
-            scout_brief={"available_resources": {}},
+            scout_brief={
+                "available_resources": {"knowledge_bases": [{"id": str(own_kb.id)}]}
+            },
         )
         unconnected = EvalOrchestrator(
             eval_config=EvalConfig(
@@ -528,7 +530,7 @@ class TestOrchestratorKnowledgeBaseWorkspaceScope:
                     "search_kb",
                     {"query": "policy", "kb_id": str(kb.id)},
                 )
-                assert no_kb == {"error": "Knowledge base not found.", "chunks": []}
+                assert no_kb == {"error": "Tool not available: search_kb"}
 
             indexer.return_value.search.assert_not_called()
 

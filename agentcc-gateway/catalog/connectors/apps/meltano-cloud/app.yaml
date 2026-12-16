@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "meltano-cloud"
-version: "1.0.0"
+version: "1.0.1"
 name: "Meltano"
 description: "Declarative Singer-based ELT DataOps platform for taps, targets, and plugins."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.meltano.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.meltano.com"

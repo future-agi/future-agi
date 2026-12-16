@@ -118,13 +118,11 @@ def _authenticate_and_set_context(
     from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
-        # Use .all() to skip BaseModelManager workspace filtering. Not
-        # filtered on enabled: REST auth disables a key once it expires, and
+        # Use no_workspace_objects to skip BaseModelManager workspace filtering.
+        # Not filtered on enabled: REST auth disables a key once it expires, and
         # that key must still read as expired here, not as a wrong key.
-        org_api_key = (
-            OrgApiKey.objects.all()
-            .select_related("organization")
-            .get(api_key=api_key, secret_key=secret_key, deleted=False)
+        org_api_key = OrgApiKey.no_workspace_objects.select_related("organization").get(
+            api_key=api_key, secret_key=secret_key, deleted=False
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
@@ -217,14 +215,9 @@ def _authenticate_and_set_context(
             else None
         )
         if workspace is None:
-            fallback = (
-                workspaces.filter(is_default=True)
-                if membership.level_or_legacy >= Level.ADMIN
-                else workspaces
-            )
             # Prefer the default when it is accessible; otherwise use the
-            # member's first active workspace, without creating a membership.
-            workspace = fallback.order_by("-is_default", "created_at", "pk").first()
+            # first accessible active workspace, without creating a membership.
+            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
     if workspace is None:
         logger.warning("mcp_auth_workspace_denied", org=str(organization))
         raise WorkspaceDenied
@@ -539,12 +532,18 @@ async def call_generated_tool(name: str, arguments: dict):
         )
     except APIExecutionError as exc:
         is_error = True
-        error_message = str(exc)
+        # Stored text matches the stdio path: 5xx detail stays out of the record.
+        error_message = exc.public_message
+        if exc.status_code >= 500:
+            # The tool and status only: the detail can quote the arguments.
+            logger.warning(
+                "mcp_generated_tool_server_error", tool=name, status=exc.status_code
+            )
         result = _error_result(str(exc), code=f"HTTP_{exc.status_code}", data=exc.data)
     except Exception as exc:
         logger.exception("mcp_generated_tool_failed", tool=name)
         is_error = True
-        error_message = str(exc)
+        error_message = "Tool execution failed"
         result = _error_result(str(exc), code="INTERNAL_ERROR")
 
     latency_ms = int((time.time() - started_at) * 1000)

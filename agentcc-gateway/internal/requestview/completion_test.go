@@ -117,3 +117,47 @@ func TestCompletion_WritesTheRewriteIntoTheSuffix(t *testing.T) {
 		t.Errorf("error %v, suffix %q; want an error and the suffix as sent", err, req.Suffix)
 	}
 }
+
+// A suffix rewrite reaches the serialized body the key-policy projection
+// check reads (Body), and a suffix rewrite that is not text is refused
+// without changing the prompt or the suffix sent.
+func TestCompletion_WritesSuffixAndBodyAndPreservesOnError(t *testing.T) {
+	req := &models.CompletionRequest{
+		Model:  "m",
+		Prompt: json.RawMessage(`"hello"`),
+		Suffix: "contact alice@example.com",
+	}
+	chat := req.ToChatRequest()
+	p := Completion(req, chat)
+	if len(chat.Messages) != 2 || string(chat.Messages[1].Content) != `"contact alice@example.com"` {
+		t.Fatalf("chat request %+v, want the suffix as its second message", chat.Messages)
+	}
+
+	chat.Messages[1].Content = json.RawMessage(`"contact [REDACTED:email]"`)
+	if err := p.ApplyChecks(); err != nil {
+		t.Fatalf("ApplyChecks() error = %v", err)
+	}
+	if string(req.Prompt) != `"hello"` || req.Suffix != "contact [REDACTED:email]" {
+		t.Fatalf("prompt=%s suffix=%q", req.Prompt, req.Suffix)
+	}
+	if !strings.Contains(string(p.Body()), `"contact [REDACTED:email]"`) || strings.Contains(string(p.Body()), "alice@example.com") {
+		t.Fatalf("Body() does not hold the rewritten suffix: %s", p.Body())
+	}
+
+	// Non-text suffix rewrite is rejected without mutating prompt or suffix.
+	reqErr := &models.CompletionRequest{
+		Model:  "m",
+		Prompt: json.RawMessage(`"old prompt"`),
+		Suffix: "old suffix",
+	}
+	chatErr := reqErr.ToChatRequest()
+	pErr := Completion(reqErr, chatErr)
+	chatErr.Messages[0].Content = json.RawMessage(`"new prompt"`)
+	chatErr.Messages[1].Content = json.RawMessage(`{invalid`)
+	if err := pErr.ApplyChecks(); err == nil {
+		t.Fatal("expected error for non-text suffix rewrite")
+	}
+	if string(reqErr.Prompt) != `"old prompt"` || reqErr.Suffix != "old suffix" {
+		t.Fatalf("request mutated on error: prompt=%s suffix=%q", reqErr.Prompt, reqErr.Suffix)
+	}
+}

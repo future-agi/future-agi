@@ -16,18 +16,27 @@ Features:
 
 import json
 import time
+from contextlib import AsyncExitStack, ExitStack
 from typing import Any, Dict, List, Optional
 
 import litellm
 import structlog
 from asgiref.sync import sync_to_async
 
+from model_hub.utils.litellm_client_guard import (
+    async_guarded_litellm_client,
+    guarded_litellm_client,
+)
 from model_hub.utils.websocket_manager import WebSocketManager
 from agentic_eval.core_evals.run_prompt.error_handler import (
+    AUTH_ERROR_LOG_MESSAGE,
     ErrorContext,
+    auth_safe_cause,
     find_provider_auth_error,
     handle_api_error,
+    is_provider_auth_error,
     litellm_try_except,
+    reraised_provider_error,
 )
 
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
@@ -142,8 +151,13 @@ class LLMHandler(BaseModelHandler):
             return self._execute_custom_model(payload, start_time)
 
         response = None
-        with litellm_try_except():
-            response = litellm.completion(**payload, drop_params=True)
+        with (
+            litellm_try_except(),
+            guarded_litellm_client(
+                payload, provider=self.context.provider
+            ) as client_kwargs,
+        ):
+            response = litellm.completion(**payload, drop_params=True, **client_kwargs)
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -200,7 +214,12 @@ class LLMHandler(BaseModelHandler):
         # Note: litellm_try_except is a sync context manager, but we wrap just the call
         # since acompletion is atomic. For proper error handling, catch litellm exceptions.
         with litellm_try_except():
-            response = await litellm.acompletion(**payload, drop_params=True)
+            async with async_guarded_litellm_client(
+                payload, provider=self.context.provider
+            ) as client_kwargs:
+                response = await litellm.acompletion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
         # Validate response is not None
         self._validate_response_not_empty(response, response_type="LLM")
@@ -279,10 +298,16 @@ class LLMHandler(BaseModelHandler):
         thinking_started = False
         thinking_finished = False
 
+        guard_stack = ExitStack()
         try:
+            client_kwargs = guard_stack.enter_context(
+                guarded_litellm_client(payload, provider=self.context.provider)
+            )
             response = None
             with litellm_try_except():
-                response = litellm.completion(**payload, drop_params=True)
+                response = litellm.completion(
+                    **payload, drop_params=True, **client_kwargs
+                )
 
             for i, chunk in enumerate(response):
                 # Check for stop signal
@@ -353,6 +378,8 @@ class LLMHandler(BaseModelHandler):
                 last_sent_chunk_pos,
                 start_time,
             )
+        finally:
+            guard_stack.close()
 
         # Join all chunks efficiently at the end
         response_content = "".join(response_chunks)
@@ -426,8 +453,14 @@ class LLMHandler(BaseModelHandler):
         thinking_started = False
         thinking_finished = False
 
+        guard_stack = AsyncExitStack()
         try:
-            response = await litellm.acompletion(**payload, drop_params=True)
+            client_kwargs = await guard_stack.enter_async_context(
+                async_guarded_litellm_client(payload, provider=self.context.provider)
+            )
+            response = await litellm.acompletion(
+                **payload, drop_params=True, **client_kwargs
+            )
 
             async for chunk in response:
                 i += 1
@@ -508,6 +541,8 @@ class LLMHandler(BaseModelHandler):
                 last_sent_chunk_pos,
                 start_time,
             )
+        finally:
+            await guard_stack.aclose()
 
         # Join all chunks efficiently at the end
         response_content = "".join(response_chunks)
@@ -688,7 +723,7 @@ class LLMHandler(BaseModelHandler):
         start_time: float,
     ) -> HandlerResponse:
         """Handle streaming error."""
-        self.logger.exception(f"Streaming error: {error}")
+        self._log_streaming_error(error)
 
         # Re-raise specific errors
         if "value must be a string" in str(error):
@@ -698,9 +733,9 @@ class LLMHandler(BaseModelHandler):
         if chunk_buffer:
             try:
                 self._ws_send_running(ws_manager, chunk_buffer, last_sent_chunk_pos + 1)
-            except Exception as buffer_error:
-                self.logger.exception(
-                    f"Failed to send remaining buffer: {buffer_error}"
+            except Exception as buffer_error:  # noqa: BLE001
+                self._log_secondary_failure(
+                    f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
         context = self._error_context()
@@ -719,10 +754,12 @@ class LLMHandler(BaseModelHandler):
                 index=self.context.result_index,
                 response_data={"response": response_content, "error": concise_error},
             )
-        except Exception as cache_error:
-            self.logger.exception(f"Failed to cache error response: {cache_error}")
+        except Exception as cache_error:  # noqa: BLE001
+            self._log_secondary_failure(
+                f"Failed to cache error response: {cache_error}", error
+            )
 
-        raise Exception(concise_error) from error
+        raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
 
     async def _handle_streaming_error_async(
         self,
@@ -734,7 +771,7 @@ class LLMHandler(BaseModelHandler):
         start_time: float,
     ) -> HandlerResponse:
         """Handle streaming error (async)."""
-        self.logger.exception(f"Streaming error: {error}")
+        self._log_streaming_error(error)
 
         # Re-raise specific errors
         if "value must be a string" in str(error):
@@ -746,9 +783,9 @@ class LLMHandler(BaseModelHandler):
                 await self._ws_send_running_async(
                     ws_manager, chunk_buffer, last_sent_chunk_pos + 1
                 )
-            except Exception as buffer_error:
-                self.logger.exception(
-                    f"Failed to send remaining buffer: {buffer_error}"
+            except Exception as buffer_error:  # noqa: BLE001
+                self._log_secondary_failure(
+                    f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
         context = self._error_context()
@@ -767,10 +804,28 @@ class LLMHandler(BaseModelHandler):
                 index=self.context.result_index,
                 response_data={"response": response_content, "error": concise_error},
             )
-        except Exception as cache_error:
-            self.logger.exception(f"Failed to cache error response: {cache_error}")
+        except Exception as cache_error:  # noqa: BLE001
+            self._log_secondary_failure(
+                f"Failed to cache error response: {cache_error}", error
+            )
 
-        raise Exception(concise_error) from error
+        raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
+
+    def _log_streaming_error(self, error: Exception) -> None:
+        # A rejected key's provider text (and the traceback, which repeats it)
+        # can echo part of the key, so log a fixed line without exc_info.
+        if is_provider_auth_error(error):
+            self.logger.error(": ".join(("Streaming error", AUTH_ERROR_LOG_MESSAGE)))
+            return
+        self.logger.exception(f"Streaming error: {error}")
+
+    def _log_secondary_failure(self, message: str, error: Exception) -> None:
+        # Raised while handling ``error``, so a traceback would render that
+        # error too (as its context). Skip the traceback for a rejected key.
+        if is_provider_auth_error(error):
+            self.logger.error(message)
+            return
+        self.logger.exception(message)
 
     def _streamed_error_message(self, error: Exception, concise_error: str) -> str:
         """The message streamed and cached for a failed row. When the provider

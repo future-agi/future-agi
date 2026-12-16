@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "zyte"
-version: "1.0.0"
+version: "1.0.1"
 name: "Zyte"
 description: "Enterprise AI web scraping and automated structured product and article extraction."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.zyte.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.zyte.com"

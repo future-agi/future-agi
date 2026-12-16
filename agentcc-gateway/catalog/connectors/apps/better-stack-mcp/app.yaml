@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "better-stack-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Better Stack Telemetry MCP"
 description: "Remote MCP server for Better Stack uptime monitors, ClickHouse log SQL, and on-call incidents."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://betterstack.com/docs/logs/api/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://betterstack.com/docs/logs/api/"
