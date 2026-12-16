@@ -6,6 +6,7 @@ import base64
 import binascii
 import copy
 import json
+import os
 from typing import Any
 
 import structlog
@@ -84,9 +85,58 @@ def _decrypt_fernet(
     return True, payload["v"]
 
 
+def _is_ephemeral_key_active() -> bool:
+    from integrations.services.credentials import (
+        _parse_key_entries,
+        _read_optional_setting_or_env,
+    )
+
+    if _parse_key_entries(_read_optional_setting_or_env("INTEGRATION_ENCRYPTION_KEYS")):
+        return False
+    explicit = getattr(settings, "INTEGRATION_ENCRYPTION_KEY_EPHEMERAL", None)
+    if explicit is not None:
+        return bool(explicit)
+    if getattr(settings, "TESTING", False):
+        return False
+    env_type = (
+        str(getattr(settings, "ENV_TYPE", os.environ.get("ENV_TYPE", "local")))
+        .strip()
+        .lower()
+    )
+    return (
+        env_type == "local"
+        and not os.environ.get("INTEGRATION_ENCRYPTION_KEY", "").strip()
+    )
+
+
+def _require_persistent_encryption_key() -> None:
+    from integrations.services.credentials import (
+        CredentialManager,
+        EncryptionKeyNotConfigured,
+    )
+
+    if _is_ephemeral_key_active():
+        raise EncryptionKeyNotConfigured(
+            "Refusing to encrypt Model Hub credentials with an ephemeral "
+            "INTEGRATION_ENCRYPTION_KEY."
+        )
+    CredentialManager._get_fernet()
+
+
+def has_persistent_encryption_key() -> bool:
+    from integrations.services.credentials import EncryptionKeyNotConfigured
+
+    try:
+        _require_persistent_encryption_key()
+        return True
+    except EncryptionKeyNotConfigured:
+        return False
+
+
 def _encrypt_raw(plaintext: str) -> str:
     from integrations.services.credentials import CredentialManager
 
+    _require_persistent_encryption_key()
     blob = CredentialManager.encrypt({"v": plaintext})
     token = blob.decode("ascii") if isinstance(blob, bytes) else str(blob)
     return f"{ENCRYPTED_PREFIX}{token}"
@@ -120,14 +170,21 @@ def seal_credential_value(
         return value, None
     if not isinstance(value, str):
         return value, value
+    unchanged = isinstance(loaded_value, str) and value == loaded_value
     if has_encrypted_prefix(value):
-        ok, plain = _decrypt_fernet(value, model_label, log=False)
-        if ok:
-            return value, plain
-        if isinstance(loaded_value, str) and value == loaded_value:
+        if unchanged:
+            ok, plain = _decrypt_fernet(value, model_label, log=False)
+            if ok:
+                return value, plain
             _log_fail(model_label, "UnreadableStoredCiphertext")
             return value, None
+        # Only ciphertext already loaded on this row is preserved as-is; any
+        # caller-supplied enc:: string is treated as opaque literal plaintext.
         return _encrypt_raw(value), value
+    if unchanged and not has_persistent_encryption_key():
+        # Preserve readable legacy rows on metadata-only saves when no persistent
+        # key is configured so restarts never strand existing credentials.
+        return value, decrypt_credential_value(value, model_label=model_label)
     matched, plain = _decode_legacy_salted(value)
     if matched:
         if plain is None:
@@ -246,6 +303,8 @@ def backfill_provider_credentials(
     *, batch_size: int = 500, dry_run: bool = False, using: str = DEFAULT_DB_ALIAS
 ) -> dict[str, int]:
     """Idempotently encrypt legacy salted-base64 or plaintext credential rows."""
+    if not dry_run:
+        _require_persistent_encryption_key()
     counts = {
         "found": 0,
         "encrypted": 0,

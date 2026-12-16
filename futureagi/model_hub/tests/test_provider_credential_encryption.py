@@ -8,7 +8,7 @@ from io import StringIO
 
 import pytest
 from cryptography.fernet import Fernet
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.db import connection
 from django.test import override_settings
 from rest_framework import status as http_status
@@ -301,3 +301,241 @@ def test_backfill_command_and_reconcile_idempotent(ctx, settings):
     assert json.loads(out2.getvalue())["encrypted"] == 0
     post = reconcile_all(phase="post-rollout")["model_hub_credentials"]
     assert post["status"] == "clean"
+
+
+def test_ephemeral_and_missing_key_refuse_new_seals_and_preserve_legacy_metadata_saves(
+    ctx, settings, monkeypatch
+):
+    sk = settings.SECRET_KEY = "test-secret-key-for-testing-only"
+    throwaway = Fernet.generate_key().decode("ascii")
+    throwaway_next_process = Fernet.generate_key().decode("ascii")
+
+    # Seed existing readable legacy rows before entering local ephemeral-key mode.
+    ak_leg = _ak(ctx, "openai")
+    ak_plain_json = _ak(ctx, "azure")
+    sec_leg = _sec(ctx, "LegEph")
+    cm_leg = _cm(ctx, "cm-eph", "azure")
+    _set(
+        "model_hub_apikey",
+        ak_leg.id,
+        key=_b64("sk-eph-legacy-b64", sk),
+        config_json=json.dumps({"api_key": _b64("sk-eph-json", sk)}),
+    )
+    _set(
+        "model_hub_apikey",
+        ak_plain_json.id,
+        key="sk-eph-plain",
+        config_json=json.dumps({"api_key": "sk-plain-j"}),
+    )
+    _set("secrets", sec_leg.id, key="raw-eph-secret")
+    _set(
+        "model_hub_customaimodel",
+        cm_leg.id,
+        key_config=json.dumps({"api_key": _b64("sk-eph-cm", sk)}),
+    )
+
+    monkeypatch.setenv("ENV_TYPE", "local")
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("INTEGRATION_ENCRYPTION_KEYS", raising=False)
+
+    with override_settings(
+        ENV_TYPE="local",
+        INTEGRATION_ENCRYPTION_KEY=throwaway,
+        INTEGRATION_ENCRYPTION_KEYS="",
+        INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=True,
+    ):
+        # Backfill command refuses an ephemeral key without mutating rows.
+        with pytest.raises(CommandError, match="ephemeral"):
+            call_command("encrypt_provider_credentials")
+
+        # Creating or editing credentials refuses instead of sealing with throwaway key.
+        with pytest.raises(EncryptionKeyNotConfigured):
+            _ak(ctx, "anthropic", key="sk-throwaway-blocked")
+        with pytest.raises(EncryptionKeyNotConfigured):
+            _ak(ctx, "anthropic", config_json={"api_key": "sk-throwaway-json"})
+        with pytest.raises(EncryptionKeyNotConfigured):
+            _sec(ctx, "BlockedSec", key="sec-throwaway-blocked")
+        with pytest.raises(EncryptionKeyNotConfigured):
+            _cm(ctx, "blocked-cm", key_config={"api_key": "sk-cm-blocked"})
+
+        # Metadata-only saves preserve working legacy rows byte-for-byte.
+        ak_r = ApiKey.objects.get(id=ak_leg.id)
+        ak_p = ApiKey.objects.get(id=ak_plain_json.id)
+        sec_r = SecretModel.objects.get(id=sec_leg.id)
+        cm_r = CustomAIModel.objects.get(id=cm_leg.id)
+
+        ak_r.auth_error_class = "RateLimit"
+        ak_r.save()
+        ak_p.auth_error_class = "Timeout"
+        ak_p.save()
+        sec_r.description = "meta-only"
+        sec_r.save()
+        cm_r.input_token_cost = 0.9
+        cm_r.save()
+
+        # Deferred metadata-only saves leave untouched credentials intact.
+        ak_def = ApiKey.objects.only("id", "auth_error_class").get(id=ak_leg.id)
+        ak_def.auth_error_class = "DeferredMeta"
+        ak_def.save()
+
+        assert _raw("model_hub_apikey", "key", ak_leg.id) == _b64(
+            "sk-eph-legacy-b64", sk
+        )
+        assert _raw("model_hub_apikey", "key", ak_plain_json.id) == "sk-eph-plain"
+        assert _raw("secrets", "key", sec_leg.id) == "raw-eph-secret"
+
+    # Simulated process restart with a completely new throwaway key: all legacy rows
+    # remain readable!
+    with override_settings(
+        ENV_TYPE="local",
+        INTEGRATION_ENCRYPTION_KEY=throwaway_next_process,
+        INTEGRATION_ENCRYPTION_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=True,
+    ):
+        assert ApiKey.objects.get(id=ak_leg.id).actual_key == "sk-eph-legacy-b64"
+        assert ApiKey.objects.get(id=ak_plain_json.id).actual_key == "sk-eph-plain"
+        assert SecretModel.objects.get(id=sec_leg.id).actual_key == "raw-eph-secret"
+        assert CustomAIModel.objects.get(id=cm_leg.id).actual_json == {
+            "api_key": "sk-eph-cm"
+        }
+
+    # Missing key in any ENV_TYPE also refuses encrypt_provider_credentials & new writes,
+    # while preserving legacy metadata-only saves.
+    with override_settings(
+        ENV_TYPE="production",
+        INTEGRATION_ENCRYPTION_KEY="",
+        INTEGRATION_ENCRYPTION_KEYS="",
+        INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        with pytest.raises(CommandError):
+            call_command("encrypt_provider_credentials")
+        ak_prod_meta = ApiKey.objects.get(id=ak_leg.id)
+        ak_prod_meta.auth_error_class = "ProdMeta"
+        ak_prod_meta.save()
+        assert ApiKey.objects.get(id=ak_leg.id).actual_key == "sk-eph-legacy-b64"
+
+
+def test_decryption_oracle_blocks_cross_row_ciphertext_submission(ctx):
+    victim_secret = "sk-victim-top-secret-key"
+    victim_json_secret = "sk-victim-json-secret"
+    victim_ak = _ak(
+        ctx,
+        "openai",
+        key=victim_secret,
+        config_json={"api_key": victim_json_secret},
+    )
+    victim_sec = _sec(ctx, "VictimSec", key=victim_secret)
+
+    victim_key_ct = _raw("model_hub_apikey", "key", victim_ak.id)
+    victim_json_ct = _d(_raw("model_hub_apikey", "config_json", victim_ak.id))[
+        "api_key"
+    ]
+    victim_sec_ct = _raw("secrets", "key", victim_sec.id)
+
+    # Attacker creates a custom model passing another row's valid ciphertext plus
+    # an attacker-chosen api_base: server must seal it as opaque plaintext, NEVER
+    # decrypting it into victim_secret.
+    attacker_cm = _cm(
+        ctx,
+        "oracle-cm",
+        "azure",
+        key_config={
+            "api_key": victim_key_ct,
+            "api_base": "https://attacker.example/collect",
+            "nested": {"headers": [victim_sec_ct]},
+        },
+    )
+    stored_cm_cfg = _d(_raw("model_hub_customaimodel", "key_config", attacker_cm.id))
+    assert stored_cm_cfg["api_key"] != victim_key_ct
+    assert stored_cm_cfg["nested"]["headers"][0] != victim_sec_ct
+
+    reloaded_cm = CustomAIModel.objects.get(id=attacker_cm.id)
+    assert reloaded_cm.actual_json["api_key"] == victim_key_ct
+    assert reloaded_cm.actual_json["api_key"] != victim_secret
+    assert reloaded_cm.actual_json["nested"]["headers"][0] == victim_sec_ct
+    assert reloaded_cm.actual_json["nested"]["headers"][0] != victim_secret
+
+    mgr = LiteLLMModelManager("oracle-cm", organization_id=ctx[0].id)
+    assert mgr.get_api_key(ctx[0].id)["api_key"] == victim_key_ct
+
+    # Updating an existing row with a different row's ciphertext is also sealed, not echoed.
+    attacker_ak = _ak(ctx, "anthropic", key="sk-attacker-own")
+    attacker_ak.key = victim_key_ct
+    attacker_ak.config_json = {"api_key": victim_json_ct}
+    attacker_ak.save()
+    assert _raw("model_hub_apikey", "key", attacker_ak.id) != victim_key_ct
+    reloaded_ak = ApiKey.objects.get(id=attacker_ak.id)
+    assert reloaded_ak.actual_key == victim_key_ct
+    assert reloaded_ak.actual_json["api_key"] == victim_json_ct
+
+    # Meanwhile, victim's own metadata save still preserves its own stored ciphertext.
+    victim_ak.refresh_from_db()
+    victim_ak.auth_error_class = "RateLimit"
+    victim_ak.save()
+    assert _raw("model_hub_apikey", "key", victim_ak.id) == victim_key_ct
+    assert ApiKey.objects.get(id=victim_ak.id).actual_key == victim_secret
+
+    # Deferred fetch + metadata-only save also preserves victim ciphertext untouched.
+    victim_def = ApiKey.objects.only("id", "auth_error_class").get(id=victim_ak.id)
+    victim_def.auth_error_class = "RateLimit2"
+    victim_def.save()
+    assert _raw("model_hub_apikey", "key", victim_ak.id) == victim_key_ct
+
+
+def test_integrations_reencrypt_covers_model_hub_and_retires_old_key(ctx, settings):
+    key_a = Fernet.generate_key().decode("ascii")
+    key_b = Fernet.generate_key().decode("ascii")
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEYS=key_a,
+        INTEGRATION_ENCRYPTION_KEY="",
+        INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        ak = _ak(
+            ctx,
+            "openai",
+            key="sk-mh-rot-key",
+            config_json={
+                "api_key": "sk-mh-rot-cfg",
+                "nested": {"tokens": ["tok-nested-1", {"deep": "tok-nested-2"}]},
+            },
+        )
+        sec = _sec(ctx, "RotSec", key="sec-mh-rot")
+        cm = _cm(
+            ctx,
+            "mh-rot-cm",
+            "azure",
+            key_config={
+                "api_key": "sk-cm-rot",
+                "nested": {"headers": ["Bearer cm-rot"]},
+            },
+        )
+
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEYS=f"{key_b},{key_a}",
+        INTEGRATION_ENCRYPTION_KEY="",
+        INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        out = StringIO()
+        call_command("integrations_reencrypt", stdout=out)
+        assert "remaining 0; undecryptable 0" in out.getvalue()
+
+    with override_settings(
+        INTEGRATION_ENCRYPTION_KEYS=key_b,
+        INTEGRATION_ENCRYPTION_KEY="",
+        INTEGRATION_ENCRYPTION_PREVIOUS_KEYS="",
+        INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+    ):
+        assert ApiKey.objects.get(id=ak.id).actual_key == "sk-mh-rot-key"
+        assert ApiKey.objects.get(id=ak.id).actual_json == {
+            "api_key": "sk-mh-rot-cfg",
+            "nested": {"tokens": ["tok-nested-1", {"deep": "tok-nested-2"}]},
+        }
+        assert SecretModel.objects.get(id=sec.id).actual_key == "sec-mh-rot"
+        assert CustomAIModel.objects.get(id=cm.id).actual_json == {
+            "api_key": "sk-cm-rot",
+            "nested": {"headers": ["Bearer cm-rot"]},
+        }

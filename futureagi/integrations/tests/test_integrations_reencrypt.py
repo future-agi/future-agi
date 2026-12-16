@@ -442,6 +442,8 @@ class TestIntegrationsReencryptLifecycle:
         from agentcc.models.email_alert import AgentccEmailAlert
         from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
         from agentcc.models.provider_credential import AgentccProviderCredential
+        from model_hub.models.api_key import ApiKey, SecretModel
+        from model_hub.models.custom_models import CustomAIModel
         from simulate.models.agent_definition import ProviderCredentials
         from simulate.models.harness_environment_credentials import (
             HarnessCredentialFile,
@@ -470,6 +472,12 @@ class TestIntegrationsReencryptLifecycle:
             (BulkExportJob, ("encrypted_credentials",)),
             (ExportSchedule, ("encrypted_credentials",)),
             (ProjectOtlpForwarding, ("headers_encrypted",)),
+            (ApiKey, ("key",)),
+            (SecretModel, ("key",)),
+        )
+        assert reencrypt.ENC_JSON_COLUMNS == (
+            (ApiKey, "config_json"),
+            (CustomAIModel, "key_config"),
         )
         discovered = reencrypt.discover_columns()
         discovered_pairs = {(m, c) for m, cols in discovered for c in cols}
@@ -1061,3 +1069,94 @@ def test_real_db_reencrypt_rotates_monitor_delivery_and_external_eval_credential
     decrypted = ext_cfg.get_decrypted_credentials()
     assert decrypted["langfuse_secret_key"] == "sk-rotate-secret-1"
     assert decrypted["langfuse_public_key"] == "pk-rotate-1"
+
+
+@pytest.mark.django_db
+def test_real_db_reencrypt_rotates_model_hub_credentials_and_retires_old_key(settings):
+    """End-to-end PG rotation for ApiKey, SecretModel, and CustomAIModel (including nested JSON)."""
+    from accounts.models.organization import Organization
+    from accounts.models.workspace import Workspace
+    from model_hub.models.api_key import ApiKey, SecretModel, SecretType
+    from model_hub.models.custom_models import CustomAIModel
+
+    key_a = Fernet.generate_key().decode()
+    key_b = Fernet.generate_key().decode()
+
+    org = Organization.objects.create(name=f"ReencryptMH-{uuid.uuid4().hex[:8]}")
+    ws = Workspace.objects.create(
+        name=f"ReencryptMHWS-{uuid.uuid4().hex[:8]}", organization=org
+    )
+
+    _configure_keys(settings, "keys_list", key_a)
+    settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+    ak_key = ApiKey.objects.create(
+        organization=org, workspace=ws, provider="openai", key="sk-rot-api-key"
+    )
+    ak_cfg = ApiKey.objects.create(
+        organization=org,
+        workspace=ws,
+        provider="azure",
+        config_json={
+            "api_key": "sk-rot-cfg-top",
+            "nested": {
+                "headers": ["Bearer rot-nested-hdr", {"leaf": "nested-leaf-secret"}],
+                "retries": 2,
+            },
+        },
+    )
+    sec = SecretModel.objects.create(
+        organization=org,
+        workspace=ws,
+        name=f"rot-sec-{uuid.uuid4().hex[:6]}",
+        secret_type=SecretType.TOKEN,
+        key="sec-rot-value",
+    )
+    cm = CustomAIModel.objects.create(
+        organization=org,
+        workspace=ws,
+        user_model_id=f"rot-custom-{uuid.uuid4().hex[:6]}",
+        provider="azure",
+        input_token_cost=0.1,
+        output_token_cost=0.2,
+        deleted=True,
+        key_config={
+            "api_key": "sk-rot-cm-top",
+            "deep": [{"token": "sk-rot-cm-list-dict"}],
+            "enabled": True,
+        },
+    )
+
+    _configure_keys(settings, "keys_list", key_b, key_a)
+    dry = reencrypt.run(dry_run=True)
+    assert dry["remaining_by_column"]["model_hub_apikey.key"] >= 1
+    assert dry["remaining_by_column"]["model_hub_apikey.config_json"] >= 3
+    assert dry["remaining_by_column"]["secrets.key"] >= 1
+    assert dry["remaining_by_column"]["model_hub_customaimodel.key_config"] >= 2
+
+    res = reencrypt.run()
+    assert res["migrated"] >= 7
+    assert res["remaining"] == 0
+    assert res["undecryptable"] == 0
+
+    # Completely retire key_a; every Model Hub secret must still decrypt cleanly.
+    _configure_keys(settings, "keys_list", key_b)
+    ak_key.refresh_from_db()
+    ak_cfg.refresh_from_db()
+    sec.refresh_from_db()
+    cm_reloaded = CustomAIModel._base_manager.get(pk=cm.pk)
+
+    assert ak_key.actual_key == "sk-rot-api-key"
+    assert ak_cfg.actual_json == {
+        "api_key": "sk-rot-cfg-top",
+        "nested": {
+            "headers": ["Bearer rot-nested-hdr", {"leaf": "nested-leaf-secret"}],
+            "retries": 2,
+        },
+    }
+    assert sec.actual_key == "sec-rot-value"
+    assert cm_reloaded.actual_json == {
+        "api_key": "sk-rot-cm-top",
+        "deep": [{"token": "sk-rot-cm-list-dict"}],
+        "enabled": True,
+    }

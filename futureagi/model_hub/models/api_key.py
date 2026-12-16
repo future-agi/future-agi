@@ -1,6 +1,6 @@
 import copy
 import uuid
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -62,20 +62,25 @@ def mask_key(key):
         return key
 
 
+_UNSET = object()
+
+
 class _EncryptedKeyMixin:
     """Shared encrypted ``key`` lifecycle for ``ApiKey`` and ``SecretModel``."""
 
     _credential_model_label = ""
 
     if TYPE_CHECKING:
+        pk: object
         key: str | None
         _state: ModelState
+        _base_manager: Any
 
         def get_deferred_fields(self) -> set[str]: ...
 
     def _init_key_state(self):
         self._actual_key = None
-        self._loaded_raw_key = None
+        self._loaded_raw_key = _UNSET if "key" in self.get_deferred_fields() else None
         if "key" not in self.get_deferred_fields() and self.key:
             self._actual_key = self.decrypt_key()
 
@@ -98,8 +103,22 @@ class _EncryptedKeyMixin:
             self._actual_key = self.decrypt_key() if raw_key else None
         return self._actual_key
 
-    def _seal_key_for_save(self):
-        loaded_key = self._loaded_raw_key if not self._state.adding else None
+    def _seal_key_for_save(self, update_fields=None):
+        if update_fields is not None and "key" not in update_fields:
+            return
+        if "key" in self.get_deferred_fields():
+            return
+        if self._state.adding:
+            loaded_key = None
+        elif self._loaded_raw_key is _UNSET:
+            loaded_key = (
+                type(self)
+                ._base_manager.filter(pk=self.pk)
+                .values_list("key", flat=True)
+                .first()
+            )
+        else:
+            loaded_key = self._loaded_raw_key
         if self.key:
             self.key, self._actual_key = seal_credential_value(
                 self.key,
@@ -149,7 +168,9 @@ class ApiKey(_EncryptedKeyMixin, BaseModel):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._actual_json = {}
-        self._loaded_raw_json = None
+        self._loaded_raw_json = (
+            _UNSET if "config_json" in self.get_deferred_fields() else None
+        )
         self._init_key_state()
         if "config_json" not in self.get_deferred_fields() and self.config_json:
             self._actual_json = self.decrypt_json(self.config_json)
@@ -185,20 +206,37 @@ class ApiKey(_EncryptedKeyMixin, BaseModel):
         validate_model_provider_choice(self.provider)
 
     def save(self, *args, **kwargs):
-        self._seal_key_for_save()
-        loaded_json = self._loaded_raw_json if not self._state.adding else None
-        if self.config_json:
-            self.config_json, self._actual_json = seal_credential_json(
-                self.config_json, loaded_raw=loaded_json, model_label="ApiKey"
-            )
-        else:
-            self._actual_json = {}
+        update_fields = kwargs.get("update_fields")
+        self._seal_key_for_save(update_fields=update_fields)
+        seal_json = (
+            update_fields is None or "config_json" in update_fields
+        ) and "config_json" not in self.get_deferred_fields()
+        if seal_json:
+            if self._state.adding:
+                loaded_json = None
+            elif self._loaded_raw_json is _UNSET:
+                loaded_json = (
+                    type(self)
+                    ._base_manager.filter(pk=self.pk)
+                    .values_list("config_json", flat=True)
+                    .first()
+                )
+            else:
+                loaded_json = self._loaded_raw_json
+            if self.config_json:
+                self.config_json, self._actual_json = seal_credential_json(
+                    self.config_json, loaded_raw=loaded_json, model_label="ApiKey"
+                )
+            else:
+                self._actual_json = {}
         self.full_clean()
         super().save(*args, **kwargs)
-        self._loaded_raw_key = self.key
-        self._loaded_raw_json = (
-            copy.deepcopy(self.config_json) if self.config_json else None
-        )
+        if "key" not in self.get_deferred_fields():
+            self._loaded_raw_key = self.key
+        if "config_json" not in self.get_deferred_fields():
+            self._loaded_raw_json = (
+                copy.deepcopy(self.config_json) if self.config_json else None
+            )
 
     def encrypt_json(self, config_json):
         if not isinstance(config_json, dict):
@@ -316,10 +354,11 @@ class SecretModel(_EncryptedKeyMixin, BaseModel):
         validate_secret_type(self.secret_type)
 
     def save(self, *args, **kwargs):
-        self._seal_key_for_save()
+        self._seal_key_for_save(update_fields=kwargs.get("update_fields"))
         self.full_clean()
         super().save(*args, **kwargs)
-        self._loaded_raw_key = self.key
+        if "key" not in self.get_deferred_fields():
+            self._loaded_raw_key = self.key
 
     class Meta:
         db_table = "secrets"

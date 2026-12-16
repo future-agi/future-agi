@@ -12,6 +12,8 @@ from model_hub.utils.credential_encryption import (
 )
 from tfc.utils.base_model import BaseModel
 
+_UNSET = object()
+
 
 class CustomAIModel(BaseModel):
     class EnvTypes(models.TextChoices):
@@ -63,7 +65,9 @@ class CustomAIModel(BaseModel):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._actual_json = {}
-        self._loaded_key_config = None
+        self._loaded_key_config = (
+            _UNSET if "key_config" in self.get_deferred_fields() else None
+        )
         if "key_config" not in self.get_deferred_fields() and self.key_config:
             self._actual_json = decrypt_credential_json(
                 self.key_config, model_label="CustomAIModel"
@@ -77,18 +81,34 @@ class CustomAIModel(BaseModel):
         return instance
 
     def save(self, *args, **kwargs):
-        loaded_cfg = self._loaded_key_config if not self._state.adding else None
-        if self.key_config:
-            self.key_config, self._actual_json = seal_credential_json(
-                self.key_config, loaded_raw=loaded_cfg, model_label="CustomAIModel"
-            )
-        else:
-            self._actual_json = {}
+        update_fields = kwargs.get("update_fields")
+        seal_cfg = (
+            update_fields is None or "key_config" in update_fields
+        ) and "key_config" not in self.get_deferred_fields()
+        if seal_cfg:
+            if self._state.adding:
+                loaded_cfg = None
+            elif self._loaded_key_config is _UNSET:
+                loaded_cfg = (
+                    type(self)
+                    ._base_manager.filter(pk=self.pk)
+                    .values_list("key_config", flat=True)
+                    .first()
+                )
+            else:
+                loaded_cfg = self._loaded_key_config
+            if self.key_config:
+                self.key_config, self._actual_json = seal_credential_json(
+                    self.key_config, loaded_raw=loaded_cfg, model_label="CustomAIModel"
+                )
+            else:
+                self._actual_json = {}
         self.full_clean()
         super().save(*args, **kwargs)
-        self._loaded_key_config = (
-            copy.deepcopy(self.key_config) if self.key_config else None
-        )
+        if "key_config" not in self.get_deferred_fields():
+            self._loaded_key_config = (
+                copy.deepcopy(self.key_config) if self.key_config else None
+            )
 
     def refresh_from_db(self, using=None, fields=None, from_queryset=None):
         super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
