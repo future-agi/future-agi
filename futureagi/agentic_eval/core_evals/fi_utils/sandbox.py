@@ -781,6 +781,25 @@ _BLOCKED_FRAME_ATTRS = (
     "tb_frame",
 )
 
+_BLOCKED_JINJA2_OBJECT_ATTRS = (
+    "add_extension",
+    "bytecode_cache",
+    "code_generator_class",
+    "compile",
+    "compile_expression",
+    "compile_templates",
+    "context_class",
+    "extensions",
+    "get_or_select_template",
+    "get_template",
+    "import_string",
+    "join_path",
+    "list_templates",
+    "loader",
+    "select_template",
+    "template_class",
+)
+
 # JS modules blocked (everything dangerous)
 JS_BLOCKED_MODULES = [
     "fs",
@@ -842,6 +861,7 @@ def _build_python_sandbox_script(
             "pandas": list(_PANDAS_ALLOWED_ATTRS),
             "blocked_numpy_obj": list(_BLOCKED_NUMPY_OBJECT_ATTRS),
             "blocked_pandas_obj": list(_BLOCKED_PANDAS_OBJECT_ATTRS),
+            "blocked_jinja2_obj": list(_BLOCKED_JINJA2_OBJECT_ATTRS),
             "blocked_frame": list(_BLOCKED_FRAME_ATTRS),
         }
     )
@@ -914,9 +934,10 @@ def main():
 
     SAFE_MODULES = {safe_modules_json}
     _PROXY_CFG = json.loads({repr(proxy_config_json)})
-    _PROXIED_ROOTS = frozenset({{"numpy", "pandas"}})
+    _PROXIED_ROOTS = frozenset({{"numpy", "pandas", "jinja2"}})
     _BLOCKED_NUMPY_OBJ = frozenset(_PROXY_CFG["blocked_numpy_obj"])
     _BLOCKED_PANDAS_OBJ = frozenset(_PROXY_CFG["blocked_pandas_obj"])
+    _BLOCKED_JINJA2_OBJ = frozenset(_PROXY_CFG["blocked_jinja2_obj"])
     _BLOCKED_FRAME = frozenset(_PROXY_CFG["blocked_frame"])
     _PANDAS_DISPATCH = frozenset({{
         "agg", "aggregate", "apply", "applymap", "transform",
@@ -1021,6 +1042,142 @@ def main():
         except ImportError:
             pass
 
+    if "jinja2" in SAFE_MODULES:
+        try:
+            import jinja2 as _real_jinja2
+            from jinja2 import sandbox as _real_jinja2_sandbox
+
+            def _reject_unsafe_jinja_kwargs(kwargs):
+                for _key in ("loader", "extensions", "bytecode_cache"):
+                    if kwargs.get(_key):
+                        raise ValueError(
+                            f"Jinja2 option '{{_key}}' is not allowed in sandbox"
+                        )
+
+            class _SafeSandboxedEnvironment(
+                _real_jinja2_sandbox.SandboxedEnvironment
+            ):
+                def __init__(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    super().__init__(**kwargs)
+
+                def overlay(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    return super().overlay(**kwargs)
+
+                def add_extension(self, extension):
+                    raise PermissionError(
+                        "Jinja2 extensions are not allowed in sandbox"
+                    )
+
+                def compile_templates(self, *args, **kwargs):
+                    raise PermissionError(
+                        "compile_templates is not allowed in sandbox"
+                    )
+
+                def get_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def get_or_select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+            class _SafeImmutableSandboxedEnvironment(
+                _real_jinja2_sandbox.ImmutableSandboxedEnvironment
+            ):
+                def __init__(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    super().__init__(**kwargs)
+
+                def overlay(self, **kwargs):
+                    _reject_unsafe_jinja_kwargs(kwargs)
+                    kwargs["loader"] = None
+                    kwargs["extensions"] = ()
+                    kwargs["bytecode_cache"] = None
+                    return super().overlay(**kwargs)
+
+                def add_extension(self, extension):
+                    raise PermissionError(
+                        "Jinja2 extensions are not allowed in sandbox"
+                    )
+
+                def compile_templates(self, *args, **kwargs):
+                    raise PermissionError(
+                        "compile_templates is not allowed in sandbox"
+                    )
+
+                def get_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+                def get_or_select_template(self, *args, **kwargs):
+                    raise PermissionError(
+                        "Template loaders are not allowed in sandbox"
+                    )
+
+            _SafeSandboxedEnvironment.__module__ = "jinja2.sandbox"
+            _SafeImmutableSandboxedEnvironment.__module__ = "jinja2.sandbox"
+
+            def _safe_jinja_template(source, **kwargs):
+                _reject_unsafe_jinja_kwargs(kwargs)
+                _env = _SafeSandboxedEnvironment(**kwargs)
+                return _env.from_string(source)
+
+            _safe_jinja2_sandbox_attrs = {{
+                "SandboxedEnvironment": _SafeSandboxedEnvironment,
+                "ImmutableSandboxedEnvironment": _SafeImmutableSandboxedEnvironment,
+                "SecurityError": _real_jinja2_sandbox.SecurityError,
+            }}
+            _safe_jinja2_sandbox = _SafeModuleProxy(
+                "jinja2.sandbox", _safe_jinja2_sandbox_attrs
+            )
+            _PROXIED_MODULES["jinja2.sandbox"] = _safe_jinja2_sandbox
+
+            _safe_jinja2_attrs = {{
+                "Environment": _SafeSandboxedEnvironment,
+                "SandboxedEnvironment": _SafeSandboxedEnvironment,
+                "ImmutableSandboxedEnvironment": _SafeImmutableSandboxedEnvironment,
+                "Template": _safe_jinja_template,
+                "Undefined": _real_jinja2.Undefined,
+                "StrictUndefined": _real_jinja2.StrictUndefined,
+                "ChainableUndefined": _real_jinja2.ChainableUndefined,
+                "DebugUndefined": _real_jinja2.DebugUndefined,
+                "TemplateError": _real_jinja2.TemplateError,
+                "TemplateSyntaxError": _real_jinja2.TemplateSyntaxError,
+                "UndefinedError": _real_jinja2.UndefinedError,
+                "TemplateRuntimeError": _real_jinja2.TemplateRuntimeError,
+                "SecurityError": _real_jinja2_sandbox.SecurityError,
+                "sandbox": _safe_jinja2_sandbox,
+            }}
+            _safe_jinja2 = _SafeModuleProxy("jinja2", _safe_jinja2_attrs)
+            SAFE_MODULE_MAP["jinja2"] = _safe_jinja2
+            _PROXIED_MODULES["jinja2"] = _safe_jinja2
+        except ImportError:
+            pass
+
     # Replace os with safe version (no system/exec/fork/environ)
     SAFE_MODULE_MAP["os"] = _safe_os
     SAFE_MODULE_MAP["os.path"] = os.path
@@ -1084,6 +1241,10 @@ def main():
         if root == "pandas" and name in _BLOCKED_PANDAS_OBJ:
             raise AttributeError(
                 f"Access to '{{name}}' is not allowed on pandas objects"
+            )
+        if root == "jinja2" and name in _BLOCKED_JINJA2_OBJ:
+            raise AttributeError(
+                f"Access to '{{name}}' is not allowed on jinja2 objects"
             )
         val = default_guarded_getattr(obj, name)
         if isinstance(val, types.ModuleType) and val not in _ALLOWED_RETURNED_MODULES:
