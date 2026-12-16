@@ -2635,9 +2635,7 @@ def align_cause(project: Project, prompt: dict) -> str:
         if saved is None:
             continue
         text = json.dumps(saved.result or {})
-        saved.result = json.loads(
-            text.replace(json.dumps(old), json.dumps(live["id"]))
-        )
+        saved.result = json.loads(text.replace(json.dumps(old), json.dumps(live["id"])))
         WhyExplanation._base_manager.filter(pk=saved.pk).update(result=saved.result)
     return f"Why: the explanation's cause now names the live change {live['id']}."
 
