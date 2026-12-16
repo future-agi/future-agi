@@ -1294,6 +1294,338 @@ export function findTraceFilterProperty(properties, filter) {
   return matches[0];
 }
 
+// ---------------------------------------------------------------------------
+// Ask AI from the panel's own fields (`aiGrounding="schema"`)
+// ---------------------------------------------------------------------------
+// A screen whose fields are not trace properties asks the endpoint's one-step
+// build_filters mode with its own field list: no project and no value reads.
+// The server takes at most 256 choices and 256 choice labels for a field,
+// each label at most 512 characters (AIFilterSchemaFieldSerializer), and
+// matches an answer to a choice by its string form, so choices go as plain
+// values with their labels beside them.
+const AI_SCHEMA_CHOICE_LIMIT = 256;
+const AI_SCHEMA_LABEL_MAX_LENGTH = 512;
+
+// Types a row keeps as they are; any other is normalised, as a row picked in
+// the property list is (FilterRow).
+const PANEL_ROW_TYPES = new Set(["categorical", "thumbs", "text", "annotator"]);
+const rowTypeForProperty = (property) =>
+  PANEL_ROW_TYPES.has(property.type)
+    ? property.type
+    : normalizeFieldType(property.type, property.attributeTypes);
+
+const isAiSchemaScalar = (value) =>
+  typeof value === "string" ||
+  typeof value === "boolean" ||
+  (typeof value === "number" && Number.isFinite(value));
+
+// The operators a row of the property offers: its type's, narrowed by its own
+// list and by the screen's operatorFilter.
+const schemaAiOperatorsFor = (property, operatorFilter) => {
+  const ops = getOperatorsForFilter(
+    {
+      field: property.id,
+      fieldType: rowTypeForProperty(property),
+      fieldCategory: property.category,
+      apiColType: property.apiColType,
+    },
+    property,
+  );
+  return operatorFilter ? ops.filter(operatorFilter) : ops;
+};
+
+// The property's choices as scalar values, at most AI_SCHEMA_CHOICE_LIMIT,
+// each with the label it is shown by when that reads differently. None for a
+// field that also takes typed values: the server would drop any value that
+// is not among them (the Tag field's choices are only the loaded tags).
+const schemaAiChoices = (property) => {
+  if (property.allowCustomValue === true || !Array.isArray(property.choices))
+    return null;
+  const choices = [];
+  const labels = {};
+  const seen = new Set();
+  for (const choice of property.choices) {
+    if (choices.length >= AI_SCHEMA_CHOICE_LIMIT) break;
+    const option =
+      choice !== null && typeof choice === "object" ? choice : null;
+    const value = option ? option.value : choice;
+    const key = String(value);
+    if (isAiSchemaScalar(value) && !seen.has(key)) {
+      seen.add(key);
+      choices.push(value);
+      const label = [option?.label, property.choiceLabels?.[key]].find(
+        (text) =>
+          typeof text === "string" &&
+          text.trim() !== "" &&
+          text !== key &&
+          text.length <= AI_SCHEMA_LABEL_MAX_LENGTH,
+      );
+      if (label) labels[key] = label;
+    }
+  }
+  if (!choices.length) return null;
+  return {
+    choices,
+    ...(Object.keys(labels).length ? { choice_labels: labels } : {}),
+  };
+};
+
+// The properties Ask AI may answer with, each with its schema entry. Left
+// out: raw attributes (as in smart grounding), a property whose text is kept
+// out of session replay (its value can quote private text), one that offers
+// no operator, and a fixed list with no choices loaded, whose value the
+// server could not check.
+const schemaAiEntries = (properties = [], operatorFilter) =>
+  properties.flatMap((property) => {
+    if (
+      !property?.id ||
+      property.category === "attribute" ||
+      property.blockReplay
+    )
+      return [];
+    const operators = schemaAiOperatorsFor(property, operatorFilter).map(
+      (op) => op.value,
+    );
+    if (!operators.length) return [];
+    const choices = schemaAiChoices(property);
+    if (property.allowCustomValue === false && !choices) return [];
+    return [
+      {
+        property,
+        field: {
+          field: property.id,
+          ...(property.registryId ? { property_id: property.registryId } : {}),
+          label: property.name,
+          category: property.category,
+          type:
+            normalizeFieldType(rowTypeForProperty(property)) === "number"
+              ? "number"
+              : "string",
+          operators,
+          ...(choices || {}),
+        },
+      },
+    ];
+  });
+
+/** The `schema` Ask AI sends with `aiGrounding="schema"`. */
+export const buildSchemaAiFilterSchema = (properties, operatorFilter) =>
+  schemaAiEntries(properties, operatorFilter).map((entry) => entry.field);
+
+const AI_EQUALS_OPERATORS = new Set(["is", "equals", "equal_to", "in"]);
+const AI_NOT_EQUALS_OPERATORS = new Set([
+  "is_not",
+  "not_equals",
+  "not_equal_to",
+  "not_in",
+]);
+
+// The operator among `allowed` that means what the answer's operator means.
+// The server says is / is_not (equal_to / not_equal_to for numbers); a row
+// says equals / not_equals for one value and in / not_in for a list. Null
+// when the property allows nothing that means it, so "not tagged X" is left
+// out rather than read as "tagged X".
+const panelOperatorForAi = (operator, allowed) => {
+  if (allowed.includes(operator)) return operator;
+  const same = AI_EQUALS_OPERATORS.has(operator)
+    ? ["equals", "in"]
+    : AI_NOT_EQUALS_OPERATORS.has(operator)
+      ? ["not_equals", "not_in"]
+      : [];
+  return same.find((op) => allowed.includes(op)) || null;
+};
+
+const isNumberText = (value) =>
+  String(value).trim() !== "" && isCompleteNumericValue(value);
+
+// The answer's value as the property's row holds it, as `{ value, kept }`:
+// nothing for a no-value operator, two bounds for a range, text for a typed
+// box and for a number, date or boolean, and a list for a value picker (one
+// item when the row takes one value). A row that holds one value keeps the
+// answer's first; `kept` is that value when the answer had more. Null when
+// the answer has no value the row can hold.
+const schemaAiRowValue = (value, { property, rowType, opDef, source }) => {
+  if (NO_VALUE_OPS.has(opDef.value)) return { value: "" };
+  const values = (Array.isArray(value) ? value : [value]).filter(
+    isAiSchemaScalar,
+  );
+  const type = normalizeFieldType(rowType);
+  if (type === "number" && !values.every(isNumberText)) return null;
+  if (opDef.range)
+    return values.length === 2 ? { value: values.map(String) } : null;
+  if (!values.length) return null;
+  // A fixed list takes only its own values for an exact match.
+  if (
+    property.allowCustomValue === false &&
+    (AI_EQUALS_OPERATORS.has(opDef.value) ||
+      AI_NOT_EQUALS_OPERATORS.has(opDef.value))
+  ) {
+    const choices = new Set(
+      (schemaAiChoices(property)?.choices || []).map(String),
+    );
+    if (!values.every((item) => choices.has(String(item)))) return null;
+  }
+  const keepFirst = (rowValue) => ({
+    value: rowValue,
+    ...(values.length > 1 ? { kept: values[0] } : {}),
+  });
+  // As FilterRow: a typed box only for a property with no fixed choices.
+  const hasFixedChoices =
+    property.category !== "annotation" &&
+    Array.isArray(property.choices) &&
+    property.choices.length > 0;
+  if (
+    ["number", "date", "boolean"].includes(type) ||
+    (!hasFixedChoices && usesFreeTextValue(rowType, source))
+  )
+    return keepFirst(String(values[0]));
+  return property.singleValue || SINGLE_VALUE_OPS.has(opDef.value)
+    ? keepFirst([values[0]])
+    : { value: values };
+};
+
+// How the panel names a value of the property: its choice's label, else the
+// value itself.
+const schemaAiValueName = (property, value) => {
+  const key = String(value);
+  const option = (property.choices || []).find(
+    (choice) =>
+      choice !== null &&
+      typeof choice === "object" &&
+      String(choice.value) === key,
+  );
+  return (
+    [option?.label, property.choiceLabels?.[key]].find(
+      (text) => typeof text === "string" && text.trim() !== "",
+    ) || key
+  );
+};
+
+// One answer as a row of its property, `{ property, dropped }` when the
+// property cannot take it, or null when it names no property Ask AI was given.
+// A row cut to one value of several also carries the value it `kept`.
+const schemaAiRow = (answer, { properties, operatorFilter, source }) => {
+  const property = findTraceFilterProperty(properties, {
+    registryId: answer?.property_id,
+    field: answer?.field,
+  });
+  if (!property) return null;
+  const rowType = rowTypeForProperty(property);
+  const opDefs = schemaAiOperatorsFor(property, operatorFilter);
+  const operator = panelOperatorForAi(
+    answer.operator,
+    opDefs.map((op) => op.value),
+  );
+  if (!operator) return { property, dropped: "operator" };
+  const opDef = opDefs.find((op) => op.value === operator);
+  const rowValue = schemaAiRowValue(answer.value, {
+    property,
+    rowType,
+    opDef,
+    source,
+  });
+  if (rowValue === null) return { property, dropped: "value" };
+  return {
+    property,
+    row: {
+      field: property.id,
+      registryId: property.registryId,
+      fieldCategory: resolveFieldCategory(undefined, property),
+      fieldType: rowType,
+      apiColType: property.apiColType,
+      operator,
+      value: rowValue.value,
+    },
+    ...("kept" in rowValue ? { kept: rowValue.kept } : {}),
+  };
+};
+
+const AI_LEFT_OUT_WORDS = {
+  group: "it can't be combined with a filter already set",
+  operator: "it can't be filtered that way",
+  value: "it can't be filtered that way",
+};
+
+/**
+ * The rows after an Ask AI answer read with the panel's own fields. Each
+ * answer becomes a row of its property when the property takes its operator
+ * and value. A rowGroup holds one row: an answer's row takes the place of the
+ * row already in its group, and a later answer for the same group is left
+ * out. `rows` is null when no answer made a row; `dropped` lists the answers
+ * left out as { name, reason }, and an added row that keeps only the first of
+ * the answer's values as { name, reason: "single", kept } (that value's name).
+ */
+export function mergeSchemaAiAnswer({
+  answer,
+  rows = [],
+  properties = [],
+  schemaProperties = [],
+  operatorFilter,
+  source,
+}) {
+  const held = new Map();
+  const added = [];
+  const dropped = [];
+  (Array.isArray(answer) ? answer : []).forEach((item) => {
+    const result = schemaAiRow(item, {
+      properties: schemaProperties,
+      operatorFilter,
+      source,
+    });
+    if (!result) return;
+    const name = result.property.name || result.property.id;
+    if (!result.row) {
+      dropped.push({ name, reason: result.dropped });
+      return;
+    }
+    const group = result.property.rowGroup || null;
+    if (group) {
+      if (held.has(group)) {
+        dropped.push({ name, reason: "group" });
+        return;
+      }
+      held.set(group, result.row);
+    }
+    added.push({ row: result.row, group });
+    // The rest of the answer's values were left out; the panel says so.
+    if ("kept" in result)
+      dropped.push({
+        name,
+        reason: "single",
+        kept: schemaAiValueName(result.property, result.kept),
+      });
+  });
+  if (!added.length) return { rows: null, dropped };
+  const placed = new Set();
+  const merged = [];
+  rows.forEach((row) => {
+    const property = findTraceFilterProperty(properties, row);
+    const group = (property ? property.rowGroup : row.rowGroup) || null;
+    if (!group || !held.has(group)) {
+      merged.push(row);
+    } else if (!placed.has(group)) {
+      merged.push(held.get(group));
+      placed.add(group);
+    }
+  });
+  added.forEach(({ row, group }) => {
+    if (!group || !placed.has(group)) merged.push(row);
+  });
+  return { rows: merged, dropped };
+}
+
+// The words under the Ask AI box for the answers left out, one sentence each.
+export const schemaAiLeftOutNotice = (dropped = []) =>
+  [
+    ...new Set(
+      dropped.map(({ name, reason, kept }) =>
+        reason === "single"
+          ? `${name}: only ${kept} was added; filter one value at a time.`
+          : `${name} was not added: ${AI_LEFT_OUT_WORDS[reason]}.`,
+      ),
+    ),
+  ].join(" ");
+
 const queryPropertyIdentity = (property) =>
   `__field_identity__${
     property.registryId ||
@@ -2028,6 +2360,17 @@ const clickOnActivationKey = (event) => {
   if (event.key !== "Enter" && event.key !== " ") return;
   event.preventDefault();
   event.currentTarget.click();
+};
+
+// A category sidebar entry's name: its label, then its property count once
+// the count is known ("Evals, 3 properties"), or the count's state while it
+// loads or when it is unavailable (`count` is null then).
+const categoryEntryName = (label, count, loading = false) => {
+  if (Number.isSafeInteger(count))
+    return `${label}, ${count} ${count === 1 ? "property" : "properties"}`;
+  if (count === null)
+    return `${label}, property count ${loading ? "loading" : "unavailable"}`;
+  return label;
 };
 
 export function PropertyPicker({
@@ -2910,6 +3253,9 @@ export function PropertyPicker({
           elevation={8}
           sx={{
             width: paperWidth,
+            // A phone narrower than the picker gets it at the screen's width,
+            // with the property list giving way to the sidebar.
+            maxWidth: "calc(100vw - 24px)",
             maxHeight: 380,
             display: "flex",
             flexDirection: "column",
@@ -3027,7 +3373,18 @@ export function PropertyPicker({
                 {categories.map((cat) => (
                   <Box
                     key={cat.key}
+                    // A button for the keyboard and screen readers too,
+                    // pressed while its category is the one listed.
+                    role="button"
+                    tabIndex={0}
+                    aria-pressed={category === cat.key}
+                    aria-label={categoryEntryName(
+                      cat.label,
+                      counts[cat.key],
+                      isCategoryCountLoading(cat.key),
+                    )}
                     onClick={() => setCategory(cat.key)}
+                    onKeyDown={clickOnActivationKey}
                     sx={{
                       display: "flex",
                       alignItems: "center",
@@ -3104,7 +3461,7 @@ export function PropertyPicker({
               ref={propertyOptionsListRef}
               data-filter-property-options-list
               onScroll={handlePropertyScroll}
-              sx={{ flex: 1, overflow: "auto", maxHeight: 280 }}
+              sx={{ flex: 1, minWidth: 0, overflow: "auto", maxHeight: 280 }}
             >
               {filtered.length === 0 &&
                 !manualAttributeProperty &&
@@ -5016,6 +5373,11 @@ const TraceFilterPanel = ({
   panelWidth,
   placement = "bottom-start",
   aiPlaceholder,
+  // Where Ask AI grounds its answer. "smart" (Tracing) has the server read
+  // the project's values; "schema" sends the panel's own properties, with
+  // their choices, to the one-step build_filters mode, for a screen whose
+  // fields are not trace properties.
+  aiGrounding = "smart",
   defaultRow: defaultRowOverride,
   isSimulator = false,
   freeSoloValues = false,
@@ -5139,6 +5501,8 @@ const TraceFilterPanel = ({
   const [aiQuery, setAiQuery] = useState("");
   // True when the last AI query returned zero filters (shows inline hint).
   const [aiEmpty, setAiEmpty] = useState(false);
+  // With schema grounding: the answers the last AI query left out, in words.
+  const [aiNotice, setAiNotice] = useState("");
   // AI filter schema: exclude `attribute` category — those are typically
   // 100s–1000s of free-form keys that aren't referenced by name in natural
   // language and only slow step-1 field selection down without helping.
@@ -5164,11 +5528,21 @@ const TraceFilterPanel = ({
         }),
     [properties],
   );
+  // Schema grounding: the properties Ask AI may answer with and the schema
+  // built from them (buildSchemaAiFilterSchema). Null for smart grounding.
+  const schemaAi = useMemo(() => {
+    if (aiGrounding !== "schema") return null;
+    const entries = schemaAiEntries(properties, operatorFilter);
+    return {
+      schema: entries.map((entry) => entry.field),
+      properties: entries.map((entry) => entry.property),
+    };
+  }, [aiGrounding, properties, operatorFilter]);
   const {
     parseQuery: aiParseQuery,
     loading: aiLoading,
     error: aiError,
-  } = useAIFilter(aiFilterSchema);
+  } = useAIFilter(schemaAi ? schemaAi.schema : aiFilterSchema);
   const [rows, setRows] = useState([{ ...DEFAULT_ROW }]);
   // The caller's typed property gets the same registry identity as a listed
   // property with its id, so the row matches that property once it is listed.
@@ -5934,10 +6308,13 @@ const TraceFilterPanel = ({
     onApplyRef.current(next);
   }, []);
 
+  // A row changed or removed by hand ends the last Ask AI answer's notice,
+  // which describes rows as that answer left them.
   const handleChange = useCallback(
     (idx, updated, { commit = false } = {}) => {
       const nextRows = rows.map((r, i) => (i === idx ? updated : r));
       setRows(nextRows);
+      setAiNotice("");
       if (!commit) return;
       if (autoApplyTimerRef.current) {
         clearTimeout(autoApplyTimerRef.current);
@@ -5954,6 +6331,7 @@ const TraceFilterPanel = ({
         const next = prev.filter((_, i) => i !== idx);
         return next.length ? next : [{ ...effectiveDefaultRow }];
       });
+      setAiNotice("");
     },
     [effectiveDefaultRow],
   );
@@ -6006,14 +6384,49 @@ const TraceFilterPanel = ({
   const handleAiFilter = useCallback(async () => {
     if (!aiQuery.trim()) return;
     setAiEmpty(false);
+    setAiNotice("");
     let aiFilters;
     try {
-      aiFilters = await aiParseQuery(aiQuery, {
-        smart: true,
-        projectId: observeId,
+      if (schemaAi) {
+        // The hook's one-step build_filters request: the query and the
+        // schema, no project and no smart options.
+        aiFilters = await aiParseQuery(aiQuery);
+      } else {
+        aiFilters = await aiParseQuery(aiQuery, {
+          smart: true,
+          projectId: observeId,
+          source,
+        });
+      }
+    } catch {
+      return;
+    }
+    if (schemaAi) {
+      const { rows: answerRows, dropped } = mergeSchemaAiAnswer({
+        answer: aiFilters,
+        rows: computeValidFilters(rows) || [],
+        properties,
+        schemaProperties: schemaAi.properties,
+        operatorFilter,
         source,
       });
-    } catch {
+      if (!answerRows) {
+        setAiEmpty(true);
+        return;
+      }
+      const validFilters = computeValidFilters(answerRows);
+      setRows(answerRows);
+      lastAppliedRef.current = serializeFilterSet(validFilters);
+      onApply(validFilters);
+      setAiQuery("");
+      // An answer left out is named under the box, so the panel stays open
+      // with the rows that were added.
+      if (dropped.length) {
+        setAiNotice(schemaAiLeftOutNotice(dropped));
+        return;
+      }
+      bypassNextCloseFlushRef.current = true;
+      onClose();
       return;
     }
     if (aiFilters.length > 0) {
@@ -6056,13 +6469,20 @@ const TraceFilterPanel = ({
   }, [
     aiQuery,
     aiParseQuery,
+    schemaAi,
     observeId,
     source,
     properties,
+    operatorFilter,
     rows,
     onApply,
     onClose,
   ]);
+
+  // The left-out answers belong to the last query; closing the panel ends it.
+  useEffect(() => {
+    if (!open) setAiNotice("");
+  }, [open]);
 
   return (
     <Popover
@@ -6107,8 +6527,14 @@ const TraceFilterPanel = ({
               onChange={(e) => {
                 setAiQuery(e.target.value);
                 setAiEmpty(false);
+                setAiNotice("");
               }}
+              // A name of its own: the placeholder changes while it parses.
+              inputProps={{ "aria-label": "Ask AI" }}
               disabled={aiLoading}
+              // A sentence can quote the text of a property kept out of
+              // session replay, so the box is kept out too.
+              {...(queryBlocksReplay ? replayBlockProps() : {})}
               onKeyDown={(e) => {
                 if (e.key === "Enter") handleAiFilter();
               }}
@@ -6142,6 +6568,7 @@ const TraceFilterPanel = ({
                     <InputAdornment position="end">
                       <IconButton
                         size="small"
+                        aria-label="Apply AI filter"
                         onClick={handleAiFilter}
                         sx={{ p: 0.25 }}
                       >
@@ -6162,11 +6589,22 @@ const TraceFilterPanel = ({
             )}
             {aiEmpty && !aiError && !aiLoading && (
               <Typography
+                role="status"
                 variant="caption"
                 sx={{ fontSize: 12, color: "text.secondary", px: 0.5 }}
               >
                 Could not derive filters from that query. Try rephrasing or add
                 a filter manually below.
+              </Typography>
+            )}
+            {aiNotice && !aiError && !aiLoading && (
+              <Typography
+                role="status"
+                variant="s1"
+                color="text.secondary"
+                sx={{ px: 0.5 }}
+              >
+                {aiNotice}
               </Typography>
             )}
           </>
@@ -6178,8 +6616,10 @@ const TraceFilterPanel = ({
             value={activeTab}
             onChange={(_, v) => {
               setActiveTab(v);
-              // The notice is about the last Query edit; another tab ends it.
+              // The notices are about the last Query edit and the last Ask
+              // AI answer; another tab ends them.
               setQueryNotice("");
+              setAiNotice("");
             }}
             sx={{ boxShadow: "none",
               borderBottom: "1px solid",
@@ -6493,6 +6933,7 @@ TraceFilterPanel.propTypes = {
   panelWidth: PropTypes.number,
   placement: PropTypes.oneOf(["bottom-start", "bottom-end"]),
   aiPlaceholder: PropTypes.string,
+  aiGrounding: PropTypes.oneOf(["smart", "schema"]),
   defaultRow: PropTypes.object,
   isSimulator: PropTypes.bool,
   freeSoloValues: PropTypes.oneOfType([PropTypes.bool, PropTypes.func]),

@@ -9,7 +9,13 @@ export const FILTER_KEYS = ['tag', 'label'];
 // Display names by field id, shared by the panel fields and the chips.
 const NAMES = { tag: 'Tag', label: 'Label' };
 
-const choiceField = (id, values, more = {}) => ({ id, label: NAMES[id], type: 'enum', options: values.map((value) => ({ value, label: value })), operators: ['equals'], multiple: false, rowGroup: id, ...more });
+// The property picker's category sidebar, as on Tracing and the Skills library: Tag describes the context, Label names
+// the release it points at. Keys are lowercase because each property row shows its category key as it is.
+export const FILTER_CATEGORY_LABELS = { context: 'Context', release: 'Release' };
+export const FILTER_CATEGORY_ICONS = { context: 'solar:folder-with-files-linear', release: 'solar:rocket-linear' };
+const CATEGORY = { tag: 'context', label: 'release' };
+
+const choiceField = (id, values, more = {}) => ({ id, label: NAMES[id], type: 'enum', options: values.map((value) => ({ value, label: value })), operators: ['equals'], multiple: false, rowGroup: id, category: CATEGORY[id], ...more });
 
 /**
  * FilterButton `fields`, in panel order: Tag, then Label. `tags` are suggestions only (the loaded rows' tags and the
@@ -51,3 +57,47 @@ export function rowsToFilters(rows) {
 // FilterChips `extraFilters`, one per set filter in row order. `key` is the filters key the view empties when the
 // chip's × is pressed. FilterChips prints "in" with a single value as "=".
 export const filterChips = (filters = {}) => FILTER_KEYS.filter((key) => filters[key]).map((key) => ({ key, column_id: key, display_name: NAMES[key], filter_config: { filter_type: 'text', filter_op: 'in', filter_value: [filters[key]] } }));
+
+// Tracing's Save on the chips row keeps the tag and label in this browser, never the search text, sort or page. The
+// key names this screen and the view's scopeKey, which carries the organization, workspace and user, so one login's
+// saved filters never reach another's library. The controller reads it when the library opens; the view writes it.
+export const savedFiltersKey = (scopeKey) => (scopeKey ? `skills.contexts.filters:${scopeKey}` : null);
+
+// Storage is optional: where the browser refuses it (a blocked origin, a full quota) every call below does nothing.
+// `storage` stands in for tests. Reading window.localStorage can itself throw, so it happens inside each try.
+const browserStorage = (storage) => storage ?? window.localStorage;
+
+// Stores the filters' tag and label under `key`; true once stored.
+export function writeSavedFilters(key, filters = {}, { storage } = {}) {
+  if (!key) return false;
+  try {
+    browserStorage(storage).setItem(key, JSON.stringify(rowsToFilters(filtersToRows(filters))));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// The tag and label stored under `key`, checked as panel rows are (rowsToFilters); only string values are read. Null
+// when neither is set or storage can't be read.
+export function readSavedFilters(key, { storage } = {}) {
+  if (!key) return null;
+  try {
+    const stored = JSON.parse(browserStorage(storage).getItem(key) ?? 'null');
+    if (!stored || typeof stored !== 'object') return null;
+    const rows = FILTER_KEYS.filter((field) => Object.prototype.hasOwnProperty.call(stored, field) && typeof stored[field] === 'string').map((field) => ({ field, value: stored[field] }));
+    const filters = rowsToFilters(rows);
+    return filters.tag || filters.label ? filters : null;
+  } catch {
+    return null;
+  }
+}
+
+export function removeSavedFilters(key, { storage } = {}) {
+  if (!key) return;
+  try {
+    browserStorage(storage).removeItem(key);
+  } catch {
+    // Storage is optional; nothing was saved where it is refused.
+  }
+}
