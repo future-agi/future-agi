@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "remotion-lambda"
-version: "1.0.0"
+version: "1.0.1"
 name: "Remotion"
 description: "Render React-based programmatic videos, stills, and distributed Lambda chunks with Remotion."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.remotion.dev/docs/lambda"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.remotion.dev/docs/lambda"

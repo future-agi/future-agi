@@ -28,6 +28,11 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from simulate.models.call_log_entry import CallLogEntry
+from simulate.services.customer_call_claim import (
+    claimed_customer_call_ids,
+    is_customer_call_id_claimed,
+    persist_claimed_customer_call,
+)
 from simulate.services.execution_metadata import (
     append_tool_columns_to_execution_metadata,
     replace_tool_columns_in_execution_metadata,
@@ -326,6 +331,36 @@ def claim_voice_call_charge(call_execution) -> bool:
     return True
 
 
+def claim_text_call_charge(call_execution) -> bool:
+    """Atomically claim the once-per-attempt billing slot for a text call.
+
+    Mirrors ``claim_voice_call_charge``: returns True only for the first caller
+    that bills this attempt (keyed by ``started_at``). When invoked inside the
+    completion transaction, a failure rolls back both the completion status and
+    this claim marker so a retry can bill cleanly without double-charging.
+    """
+    call_id = getattr(call_execution, "id", None)
+    if not call_id:
+        return True
+    attempt_key = _call_attempt_key(call_execution)
+    with transaction.atomic():
+        locked = (
+            CallExecution.no_workspace_objects.select_for_update()
+            .filter(id=call_id)
+            .first()
+        )
+        if locked is None:
+            return False
+        metadata = dict(locked.call_metadata or {})
+        if metadata.get("text_cost_charged_attempt") == attempt_key:
+            return False
+        metadata["text_cost_charged_attempt"] = attempt_key
+        locked.call_metadata = metadata
+        locked.save(update_fields=["call_metadata"])
+    call_execution.call_metadata = metadata
+    return True
+
+
 @contextlib.contextmanager
 def text_call_emission_scope():
     """Record, for the code run inside it, which calls had their TEXT_CALL
@@ -521,6 +556,7 @@ from simulate.models import (
     SimulateEvalConfig,
     TestExecution,
 )
+from simulate.models.eval_config import resolve_eval_config_kb_id
 from simulate.models.run_test import CreateCallExecution
 from simulate.models.scenarios import run_test_scenario_scope
 from simulate.models.simulator_agent import (
@@ -581,7 +617,6 @@ from simulate.utils.verdicts import (
 from tfc.constants.api_calls import FIX_CHECK_RUN_EVAL_SOURCE, APICallStatusChoices
 from tfc.settings.settings import VAPI_INDIAN_PHONE_NUMBER_ID
 from tfc.temporal.drop_in import temporal_activity
-from tfc.utils.error_codes import get_specific_error_message
 from tfc.utils.evaluation_denials import EvaluationDenied
 from tfc.utils.safe_traceback import sanitized_exception_traceback
 
@@ -3747,6 +3782,7 @@ class TestExecutor:
                 return
 
             # Update CallExecution with complete data
+            status_ready_to_save = False
             try:
                 # Store complete Vapi call data
 
@@ -3762,19 +3798,36 @@ class TestExecutor:
                                 FindClientCallInput,
                             )
 
-                            customer_call_id = self.voice_service_manager.find_client_call(
-                                FindClientCallInput(
-                                    customer_api_key=customer_api_key,
-                                    customer_assistant_id=customer_assistant_id,
-                                    our_call_data=call_data,
-                                    customer_voice_service_provider=configuration_snapshot.get(
-                                        "provider"
-                                    ),
-                                    time_window_seconds=10,
+                            claimed_lookup = partial(
+                                claimed_customer_call_ids,
+                                exclude_call_execution_id=call_execution.id,
+                            )
+                            provider_name = configuration_snapshot.get("provider")
+                            customer_call_id = (
+                                self.voice_service_manager.find_client_call(
+                                    FindClientCallInput(
+                                        customer_api_key=customer_api_key,
+                                        customer_assistant_id=customer_assistant_id,
+                                        our_call_data=call_data,
+                                        customer_voice_service_provider=provider_name,
+                                        time_window_seconds=10,
+                                        claimed_call_ids_lookup=claimed_lookup,
+                                    )
                                 )
                             )
                         except Exception:
                             logger.warning("Unable to locate matching customer call ID")
+
+                    if customer_call_id and is_customer_call_id_claimed(
+                        customer_call_id,
+                        exclude_call_execution_id=call_execution.id,
+                    ):
+                        logger.warning(
+                            "duplicate_customer_call_id_refused",
+                            call_execution_id=str(call_execution.id),
+                            customer_call_id=customer_call_id,
+                        )
+                        customer_call_id = None
 
                     if customer_call_id:
                         try:
@@ -4157,12 +4210,11 @@ class TestExecutor:
                     "ai_interruption_rate",
                     "avg_stop_time_after_interruption_ms",
                     "conversation_metrics_data",
-                    "transcript_available",
-                    "status",
                     "provider_call_data",
                     "call_metadata",  # JSONFields that may be modified in-place
                 ]
                 call_execution.save(update_fields=fields_to_update)
+                status_ready_to_save = True
                 # Calculate call duration and deduct cost if call is completed and has recording
                 if (
                     call_execution.status == CallExecution.CallStatus.COMPLETED
@@ -4192,8 +4244,18 @@ class TestExecutor:
                 logger.error(f"Error storing call data: {str(e)}")
                 traceback.print_exc()
             close_old_connections()
-            # Store transcript data
-            self._fetch_and_store_transcript(call_execution_id)
+            # Persist transcript rows before saving the terminal status and
+            # transcript_available flag so concurrent readers never observe
+            # the completed status while the transcript is still missing or
+            # being rewritten.
+            try:
+                self._fetch_and_store_transcript(call_execution_id)
+            finally:
+                if status_ready_to_save:
+                    close_old_connections()
+                    call_execution.save(
+                        update_fields=["status", "transcript_available"]
+                    )
             # call_execution.refresh_from_db()
             # self._get_call_transcript_data(call_execution,url_save_only=True)
 
@@ -4221,7 +4283,6 @@ class TestExecutor:
             if not call_data:
                 return
 
-            update_fields: set[str] = set()
             agent_version = (
                 call_execution.agent_version
                 or call_execution.test_execution.agent_definition.latest_version
@@ -4230,35 +4291,6 @@ class TestExecutor:
             provider = snapshot.get("provider", ProviderChoices.VAPI)
             log_url = call_data.log_url
 
-            if customer_call_id:
-                call_execution.customer_call_id = customer_call_id
-                update_fields.add("customer_call_id")
-
-            if log_url:
-                call_execution.customer_log_url = log_url
-                update_fields.add("customer_log_url")
-                call_execution.logs_ingested_at = timezone.now()
-                update_fields.add("logs_ingested_at")
-                try:
-                    from ee.voice.tasks.call_log_tasks import ingest_call_logs_task
-                except ImportError:
-                    call_execution.customer_logs_summary = _empty_call_log_summary(
-                        "ee_voice_not_available"
-                    )
-                    update_fields.add("customer_logs_summary")
-                    logger.info(
-                        "call_log_ingestion_task_unavailable",
-                        call_execution_id=str(call_execution.id),
-                    )
-                else:
-                    ingest_call_logs_task.apply_async(
-                        args=(str(call_execution.id), log_url),
-                        kwargs={
-                            "verify_ssl": False,
-                            "source": CallLogEntry.LogSource.CUSTOMER,
-                        },
-                    )
-
             performance_metrics = call_data.performance_metrics.get(provider, {})
             customer_metrics_result = self.voice_service_manager.get_customer_metrics(
                 call_data
@@ -4266,30 +4298,92 @@ class TestExecutor:
             normalized_metrics = customer_metrics_result.system_metrics
             cost_breakdown = customer_metrics_result.cost_breakdown
             total_cost = customer_metrics_result.total_cost
-            if normalized_metrics:
-                if provider == ProviderChoices.VAPI:
-                    call_execution.customer_latency_metrics = {
-                        "systemMetrics": normalized_metrics,
-                        "turnLatencies": performance_metrics.get("turnLatencies", []),
-                    }
-                update_fields.add("customer_latency_metrics")
-
-            if cost_breakdown:
-                call_execution.customer_cost_breakdown = cost_breakdown
-                update_fields.add("customer_cost_breakdown")
-
             if total_cost == 0 and call_data.cost is not None:
                 try:
                     total_cost = float(call_data.cost)
                 except (TypeError, ValueError):
                     total_cost = 0.0
 
-            if total_cost:
-                call_execution.customer_cost_cents = int(round(total_cost * 100))
-                update_fields.add("customer_cost_cents")
+            ingest_task: Any = None
+            ingest_unavailable = False
+            if log_url:
+                try:
+                    from ee.voice.tasks.call_log_tasks import ingest_call_logs_task
+                except ImportError:
+                    ingest_unavailable = True
+                else:
+                    ingest_task = ingest_call_logs_task
 
-            if update_fields:
-                call_execution.save(update_fields=list(update_fields))
+            def _apply_artifact_updates(target_call: CallExecution) -> list[str]:
+                fields: set[str] = set()
+                if customer_call_id:
+                    target_call.customer_call_id = customer_call_id
+                    fields.add("customer_call_id")
+                if log_url:
+                    target_call.customer_log_url = log_url
+                    fields.add("customer_log_url")
+                    target_call.logs_ingested_at = timezone.now()
+                    fields.add("logs_ingested_at")
+                    if ingest_unavailable:
+                        target_call.customer_logs_summary = _empty_call_log_summary(
+                            "ee_voice_not_available"
+                        )
+                        fields.add("customer_logs_summary")
+                if normalized_metrics:
+                    if provider == ProviderChoices.VAPI:
+                        target_call.customer_latency_metrics = {
+                            "systemMetrics": normalized_metrics,
+                            "turnLatencies": performance_metrics.get(
+                                "turnLatencies", []
+                            ),
+                        }
+                    fields.add("customer_latency_metrics")
+                if cost_breakdown:
+                    target_call.customer_cost_breakdown = cost_breakdown
+                    fields.add("customer_cost_breakdown")
+                if total_cost:
+                    target_call.customer_cost_cents = int(round(total_cost * 100))
+                    fields.add("customer_cost_cents")
+                return list(fields)
+
+            if customer_call_id:
+                synced_fields: list[str] = []
+
+                def _apply_and_record(target_call: CallExecution) -> list[str]:
+                    fields = _apply_artifact_updates(target_call)
+                    synced_fields[:] = fields
+                    return fields
+
+                saved_call = persist_claimed_customer_call(
+                    call_execution.id, customer_call_id, _apply_and_record
+                )
+                if saved_call is None:
+                    logger.warning(
+                        "duplicate_customer_call_id_refused",
+                        call_execution_id=str(call_execution.id),
+                        customer_call_id=customer_call_id,
+                    )
+                    return
+                for field in synced_fields:
+                    setattr(call_execution, field, getattr(saved_call, field))
+            else:
+                artifact_fields = _apply_artifact_updates(call_execution)
+                if artifact_fields:
+                    call_execution.save(update_fields=artifact_fields)
+
+            if ingest_unavailable:
+                logger.info(
+                    "call_log_ingestion_task_unavailable",
+                    call_execution_id=str(call_execution.id),
+                )
+            elif ingest_task is not None:
+                ingest_task.apply_async(
+                    args=(str(call_execution.id), log_url),
+                    kwargs={
+                        "verify_ssl": False,
+                        "source": CallLogEntry.LogSource.CUSTOMER,
+                    },
+                )
         except Exception as e:
             logger.exception(f"Error storing customer call artifacts.{e}")
 
@@ -4311,38 +4405,48 @@ class TestExecutor:
             organization = call_execution.test_execution.run_test.organization
 
             if call_execution.simulation_call_type == SimulationCallType.TEXT:
+                if not claim_text_call_charge(call_execution):
+                    logger.info(
+                        "text_call_charge_already_claimed",
+                        call_execution_id=str(call_execution.id),
+                    )
+                    return
+
                 no_of_fagi_agent_turns, total_tokens = text_call_usage_totals(
                     call_execution
                 )
 
                 # Legacy charge, kept apart from the usage event below: a
                 # failed legacy write must not drop the call's only TEXT_CALL
-                # event.
+                # event or poison an enclosing completion transaction.
                 try:
-                    api_call_type_instance, created = APICallType.objects.get_or_create(
-                        name="text_call",
-                        defaults={
-                            "description": "Text call charges based on number of turns"
-                        },
-                    )
-                    config = {
-                        "call_execution_id": str(call_execution.id),
-                        "no_of_agent_turns": no_of_fagi_agent_turns,
-                        "total_tokens": total_tokens,
-                        "default_value": "0.005",
-                        "reference_id": str(call_execution.id),
-                        "source": "text_call",
-                    }
-                    deduct_cost_for_request(
-                        organization=organization,
-                        api_call_type="text_call",
-                        api_call_type_instance=api_call_type_instance,
-                        input_tokens=1,  # Not applicable for text calls
-                        config=config,
-                        source="text_call",
-                        source_id=str(call_execution.id),
-                        workspace=call_execution.test_execution.run_test.workspace,
-                    )
+                    with transaction.atomic():
+                        api_call_type_instance, created = (
+                            APICallType.objects.get_or_create(
+                                name="text_call",
+                                defaults={
+                                    "description": "Text call charges based on number of turns"
+                                },
+                            )
+                        )
+                        config = {
+                            "call_execution_id": str(call_execution.id),
+                            "no_of_agent_turns": no_of_fagi_agent_turns,
+                            "total_tokens": total_tokens,
+                            "default_value": "0.005",
+                            "reference_id": str(call_execution.id),
+                            "source": "text_call",
+                        }
+                        deduct_cost_for_request(
+                            organization=organization,
+                            api_call_type="text_call",
+                            api_call_type_instance=api_call_type_instance,
+                            input_tokens=1,  # Not applicable for text calls
+                            config=config,
+                            source="text_call",
+                            source_id=str(call_execution.id),
+                            workspace=call_execution.test_execution.run_test.workspace,
+                        )
                     logger.info(
                         f"Successfully deducted cost for chat call {call_execution.id}"
                     )
@@ -4357,13 +4461,14 @@ class TestExecutor:
                 # partial-usage charge) carries the same event_id. No
                 # tokens, no event.
                 try:
-                    emit_text_call_usage(
-                        call_execution,
-                        org_id=str(organization.id),
-                        total_tokens=total_tokens,
-                        turns=no_of_fagi_agent_turns,
-                        outcome="completed",
-                    )
+                    with transaction.atomic():
+                        emit_text_call_usage(
+                            call_execution,
+                            org_id=str(organization.id),
+                            total_tokens=total_tokens,
+                            turns=no_of_fagi_agent_turns,
+                            outcome="completed",
+                        )
                 except Exception:
                     logger.exception(
                         "text_call_usage_event_failed",
@@ -6298,7 +6403,7 @@ class TestExecutor:
                 template=eval_template,
                 org=organization,
                 model=eval_config.model,
-                kb_id=eval_config.kb_id,
+                kb_id=resolve_eval_config_kb_id(eval_config),
                 error_localizer=eval_config.error_localizer and not check_run,
                 workspace=call_execution.test_execution.run_test.workspace,
                 source=source,
@@ -6719,6 +6824,10 @@ class TestExecutor:
                                 FindClientCallInput,
                             )
 
+                            claimed_lookup = partial(
+                                claimed_customer_call_ids,
+                                exclude_call_execution_id=call_execution.id,
+                            )
                             customer_call_id = (
                                 self.voice_service_manager.find_client_call(
                                     FindClientCallInput(
@@ -6729,6 +6838,7 @@ class TestExecutor:
                                             "provider", ProviderChoices.VAPI
                                         ),
                                         time_window_seconds=10,
+                                        claimed_call_ids_lookup=claimed_lookup,
                                     )
                                 )
                             )
@@ -6736,6 +6846,16 @@ class TestExecutor:
                         except Exception as e:
                             logger.error(f"Error finding customer call ID: {str(e)}")
                             return
+                    if customer_call_id and is_customer_call_id_claimed(
+                        customer_call_id,
+                        exclude_call_execution_id=call_execution.id,
+                    ):
+                        logger.warning(
+                            "duplicate_customer_call_id_refused",
+                            call_execution_id=str(call_execution.id),
+                            customer_call_id=customer_call_id,
+                        )
+                        return
                     if customer_call_id:
                         logger.info(f"Found customer call ID: {customer_call_id}")
                         call_id_to_evaluate = customer_call_id
@@ -7026,17 +7146,20 @@ class TestExecutor:
 
                 except Exception as e:
                     logger.error(
-                        f"Error evaluating tool call #{idx + 1} for call {call_execution.id}: {str(e)}"
+                        "simulate_tool_evaluation_failed",
+                        call_execution_id=str(call_execution.id),
+                        tool_call_index=idx + 1,
+                        error_type=type(e).__name__,
+                        exception_traceback=sanitized_exception_traceback(e),
                     )
-                    traceback.print_exc()
 
-                    # Store error result for this tool call with status "error"
+                    # Store error result for this tool call with status "failed"
                     if idx in tool_eval_ids_map:
                         tool_eval_id = tool_eval_ids_map[idx]["tool_eval_id"]
                         tool_name = tool_eval_ids_map[idx]["tool_name"]
                         call_execution.tool_outputs[tool_eval_id] = {
                             "value": "",
-                            "reason": get_specific_error_message(str(e)),
+                            "reason": failed_evaluation_reason(e),
                             "type": "Pass/Fail",
                             "name": f"{tool_name} #{idx + 1}",
                             "error": True,

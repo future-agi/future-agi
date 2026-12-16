@@ -92,7 +92,6 @@ from accounts.services.workspace_membership import (
     resolve_org_membership,
 )
 from accounts.utils import (
-    generate_password,
     invite_resend_skip_event,
     lock_account_and_membership,
     lock_accounts_memberships_and_seats,
@@ -433,7 +432,6 @@ class WorkspaceInviteAPIView(APIView):
         responses={200: WorkspaceInviteResponseSerializer, **ACCOUNTS_ERROR_RESPONSES},
         reject_unknown_fields=True,
     )
-    @transaction.atomic
     def post(self, request):
         """Invite users to workspaces"""
         try:
@@ -798,8 +796,6 @@ class WorkspaceInviteAPIView(APIView):
                             name = re.sub(r"[0-9._-]+", " ", username)
                             name = " ".join(word.capitalize() for word in name.split())
 
-                            password = generate_password()
-
                             if role in organization_level_roles:
                                 org_role = role
                             else:
@@ -815,7 +811,7 @@ class WorkspaceInviteAPIView(APIView):
                                 config={"defaultWorkspaceId": str(first_workspace.id)},
                             )
 
-                            new_member.set_password(password)
+                            new_member.set_unusable_password()
                             new_member.save()
 
                             for workspace in workspaces:
@@ -851,7 +847,6 @@ class WorkspaceInviteAPIView(APIView):
                                         "workspace_name": first_workspace.name,
                                         "invited_by": user.name,
                                         "email": email,
-                                        "password": password,
                                         "app_url": settings.APP_URL,
                                         "ssl": ssl,
                                         "uid": str(uidb64),
@@ -879,26 +874,34 @@ class WorkspaceInviteAPIView(APIView):
                             )
                             continue
 
-                if pending_emails:
-                    emails_to_send = list(pending_emails)
-
-                    def _send_batch_emails() -> None:
-                        for subject, template, ctx, recipients in emails_to_send:
-                            try:
-                                email_helper(subject, template, ctx, recipients)
-                            except (
-                                OSError,
-                                RuntimeError,
-                                ValueError,
-                                TypeError,
-                            ) as exc:
-                                logger.error(
-                                    "workspace_invite_email_failed",
-                                    organization_id=str(organization.id),
-                                    error_type=type(exc).__name__,
-                                )
-
-                    transaction.on_commit(_send_batch_emails)
+            # Send invite emails after the invite transaction commits so the
+            # caller sees per-address delivery failures instead of silent success.
+            if pending_emails:
+                failed_email_recipients: set[str] = set()
+                for subject, template, ctx, recipients in pending_emails:
+                    try:
+                        email_helper(subject, template, ctx, recipients)
+                    except (
+                        OSError,
+                        RuntimeError,
+                        ValueError,
+                        TypeError,
+                    ) as exc:
+                        logger.error(
+                            "workspace_invite_email_failed",
+                            organization_id=str(organization.id),
+                            error_type=type(exc).__name__,
+                        )
+                        failed_email_recipients.update(
+                            r.strip().lower() for r in recipients if isinstance(r, str)
+                        )
+                if failed_email_recipients:
+                    for item in results:
+                        if (
+                            item.get("email", "").strip().lower()
+                            in failed_email_recipients
+                        ):
+                            item["status"] = "invite_saved_email_not_sent"
 
             response_data = {
                 "results": results,
@@ -1310,12 +1313,17 @@ class UserRoleUpdateAPIView(APIView):
             target_user_id = data["user_id"]
             new_role = data["new_role"]
 
-            try:
-                target_user = User.objects.get(
-                    id=target_user_id, organization=organization
-                )
-            except User.DoesNotExist:
+            target_membership = (
+                OrganizationMembership.all_objects.select_related("user")
+                .filter(user_id=target_user_id, organization=organization)
+                .order_by("deleted", "-is_active", "-updated_at")
+                .first()
+            )
+            if target_membership is None:
                 return self._gm.not_found("User not found in organization")
+            if target_membership.deleted:
+                return self._gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
+            target_user = target_membership.user
 
             # Prevent changing own role
             if target_user == user:
@@ -1504,38 +1512,27 @@ class UserRoleUpdateAPIView(APIView):
                 ),
                 None,
             )
-            target_has_any_row = any(
-                row.user_id == target_user.pk for row in locked.org_memberships
-            )
+            if target_membership is None:
+                return self._gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
             target_level = locked_org_level(
                 target_user,
                 organization,
                 locked.org_memberships,
                 include_inactive=True,
             )
-            # Only accounts with no membership row at all are read from the
-            # legacy user fields. A target whose rows here are all deleted is
-            # not a member of this organization, as on the members endpoint.
-            if target_membership is None and target_has_any_row:
-                return self._gm.bad_request(get_error_message("MEMBER_NOT_IN_ORG"))
             # A member whose org row is inactive with no pending invite was
             # removed or deactivated; reactivate them first, as on the members
             # endpoint. A pending invitee's row is inactive until they accept.
-            if (
-                target_membership is not None
-                and not target_membership.is_active
-                and not _has_pending_invite(organization, target_user.id)
+            if not target_membership.is_active and not _has_pending_invite(
+                organization, target_user.id
             ):
                 return self._gm.bad_request(
                     get_error_message("MEMBER_DEACTIVATED_ROLE_UPDATE")
                 )
             # Workspace rows written below are active only with an active org
-            # membership (or none, for an account read from the legacy
-            # fields); a pending invitee's rows stay inactive until the invite
-            # is accepted.
-            target_is_active = target_membership is None or bool(
-                target_membership.is_active
-            )
+            # membership; a pending invitee's rows stay inactive until the
+            # invite is accepted.
+            target_is_active = bool(target_membership.is_active)
 
             if new_role in organization_level_roles:
                 # Update organization-level role
@@ -1566,26 +1563,12 @@ class UserRoleUpdateAPIView(APIView):
                 ):
                     return self._gm.bad_request("Cannot demote the last owner")
 
-                target_user.organization_role = new_role
-                target_user.save()
-                if target_membership:
-                    target_membership.role = new_role
-                    target_membership.level = new_level
-                    target_membership.save(update_fields=["role", "level"])
-                else:
-                    # An account with no membership row gets one at the
-                    # new level, so the workspace write below does not
-                    # add a Viewer row in its place.
-                    target_membership = (
-                        OrganizationMembership.no_workspace_objects.create(
-                            user=target_user,
-                            organization=organization,
-                            role=new_role,
-                            level=new_level,
-                            invited_by=user,
-                            is_active=True,
-                        )
-                    )
+                if target_user.organization_id == organization.pk:
+                    target_user.organization_role = new_role
+                    target_user.save(update_fields=["organization_role"])
+                target_membership.role = new_role
+                target_membership.level = new_level
+                target_membership.save(update_fields=["role", "level"])
                 # Admin/Owner hold workspace admin in every workspace.
                 # Leaving Admin/Owner lowers each of the target's workspace
                 # rows in this organization to at most the new role's
@@ -1889,12 +1872,28 @@ class ResendInviteAPIView(APIView):
 
             target_user_id = data["user_id"]
 
-            try:
-                target_user = User.objects.get(
-                    id=target_user_id, organization=organization
+            target_membership = (
+                OrganizationMembership.no_workspace_objects.select_related("user")
+                .filter(
+                    user_id=target_user_id,
+                    organization=organization,
+                    deleted=False,
                 )
-            except User.DoesNotExist:
-                return self._gm.not_found("User not found in organization")
+                .order_by("-is_active", "-updated_at")
+                .first()
+            )
+            if target_membership is not None:
+                target_user = target_membership.user
+            else:
+                candidate = User.objects.filter(id=target_user_id).first()
+                if (
+                    candidate is None
+                    or not OrganizationInvite.pending_for(candidate)
+                    .filter(organization=organization)
+                    .exists()
+                ):
+                    return self._gm.not_found("User not found in organization")
+                target_user = candidate
 
             # Get current workspace context
             current_workspace = get_current_workspace()
@@ -1936,18 +1935,28 @@ class ResendInviteAPIView(APIView):
             with transaction.atomic():
                 locked_user = (
                     User.objects.select_for_update(no_key=True)
-                    .filter(pk=target_user.pk, organization=organization)
+                    .filter(pk=target_user.pk)
                     .first()
+                )
+                has_org_link = locked_user is not None and (
+                    OrganizationMembership.no_workspace_objects.filter(
+                        user=locked_user,
+                        organization=organization,
+                        deleted=False,
+                    ).exists()
+                    or OrganizationInvite.pending_for(locked_user)
+                    .filter(organization=organization)
+                    .exists()
                 )
                 if (
                     locked_user is None
                     or locked_user.is_deactivated
                     or locked_user.is_active
+                    or not has_org_link
                 ):
                     return self._sent_response(target_user_id, current_workspace)
                 invalidate_challenges(locked_user)
-                new_password = generate_password()
-                locked_user.set_password(new_password)
+                locked_user.set_unusable_password()
                 locked_user.save(update_fields=["password"])
 
                 refresh_ids = list(
@@ -1989,7 +1998,6 @@ class ResendInviteAPIView(APIView):
                 uidb64 = urlsafe_base64_encode(force_bytes(target_user.pk))
 
                 email_context = {
-                    "password": new_password,
                     "email": target_user.email,
                     "org_name": organization.display_name or organization.name,
                     "app_url": settings.APP_URL,
@@ -2016,8 +2024,8 @@ class ResendInviteAPIView(APIView):
                     [target_user.email],
                 )
             except Exception as e:
-                # The email carries the new password and the invite link, and a
-                # mail error can quote either: log the class, answer fixed text.
+                # The email carries the invite link, and a mail error can quote
+                # it: log the class and answer fixed text.
                 logger.error(
                     "invite_resend_email_failed",
                     user_id=str(target_user.id),
@@ -2614,18 +2622,36 @@ class ManageTeamView(APIView):
             team_members_qs = team_members_qs.filter(
                 Q(id__in=in_workspace) | Q(id__in=org_admins)
             )
+        org_rows = OrganizationMembership._base_manager.filter(
+            user_id=OuterRef("pk"), organization=organization
+        )
+        live_rows = org_rows.filter(deleted=False)
         if is_active:
             # Leave out members whose membership here was removed or
             # deactivated. Kept: accounts with an active row and accounts with
             # no row at all (legacy). Invitees who have not joined yet are
             # inactive accounts, listed with is_active=false.
-            org_rows = OrganizationMembership._base_manager.filter(
-                user_id=OuterRef("pk"), organization=organization
-            )
-            live_rows = org_rows.filter(deleted=False)
             team_members_qs = team_members_qs.filter(
                 ~Q(Exists(org_rows)) | Q(Exists(live_rows.filter(is_active=True)))
             )
+        else:
+            # Leave out removed accounts (soft-deleted membership with no live
+            # row) and cancelled invitees (cancelled invite with no pending
+            # invite), while keeping pending never-joined invitees and
+            # deactivated accounts.
+            pending_invites = OrganizationInvite.no_workspace_objects.filter(
+                organization=organization,
+                target_email__iexact=OuterRef("email"),
+                status=InviteStatus.PENDING,
+            )
+            cancelled_invites = OrganizationInvite.no_workspace_objects.filter(
+                organization=organization,
+                target_email__iexact=OuterRef("email"),
+                status=InviteStatus.CANCELLED,
+            )
+            team_members_qs = team_members_qs.filter(
+                ~Q(Exists(org_rows)) | Q(Exists(live_rows))
+            ).exclude(Q(Exists(cancelled_invites)) & ~Q(Exists(pending_invites)))
         if search_query:
             team_members_qs = team_members_qs.filter(
                 Q(name__icontains=search_query) | Q(email__icontains=search_query)
@@ -3062,8 +3088,7 @@ class ManageTeamView(APIView):
                             is_active=False,
                             invited_by=request.user,
                         )
-                        password = generate_password()
-                        new_member.set_password(password)
+                        new_member.set_unusable_password()
                         new_member.save()
 
                         # Add user to workspace with determined workspace role
@@ -3092,7 +3117,6 @@ class ManageTeamView(APIView):
                             f"You are invited by {organization.display_name if organization.display_name else organization.name} - Future AGI",
                             "member_invite.html",
                             {
-                                "password": password,
                                 "email": member_data["email"],
                                 "uid": str(uidb64),
                                 "token": token,

@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "jobvite"
-version: "1.0.0"
+version: "1.0.1"
 name: "Jobvite"
 description: "Enterprise talent acquisition suite for requisitions, candidates, and referrals."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.jobvite.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.jobvite.com"

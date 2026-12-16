@@ -132,11 +132,13 @@ from model_hub.services.bulk_selection import (
     resolve_filtered_trace_ids,
 )
 from model_hub.utils.annotation_queue_helpers import (
+    DEFAULT_QUEUE_ARCHIVED_MESSAGE,
     CollectorSourceCache,
     QueueExportSourceUnavailable,
     SourceProjectScopeTooLarge,
     SourceRecordingGate,
     SourceRecordingsUnavailable,
+    _ensure_default_queue_annotator,
     _queue_item_source_project_ids,
     assign_items_to_all_annotators,
     auto_assign_items,
@@ -4921,6 +4923,13 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 .first()
             )
             if archived:
+                # Restoring re-arms the queue's automation rules, so it needs
+                # the same check as the restore endpoint.
+                if not _can_configure_queue(archived, request):
+                    return self._gm.custom_error_response(
+                        status_code=status.HTTP_409_CONFLICT,
+                        result=DEFAULT_QUEUE_ARCHIVED_MESSAGE,
+                    )
                 _check_annotation_queue_create_limit(
                     org, getattr(request, "workspace", None)
                 )
@@ -4943,7 +4952,10 @@ class AnnotationQueueViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelVie
                 )
                 action = "created"
 
-        _ensure_default_queue_member_can_manage(queue, request.user)
+        if action == "created":
+            _ensure_default_queue_member_can_manage(queue, request.user)
+        else:
+            _ensure_default_queue_annotator(queue, request.user)
 
         queue_labels = (
             queue.queue_labels.filter(deleted=False, label__deleted=False)
@@ -6044,7 +6056,9 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 code="add_items_deadline_exceeded",
             )
 
-    def _add_items_enumerated(self, request, queue, items_data, project_id=None):
+    def _add_items_enumerated(
+        self, request, queue, items_data, project_id=None, resolved=None
+    ):
         """Add QueueItems from an explicit list of (source_type, source_id) dicts.
 
         Resolves every source in one batched read per kind — scoped by *project_id* for
@@ -6058,12 +6072,25 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         organization = request.organization
         workspace = getattr(request, "workspace", None)
 
-        resolved = resolve_source_objects_bulk(
-            items_data,
-            project_id=project_id,
-            organization=organization,
-            workspace=workspace,
-        )
+        failed_types: set[str] = set()
+        if resolved is None:
+            resolved = resolve_source_objects_bulk(
+                items_data,
+                project_id=project_id,
+                organization=organization,
+                workspace=workspace,
+                failed_types=failed_types,
+            )
+
+        if failed_types:
+            return self._gm.custom_error_response(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                result=(
+                    "Could not resolve the selection right now — the source store "
+                    "is temporarily unavailable. Please retry."
+                ),
+                code="source_resolve_unavailable",
+            )
 
         duplicates = 0
         errors = []
@@ -7666,9 +7693,6 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         user_ids = data.get("user_ids", [])
         action = data.get("action", "add")
 
-        if getattr(queue, "is_default", False):
-            _ensure_default_queue_member_can_manage(queue, request.user)
-
         # _has_queue_role (not _has_explicit_queue_role): org/workspace admins
         # are manager-equivalent, so they can assign without an explicit role.
         if not _has_queue_role(
@@ -7707,7 +7731,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 AnnotatorRole.MANAGER.value,
             )
         ):
-            _ensure_default_queue_member_can_manage(queue, request.user)
+            _ensure_default_queue_annotator(queue, request.user)
 
         items = QueueItem.objects.filter(
             id__in=item_ids,
@@ -9073,6 +9097,13 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 "reviewer requests changes."
             )
 
+        # A delegated import writes scores as the target annotator, so targeted
+        # rework still applies to that annotator without a reviewer override.
+        if delegated and _targeted_rework_denies_user(item, annotator):
+            return self._gm.forbidden_response(
+                "This item was sent back to a different annotator."
+            )
+
         reason = _manual_assignment_denial_reason(queue, item, annotator)
         if reason and delegated and not _queue_item_has_assignments(item):
             # The importing manager can claim an unassigned item for the annotator.
@@ -9126,6 +9157,7 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
         )
         imported = 0
         try:
+            validated_entries = []
             for ann_data in annotations_data:
                 label_id = ann_data.get("label_id")
                 value = ann_data.get("value")
@@ -9148,43 +9180,52 @@ class QueueItemViewSet(BaseModelViewSetMixinWithUserOrg, viewsets.ModelViewSet):
                 except ValueError as exc:
                     return self._gm.bad_request(str(exc))
 
-                if source_id and source_fk_field:
-                    # Scope the upsert by queue_item so an import lands in this
-                    # queue's review context. Without queue_item in the lookup
-                    # we'd hit the per-queue uniqueness constraint as soon as
-                    # the same (source, label, annotator) is imported into a
-                    # second queue.
-                    score, _ = Score.no_workspace_objects.update_or_create(
-                        **{f"{source_fk_field}_id": source_id},
-                        label_id=label.pk,
-                        annotator_id=annotator.pk,
-                        queue_item=item,
-                        deleted=False,
-                        defaults={
-                            "source_type": item.source_type,
-                            "value": value,
-                            "score_source": ScoreSource.IMPORTED.value,
-                            "notes": notes,
-                            "organization": request.organization,
-                            "workspace": getattr(request, "workspace", None)
-                            or item.workspace,
-                            # Denormalized trace locator for observation_span scores.
-                            **({"trace_id": span_trace_id} if span_trace_id else {}),
-                            # Denormalized tracer project id (QueueItem.project
-                            # is the tracer.Project; null for non-tracer
-                            # sources).
-                            **(
-                                {"tracer_project_id": import_tracer_project_id}
-                                if import_tracer_project_id
-                                else {}
-                            ),
-                        },
-                    )
-                    imported += 1
+                validated_entries.append((label, value, notes))
+
+            if validated_entries and source_id and source_fk_field:
+                score_workspace = getattr(request, "workspace", None) or item.workspace
+                with transaction.atomic():
+                    for label, value, notes in validated_entries:
+                        # Scope the upsert by queue_item so an import lands in this
+                        # queue's review context. Without queue_item in the lookup
+                        # we'd hit the per-queue uniqueness constraint as soon as
+                        # the same (source, label, annotator) is imported into a
+                        # second queue.
+                        Score.no_workspace_objects.update_or_create(
+                            **{f"{source_fk_field}_id": source_id},
+                            label_id=label.pk,
+                            annotator_id=annotator.pk,
+                            queue_item=item,
+                            deleted=False,
+                            defaults={
+                                "source_type": item.source_type,
+                                "value": value,
+                                "score_source": ScoreSource.IMPORTED.value,
+                                "notes": notes,
+                                "organization": request.organization,
+                                "workspace": score_workspace,
+                                # Denormalized trace locator for observation_span scores.
+                                **(
+                                    {"trace_id": span_trace_id} if span_trace_id else {}
+                                ),
+                                # Denormalized tracer project id (QueueItem.project
+                                # is the tracer.Project; null for non-tracer
+                                # sources).
+                                **(
+                                    {"tracer_project_id": import_tracer_project_id}
+                                    if import_tracer_project_id
+                                    else {}
+                                ),
+                            },
+                        )
+                    if item.status == QueueItemStatus.PENDING.value:
+                        item.status = QueueItemStatus.IN_PROGRESS.value
+                        item.save(update_fields=["status", "updated_at"])
+                imported = len(validated_entries)
         finally:
             if delegated:
                 # Records how many scores were written for the other
-                # annotator on every exit, including a 400 part-way through.
+                # annotator on every exit, including a 400 before writes.
                 logger.info(
                     "annotation_import_delegated_finished",
                     **delegation_log_fields,

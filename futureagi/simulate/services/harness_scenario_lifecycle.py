@@ -164,7 +164,8 @@ WARNING_TEXTS = {
         "own check can fail."
     ),
     "evidence_not_captured": (
-        "{check} reads {evidence}, which this agent does not share with the test; it will read Not measured."
+        "{check} reads {evidence}, which this agent does not share with the test; it will read Not measured"
+        "{unless}."
     ),
     # A model judged the expected outcome may contradict a cited rule; ALK keeps the case running, as written.
     "policy_conflict": (
@@ -619,11 +620,8 @@ def scenario_lifecycle(
 
     if suite_version is None or environment_version is None:
         return {}
-    contents = {
-        key: content
-        for key, _, content in suite_cases(suite_version)
-        if keys is None or key in keys
-    }
+    # Only the asked-for cases are read: one case's lifecycle never loads the whole suite.
+    contents = {key: content for key, _, content in suite_cases(suite_version, keys)}
     proofs, proved_with, proved_by = (
         HarnessSuiteValidation.no_workspace_objects.filter(
             suite_version=suite_version, environment_version=environment_version
@@ -691,9 +689,19 @@ def scenario_lifecycle(
         else {}
     )
     unread: set[str] = set()
-    changed = changed_refs(environment_version, contents, unread=unread)
-    current_rules = rules_of(environment_version.documents or {})
+    # Read once and handed to changed_refs, which would otherwise read the same parent again.
     parent_documents = parent_version_documents(environment_version)
+    changed = (
+        changed_refs(
+            environment_version,
+            contents,
+            parent_documents=parent_documents,
+            unread=unread,
+        )
+        if parent_documents is not None
+        else {}
+    )
+    current_rules = rules_of(environment_version.documents or {})
     proofs_lost = _proofs_unread(
         environment, suite_version, environment_version, agent, contents
     )
@@ -918,13 +926,19 @@ def scenario_lifecycle(
                     environment, suite_version, environment_version, proofs
                 )
             missing = _uncaptured_check(entry, not_captured)
-            if missing is not None:
+            if missing is not None and entry is not None:
                 view["warning"] = "evidence_not_captured"
                 view["warning_text"] = warning_text(
                     "evidence_not_captured",
                     entry,
                     check=missing[0],
                     evidence=EVIDENCE_LABELS[missing[1]],
+                    # The run's grading scores a check that reads the calls alone on a call that captured some.
+                    unless=(
+                        " unless the run captures the agent's tool calls"
+                        if set(entry["evidence"][missing[0]]) == {"tool_calls"}
+                        else ""
+                    ),
                 )
         recorded = [str(one) for one in (entry or {}).get("recorded") or []]
         if (

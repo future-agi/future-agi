@@ -1712,3 +1712,228 @@ def test_runs_and_session_episode_routes_enforce_pin_headers(
     )
     assert run_resp.status_code == 409
     assert run_resp.json()["error"] == "lock_mismatch"
+
+
+def test_pair_unserved_falls_back_to_validation_proofs_and_keeps_judged_only(
+    lock, monkeypatch
+):
+    """When rl_certify_data lacks 'unserved', pair_unserved classifies every suite key via
+    harness_scenario_lifecycle (RUNNABLE_STATES): proved and judged-only ('kept as written')
+    scenarios stay servable, while failed, unservable, other-agent, and missing-proof keys
+    are dropped into unserved, strictly scoped to the job's org and workspace."""
+    import uuid
+
+    from django.utils import timezone
+
+    from simulate.models.harness_versioning import (
+        HarnessSuiteMember,
+        HarnessSuiteValidation,
+    )
+
+    built = authored(lock, "p3-fallback")
+    job = built.environment
+    env_v = built.environment_version
+    suite_v = built.suite_version
+    runtime = _attach_agent_runtime(job, commit="p3-fallback", lock=built)
+    key = assembly.bundle_key(runtime, env_v, suite_v)
+
+    suite_keys = sorted(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version=suite_v
+        ).values_list("scenario_key", flat=True)
+    )
+    assert len(suite_keys) >= 6
+    k_proved, k_judged, k_failed, k_unservable, k_other_agent = suite_keys[:5]
+    k_missing = suite_keys[5:]
+
+    HarnessAssembledBundle._base_manager.create(
+        job=job,
+        organization_id=job.organization_id,
+        agent_version=runtime.agent_version,
+        environment_version=env_v,
+        suite_version=suite_v,
+        assembly_key=key,
+        state=HarnessAssembledBundle.State.READY,
+        bundle_digest="sha256:" + "b" * 64,
+        rl_certify_data=None,
+    )
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=suite_v,
+        environment_version=env_v,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PARTIAL,
+            "proved_at": timezone.now(),
+            "proofs": {
+                k_proved: {
+                    "format": 2,
+                    "proved": True,
+                    "kept_as_written": False,
+                    "blocked_reason": None,
+                },
+                k_judged: {
+                    "format": 2,
+                    "proved": False,
+                    "kept_as_written": True,
+                    "blocked_reason": "judged_only",
+                },
+                k_failed: {
+                    "format": 2,
+                    "proved": False,
+                    "kept_as_written": False,
+                    "blocked_reason": "not_solvable",
+                },
+                k_unservable: {
+                    "format": 2,
+                    "proved": False,
+                    "kept_as_written": False,
+                    "blocked_reason": "tool_not_on_agent",
+                },
+                k_other_agent: {
+                    "format": 2,
+                    "proved": True,
+                    "kept_as_written": False,
+                    "blocked_reason": None,
+                    "agent_version_id": str(uuid.uuid4()),
+                },
+            },
+        },
+    )
+
+    from simulate.services.harness_versioning import validation
+
+    monkeypatch.setattr(validation, "can_validate", lambda *_a, **_kw: True)
+    found = rl_built.pair_unserved(job, env_v, suite_v)
+    assert k_proved not in found
+    assert k_judged not in found
+    assert k_failed in found
+    assert k_unservable in found
+    assert k_other_agent in found
+    assert set(k_missing).issubset(found)
+
+
+def test_pair_unserved_works_when_job_workspace_id_is_none(lock):
+    """Org-wide jobs with workspace_id=None still compute pair_unserved from validation
+    proofs."""
+    from django.utils import timezone
+
+    from simulate.models.harness_versioning import (
+        HarnessSuiteMember,
+        HarnessSuiteValidation,
+    )
+
+    built = authored(lock, "p3-ws-none")
+    job = built.environment
+    env_v = built.environment_version
+    suite_v = built.suite_version
+    runtime = _attach_agent_runtime(job, commit="p3-ws-none", lock=built)
+    key = assembly.bundle_key(runtime, env_v, suite_v)
+
+    HostedHarnessJob.no_workspace_objects.filter(id=job.id).update(workspace_id=None)
+    job.workspace_id = None
+
+    suite_keys = sorted(
+        HarnessSuiteMember.no_workspace_objects.filter(
+            suite_version=suite_v
+        ).values_list("scenario_key", flat=True)
+    )
+    k_proved, k_judged, k_failed = suite_keys[:3]
+
+    HarnessAssembledBundle._base_manager.create(
+        job=job,
+        organization_id=job.organization_id,
+        agent_version=runtime.agent_version,
+        environment_version=env_v,
+        suite_version=suite_v,
+        assembly_key=key,
+        state=HarnessAssembledBundle.State.READY,
+        bundle_digest="sha256:" + "c" * 64,
+        rl_certify_data=None,
+    )
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=suite_v,
+        environment_version=env_v,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PARTIAL,
+            "proved_at": timezone.now(),
+            "proofs": {
+                k_proved: {
+                    "format": 2,
+                    "proved": True,
+                    "kept_as_written": False,
+                    "blocked_reason": None,
+                },
+                k_judged: {
+                    "format": 2,
+                    "proved": False,
+                    "kept_as_written": True,
+                    "blocked_reason": "judged_only",
+                },
+                k_failed: {
+                    "format": 2,
+                    "proved": False,
+                    "kept_as_written": False,
+                    "blocked_reason": "not_solvable",
+                },
+            },
+        },
+    )
+
+    found = rl_built.pair_unserved(job, env_v, suite_v)
+    assert k_failed in found
+    assert k_proved not in found
+    assert k_judged not in found
+
+
+def test_validation_unserved_keeps_validation_unavailable_and_raises_on_unreadable(
+    lock, monkeypatch
+):
+    from django.utils import timezone
+
+    from simulate.models.harness_versioning import HarnessSuiteValidation
+    from simulate.services import harness_scenario_lifecycle
+
+    built = authored(lock, "val-unreadable")
+    job = built.environment
+    env_v, suite_v = built.environment_version, built.suite_version
+    HarnessSuiteValidation.no_workspace_objects.update_or_create(
+        suite_version=suite_v,
+        environment_version=env_v,
+        defaults={
+            "status": HarnessSuiteValidation.Status.PARTIAL,
+            "proved_at": timezone.now(),
+        },
+    )
+
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "scenario_lifecycle",
+        lambda *_a, **_kw: {
+            "s_unavail": {"state": "draft", "reason": "validation_unavailable"},
+            "s_other": {"state": "draft", "reason": "not_proved"},
+        },
+    )
+    found = rl_built._validation_unserved(job, env_v, suite_v)
+    assert "s_unavail" not in found
+    assert found["s_other"] == "not_proved"
+
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "scenario_lifecycle",
+        lambda *_a, **_kw: {
+            "s_temp": {"state": "draft", "reason": "storage_unreadable"},
+        },
+    )
+    with pytest.raises(rl_built.HostedHarnessError) as exc_info:
+        rl_built._validation_unserved(job, env_v, suite_v)
+    assert exc_info.value.status_code == 503
+    assert exc_info.value.retryable is True
+
+    monkeypatch.setattr(
+        harness_scenario_lifecycle,
+        "scenario_lifecycle",
+        lambda *_a, **_kw: {
+            "s_unread": {"state": "draft", "reason": "proofs_unread"},
+        },
+    )
+    unread = rl_built._validation_unserved(job, env_v, suite_v)
+    assert unread["s_unread"] == "proofs_unread"

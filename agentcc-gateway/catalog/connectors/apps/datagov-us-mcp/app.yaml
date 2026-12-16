@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "datagov-us-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Data.gov Open Catalog MCP"
 description: "Discover 300,000+ US federal, state, and municipal CKAN open datasets via Data.gov MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://api.data.gov/docs/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://api.data.gov/docs/"

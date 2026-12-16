@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.db import connection
 from django.test import override_settings
 from django.utils import timezone as django_timezone
 from rest_framework.test import APIClient
@@ -1379,10 +1380,32 @@ def test_capability_budget_starts_after_sandbox_provisioning(organization, setti
     attempt.save(update_fields=["provider_ref", "state", "updated_at"])
 
     activated_at = registered_at + timedelta(minutes=30)
-    with patch(
-        "simulate.services.hosted_harness.timezone.now", return_value=activated_at
+    joined_locks = []
+
+    def capture_lock(execute, sql, params, many, context):
+        if "FOR UPDATE" in sql:
+            joined_locks.append(
+                f'FROM "{attempt._meta.db_table}"' in sql
+                and f'JOIN "{job._meta.db_table}"' in sql
+                and (
+                    "FOR UPDATE OF" not in sql
+                    or all(
+                        f'"{table}"' in sql.partition("FOR UPDATE OF")[2]
+                        for table in (attempt._meta.db_table, job._meta.db_table)
+                    )
+                )
+            )
+        return execute(sql, params, many, context)
+
+    with (
+        patch(
+            "simulate.services.hosted_harness.timezone.now", return_value=activated_at
+        ),
+        connection.execute_wrapper(capture_lock),
     ):
         activated = activate_attempt_capability(capability)
+    if connection.features.has_select_for_update:
+        assert joined_locks == [True]
 
     job.refresh_from_db()
     attempt.refresh_from_db()
@@ -2017,7 +2040,12 @@ def test_artifact_upload_is_content_addressed_and_manifest_is_acked(organization
     required_entries, storage = _upload_required_artifacts(
         client, capability, _headers(capability)
     )
-    assert storage.put_object.call_count == 3
+    promoted_keys = [
+        c.kwargs["object_name"]
+        for c in storage.put_object.call_args_list
+        if "/.staging/" not in c.kwargs["object_name"]
+    ]
+    assert len(promoted_keys) == 3
 
     terminal_payload = {
         "stage": "completed",
@@ -2784,7 +2812,7 @@ def test_evidence_kinds_are_hard_capped_per_attempt(organization, settings):
 
     capability.attempt.refresh_from_db()
     assert capability.attempt.uploaded_artifact_bytes == 1100
-    storage.remove_object.assert_not_called()
+    assert all("/.staging/" in c.args[1] for c in storage.remove_object.call_args_list)
 
 
 @pytest.mark.django_db

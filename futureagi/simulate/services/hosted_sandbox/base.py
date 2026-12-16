@@ -4,6 +4,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,7 @@ class SandboxCommandRequest:
     # provider and its image can; a provider that cannot runs ``command``, the steps joined by &&.
     steps: tuple[SandboxCommandStep, ...] = ()
     require_isolation: bool = False
+    recovery_token: UUID | None = None
 
     def __post_init__(self) -> None:
         if self.require_isolation and not self.steps:
@@ -147,6 +149,11 @@ SANDBOX_ISOLATION_UNAVAILABLE = "sandbox_isolation_unavailable"
 
 class SandboxIsolationUnavailable(RuntimeError):
     """Raised when a command requires OS process isolation that the sandbox cannot provide."""
+
+
+class SandboxCommandNotSentError(SandboxProviderError):
+    """A session command failed before it was sent to the provider, so it never started.
+    Unlike a lost reply, this leaves no command that could still be running."""
 
 
 class SandboxProviderConfigurationError(SandboxProviderError):
