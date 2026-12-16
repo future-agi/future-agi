@@ -1,4 +1,4 @@
-import { themeQuartz, iconSetMaterial } from "ag-grid-enterprise";
+import { themeQuartz, iconSetMaterial } from "ag-grid-community";
 import { dsPalette } from "./ds-tokens";
 import { ROW_HEIGHT, TABLE_HEADER_HEIGHT } from "./sizes";
 

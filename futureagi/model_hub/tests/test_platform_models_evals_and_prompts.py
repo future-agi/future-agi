@@ -88,6 +88,7 @@ def test_model_pickers_merge_discovered_models_prune_stale_and_honor_gateway_byo
         provider_name="openai",
         api_key="sk-live-openai-test-key-123456",
         models_list=live_openai_models,
+        extra_config={"models_catalog_authoritative": True},
     )
     _create_gateway_cred(
         organization,
@@ -110,8 +111,24 @@ def test_model_pickers_merge_discovered_models_prune_stale_and_honor_gateway_byo
     assert "claude-live-discovered-test" in by_name
     assert by_name["claude-live-discovered-test"]["is_available"] is True
 
-    # Stale bundled OpenAI models outside the authoritative synced catalog must be pruned
-    assert "gpt-3.5-turbo" not in by_name
+    # Stale bundled OpenAI models that actually exist in AVAILABLE_MODELS must be pruned
+    real_bundled_openai = next(
+        m["model_name"]
+        for m in AVAILABLE_MODELS
+        if isinstance(m, dict)
+        and str(m.get("providers") or "").strip().lower() == "openai"
+        and m.get("model_name") not in live_openai_models
+    )
+    assert real_bundled_openai not in by_name
+    pruned_list_resp = auth_client.get(
+        f"/model-hub/api/models_list/?search={real_bundled_openai}",
+        **headers,
+    )
+    assert pruned_list_resp.status_code == 200, pruned_list_resp.content
+    assert all(
+        r["model_name"] != real_bundled_openai
+        for r in pruned_list_resp.json()["results"]
+    )
     # Non-authoritative providers retain bundled models
     assert "claude-opus-5-5" in by_name
     assert by_name["claude-opus-5-5"]["is_available"] is True
@@ -356,3 +373,49 @@ def test_synthetic_provider_resolver_unmocked_db_byok_and_gateway_fallback(
     )
     assert native_resolved.provider == "openrouter"
     assert native_resolved.api_key == "sk-or-v1-synthetic-native-key-888"
+
+
+def test_retired_openrouter_o3_is_hidden_and_non_authoritative_keys_keep_bundled_flagships(
+    auth_client, organization, workspace
+):
+    headers = {
+        "HTTP_X_ORGANIZATION_ID": str(organization.id),
+        "HTTP_X_WORKSPACE_ID": str(workspace.id),
+    }
+    # Even with >=10 hand-entered IDs and no models_catalog_authoritative flag,
+    # valid bundled OpenAI flagships must NOT be dropped.
+    _create_gateway_cred(
+        organization,
+        workspace=workspace,
+        provider_name="openai",
+        api_key="sk-manual-openai-test-key-123456",
+        models_list=[f"gpt-custom-manual-{i}" for i in range(12)],
+        extra_config={},
+    )
+    # Retired openrouter/openai/o3 must never be offered even with <10 saved OpenRouter IDs.
+    _create_gateway_cred(
+        organization,
+        workspace=workspace,
+        provider_name="openrouter",
+        api_key="sk-or-manual-test-key-123456",
+        models_list=["google/gemini-3.5-flash-lite", "openai/o3"],
+        extra_config={},
+    )
+
+    o3_resp = auth_client.get(
+        "/model-hub/api/models_list/?search=openrouter/openai/o3",
+        **headers,
+    )
+    assert o3_resp.status_code == 200, o3_resp.content
+    assert all(
+        r["model_name"] != "openrouter/openai/o3" for r in o3_resp.json()["results"]
+    )
+
+    flagship_resp = auth_client.get(
+        "/model-hub/api/models_list/?search=gpt-4o-mini",
+        **headers,
+    )
+    assert flagship_resp.status_code == 200, flagship_resp.content
+    assert any(
+        r["model_name"] == "gpt-4o-mini" for r in flagship_resp.json()["results"]
+    )
