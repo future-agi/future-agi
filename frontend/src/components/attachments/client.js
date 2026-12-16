@@ -171,7 +171,10 @@ export async function readRecordingPreview(projectId, parent, item, signal) {
   const captured = captureMediaContext();
   if (!captured || window.location.pathname.startsWith("/shared/"))
     throw new AttachmentUnavailable();
-  const url = `/tracer/v1/projects/${uuid.parse(projectId)}/attachments/occurrences/${occurrence}/recording-preview`;
+  const url = apiPath(
+    "/tracer/v1/projects/{project_id}/attachments/occurrences/{occurrence_id}/recording-preview",
+    { project_id: uuid.parse(projectId), occurrence_id: occurrence },
+  );
   let response;
   try {
     response = await axios.get(url, {

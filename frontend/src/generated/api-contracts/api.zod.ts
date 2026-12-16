@@ -163160,7 +163160,7 @@ export const TracerUsersGetCodeExampleListResponse = zod.object({
   result: zod.string().min(1),
 });
 
-export const ExchangeAttachmentMediaSessionBody = zod.object({}).passthrough();
+export const ExchangeAttachmentMediaSessionBody = zod.looseObject({});
 
 /**
  * Cookie-authenticated byte gateway. Errors carry no body.
@@ -163199,9 +163199,9 @@ export const BootstrapAttachmentSessionBody = zod.object({
     .string()
     .min(1)
     .max(bootstrapAttachmentSessionBodyProjectTypeMax),
-  workspace_id: zod.string().uuid().optional(),
-  capture_session_id: zod.string().uuid(),
-  correlation_nonce: zod.string().uuid(),
+  workspace_id: zod.guid().optional(),
+  capture_session_id: zod.guid(),
+  correlation_nonce: zod.guid(),
 });
 
 export const bootstrapAttachmentSessionResponsePolicyVersionMax = 128;
@@ -163209,11 +163209,11 @@ export const bootstrapAttachmentSessionResponsePolicyVersionMax = 128;
 export const BootstrapAttachmentSessionResponse = zod.object({
   schema_version: zod.number(),
   scope: zod.object({
-    organization_id: zod.string().uuid(),
-    workspace_id: zod.string().uuid(),
-    project_id: zod.string().uuid(),
+    organization_id: zod.guid(),
+    workspace_id: zod.guid(),
+    project_id: zod.guid(),
   }),
-  capture_session_id: zod.string().uuid(),
+  capture_session_id: zod.guid(),
   policy: zod.object({
     version: zod
       .string()
@@ -163257,7 +163257,7 @@ export const BootstrapAttachmentSessionResponse = zod.object({
     grant_ttl_seconds: zod.number(),
     revocation_check_seconds: zod.number(),
   }),
-  expires_at: zod.string().datetime({ offset: true }),
+  expires_at: zod.iso.datetime({ offset: true }),
   transfer_modes: zod.array(zod.string().min(1)),
 });
 
@@ -163699,7 +163699,7 @@ export const GetAttachmentImportStatusParams = zod.object({
 });
 
 export const GetAttachmentImportStatusResponse = zod.object({
-  job_id: zod.string().uuid(),
+  job_id: zod.guid(),
   state: zod.enum([
     "pending_upload",
     "importing",
@@ -163782,8 +163782,8 @@ export const ListAttachmentOccurrencesResponse = zod.object({
   items: zod.array(
     zod.object({
       reference: zod.object({
-        attachment_id: zod.string().uuid(),
-        occurrence_id: zod.string().uuid(),
+        attachment_id: zod.guid(),
+        occurrence_id: zod.guid(),
         direction: zod.enum(["input", "output", "mixed"]),
         modality: zod.enum(["audio", "image", "video", "document", "file"]),
         mime_type: zod.enum([
@@ -163855,9 +163855,9 @@ export const ListAttachmentOccurrencesResponse = zod.object({
           .optional(),
       }),
       scope: zod.object({
-        organization_id: zod.string().uuid(),
-        workspace_id: zod.string().uuid(),
-        project_id: zod.string().uuid(),
+        organization_id: zod.guid(),
+        workspace_id: zod.guid(),
+        project_id: zod.guid(),
       }),
       parent: zod.object({
         trace_id: zod
@@ -163886,8 +163886,8 @@ export const ListAttachmentOccurrencesResponse = zod.object({
         .min(1)
         .max(listAttachmentOccurrencesResponseItemsItemPolicyVersionMax),
       deletion_generation: zod.number(),
-      expires_at: zod.string().datetime({ offset: true }),
-      recording_id: zod.string().uuid().optional(),
+      expires_at: zod.iso.datetime({ offset: true }),
+      recording_id: zod.guid().optional(),
     }),
   ),
   next_cursor: zod
@@ -163913,7 +163913,7 @@ export const linkAttachmentOccurrenceBodyPolicyVersionMax = 128;
 export const linkAttachmentOccurrenceBodyDeletionGenerationMin = 0;
 
 export const LinkAttachmentOccurrenceBody = zod.object({
-  source_occurrence_id: zod.string().uuid(),
+  source_occurrence_id: zod.guid(),
   source_parent: zod.object({
     trace_id: zod
       .string()
@@ -163934,7 +163934,7 @@ export const LinkAttachmentOccurrenceBody = zod.object({
       .min(1)
       .max(linkAttachmentOccurrenceBodyTargetParentSpanIdMax),
   }),
-  occurrence_id: zod.string().uuid(),
+  occurrence_id: zod.guid(),
   policy_version: zod
     .string()
     .min(1)
@@ -163972,7 +163972,7 @@ export const readAttachmentRecordingPreviewResponseParentTraceIdMax = 36;
 export const readAttachmentRecordingPreviewResponseParentSpanIdMax = 16;
 
 export const ReadAttachmentRecordingPreviewResponse = zod.object({
-  occurrence_id: zod.string().uuid(),
+  occurrence_id: zod.guid(),
   parent: zod.object({
     trace_id: zod
       .string()
@@ -163995,7 +163995,7 @@ export const ReadAttachmentRecordingPreviewResponse = zod.object({
   manifest: zod
     .object({
       schema_version: zod.number(),
-      recording_id: zod.string().uuid(),
+      recording_id: zod.guid(),
       timebase: zod.string().min(1),
       sample_format: zod.string().min(1),
       sample_rate_hz: zod.number(),
@@ -164005,7 +164005,7 @@ export const ReadAttachmentRecordingPreviewResponse = zod.object({
       layout: zod.enum(["mixed", "stereo", "separate_tracks"]),
       tracks: zod.array(
         zod.object({
-          track_id: zod.string().uuid(),
+          track_id: zod.guid(),
           channels: zod.array(zod.number()),
           direction: zod.enum(["input", "output", "mixed"]),
           role: zod.enum(["user", "assistant", "mixed", "unknown"]),
@@ -164013,11 +164013,11 @@ export const ReadAttachmentRecordingPreviewResponse = zod.object({
       ),
       segments: zod.array(
         zod.object({
-          occurrence_id: zod.string().uuid(),
+          occurrence_id: zod.guid(),
           index: zod.number(),
           start_ms: zod.number(),
           duration_ms: zod.number(),
-          track_id: zod.string().uuid().optional(),
+          track_id: zod.guid().optional(),
         }),
       ),
       gaps: zod.array(
@@ -164025,7 +164025,7 @@ export const ReadAttachmentRecordingPreviewResponse = zod.object({
           start_ms: zod.number(),
           duration_ms: zod.number(),
           reason: zod.string().min(1),
-          track_id: zod.string().uuid().optional(),
+          track_id: zod.guid().optional(),
         }),
       ),
       playout: zod.array(
@@ -164085,7 +164085,7 @@ export const tracerV1ProjectsAttachmentsProviderRecordingsCreateBodyDispatchMode
 
 export const TracerV1ProjectsAttachmentsProviderRecordingsCreateBody =
   zod.object({
-    connection_id: zod.string().uuid(),
+    connection_id: zod.guid(),
     egress_id: zod
       .string()
       .min(1)
@@ -164097,8 +164097,7 @@ export const TracerV1ProjectsAttachmentsProviderRecordingsCreateBody =
       .min(1)
       .max(tracerV1ProjectsAttachmentsProviderRecordingsCreateBodyRoomNameMax),
     recording_id: zod
-      .string()
-      .uuid()
+      .guid()
       .max(
         tracerV1ProjectsAttachmentsProviderRecordingsCreateBodyRecordingIdMax,
       )
@@ -164107,8 +164106,7 @@ export const TracerV1ProjectsAttachmentsProviderRecordingsCreateBody =
       ),
     association: zod.object({
       capture_session_id: zod
-        .string()
-        .uuid()
+        .guid()
         .max(
           tracerV1ProjectsAttachmentsProviderRecordingsCreateBodyAssociationCaptureSessionIdMax,
         )
@@ -164116,8 +164114,7 @@ export const TracerV1ProjectsAttachmentsProviderRecordingsCreateBody =
           tracerV1ProjectsAttachmentsProviderRecordingsCreateBodyAssociationCaptureSessionIdRegExp,
         ),
       correlation_nonce: zod
-        .string()
-        .uuid()
+        .guid()
         .max(
           tracerV1ProjectsAttachmentsProviderRecordingsCreateBodyAssociationCorrelationNonceMax,
         )
@@ -164332,8 +164329,7 @@ export const TracerV1ProjectsAttachmentsProviderRecordingsReadResponse =
       })
       .optional(),
     job_id: zod
-      .string()
-      .uuid()
+      .guid()
       .max(tracerV1ProjectsAttachmentsProviderRecordingsReadResponseJobIdMax)
       .regex(
         tracerV1ProjectsAttachmentsProviderRecordingsReadResponseJobIdRegExp,
@@ -164342,8 +164338,7 @@ export const TracerV1ProjectsAttachmentsProviderRecordingsReadResponse =
     source: zod.object({
       kind: zod.enum(["ProviderFile"]),
       connection_id: zod
-        .string()
-        .uuid()
+        .guid()
         .max(
           tracerV1ProjectsAttachmentsProviderRecordingsReadResponseSourceConnectionIdMax,
         )
@@ -164351,8 +164346,7 @@ export const TracerV1ProjectsAttachmentsProviderRecordingsReadResponse =
           tracerV1ProjectsAttachmentsProviderRecordingsReadResponseSourceConnectionIdRegExp,
         ),
       registered_output_id: zod
-        .string()
-        .uuid()
+        .guid()
         .max(
           tracerV1ProjectsAttachmentsProviderRecordingsReadResponseSourceRegisteredOutputIdMax,
         )
@@ -164374,7 +164368,7 @@ export const ReadRecordingManifestQueryParams = zod.object({
 
 export const ReadRecordingManifestResponse = zod.object({
   schema_version: zod.number(),
-  recording_id: zod.string().uuid(),
+  recording_id: zod.guid(),
   timebase: zod.string().min(1),
   sample_format: zod.string().min(1),
   sample_rate_hz: zod.number(),
@@ -164384,7 +164378,7 @@ export const ReadRecordingManifestResponse = zod.object({
   layout: zod.enum(["mixed", "stereo", "separate_tracks"]),
   tracks: zod.array(
     zod.object({
-      track_id: zod.string().uuid(),
+      track_id: zod.guid(),
       channels: zod.array(zod.number()),
       direction: zod.enum(["input", "output", "mixed"]),
       role: zod.enum(["user", "assistant", "mixed", "unknown"]),
@@ -164392,11 +164386,11 @@ export const ReadRecordingManifestResponse = zod.object({
   ),
   segments: zod.array(
     zod.object({
-      occurrence_id: zod.string().uuid(),
+      occurrence_id: zod.guid(),
       index: zod.number(),
       start_ms: zod.number(),
       duration_ms: zod.number(),
-      track_id: zod.string().uuid().optional(),
+      track_id: zod.guid().optional(),
     }),
   ),
   gaps: zod.array(
@@ -164404,7 +164398,7 @@ export const ReadRecordingManifestResponse = zod.object({
       start_ms: zod.number(),
       duration_ms: zod.number(),
       reason: zod.string().min(1),
-      track_id: zod.string().uuid().optional(),
+      track_id: zod.guid().optional(),
     }),
   ),
   playout: zod.array(
@@ -164425,7 +164419,7 @@ export const UpdateRecordingManifestParams = zod.object({
 
 export const UpdateRecordingManifestBody = zod.object({
   schema_version: zod.number(),
-  recording_id: zod.string().uuid(),
+  recording_id: zod.guid(),
   timebase: zod.string().min(1),
   sample_format: zod.string().min(1),
   sample_rate_hz: zod.number(),
@@ -164435,7 +164429,7 @@ export const UpdateRecordingManifestBody = zod.object({
   layout: zod.enum(["mixed", "stereo", "separate_tracks"]),
   tracks: zod.array(
     zod.object({
-      track_id: zod.string().uuid(),
+      track_id: zod.guid(),
       channels: zod.array(zod.number()),
       direction: zod.enum(["input", "output", "mixed"]),
       role: zod.enum(["user", "assistant", "mixed", "unknown"]),
@@ -164443,11 +164437,11 @@ export const UpdateRecordingManifestBody = zod.object({
   ),
   segments: zod.array(
     zod.object({
-      occurrence_id: zod.string().uuid(),
+      occurrence_id: zod.guid(),
       index: zod.number(),
       start_ms: zod.number(),
       duration_ms: zod.number(),
-      track_id: zod.string().uuid().optional(),
+      track_id: zod.guid().optional(),
     }),
   ),
   gaps: zod.array(
@@ -164455,7 +164449,7 @@ export const UpdateRecordingManifestBody = zod.object({
       start_ms: zod.number(),
       duration_ms: zod.number(),
       reason: zod.string().min(1),
-      track_id: zod.string().uuid().optional(),
+      track_id: zod.guid().optional(),
     }),
   ),
   playout: zod.array(
@@ -164483,7 +164477,7 @@ export const resolveAttachmentOccurrencesBodyItemsItemChannelMax = 31;
 export const ResolveAttachmentOccurrencesBody = zod.object({
   items: zod.array(
     zod.object({
-      occurrence_id: zod.string().uuid(),
+      occurrence_id: zod.guid(),
       parent: zod.object({
         trace_id: zod
           .string()
@@ -164515,7 +164509,7 @@ export const resolveAttachmentOccurrencesResponseItemsItemGatewayPathMax = 230;
 export const ResolveAttachmentOccurrencesResponse = zod.object({
   items: zod.array(
     zod.object({
-      occurrence_id: zod.string().uuid(),
+      occurrence_id: zod.guid(),
       status: zod.enum([
         "ready",
         "not_found",
@@ -164529,7 +164523,7 @@ export const ResolveAttachmentOccurrencesResponse = zod.object({
         .min(1)
         .max(resolveAttachmentOccurrencesResponseItemsItemGatewayPathMax)
         .optional(),
-      expires_at: zod.string().datetime({ offset: true }).optional(),
+      expires_at: zod.iso.datetime({ offset: true }).optional(),
     }),
   ),
 });
@@ -164543,7 +164537,7 @@ export const TracerV1ProjectsAttachmentsSourceEnvelopesCreateParams =
   });
 
 export const TracerV1ProjectsAttachmentsSourceEnvelopesCreateBody = zod.object({
-  source: zod.object({}).passthrough(),
+  source: zod.looseObject({}),
 });
 
 export const tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseRegistrationBindingEgressIdRegExp =
@@ -164729,8 +164723,7 @@ export const TracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse =
           })
           .optional(),
         job_id: zod
-          .string()
-          .uuid()
+          .guid()
           .max(
             tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseRegistrationJobIdMax,
           )
@@ -164741,8 +164734,7 @@ export const TracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse =
         source: zod.object({
           kind: zod.enum(["ProviderFile"]),
           connection_id: zod
-            .string()
-            .uuid()
+            .guid()
             .max(
               tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseRegistrationSourceConnectionIdMax,
             )
@@ -164750,8 +164742,7 @@ export const TracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse =
               tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseRegistrationSourceConnectionIdRegExp,
             ),
           registered_output_id: zod
-            .string()
-            .uuid()
+            .guid()
             .max(
               tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseRegistrationSourceRegisteredOutputIdMax,
             )
@@ -164764,8 +164755,7 @@ export const TracerV1ProjectsAttachmentsSourceEnvelopesCreateResponse =
     source: zod.object({
       kind: zod.enum(["RemoteUrlEnvelope"]),
       envelope_id: zod
-        .string()
-        .uuid()
+        .guid()
         .max(
           tracerV1ProjectsAttachmentsSourceEnvelopesCreateResponseSourceEnvelopeIdMax,
         )
@@ -164797,11 +164787,11 @@ export const initializeAttachmentUploadBodyToolCallIdMax = 128;
 
 export const InitializeAttachmentUploadBody = zod.object({
   schema_version: zod.number(),
-  attachment_id: zod.string().uuid(),
-  occurrence_id: zod.string().uuid(),
+  attachment_id: zod.guid(),
+  occurrence_id: zod.guid(),
   association: zod.object({
-    capture_session_id: zod.string().uuid(),
-    correlation_nonce: zod.string().uuid(),
+    capture_session_id: zod.guid(),
+    correlation_nonce: zod.guid(),
     parent: zod.object({
       trace_id: zod
         .string()
@@ -164864,7 +164854,7 @@ export const InitializeAttachmentUploadBody = zod.object({
     .max(initializeAttachmentUploadBodyDeclaredBytesMax),
   message_index: zod.number().optional(),
   part_index: zod.number().optional(),
-  recording_id: zod.string().uuid().optional(),
+  recording_id: zod.guid().optional(),
   segment_index: zod.number().optional(),
   conversation_id: zod
     .string()
@@ -164903,7 +164893,7 @@ export const AbortAttachmentUploadBody = zod.object({
 });
 
 export const AbortAttachmentUploadResponse = zod.object({
-  upload_id: zod.string().uuid(),
+  upload_id: zod.guid(),
   state: zod.enum([
     "pending_upload",
     "importing",
@@ -164967,7 +164957,7 @@ export const StreamAttachmentContentParams = zod.object({
 });
 
 export const StreamAttachmentContentResponse = zod.object({
-  upload_id: zod.string().uuid(),
+  upload_id: zod.guid(),
   state: zod.enum([
     "pending_upload",
     "importing",
@@ -165012,7 +165002,7 @@ export const AttachmentUploadStatusParams = zod.object({
 });
 
 export const AttachmentUploadStatusResponse = zod.object({
-  upload_id: zod.string().uuid(),
+  upload_id: zod.guid(),
   state: zod.enum([
     "pending_upload",
     "importing",

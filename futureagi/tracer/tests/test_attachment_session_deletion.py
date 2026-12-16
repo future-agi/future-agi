@@ -97,7 +97,7 @@ def collector_recording(setup, user, monkeypatch, parser_probe):
     # Keep _resolve_ch_session_fields real: its org/workspace gate must still run.
     monkeypatch.setattr(
         "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
-        lambda ids: {
+        lambda ids, **_options: {
             str(session_id): {
                 "project_id": str(scope.project_id),
                 "external_session_id": "sdk-session",
@@ -272,7 +272,7 @@ def test_inaccessible_session_delete_does_not_create_marker(
     # Keep the real tenant gate: even an existing foreign project must be 404.
     monkeypatch.setattr(
         "tracer.services.clickhouse.v2.trace_session_dict_reader.resolve_session_fields",
-        lambda ids: {str(r.session_id): {"project_id": str(project_id)}},
+        lambda ids, **_options: {str(r.session_id): {"project_id": str(project_id)}},
     )
     assert (
         auth_client.delete(f"/tracer/trace-session/{r.session_id}/").status_code == 404

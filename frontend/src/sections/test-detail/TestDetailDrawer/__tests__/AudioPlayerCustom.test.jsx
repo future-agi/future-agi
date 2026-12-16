@@ -2,7 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "src/utils/test-utils";
 
-const captured = { trackUrls: null, singleUrl: null, singleReady: null };
+const captured = {
+  trackUrls: null,
+  multiOnInstance: null,
+  singleUrl: null,
+  singleReady: null,
+};
 
 // The attachment player must never reach the network from these cases.
 vi.mock("src/components/attachments/client", () => ({
@@ -35,6 +40,7 @@ vi.mock(
   () => ({
     default: (props) => {
       captured.trackUrls = props.trackUrls;
+      captured.multiOnInstance = props.onInstance;
       return <div data-testid="multi-track" />;
     },
     MemoizedBarsIcon: () => <span data-testid="bars" />,
@@ -64,6 +70,7 @@ vi.mock("src/sections/test-detail/AudioDownloadButton", () => ({
 
 // Imported after the mocks above so the component picks them up.
 import AudioPlayerCustom, {
+  SingleTrackPlayer,
   StereoMultiTrackPlayer,
 } from "../AudioPlayerCustom";
 
@@ -71,6 +78,7 @@ const COMBINED = "https://example.test/recording.wav";
 
 const resetCaptured = () => {
   captured.trackUrls = null;
+  captured.multiOnInstance = null;
   captured.singleUrl = null;
   Object.assign(stereo, {
     assistantUrl: "",
@@ -242,15 +250,26 @@ describe("AudioPlayerCustom picks the renderer from the recording shape", () => 
     },
   );
 
-  it("publishes the legacy mixed-only instance to the transcript bridge", () => {
+  it("gives the transcript bridge a synchronized player for a legacy mixed-only recording", () => {
     const onInstance = vi.fn();
-    const instance = { getDuration: () => 10 };
     render(
       <StereoMultiTrackPlayer
         recordings={{ combined: COMBINED }}
         onInstance={onInstance}
       />,
     );
+
+    // With a sync callback the one mixed track plays in the multi-track
+    // player, which hands its instance to the bridge.
+    expect(captured.singleUrl).toBeNull();
+    expect(captured.trackUrls.map(({ url }) => url)).toEqual([COMBINED]);
+    expect(captured.multiOnInstance).toBe(onInstance);
+  });
+
+  it("publishes the single-track bar's instance to a caller that asks for it", () => {
+    const onInstance = vi.fn();
+    const instance = { getDuration: () => 10 };
+    render(<SingleTrackPlayer url={COMBINED} onInstance={onInstance} />);
 
     // The single bar reports ready with its wavesurfer instance.
     captured.singleReady(instance);
