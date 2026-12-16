@@ -30,13 +30,14 @@ logger = logging.getLogger(__name__)
 def _log_processor_failure(run: object, reason: str) -> None:
     """Log why the source processor gave no usable response: the reason, its
     exit code and a short, redacted tail of its stderr. The request and the
-    response, which hold the sources, are never logged."""
-    stderr = str(getattr(run, "stderr", "") or "")[-STDERR_TAIL_CHARS:]
+    response, which retain the sources, are never logged."""
+    redacted_stderr = redact_log_text(str(getattr(run, "stderr", "") or ""))
+    stderr_tail = redacted_stderr[-STDERR_TAIL_CHARS:] if redacted_stderr else ""
     logger.warning(
         "Environment source processor failed: %s (exit code %s); stderr tail: %s",
         reason,
         getattr(run, "exit_code", None),
-        redact_log_text(stderr) or "<empty>",
+        stderr_tail or "<empty>",
     )
 
 
@@ -233,7 +234,12 @@ def execute_source_request(payload: dict) -> dict:
                 )
             if run.exit_code not in {0, 1}:
                 _log_processor_failure(run, "the processor exited with an error")
-                raise ValueError("source processor exited with an error")
+                raise HostedHarnessError(
+                    "source_processor_failed",
+                    "Environment source processing failed.",
+                    status_code=502,
+                    retryable=False,
+                )
             # Guest code writes this file and sets its size: read no further than the cap.
             try:
                 body = read_file_head(
@@ -254,16 +260,31 @@ def execute_source_request(payload: dict) -> dict:
                 ) from exc
             if not body or not body.strip():
                 _log_processor_failure(run, "the processor wrote no response")
-                raise ValueError("empty response")
+                raise HostedHarnessError(
+                    "source_processor_empty_response",
+                    "Environment source processing returned no response.",
+                    status_code=502,
+                    retryable=False,
+                )
             try:
                 response = json.loads(body)
-            except ValueError:
+            except ValueError as exc:
                 _log_processor_failure(
                     run, "the processor wrote an unreadable response"
                 )
-                raise
+                raise HostedHarnessError(
+                    "source_processor_invalid",
+                    "Environment source processing returned an invalid response",
+                    status_code=502,
+                    retryable=False,
+                ) from exc
             if not isinstance(response, dict):
-                raise ValueError("invalid response")
+                raise HostedHarnessError(
+                    "source_processor_invalid",
+                    "Environment source processing returned an invalid response",
+                    status_code=502,
+                    retryable=False,
+                )
             return _validated_response(response, operation)
     except HostedHarnessError:
         raise

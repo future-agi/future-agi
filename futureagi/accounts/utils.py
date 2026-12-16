@@ -134,7 +134,7 @@ def resolve_org_role(user, organization):
     # Fallback: legacy field (only for truly legacy accounts)
     # Users with deactivated memberships should NOT get this fallback.
     if user.organization_id and user.organization_id == organization.id:
-        has_any_membership = OrganizationMembership._base_manager.filter(
+        has_any_membership = OrganizationMembership.all_objects.filter(
             user=user, organization=organization
         ).exists()
         if not has_any_membership:
@@ -831,11 +831,13 @@ def build_invite_links(invites):
             db_lower_by_pk.get(invite.pk, invite.target_email.lower()),
         )
         offers_by_lower.setdefault(key, []).append(invite)
+    org_ids = {invite.organization_id for invite in pending}
     users = list(
         User.objects.using("default")
         .annotate(email_lower=Lower("email"))
         .filter(
             ~User.ever_activated_q(),
+            organization_id__in=org_ids,
             email_lower__in=[email for _, email in offers_by_lower],
             is_active=False,
         )
@@ -865,11 +867,16 @@ def build_invite_links(invites):
 def build_password_reset_link(uidb64, token):
     """Build the password-reset link for an already-issued uid/token pair.
 
-    Same URL reset_password.html renders. The uid and token are passed in rather
-    than derived here because the caller has already minted the AuthToken that
-    the token encodes — building a second one would leave a stray active token.
+    Same URL reset_password.html renders. Prefers the configured public
+    frontend origin (``FRONTEND_BASE_URL``) over ``APP_BASE_URL``. The uid and
+    token are passed in rather than derived here because the caller has already
+    minted the AuthToken that the token encodes — building a second one would
+    leave a stray active token.
     """
-    return f"{settings.APP_BASE_URL}/auth/jwt/verify/{uidb64}/{token}"
+    base_url = (
+        getattr(settings, "FRONTEND_BASE_URL", "") or settings.APP_BASE_URL
+    ).rstrip("/")
+    return f"{base_url}/auth/jwt/verify/{uidb64}/{token}"
 
 
 @dataclass(frozen=True)
