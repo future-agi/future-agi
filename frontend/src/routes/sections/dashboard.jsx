@@ -21,15 +21,13 @@ import lazyWithRetry from "src/utils/lazyWithRetry";
 import CapabilityGate from "src/components/capability-gate";
 import { CAPABILITY } from "src/hooks/useCapabilities";
 import { paths } from "src/routes/paths";
+import { omegaDashboardRoutes, omegaSettingsRoutes } from "./omega";
 import InsightsHubGate from "src/sections/insights-hub/InsightsHubGate";
 import InsightsHubLanding from "src/sections/insights-hub/InsightsHubLanding";
 import { HUB_TABS } from "src/sections/insights-hub/insightsHubLinks";
 // Lazy load all route components (with retry for chunk errors after deploys)
 const DevKeysPage = lazyWithRetry(
   () => import("src/pages/dashboard/keys/dev-keys"),
-);
-const ManageTeamPage = lazyWithRetry(
-  () => import("src/pages/dashboard/settings/ManageTeamPage"),
 );
 const Develop = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/Develop"),
@@ -45,6 +43,9 @@ const ExperimentData = lazyWithRetry(
 );
 const ExperimentSummary = lazyWithRetry(
   () => import("src/pages/dashboard/Develop/ExperimentSummary"),
+);
+const TaskCompare = lazyWithRetry(
+  () => import("src/pages/dashboard/Develop/TaskCompare"),
 );
 const EditSyntheticDataDrawer = lazyWithRetry(
   () =>
@@ -190,6 +191,9 @@ const GatewayKeys = lazyWithRetry(
 );
 const GatewayProviders = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayProviders"),
+);
+const GatewayConnectedAccounts = lazyWithRetry(
+  () => import("src/pages/dashboard/gateway/GatewayConnectedAccounts"),
 );
 const GatewayGuardrails = lazyWithRetry(
   () => import("src/pages/dashboard/gateway/GatewayGuardrails"),
@@ -650,7 +654,7 @@ const DashboardRoutes = () => {
 export const dashboardRoutes = (
   user,
   workspaceRole,
-  { isCloud = false } = {},
+  { isCloud = false, omega } = {},
 ) => {
   const userOrgRole = user?.organization_role;
   const userDefaultWsRole = user?.default_workspace_role;
@@ -670,11 +674,7 @@ export const dashboardRoutes = (
     },
     {
       path: "manage-team",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <ManageTeamPage />
-        </RoleProtection>
-      ),
+      element: <Navigate to="/dashboard/settings/user-management" replace />,
     },
 
     {
@@ -755,23 +755,6 @@ export const dashboardRoutes = (
       element: (
         <RoleProtection allowedRoles={["Owner"]}>
           <CheckoutPage />
-        </RoleProtection>
-      ),
-    },
-
-    {
-      path: "payment-success",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <Success />
-        </RoleProtection>
-      ),
-    },
-    {
-      path: "payment-cancel",
-      element: (
-        <RoleProtection allowedRoles={["Owner"]}>
-          <Cancel />
         </RoleProtection>
       ),
     },
@@ -911,6 +894,22 @@ export const dashboardRoutes = (
           element: (
             <RoleProtection allowedRoles={billingAllowedRoles}>
               <PricingPage />
+            </RoleProtection>
+          ),
+        },
+        {
+          path: "payment-success",
+          element: (
+            <RoleProtection allowedRoles={["Owner"]}>
+              <Success />
+            </RoleProtection>
+          ),
+        },
+        {
+          path: "payment-cancel",
+          element: (
+            <RoleProtection allowedRoles={["Owner"]}>
+              <Cancel />
             </RoleProtection>
           ),
         },
@@ -1142,24 +1141,29 @@ export const dashboardRoutes = (
       path: "evaluations",
       children: [
         {
-          index: true,
           element: <Evals />,
+          children: [
+            {
+              index: true,
+              element: null,
+            },
+            {
+              path: "create",
+              element: <EvalCreate />,
+            },
+            {
+              path: "create/:draftId",
+              element: <EvalCreate />,
+            },
+            {
+              path: ":evalId",
+              element: <EvalDetail />,
+            },
+          ],
         },
         {
           path: "usage",
           element: <EvalsUsage />,
-        },
-        {
-          path: "create",
-          element: <EvalCreate />,
-        },
-        {
-          path: "create/:draftId",
-          element: <EvalCreate />,
-        },
-        {
-          path: ":evalId",
-          element: <EvalDetail />,
         },
         {
           path: "groups",
@@ -1360,6 +1364,10 @@ export const dashboardRoutes = (
           ),
         },
 
+        {
+          path: ":dataset/compare/tasks",
+          element: <TaskCompare />,
+        },
         {
           path: ":dataset",
           element: <DevelopDetail />,
@@ -1694,7 +1702,14 @@ export const dashboardRoutes = (
           children: [
             {
               path: "improvements/:fixId",
-              element: <WorkspaceImprovementDetail />,
+              element: (
+                <CapabilityGate
+                  feature={CAPABILITY.FIX_MY_AGENT}
+                  label="Epochs"
+                >
+                  <WorkspaceImprovementDetail />
+                </CapabilityGate>
+              ),
             },
             { path: "compare", element: <WorkspaceRunCompare /> },
             {
@@ -1876,8 +1891,9 @@ export const dashboardRoutes = (
     {
       path: "settings",
       element: <SettingsLayout />,
-      children: settingsRoute,
+      children: [...settingsRoute, ...omegaSettingsRoutes(omega)],
     },
+    ...omegaDashboardRoutes(omega),
     {
       path: "gateway",
       element: <GatewayProvider />,
@@ -1893,6 +1909,7 @@ export const dashboardRoutes = (
             { path: "keys", element: <GatewayKeys /> },
             { path: "providers", element: <GatewayProviders /> },
             { path: "providers/:tab", element: <GatewayProviders /> },
+            { path: "accounts", element: <GatewayConnectedAccounts /> },
             { path: "guardrails", element: <GatewayGuardrails /> },
             { path: "guardrails/:tab", element: <GatewayGuardrails /> },
             { path: "budgets", element: <GatewayBudgets /> },

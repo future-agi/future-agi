@@ -1,6 +1,14 @@
 // Do not record authentication pages, even when the dashboard policy is replaced.
 // Sign-in pages and shared links (whose path carries an access token).
-const MANDATORY_BLOCKED_PATH_PREFIXES = ["/auth", "/shared"];
+const MANDATORY_BLOCKED_PATH_PREFIXES = [
+  "/auth",
+  "/shared",
+  "/mcp/authorize",
+  "/mcp/oauth",
+  "/saml2_auth",
+  "/sos",
+  "/integrations/slack/callback",
+];
 
 const DEFAULT_BLOCKED_PATH_PREFIXES = [
   "/dashboard/observe",
@@ -31,10 +39,27 @@ const optionalPrefixes =
         .filter(Boolean)
     : DEFAULT_BLOCKED_PATH_PREFIXES;
 
+const decodePathPercentEncoding = (pathname) => {
+  try {
+    return decodeURIComponent(pathname);
+  } catch {
+    return pathname.replace(/%[0-9a-fA-F]{2}/g, (token) => {
+      try {
+        return decodeURIComponent(token);
+      } catch {
+        return token;
+      }
+    });
+  }
+};
+
 const normalizePathname = (pathname) => {
   if (typeof pathname !== "string" || pathname.length === 0) return "/";
   return pathname.split(/[?#]/, 1)[0].replace(/\/$/, "") || "/";
 };
+
+const normalizePathForMatch = (pathname) =>
+  normalizePathname(decodePathPercentEncoding(normalizePathname(pathname))).toLowerCase();
 
 export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
   ...new Set([
@@ -42,6 +67,9 @@ export const SESSION_REPLAY_BLOCKED_PATH_PREFIXES = [
     ...MANDATORY_BLOCKED_PATH_PREFIXES,
   ]),
 ];
+
+const NORMALIZED_BLOCKED_PREFIXES =
+  SESSION_REPLAY_BLOCKED_PATH_PREFIXES.map(normalizePathForMatch);
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -65,10 +93,11 @@ export const isMandatoryReplayBlockedPath = (pathname) =>
 
 export const isSessionReplayBlockedPath = (pathname) => {
   const path = normalizePathname(pathname);
+  const decodedPath = normalizePathForMatch(path);
   return (
     isMandatoryReplayBlockedPath(path) ||
-    SESSION_REPLAY_BLOCKED_PATH_PREFIXES.some(
-      (prefix) => path === prefix || path.startsWith(`${prefix}/`),
+    NORMALIZED_BLOCKED_PREFIXES.some(
+      (prefix) => decodedPath === prefix || decodedPath.startsWith(`${prefix}/`),
     )
   );
 };

@@ -1,5 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -169,6 +175,32 @@ describe("EnvironmentsHome", () => {
     );
 
     expect(await screen.findByText("Vapi API key")).toBeInTheDocument();
+  });
+
+  it("opens a Retell chat New build on the Retell form, on Chat", async () => {
+    renderHome(
+      "/dashboard/simulate/environments?tab=my-environments&build=retell&agentType=text&replaces=job-stopped",
+    );
+
+    expect(await screen.findByText("Retell API key")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Chat" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("drops the New build params when the drawer closes", async () => {
+    const user = userEvent.setup();
+    renderHome(
+      "/dashboard/simulate/environments?tab=my-environments&build=vapi&agentType=voice&replaces=job-stopped",
+    );
+    await screen.findByText("Vapi API key");
+
+    await user.click(screen.getByRole("button", { name: "Close" }));
+
+    await waitFor(() => expect(lastSearch).not.toContain("build="));
+    expect(lastSearch).not.toContain("replaces");
+    expect(lastSearch).not.toContain("agentType");
   });
 
   it("does not open the drawer on its own on other tabs", () => {

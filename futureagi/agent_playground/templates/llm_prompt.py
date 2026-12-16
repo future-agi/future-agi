@@ -4,9 +4,9 @@ LLM_PROMPT_TEMPLATE: TemplateDefinition = {
     "name": "llm_prompt",
     "display_name": "LLM Prompt",
     "description": (
-        "Run a prompt against an LLM. All config (model, messages, parameters) comes "
-        "from the linked PromptVersion via PromptTemplateNode. Input ports are dynamic "
-        "— auto-generated from variables in the prompt version."
+        "Run a prompt against an LLM using the linked prompt's model, messages, "
+        "and parameters. Input ports are generated automatically from variables "
+        "in the prompt."
     ),
     "icon": None,
     "categories": ["llm", "ai", "prompt"],

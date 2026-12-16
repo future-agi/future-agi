@@ -22,6 +22,7 @@ import FormSearchField from "src/components/FormSearchField/FormSearchField";
 import Iconify from "src/components/iconify";
 import MetricStrip from "src/components/metric-strip";
 import { useErrorFeedTraces } from "src/api/errorFeed/error-feed";
+import { useEndErrorFeedTabTimer } from "../errorFeedActionTimers";
 import { useSharedIssue } from "../sharedIssueContext";
 import { useGetProjectDetails } from "src/api/project/project-detail";
 import { useVoiceCallDetail } from "src/sections/agents/helper";
@@ -71,6 +72,7 @@ export default function TracesTab({ error }) {
   const data = shared ? shared.traces : fetched.data;
   const isLoading = shared ? false : fetched.isLoading;
   const isError = shared ? false : fetched.isError;
+  useEndErrorFeedTabTimer(isLoading, fetched.isError);
   const copyTimerRef = useRef(null);
 
   const [drawerTraceId, setDrawerTraceId] = useState(null);

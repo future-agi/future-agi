@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "estuary-flow"
+version: "1.0.1"
+name: "Estuary Flow"
+description: "Real-time change data capture and streaming ETL collections with sub-second sync."
+vendor:
+  name: "Estuary"
+  domains:
+    - "estuary.dev"
+eeCategory: "data"
+group: "other"
+categories:
+  - "cdc"
+  - "streaming-etl"
+  - "data-pipelines"
+tags:
+  - "estuary"
+  - "cdc"
+  - "real-time"
+  - "etl"
+docsUrl: "https://docs.estuary.dev"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "sunset"
+  sunsetAt: "2026-12-14"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.estuary.dev"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

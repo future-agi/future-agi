@@ -27,6 +27,7 @@ import { generateNameFromEmail, redirectAfterOrgSetup } from "./common";
 import FormTextFieldV2 from "src/components/FormTextField/FormTextFieldV2";
 import SvgColor from "src/components/svg-color";
 import { useSearchParams } from "react-router-dom";
+import { resolvePostLoginTarget } from "src/utils/postLoginTarget";
 import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
   Alert as SgAlert,
@@ -40,7 +41,6 @@ import {
   Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
-import { safeInAppPath } from "src/utils/safeInAppPath";
 
 // Role choices for the Signal invite rows, Owner listed once.
 const SIGNAL_ROLE_OPTIONS = ROLE_OPTIONS.filter(
@@ -199,6 +199,7 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
 
         setInitialData({
           orgName: orgDetails.org_name,
+          isNew: Boolean(orgDetails.is_new),
           members: prefilledMembers,
         });
       } catch (error) {
@@ -207,6 +208,7 @@ const useOrganizationInitialData = (isOwner, seedPlaceholderMember = true) => {
         });
         setInitialData({
           orgName: "",
+          isNew: true,
           members: placeholderMembers(seedPlaceholderMember),
         });
       } finally {
@@ -233,9 +235,6 @@ const SetupOrganization = ({ getStarted = false }) => {
   const [addedOrgName, setAddedOrgName] = useState("");
   const [searchParams, setSearchParams] = useSearchParams();
   const activeStep = parseInt(searchParams.get("step") || "0", 10);
-  // Where to land once org setup finishes — honor an internal `returnTo`
-  // persisted in localStorage over the default dashboard page.
-  const returnTo = safeInAppPath(localStorage.getItem("redirectUrl"));
 
   const setActiveStep = useCallback(
     (newStep) => {
@@ -252,6 +251,10 @@ const SetupOrganization = ({ getStarted = false }) => {
   // invite step from a cloud user.
   const { isOSS: ossMode, isSuccess: modeConfirmed } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
+  // Where to land once org setup finishes — honor an internal `returnTo`
+  // persisted in localStorage over the default dashboard page.
+  const storedReturnTo = localStorage.getItem("redirectUrl");
+  const returnTo = resolvePostLoginTarget(storedReturnTo, { isOSS: ossMode });
   const { initialData, isLoading: isFetchingInitialData } =
     useOrganizationInitialData(isOwner, !isOSS);
 
@@ -323,8 +326,8 @@ const SetupOrganization = ({ getStarted = false }) => {
         // They're already part of an org, no need for additional onboarding
         if (returnTo) {
           localStorage.setItem("initial-render", "done");
-          localStorage.removeItem("redirectUrl");
         }
+        localStorage.removeItem("redirectUrl");
         window.location.href = returnTo || paths.dashboard.develop;
       }
     },
@@ -369,6 +372,27 @@ const SetupOrganization = ({ getStarted = false }) => {
     }
   }, [initialData, orgForm]);
 
+  // When an owner with a completed profile lands on bare /auth/jwt/setup-org
+  // (no explicit ?step=) before confirming the organization name (either blank
+  // or still carrying the default email-domain name with is_new=true), route
+  // directly to step 2 with the current name pre-filled.
+  useEffect(() => {
+    if (getStarted || !isOwner) return;
+    if (searchParams.has("step")) return;
+    if (!userOnboardingData?.completed) return;
+    const orgNameBlank =
+      !initialData || String(initialData.orgName || "").trim() === "";
+    if (!initialData || (!initialData.isNew && !orgNameBlank)) return;
+    setActiveStep(2);
+  }, [
+    getStarted,
+    isOwner,
+    searchParams,
+    userOnboardingData?.completed,
+    initialData,
+    setActiveStep,
+  ]);
+
   const addMember = useCallback(() => {
     append({
       email: "",
@@ -396,8 +420,8 @@ const SetupOrganization = ({ getStarted = false }) => {
   const markSetupDone = () => {
     if (returnTo) {
       localStorage.setItem("initial-render", "done");
-      localStorage.removeItem("redirectUrl");
     }
+    localStorage.removeItem("redirectUrl");
   };
   const continueToDashboard = () => {
     markSetupDone();
@@ -635,7 +659,7 @@ const SetupOrganization = ({ getStarted = false }) => {
           {!isOSS && (
             <>
               <Typography variant="m2" fontWeight="fontWeightMedium">
-                Invite people to collaborate in FutureAGI
+                Invite people to collaborate in Future AGI
               </Typography>
 
               <Box

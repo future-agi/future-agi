@@ -14,11 +14,12 @@ import {
 } from "@mui/material";
 import { SegmentedTabs } from "src/components/tabs/tabs";
 import CustomTooltip from "src/components/tooltip/CustomTooltip";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Iconify from "src/components/iconify";
 import EmptyState from "src/components/empty-state";
 import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
+import { useEvalDrawerDirty } from "src/pages/dashboard/evals/evalDrawerContext";
 import { useSnackbar } from "notistack";
 import {
   useFeatureLocked,
@@ -43,7 +44,7 @@ import {
 } from "../utils/jevMapping";
 
 import { useCreateEval } from "../hooks/useCreateEval";
-import { useUpdateEval } from "../hooks/useEvalDetail";
+import { usePublishEvalById, useUpdateEval } from "../hooks/useEvalDetail";
 import { useCreateCompositeEval } from "../hooks/useCompositeEval";
 import FewShotExamples from "./FewShotExamples";
 import InstructionEditor from "./InstructionEditor";
@@ -211,6 +212,70 @@ const withoutJevFields = (payload) => {
   );
 };
 
+// Unentitled workspaces clear model to "" so the pill prompts for a provider
+// key; draft/update serializers reject blank model strings, so omit it until picked.
+const omitBlankModel = (payload) => {
+  if (payload.model) return payload;
+  const { model: _unused, ...rest } = payload;
+  return rest;
+};
+const omitBlankNonCodeModel = (payload) =>
+  payload.eval_type === "code" ? payload : omitBlankModel(payload);
+
+const serializeDirtySnapshot = ({
+  mode,
+  name,
+  description,
+  instructions,
+  code,
+  tags,
+  messages,
+  compositeName,
+  compositeDescription,
+  selectedChildren,
+  aggregationEnabled,
+  aggregationFunction,
+  childWeights,
+  compositeChildAxis,
+}) =>
+  JSON.stringify({
+    mode,
+    name: (name || "").trim(),
+    description: (description || "").trim(),
+    instructions: (instructions || "").trim(),
+    code: code ?? "",
+    tags: Array.isArray(tags) ? tags : [],
+    messages: Array.isArray(messages) ? messages : [],
+    compositeName: (compositeName || "").trim(),
+    compositeDescription: (compositeDescription || "").trim(),
+    selectedChildren: Array.isArray(selectedChildren)
+      ? selectedChildren.map((c) => c?.id ?? c)
+      : [],
+    aggregationEnabled: Boolean(aggregationEnabled),
+    aggregationFunction: aggregationFunction || "weighted_avg",
+    childWeights: childWeights || {},
+    compositeChildAxis: compositeChildAxis || "pass_fail",
+  });
+
+const INITIAL_EVAL_MESSAGES = [{ role: "system", content: "" }];
+
+const INITIAL_DIRTY_SNAPSHOT = serializeDirtySnapshot({
+  mode: "single",
+  name: "",
+  description: "",
+  instructions: "",
+  code: PYTHON_CODE_TEMPLATE,
+  tags: [],
+  messages: INITIAL_EVAL_MESSAGES,
+  compositeName: "",
+  compositeDescription: "",
+  selectedChildren: [],
+  aggregationEnabled: true,
+  aggregationFunction: "weighted_avg",
+  childWeights: {},
+  compositeChildAxis: "pass_fail",
+});
+
 // The form creates and autosaves a draft as soon as it mounts, so a role that
 // can't edit evals never reaches it.
 const EvalCreatePage = () => {
@@ -297,7 +362,7 @@ function EvalCreateForm() {
   const [tags, setTags] = useState([]);
   const [customTagInput, setCustomTagInput] = useState("");
   const [fewShotExamples, setFewShotExamples] = useState([]);
-  const [messages, setMessages] = useState([{ role: "system", content: "" }]);
+  const [messages, setMessages] = useState(INITIAL_EVAL_MESSAGES);
   const [templateFormat, setTemplateFormat] = useState("mustache");
   const [datasetColumns, setDatasetColumns] = useState([]);
   const [datasetJsonSchemas, setDatasetJsonSchemas] = useState({});
@@ -313,7 +378,9 @@ function EvalCreateForm() {
   // {{var}} tokens stay red even after the user binds them in the test
   // panel.
   const [playgroundMapping, setPlaygroundMapping] = useState({});
-  const handlePlaygroundReadyChange = useCallback((_ready, mapping) => {
+  const [playgroundReady, setPlaygroundReady] = useState(true);
+  const handlePlaygroundReadyChange = useCallback((ready, mapping) => {
+    setPlaygroundReady(ready !== false);
     if (mapping && typeof mapping === "object") {
       setPlaygroundMapping(mapping);
     }
@@ -334,6 +401,44 @@ function EvalCreateForm() {
     useState("weighted_avg");
   const [childWeights, setChildWeights] = useState({}); // { childId: weight }
   const [compositeChildAxis, setCompositeChildAxis] = useState("pass_fail");
+  const [dirtyBaseline, setDirtyBaseline] = useState(INITIAL_DIRTY_SNAPSHOT);
+
+  const currentDirtySnapshot = useMemo(
+    () =>
+      serializeDirtySnapshot({
+        mode,
+        name,
+        description,
+        instructions,
+        code,
+        tags,
+        messages,
+        compositeName,
+        compositeDescription,
+        selectedChildren,
+        aggregationEnabled,
+        aggregationFunction,
+        childWeights,
+        compositeChildAxis,
+      }),
+    [
+      mode,
+      name,
+      description,
+      instructions,
+      code,
+      tags,
+      messages,
+      compositeName,
+      compositeDescription,
+      selectedChildren,
+      aggregationEnabled,
+      aggregationFunction,
+      childWeights,
+      compositeChildAxis,
+    ],
+  );
+  useEvalDrawerDirty(currentDirtySnapshot !== dirtyBaseline);
 
   const [testPassed, setTestPassed] = useState(false);
   const [testError, setTestError] = useState(null);
@@ -354,6 +459,7 @@ function EvalCreateForm() {
   // Hooks for updating vs publishing the draft template
   const updateDraft = useUpdateEval(draftId, { isDraft: true });
   const publishDraft = useUpdateEval(draftId, { isDraft: false });
+  const publishNewDraft = usePublishEvalById();
 
   const handleTestResult = useCallback((success, result) => {
     // Stale result from a test that was invalidated by a mode switch — drop it.
@@ -399,9 +505,15 @@ function EvalCreateForm() {
           const d = data?.result;
           if (d) {
             const config = d.config || {};
+            const hydratedInstructions = d.instructions || "";
+            const hydratedCode = config.code || d.code || PYTHON_CODE_TEMPLATE;
+            const hydratedDescription = d.description || "";
+            const hydratedTags = getEvalTags(d);
+            const hydratedMessages = config.messages || INITIAL_EVAL_MESSAGES;
+
             setEvalType(d.eval_type || "agent");
-            setInstructions(d.instructions || "");
-            setCode(config.code || d.code || PYTHON_CODE_TEMPLATE);
+            setInstructions(hydratedInstructions);
+            setCode(hydratedCode);
             setCodeLanguage(config.language || "python");
             setModel(config.model || d.model || "turing_large");
             setOutputType(d.output_type_normalized || "pass_fail");
@@ -415,7 +527,7 @@ function EvalCreateForm() {
               ),
             );
             setMultiChoice(d.multi_choice ?? config.multi_choice ?? false);
-            setDescription(d.description || "");
+            setDescription(hydratedDescription);
             setCheckInternet(config.check_internet ?? false);
             setAgentMode(config.agent_mode || "agent");
             setSummaryType(resolveSummaryType(config.summary));
@@ -432,15 +544,33 @@ function EvalCreateForm() {
                 config.error_localizer_enabled ||
                 false,
             );
-            setTags(getEvalTags(d));
+            setTags(hydratedTags);
             setTemplateFormat(
               d.template_format || config.template_format || "mustache",
             );
-            if (config.messages) setMessages(config.messages);
+            if (config.messages) setMessages(hydratedMessages);
             setJevMapping(config.jev_mapping || {});
             if (config.few_shot_examples) {
               setFewShotExamples(config.few_shot_examples || []);
             }
+            setDirtyBaseline(
+              serializeDirtySnapshot({
+                mode: "single",
+                name: "",
+                description: hydratedDescription,
+                instructions: hydratedInstructions,
+                code: hydratedCode,
+                tags: hydratedTags,
+                messages: hydratedMessages,
+                compositeName: "",
+                compositeDescription: "",
+                selectedChildren: [],
+                aggregationEnabled: true,
+                aggregationFunction: "weighted_avg",
+                childWeights: {},
+                compositeChildAxis: "pass_fail",
+              }),
+            );
           }
         } catch {
           // Draft not found — create a new one
@@ -450,31 +580,8 @@ function EvalCreateForm() {
       return;
     }
 
-    // No URL draft — create a new one
-    if (!draftId) {
-      draftCreating.current = true;
-      (async () => {
-        try {
-          const { data } = await axios.post(
-            endpoints.develop.eval.createEvalTemplateV2,
-            {
-              is_draft: true,
-              eval_type: agentEvalLocked ? "llm" : "agent",
-              output_type: "pass_fail",
-              model: "turing_large",
-              pass_threshold: 0.5,
-            },
-          );
-          const id = data?.result?.id;
-          if (id) {
-            setDraftId(id);
-            navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
-          }
-        } catch {
-          // ignore — user can retry
-        }
-      })();
-    }
+    // Do not eagerly POST an empty draft on mount; create one
+    // lazily via ensureDraft() once the user actually edits, tests, or saves.
   }, [capabilitiesLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Auto-save config to draft (debounced, skip initial load)
@@ -594,6 +701,89 @@ function EvalCreateForm() {
     isJevModel,
   ]);
 
+  const draftIdRef = useRef(draftId);
+  useEffect(() => {
+    draftIdRef.current = draftId;
+  }, [draftId]);
+  const draftPromiseRef = useRef(null);
+  const initialSnapshotRef = useRef(null);
+
+  const ensureDraft = useCallback(async () => {
+    if (draftIdRef.current) return draftIdRef.current;
+    if (draftPromiseRef.current) return draftPromiseRef.current;
+    draftCreating.current = true;
+    const payload = buildUpdatePayload();
+    const pending = (async () => {
+      try {
+        const draftPayload = omitBlankModel(
+          jevUnrunnable ? withoutJevFields(payload) : payload,
+        );
+        const { data } = await axios.post(
+          endpoints.develop.eval.createEvalTemplateV2,
+          {
+            is_draft: true,
+            ...draftPayload,
+          },
+        );
+        const id = data?.result?.id || null;
+        if (id) {
+          draftIdRef.current = id;
+          setDraftId(id);
+          navigate(`/dashboard/evaluations/create/${id}`, { replace: true });
+        }
+        return id;
+      } catch {
+        return null;
+      } finally {
+        draftCreating.current = false;
+        draftPromiseRef.current = null;
+      }
+    })();
+    draftPromiseRef.current = pending;
+    return pending;
+  }, [buildUpdatePayload, jevUnrunnable, navigate]);
+
+  // Capture the clean form baseline only AFTER capabilities finish loading AND
+  // capability-driven defaults (evalType fallback for locked agentic evals and
+  // clearing Turing model when TURING_MODELS is denied) have settled.
+  const capabilityDefaultsSettled =
+    !capabilitiesLoading &&
+    evalTypeDefaulted.current &&
+    !(agentEvalLocked && evalType === "agent") &&
+    !(fagiModelsDenied && FAGI_MODEL_VALUES.has(model));
+
+  useEffect(() => {
+    if (urlDraftId || draftId) return;
+    if (!capabilityDefaultsSettled) return;
+    const currentSnapshot = JSON.stringify({
+      name: name.trim(),
+      description,
+      tags,
+      ...buildUpdatePayload(),
+    });
+    if (initialSnapshotRef.current === null) {
+      initialSnapshotRef.current = currentSnapshot;
+      return;
+    }
+    if (currentSnapshot === initialSnapshotRef.current) return;
+    if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = setTimeout(() => {
+      ensureDraft();
+    }, 800);
+    return () => {
+      if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
+    };
+  }, [
+    urlDraftId,
+    draftId,
+    capabilityDefaultsSettled,
+    name,
+    description,
+    tags,
+    buildUpdatePayload,
+    ensureDraft,
+  ]);
+
   useEffect(() => {
     if (!draftId) return;
     if (autoSaveSkipFirst.current) {
@@ -602,7 +792,7 @@ function EvalCreateForm() {
     }
     if (autoSaveTimer.current) clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = setTimeout(() => {
-      const payload = buildUpdatePayload();
+      const payload = omitBlankNonCodeModel(buildUpdatePayload());
       updateDraft.mutate(jevUnrunnable ? withoutJevFields(payload) : payload, {
         // A refused autosave used to leave later edits silently unsaved.
         // Say why, once per reason.
@@ -651,28 +841,37 @@ function EvalCreateForm() {
       setOpenModelMenuSignal((n) => n + 1);
       return;
     }
-    if (!draftId) {
-      enqueueSnackbar("Draft not ready yet, please try again", {
-        variant: "warning",
-      });
-      return;
-    }
     try {
       const tagsToSave = withPendingTag(tags, customTagInput);
-
-      // Publish the draft: set name, mark visible
-      await publishDraft.mutateAsync({
+      const publishPayload = {
         name: name.trim(),
-        ...buildUpdatePayload(),
+        ...omitBlankNonCodeModel(buildUpdatePayload()),
         description: description || null,
         tags: tagsToSave,
         publish: true,
-      });
+      };
+      let targetId = draftId;
+      if (!targetId) {
+        targetId = await ensureDraft();
+        if (!targetId) {
+          enqueueSnackbar("Draft not ready yet, please try again", {
+            variant: "warning",
+          });
+          return;
+        }
+        await publishNewDraft.mutateAsync({
+          templateId: targetId,
+          payload: publishPayload,
+        });
+      } else {
+        // Publish the draft: set name, mark visible
+        await publishDraft.mutateAsync(publishPayload);
+      }
       setTags(tagsToSave);
       setCustomTagInput("");
       publishedRef.current = true;
       enqueueSnackbar("Evaluation saved successfully", { variant: "success" });
-      navigate(`/dashboard/evaluations/${draftId}`);
+      navigate(`/dashboard/evaluations/${targetId}`);
     } catch (error) {
       enqueueSnackbar(
         getSafeActionErrorMessage(error, "Failed to save evaluation"),
@@ -686,7 +885,9 @@ function EvalCreateForm() {
     tags,
     customTagInput,
     buildUpdatePayload,
+    ensureDraft,
     publishDraft,
+    publishNewDraft,
     enqueueSnackbar,
     navigate,
     agentEvalLocked,
@@ -756,15 +957,15 @@ function EvalCreateForm() {
     // needed since the composite hasn't been (and won't be) saved as a
     // single-eval draft. Single evals still need their draft up to date
     // so the playground sees the latest instructions/code/config.
+    if (!playgroundReady) {
+      enqueueSnackbar("Fix invalid test input before running a test.", {
+        variant: "error",
+      });
+      return;
+    }
     if (fagiLocked && evalType !== "code" && !model && !isComposite) {
       enqueueSnackbar("Please select a model.", { variant: "error" });
       setOpenModelMenuSignal((n) => n + 1);
-      return;
-    }
-    if (mode === "single" && !draftId) {
-      enqueueSnackbar("Draft not ready yet, please wait", {
-        variant: "warning",
-      });
       return;
     }
     // Arm a fresh epoch for this test. If an older test is still in flight,
@@ -777,8 +978,20 @@ function EvalCreateForm() {
 
     try {
       if (mode === "single") {
-        await updateDraft.mutateAsync(buildUpdatePayload());
-        testPlaygroundRef.current?.runTest?.(draftId);
+        let activeId = draftId;
+        if (!activeId) {
+          activeId = await ensureDraft();
+          if (!activeId) {
+            setIsTesting(false);
+            enqueueSnackbar("Draft not ready yet, please wait", {
+              variant: "warning",
+            });
+            return;
+          }
+        } else {
+          await updateDraft.mutateAsync(omitBlankNonCodeModel(buildUpdatePayload()));
+        }
+        testPlaygroundRef.current?.runTest?.(activeId);
       } else {
         testPlaygroundRef.current?.runTest?.();
       }
@@ -794,10 +1007,12 @@ function EvalCreateForm() {
     mode,
     isComposite,
     draftId,
+    playgroundReady,
     fagiLocked,
     evalType,
     model,
     buildUpdatePayload,
+    ensureDraft,
     updateDraft,
     handleTestResult,
     enqueueSnackbar,
@@ -807,7 +1022,8 @@ function EvalCreateForm() {
     createEval.isLoading ||
     createComposite.isLoading ||
     updateDraft.isLoading ||
-    publishDraft.isLoading;
+    publishDraft.isLoading ||
+    publishNewDraft.isLoading;
 
   // Block mode switch when a test has run or is running. Save-in-flight is
   // excluded: the save button is already disabled while `isLoading`, so the
@@ -1337,7 +1553,9 @@ function EvalCreateForm() {
                         .map((tag) => (
                           <Chip
                             key={tag}
-                            icon={<Iconify icon="mdi:tag-outline" width={14} />}
+                            icon={
+                              <Iconify icon="solar:tag-linear" width={14} />
+                            }
                             label={tag}
                             size="small"
                             color="primary"
@@ -1451,6 +1669,7 @@ function EvalCreateForm() {
 
               {/* Action buttons — pinned to bottom */}
               <Box
+                data-testid="eval-create-footer-actions"
                 sx={{
                   display: "flex",
                   justifyContent: "flex-end",
@@ -1462,6 +1681,7 @@ function EvalCreateForm() {
                   borderColor: "divider",
                   flexShrink: 0,
                   pb: 0.5,
+                  pr: { xs: 0, sm: 9 },
                 }}
               >
                 {/* Test status indicator */}
@@ -1535,6 +1755,7 @@ function EvalCreateForm() {
                   const testDisabled =
                     isTesting ||
                     !hasTestInput ||
+                    !playgroundReady ||
                     (mode !== "composite" && !!jevBlockedReason);
 
                   let testDisabledReason = "";
@@ -1542,6 +1763,9 @@ function EvalCreateForm() {
                     testDisabledReason = jevBlockedReason;
                   } else if (isTesting) {
                     testDisabledReason = "Test is already running.";
+                  } else if (!playgroundReady) {
+                    testDisabledReason =
+                      "Fix invalid JSON or select required test input before running a test.";
                   } else if (mode === "composite" && !hasCompositeChildren) {
                     testDisabledReason =
                       "Add at least one child evaluation to run a test.";

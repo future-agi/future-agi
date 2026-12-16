@@ -342,6 +342,14 @@ class HarnessLockedVersion(BaseModel):
     suite_version = models.ForeignKey(
         HarnessSuiteVersion, on_delete=models.RESTRICT, related_name="+"
     )
+    # Agent version pinned when locked; null on older locks where it wasn't recorded.
+    agent_version = models.ForeignKey(
+        "simulate.AgentVersion",
+        on_delete=models.RESTRICT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     source_release_lock = models.ForeignKey(
         "simulate.HarnessReleaseLock",
         on_delete=models.PROTECT,
@@ -529,6 +537,7 @@ class HarnessAgentVersionRuntime(BaseModel):
     credential_names = models.JSONField(default=list, blank=True)
     # NULL means unknown (pre-versioning agents); checks skip it.
     required_variable_names = models.JSONField(null=True, blank=True)
+    required_variable_choices = models.JSONField(null=True, blank=True)
     preflight_status = models.CharField(
         max_length=16,
         choices=PreflightStatus.choices,
@@ -565,12 +574,20 @@ class HarnessAgentVersionRuntime(BaseModel):
             ),
         ]
 
-    def save(self, *args, **kwargs):
-        from agentcc.services.credential_manager import encrypt_token
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        from agentcc.services.credential_manager import mark_loaded_ciphertexts
 
-        if self.credential_blob and not self.credential_blob.startswith("enc::"):
-            self.credential_blob = encrypt_token(self.credential_blob)
-        super().save(*args, **kwargs)
+        instance = super().from_db(db, field_names, values)
+        mark_loaded_ciphertexts(instance, field_names, ("credential_blob",))
+        return instance
+
+    def save(self, *args, **kwargs):
+        from agentcc.services.credential_manager import save_with_encrypted_fields
+
+        save_with_encrypted_fields(
+            self, ("credential_blob",), super().save, args, kwargs
+        )
 
     def get_credentials(self) -> str | None:
         from agentcc.services.credential_manager import decrypt_token

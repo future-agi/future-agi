@@ -1,0 +1,692 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.brightedge.com/products/api",
+    "sha256": "4b37e8b65c70d1bdedbeae5200357fd8eaac8a3eae26321046b7df93dbacd6f4"
+  },
+  "tools": [
+    {
+      "name": "list_be_accounts",
+      "title": "List BrightEdge be accounts",
+      "description": "Retrieve a paginated list of be accounts from BrightEdge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum be accounts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_be_account",
+      "title": "Get BrightEdge be account",
+      "description": "Fetch full details for one BrightEdge be account by account_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/account/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "BrightEdge be account identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_be_account",
+      "title": "Create BrightEdge be account",
+      "description": "Create a new be account record in BrightEdge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3.0/objects/account"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "SEO domain property name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Tracked domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "name",
+          "domain"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_be_account",
+      "title": "Update BrightEdge be account",
+      "description": "Update fields on an existing BrightEdge be account.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3.0/objects/account/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "BrightEdge be account identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "SEO domain property name"
+          },
+          "domain": {
+            "type": "string",
+            "description": "Tracked domain"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "account_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_keyword_groups",
+      "title": "List BrightEdge keyword groups",
+      "description": "Retrieve a paginated list of keyword groups from BrightEdge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/keyword_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum keyword groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_keyword_group",
+      "title": "Get BrightEdge keyword group",
+      "description": "Fetch full details for one BrightEdge keyword group by group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/keyword_group/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "BrightEdge keyword group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_keyword_group",
+      "title": "Create BrightEdge keyword group",
+      "description": "Create a new keyword group record in BrightEdge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3.0/objects/keyword_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Tracked keyword cluster"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "SEO keyword list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "name",
+          "keywords"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_keyword_group",
+      "title": "Update BrightEdge keyword group",
+      "description": "Update fields on an existing BrightEdge keyword group.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3.0/objects/keyword_group/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "BrightEdge keyword group identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "Tracked keyword cluster"
+          },
+          "keywords": {
+            "type": "array",
+            "description": "SEO keyword list",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_keyword_group",
+      "title": "Delete BrightEdge keyword group",
+      "description": "Permanently delete a keyword group from BrightEdge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/3.0/objects/keyword_group/{group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "group_id": {
+            "type": "string",
+            "description": "BrightEdge keyword group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_page_groups",
+      "title": "List BrightEdge page groups",
+      "description": "Retrieve a paginated list of page groups from BrightEdge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/page_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum page groups per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_page_group",
+      "title": "Get BrightEdge page group",
+      "description": "Fetch full details for one BrightEdge page group by page_group_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/page_group/{page_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_group_id": {
+            "type": "string",
+            "description": "BrightEdge page group identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "page_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_page_group",
+      "title": "Create BrightEdge page group",
+      "description": "Create a new page group record in BrightEdge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3.0/objects/page_group"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Site section page group"
+          },
+          "url_pattern": {
+            "type": "string",
+            "description": "URL regex rule"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "name",
+          "url_pattern"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_page_group",
+      "title": "Delete BrightEdge page group",
+      "description": "Permanently delete a page group from BrightEdge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/3.0/objects/page_group/{page_group_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "page_group_id": {
+            "type": "string",
+            "description": "BrightEdge page group identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "page_group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_seo_tasks",
+      "title": "List BrightEdge seo tasks",
+      "description": "Retrieve a paginated list of seo tasks from BrightEdge.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/task"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum seo tasks per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_seo_task",
+      "title": "Get BrightEdge seo task",
+      "description": "Fetch full details for one BrightEdge seo task by task_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/objects/task/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "BrightEdge seo task identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_seo_task",
+      "title": "Create BrightEdge seo task",
+      "description": "Create a new seo task record in BrightEdge.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/3.0/objects/task"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Technical SEO recommendation"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target landing page"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "title",
+          "url"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_seo_task",
+      "title": "Update BrightEdge seo task",
+      "description": "Update fields on an existing BrightEdge seo task.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/3.0/objects/task/{task_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "description": "BrightEdge seo task identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Technical SEO recommendation"
+          },
+          "url": {
+            "type": "string",
+            "description": "Target landing page"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "task_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "query_brightedge_bql",
+      "title": "Execute BrightEdge BQL query",
+      "description": "Run a BrightEdge Query Language query for keyword rankings and Share of Voice.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/3.0/query/{account_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "query": {
+            "type": "string",
+            "description": "BQL JSON query string"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "account_id",
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_brightedge_sov_trend",
+      "title": "Get BrightEdge Share of Voice trend",
+      "description": "Compare organic search Share of Voice against competitors over time.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/3.0/analytics/{account_id}/sov"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "account_id": {
+            "type": "string",
+            "description": "Account ID"
+          },
+          "group_id": {
+            "type": "string",
+            "description": "Keyword group ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.brightedge.com",
+        "required": [
+          "account_id",
+          "group_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

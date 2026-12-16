@@ -29,10 +29,14 @@ from model_hub.utils.litellm_client_guard import (
 )
 from model_hub.utils.websocket_manager import WebSocketManager
 from agentic_eval.core_evals.run_prompt.error_handler import (
+    AUTH_ERROR_LOG_MESSAGE,
     ErrorContext,
+    auth_safe_cause,
     find_provider_auth_error,
     handle_api_error,
+    is_provider_auth_error,
     litellm_try_except,
+    reraised_provider_error,
 )
 
 from agentic_eval.core_evals.run_prompt.runprompt_handlers.base_handler import (
@@ -719,7 +723,7 @@ class LLMHandler(BaseModelHandler):
         start_time: float,
     ) -> HandlerResponse:
         """Handle streaming error."""
-        self.logger.exception(f"Streaming error: {error}")
+        self._log_streaming_error(error)
 
         # Re-raise specific errors
         if "value must be a string" in str(error):
@@ -729,9 +733,9 @@ class LLMHandler(BaseModelHandler):
         if chunk_buffer:
             try:
                 self._ws_send_running(ws_manager, chunk_buffer, last_sent_chunk_pos + 1)
-            except Exception as buffer_error:
-                self.logger.exception(
-                    f"Failed to send remaining buffer: {buffer_error}"
+            except Exception as buffer_error:  # noqa: BLE001
+                self._log_secondary_failure(
+                    f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
         context = self._error_context()
@@ -750,10 +754,12 @@ class LLMHandler(BaseModelHandler):
                 index=self.context.result_index,
                 response_data={"response": response_content, "error": concise_error},
             )
-        except Exception as cache_error:
-            self.logger.exception(f"Failed to cache error response: {cache_error}")
+        except Exception as cache_error:  # noqa: BLE001
+            self._log_secondary_failure(
+                f"Failed to cache error response: {cache_error}", error
+            )
 
-        raise Exception(concise_error) from error
+        raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
 
     async def _handle_streaming_error_async(
         self,
@@ -765,7 +771,7 @@ class LLMHandler(BaseModelHandler):
         start_time: float,
     ) -> HandlerResponse:
         """Handle streaming error (async)."""
-        self.logger.exception(f"Streaming error: {error}")
+        self._log_streaming_error(error)
 
         # Re-raise specific errors
         if "value must be a string" in str(error):
@@ -777,9 +783,9 @@ class LLMHandler(BaseModelHandler):
                 await self._ws_send_running_async(
                     ws_manager, chunk_buffer, last_sent_chunk_pos + 1
                 )
-            except Exception as buffer_error:
-                self.logger.exception(
-                    f"Failed to send remaining buffer: {buffer_error}"
+            except Exception as buffer_error:  # noqa: BLE001
+                self._log_secondary_failure(
+                    f"Failed to send remaining buffer: {buffer_error}", error
                 )
 
         context = self._error_context()
@@ -798,10 +804,28 @@ class LLMHandler(BaseModelHandler):
                 index=self.context.result_index,
                 response_data={"response": response_content, "error": concise_error},
             )
-        except Exception as cache_error:
-            self.logger.exception(f"Failed to cache error response: {cache_error}")
+        except Exception as cache_error:  # noqa: BLE001
+            self._log_secondary_failure(
+                f"Failed to cache error response: {cache_error}", error
+            )
 
-        raise Exception(concise_error) from error
+        raise reraised_provider_error(concise_error, error) from auth_safe_cause(error)
+
+    def _log_streaming_error(self, error: Exception) -> None:
+        # A rejected key's provider text (and the traceback, which repeats it)
+        # can echo part of the key, so log a fixed line without exc_info.
+        if is_provider_auth_error(error):
+            self.logger.error(": ".join(("Streaming error", AUTH_ERROR_LOG_MESSAGE)))
+            return
+        self.logger.exception(f"Streaming error: {error}")
+
+    def _log_secondary_failure(self, message: str, error: Exception) -> None:
+        # Raised while handling ``error``, so a traceback would render that
+        # error too (as its context). Skip the traceback for a rejected key.
+        if is_provider_auth_error(error):
+            self.logger.error(message)
+            return
+        self.logger.exception(message)
 
     def _streamed_error_message(self, error: Exception, concise_error: str) -> str:
         """The message streamed and cached for a failed row. When the provider

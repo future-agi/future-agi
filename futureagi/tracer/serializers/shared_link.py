@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from tfc.utils.api_serializers import ApiTextErrorResponseSerializer
+from tfc.utils.email_fields import IDNAEmailField
 from tracer.models.shared_link import (
     AccessType,
     ResourceType,
@@ -24,11 +25,27 @@ SUPPORTED_SHARED_RESOURCE_TYPE_CHOICES = [
 ]
 
 
+def _access_user_in_organization(access):
+    """True when the linked user is an active member of the link's organization."""
+    user = getattr(access, "user", None)
+    link = getattr(access, "shared_link", None)
+    organization = getattr(link, "organization", None)
+    if user is None or organization is None or not user.is_active:
+        return False
+    return user.get_membership_level(organization) is not None
+
+
 class SharedLinkAccessSerializer(serializers.ModelSerializer):
     class Meta:
         model = SharedLinkAccess
         fields = ["id", "email", "user", "granted_by", "created_at"]
         read_only_fields = ["id", "user", "granted_by", "created_at"]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        if data.get("user") is not None and not _access_user_in_organization(instance):
+            data["user"] = None
+        return data
 
 
 class SharedLinkListSerializer(serializers.ModelSerializer):
@@ -56,6 +73,9 @@ class SharedLinkListSerializer(serializers.ModelSerializer):
         return obj.access_list.filter(deleted=False).count()
 
     def get_share_url(self, obj):
+        # A stored trace or session link holds no token, so it has no URL.
+        if not obj.token:
+            return None
         request = self.context.get("request")
         if request:
             return request.build_absolute_uri(f"/shared/{obj.token}")
@@ -72,7 +92,7 @@ class SharedLinkCreateSerializer(serializers.Serializer):
     )
     expires_at = serializers.DateTimeField(required=False, allow_null=True)
     emails = serializers.ListField(
-        child=serializers.EmailField(),
+        child=IDNAEmailField(),
         required=False,
         default=list,
         help_text="Emails to grant access to (for restricted links).",
@@ -86,7 +106,7 @@ class SharedLinkUpdateSerializer(serializers.Serializer):
 
 
 class AddAccessSerializer(serializers.Serializer):
-    emails = serializers.ListField(child=serializers.EmailField(), min_length=1)
+    emails = serializers.ListField(child=IDNAEmailField(), min_length=1)
 
 
 class SharedLinkDetailSerializer(serializers.ModelSerializer):
@@ -113,6 +133,10 @@ class SharedLinkDetailSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
     def get_share_url(self, obj):
+        # A trace or session link has a URL only in the response that issues
+        # its token; once stored it holds no token, so it has none.
+        if not obj.token:
+            return None
         request = self.context.get("request")
         if request:
             return request.build_absolute_uri(f"/shared/{obj.token}")

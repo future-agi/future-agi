@@ -29,6 +29,7 @@ from ..utils.template_variables import (
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from simulate.utils.agent_prompt_optimiser import update_agent_optimiser_run_step
 from simulate.utils.llm import litellm_credential_kwargs
+from tfc.utils.optimiser_errors import error_log_fields
 
 OnTrialCallback = Callable[[dict, int, Dict[str, Any], bool], None]
 
@@ -74,12 +75,16 @@ class GEPAOptimizer(BaseOptimizer):
                     **client_kwargs,
                 )
         except (litellm.AuthenticationError, litellm.PermissionDeniedError) as e:
+            logger.error(
+                "Reflection model rejected credentials", extra=error_log_fields(e)
+            )
             raise RuntimeError(
-                f"Reflection model rejected the configured API key: {e}"
+                "Reflection model rejected the configured API key"
             ) from e
-        except Exception:
+        except Exception as e:  # noqa: BLE001 - best-effort external provider probe
             logger.warning(
-                "Reflection auth pre-flight inconclusive; continuing", exc_info=True
+                "Reflection auth pre-flight inconclusive; continuing",
+                extra=error_log_fields(e),
             )
 
     def _build_reflection_lm(

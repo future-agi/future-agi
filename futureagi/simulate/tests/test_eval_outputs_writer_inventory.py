@@ -95,11 +95,10 @@ WRITERS = {
         "sets each chosen eval's slot pending to grade it again, under the "
         "calls' lock: run-new-evals and editing an eval with run set",
     ),
-    f"{_VIEWS}::CallExecutionRerunView.post": Filed(
-        KEEPS, "eval-only rerun of chosen calls: empties each call's slots"
-    ),
-    f"{_VIEWS}::TestExecutionRerunView._prepare_call_executions_for_rerun_bulk": Filed(
-        KEEPS, "eval-only rerun of whole runs: empties each call's slots"
+    "simulate/services/call_rerun.py::stage_eval_only_calls_locked": Filed(
+        KEEPS,
+        "eval-only rerun of chosen calls or whole runs: locks calls and empties "
+        "each call's platform slots while keeping replaced verdicts",
     ),
     # --- putting back ---------------------------------------------------------
     "simulate/services/call_rerun.py::restore_eval_only_rerun_state": Filed(
@@ -118,10 +117,10 @@ WRITERS = {
         "the request's rows stay, as the job may still run",
     ),
     # --- graders ----------------------------------------------------------------
-    f"{_EXECUTOR}::TestExecutor._run_single_simulate_evaluation": Filed(
+    "simulate/services/scoring_status.py::locked_store_eval_row": Filed(
         GRADES,
-        "dispatched behind the first-grading latch or after one of the KEEPS "
-        "routes; with skip_existing a stored verdict is left alone",
+        "single-row-locked merge of one grader row through store_eval_row; "
+        "callers are audited by test_only_filed_graders_write_through_locked_store_eval_row",
     ),
     f"{_XL}::_run_single_evaluation": Filed(
         GRADES, "the Temporal grader; dispatched as the one above"
@@ -136,18 +135,6 @@ WRITERS = {
         GRADES,
         "marks evals not run when the call errored; skip_existing keeps a "
         "stored verdict",
-    ),
-    f"{_EXECUTOR}::TestExecutor._mark_eval_left_to_the_harness": Filed(
-        GRADES, "the grader's outcome for a harness column it cannot grade"
-    ),
-    "simulate/services/evaluation_denials.py::record_evaluation_denial": Filed(
-        GRADES, "the grader's outcome when grading is refused for usage or credits"
-    ),
-    "simulate/utils/processing_outcomes.py::record_missing_eval_input": Filed(
-        GRADES,
-        "the grader's outcome when an eval's input is empty: a not-graded row "
-        "through store_eval_row, so a harness result keeps its place; "
-        "dispatched as the graders above",
     ),
     "simulate/services/alk_simulate_ingestion.py::_apply_harness_evaluation_outputs": Filed(
         GRADES, "the harness's own verdicts, arriving with the call's result"
@@ -545,6 +532,15 @@ def test_both_routes_that_grade_again_go_through_the_one_pending_step():
     assert _callers_of("pend_evals") == {
         "simulate/services/run_regrade.py::regrade_run_evals",
         f"{_VIEWS}::UpdateEvalConfigView.post",
+    }
+
+
+def test_only_filed_graders_write_through_locked_store_eval_row():
+    assert _callers_of("locked_store_eval_row") == {
+        f"{_EXECUTOR}::TestExecutor._run_single_simulate_evaluation",
+        f"{_EXECUTOR}::TestExecutor._mark_eval_left_to_the_harness",
+        "simulate/services/evaluation_denials.py::record_evaluation_denial",
+        "simulate/utils/processing_outcomes.py::record_missing_eval_input",
     }
 
 

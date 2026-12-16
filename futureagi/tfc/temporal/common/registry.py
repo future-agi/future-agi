@@ -30,6 +30,8 @@ TEMPORAL_ACTIVITY_MODULES = [
     "tfc.temporal.agent_prompt_optimiser.eval_activities",
     # Background tasks (post-registration, huggingface, etc.)
     "tfc.temporal.background_tasks.activities",
+    # Password reset emails
+    "accounts.services.password_reset",
     # agentcc gateway alert emails
     "agentcc.services.email_sender",
     # agentcc gateway config re-sync after a health check on a cold sync cache
@@ -46,6 +48,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "model_hub.tasks.develop_dataset",
     "model_hub.tasks.annotation_automation",
     "model_hub.tasks.skills_hub_v11",
+    "model_hub.tasks.sdk_evaluation_reconciler",
     # model_hub views
     "model_hub.views.run_prompt",
     "model_hub.views.experiment_runner",
@@ -83,6 +86,7 @@ TEMPORAL_ACTIVITY_MODULES = [
     "simulate.tasks.alk_sim",
     "simulate.tasks.environment_source_imports",
     "simulate.tasks.hosted_harness_usage",
+    "simulate.tasks.hosted_harness_parked",
     "simulate.tasks.hosted_harness_cancel",
     "simulate.tasks.agent_scans",
     # The ask's job and its later settle
@@ -95,8 +99,12 @@ TEMPORAL_ACTIVITY_MODULES = [
     "integrations.transformers.langfuse_transformer",
     # billing tasks (Phase 4.6 — budget catch-up)
     "tfc.temporal.schedules.billing",
+    # agentcc managed-credit settlement and reservation reconcilers
+    "tfc.temporal.schedules.agentcc_managed",
     # Self-hosted deployment registration and usage heartbeat
     "tfc.temporal.schedules.deployment_telemetry",
+    # Agent Hub durable outbox, lease reaper, retention and rules notices
+    "omega_hub.temporal",
     # Deployment telemetry receiver-side integrations (PostHog, HubSpot, Slack)
     "ee.cloud.telemetry.deployment_telemetry_integrations",
     # Bounded SAML login-state retention.
@@ -507,7 +515,10 @@ def _ensure_workflows_registered() -> None:
     # This workflow dispatches the released SDK to the simulation-runner worker
     # (plan §9); it runs on `simulation_runner`, not the native call queues.
     try:
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_POLL,
+        )
         from simulate.temporal.workflows.agent_fix_issue_workflow import (
             AgentFixIssueWorkflow,
         )
@@ -547,6 +558,10 @@ def _ensure_workflows_registered() -> None:
         register_for_queues(
             queues=["default"],
             workflows=[SweepOrphanRemoteBrowserSessionsWorkflow],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
+            workflows=[HostedHarnessGatewayWorkflow],
         )
     except ImportError as e:
         from tfc.logging.temporal import get_logger
@@ -591,6 +606,17 @@ def _ensure_workflows_registered() -> None:
         get_logger(__name__).warning(
             "could_not_load_monthly_closing_workflow", error=str(e)
         )
+
+    # Webhooks dispatcher loops (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_workflows as get_webhooks_workflows
+
+        register_for_queues(queues=[WEBHOOKS_QUEUE], workflows=get_webhooks_workflows())
+    except ImportError as e:
+        from tfc.logging.temporal import get_logger
+
+        get_logger(__name__).warning("could_not_load_webhooks_workflows", error=str(e))
 
     _workflows_registered = True
 
@@ -869,28 +895,44 @@ def _ensure_activities_registered() -> None:
             advance_evidence_reproduce,
         )
         from simulate.temporal.activities.hosted_harness_gateway import (
+            acquire_hosted_harness_slot,
             cancel_hosted_harness_attempt,
+            cancel_waiting_hosted_harness_job,
             launch_hosted_harness_job,
             poll_hosted_harness_attempt,
             record_hosted_harness_launch_failure,
+            recover_hosted_harness_offline_delivery,
+            recover_or_release_hosted_harness_launch,
         )
         from simulate.temporal.activities.hosted_runner import (
+            acquire_hosted_runner_slot,
             build_runner_job,
             finalize_hosted_execution,
+            release_hosted_runner_slot,
             run_hosted_sdk_job,
         )
         from simulate.temporal.activities.remote_browser_sweeper import (
             sweep_orphan_remote_browser_sessions,
         )
-        from simulate.temporal.constants import QUEUE_RUNNER
+        from simulate.temporal.constants import (
+            QUEUE_RUNNER,
+            QUEUE_RUNNER_LAUNCH,
+            QUEUE_RUNNER_POLL,
+        )
 
         hosted_runner_activities: list[Callable] = [
             build_runner_job,
+            acquire_hosted_runner_slot,
+            release_hosted_runner_slot,
             run_hosted_sdk_job,
             finalize_hosted_execution,
+            acquire_hosted_harness_slot,
+            cancel_waiting_hosted_harness_job,
+            recover_or_release_hosted_harness_launch,
             launch_hosted_harness_job,
             record_hosted_harness_launch_failure,
             poll_hosted_harness_attempt,
+            recover_hosted_harness_offline_delivery,
             cancel_hosted_harness_attempt,
             advance_agent_fix_variations,
             advance_agent_fix_issue,
@@ -915,6 +957,21 @@ def _ensure_activities_registered() -> None:
         register_for_queues(
             queues=["default"],
             activities=[sweep_orphan_remote_browser_sessions],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_LAUNCH],
+            activities=[launch_hosted_harness_job],
+        )
+        register_for_queues(
+            queues=[QUEUE_RUNNER_POLL],
+            activities=[
+                acquire_hosted_harness_slot,
+                cancel_waiting_hosted_harness_job,
+                recover_or_release_hosted_harness_launch,
+                poll_hosted_harness_attempt,
+                cancel_hosted_harness_attempt,
+                record_hosted_harness_launch_failure,
+            ],
         )
         log.info(
             "registered_hosted_runner_activities", count=len(hosted_runner_activities)
@@ -1121,6 +1178,17 @@ def _ensure_activities_registered() -> None:
 
     # Register usage metering activities (consumer, sync, monthly reset)
     _register_usage_temporal_activities(log)
+
+    # Webhooks dispatcher activities (webhooks DESIGN.md section 13.1)
+    try:
+        from webhooks.temporal import QUEUE as WEBHOOKS_QUEUE
+        from webhooks.temporal import get_activities as get_webhooks_activities
+
+        webhooks_activities = get_webhooks_activities()
+        register_for_queues(queues=[WEBHOOKS_QUEUE], activities=webhooks_activities)
+        log.info("registered_webhooks_activities", count=len(webhooks_activities))
+    except ImportError as e:
+        log.warning("could_not_load_webhooks_activities", error=str(e))
 
     _activities_registered = True
 

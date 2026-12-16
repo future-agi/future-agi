@@ -27,6 +27,7 @@ from model_hub.utils.azure_endpoints import normalize_azure_custom_model_config
 from model_hub.utils.custom_model_credentials import (
     BEDROCK_API_KEYS_CONFLICT,
     MODEL_VALIDATION_FAILED,
+    VERTEX_SIGN_IN_FAILED,
     CustomModelCredentialError,
     api_key_kwargs,
     bedrock_api_keys,
@@ -34,6 +35,8 @@ from model_hub.utils.custom_model_credentials import (
     custom_model_credential_error,
     service_account_info,
     vertex_location,
+    vertex_sign_in_failed,
+    vertex_token_exchange_error,
 )
 from model_hub.utils.litellm_client_guard import guarded_litellm_client
 from sockets.targets import relay_delivery
@@ -413,7 +416,9 @@ def validate_model_working(model_name, api_key, provider):
                     for name, value in api_key.items()
                     if name not in ("key", "api_key")
                 }
-        if "key" in api_key.keys():
+        if "key" in api_key.keys() and not (
+            provider == "custom" or provider.startswith("custom_")
+        ):
             # The saved provider is pinned so the model name cannot pick a
             # provider that ignores this key (such as SageMaker) and signs
             # with the environment's credentials instead.
@@ -477,7 +482,12 @@ def validate_model_working(model_name, api_key, provider):
                 response = _validated_completion(provider, **payload)
             else:
                 try:
-                    config = api_key["config_json"]
+                    wrapped = (
+                        api_key.get("config_json")
+                        if isinstance(api_key, dict)
+                        else None
+                    )
+                    config = wrapped if isinstance(wrapped, dict) else api_key
                     url = config.get("endpoint_url") or config.get("api_base")
                     if not url:
                         raise CustomEndpointError("Please provide the API Base.")
@@ -517,6 +527,9 @@ def validate_model_working(model_name, api_key, provider):
     except CustomModelCredentialError as e:
         return e
     except Exception as e:
+        token_exchange_error = vertex_token_exchange_error(e)
+        if token_exchange_error:
+            return Exception(token_exchange_error)
         # Expected user-input/connectivity validation failure (e.g. a bad
         # Vertex/Bedrock credential or an invalid private key). This function
         # only validates user-supplied model credentials and always returns the
@@ -524,6 +537,10 @@ def validate_model_working(model_name, api_key, provider):
         # to keep it out of Sentry (event_level=ERROR) while preserving a
         # breadcrumb. Never log or return raw upstream error text: it may carry
         # credentials or internal response bodies. See CORE-BACKEND-119X.
+        if vertex_sign_in_failed(e):
+            # A fixed message; Google's token endpoint reply is not shown.
+            logger.warning("vertex_sign_in_failed", error_type=e.__class__.__name__)
+            return Exception(VERTEX_SIGN_IN_FAILED)
         logger.warning(
             "custom_model_validation_failed",
             provider=provider,
@@ -532,11 +549,22 @@ def validate_model_working(model_name, api_key, provider):
         return Exception(MODEL_VALIDATION_FAILED)
 
 
-async def send_message_to_channel_async(organization_id, message):
+async def send_message_to_channel_async(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     if not isinstance(message, dict):
         logger.exception(f"Message is not a dictionary: {message}")
         return
-    channel_name, event = relay_delivery(organization_id, message)
+    channel_name, event = relay_delivery(
+        organization_id,
+        message,
+        workspace_id=workspace_id,
+        workspace_scoped=workspace_scoped,
+    )
     channel_layer = get_channel_layer()
     try:
         await channel_layer.group_send(channel_name, event)
@@ -577,13 +605,24 @@ async def broadcast_to_uuid_async(uuid, data, organization_id=None):
     )
 
 
-def send_message_to_channel(organization_id, message):
+def send_message_to_channel(
+    organization_id,
+    message,
+    *,
+    workspace_id=None,
+    workspace_scoped=False,
+):
     """
     Synchronous wrapper for send_message_to_channel_async
     """
     try:
         # Try using async_to_sync first
-        async_to_sync(send_message_to_channel_async)(organization_id, message)
+        async_to_sync(send_message_to_channel_async)(
+            organization_id,
+            message,
+            workspace_id=workspace_id,
+            workspace_scoped=workspace_scoped,
+        )
     except RuntimeError:
         # If that fails (which can happen in Celery), use a more
         # careful approach to event loop management
@@ -594,7 +633,12 @@ def send_message_to_channel(organization_id, message):
 
         try:
             new_loop.run_until_complete(
-                send_message_to_channel_async(organization_id, message)
+                send_message_to_channel_async(
+                    organization_id,
+                    message,
+                    workspace_id=workspace_id,
+                    workspace_scoped=workspace_scoped,
+                )
             )
         finally:
             # Clean up

@@ -97,6 +97,7 @@ def usage_events(monkeypatch):
         lambda *args, **kwargs: SimpleNamespace(
             get_eval_per_run_fee=lambda: 0.0,
             calculate_ai_credits=lambda cost: 1.0,
+            get_entitlement_default=lambda *a, **kw: None,
         ),
     )
     monkeypatch.setattr(
@@ -293,6 +294,7 @@ class TestSdkEvaluationFollowsTheRequestOrganization:
         clear_workspace_context()
         try:
             with (
+                patch("tfc.ee_gates.turing_oss_gate_response", return_value=None),
                 patch("evaluations.engine.run_eval", side_effect=engine),
                 patch("sdk.views.evaluations.track_mixpanel_event_in_background"),
             ):

@@ -7,6 +7,8 @@ _prepare_futureagi_config(), _resolve_version(), _apply_version_overrides().
 These functions take explicit parameters instead of reading from `self`.
 """
 
+from typing import Any
+
 import structlog
 
 logger = structlog.get_logger(__name__)
@@ -222,6 +224,89 @@ def refuse_decision_model(model):
     )
 
 
+_OPENROUTER_VENDOR_MAP: dict[str, str] = {
+    "openai": "openai",
+    "anthropic": "anthropic",
+    "gemini": "google",
+    "mistral": "mistralai",
+    "deepseek": "deepseek",
+    "xai": "x-ai",
+    "cohere": "cohere",
+    "cohere_chat": "cohere",
+    "perplexity": "perplexity",
+    "groq": "groq",
+}
+
+
+def _to_openrouter_model_slug(model: str, provider: str) -> str | None:
+    """Convert a direct provider model id (e.g. ``gpt-4o-mini``) to an OpenRouter slug."""
+    if not isinstance(model, str) or not model.strip():
+        return None
+    cleaned = model.strip()
+    if cleaned.startswith("openrouter/"):
+        return cleaned
+    vendor = _OPENROUTER_VENDOR_MAP.get((provider or "").strip().lower())
+    if not vendor:
+        return None
+    if "/" in cleaned:
+        return f"openrouter/{cleaned}"
+    return f"openrouter/{vendor}/{cleaned}"
+
+
+def _get_credentials_and_model(model, organization_id, workspace_id=None):
+    """Resolve ``(api_key, credential_provider, resolved_model)`` for an eval judge.
+
+    First resolves the direct provider's saved credential (custom model,
+    ``model_hub.ApiKey``, or AI Gateway BYOK). When the direct provider has no
+    key configured (``MissingProviderKeyError``) and the org/workspace has an
+    active ``openrouter`` credential, transparently routes the judge through
+    OpenRouter with the matching ``openrouter/<vendor>/<model>`` slug.
+    """
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        InvalidCustomModelKeyError,
+        LiteLLMModelManager,
+        MissingProviderKeyError,
+    )
+    from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+
+    model_manager = LiteLLMModelManager(
+        model,
+        organization_id=organization_id,
+        exclude_providers="custom",
+        workspace_id=workspace_id,
+    )
+    try:
+        api_key = model_manager.get_api_key(
+            organization_id=organization_id, workspace_id=workspace_id
+        )
+        resolved_model = model_manager.resolved_model_name or model
+        credential_provider = model_manager.credential_provider
+    except MissingProviderKeyError as missing_exc:
+        if type(missing_exc) is not MissingProviderKeyError:
+            raise
+        openrouter_model = _to_openrouter_model_slug(model, missing_exc.provider)
+        if not openrouter_model or not organization_id:
+            raise
+        try:
+            api_key = model_manager.get_provider_api_key(
+                organization_id, "openrouter", workspace_id
+            )
+        except MissingProviderKeyError:
+            raise missing_exc from None
+        resolved_model = openrouter_model
+        credential_provider = "openrouter"
+
+    if not api_key:
+        raise MissingProviderKeyError(
+            credential_provider or model_manager.credential_provider or ""
+        )
+    if not credential_provider:
+        # Saved credentials with no provider can't be sent to a known provider.
+        raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
+
+    return api_key, credential_provider, resolved_model
+
+
 def _get_credentials(model, organization_id, workspace_id=None):
     """
     The saved credentials for the model and the provider they belong to.
@@ -230,24 +315,13 @@ def _get_credentials(model, organization_id, workspace_id=None):
     provider comes from the saved credentials (custom model or provider key),
     not from the template, so the call goes to the provider they are for.
     """
-    from agentic_eval.core_evals.run_prompt.litellm_models import (
-        InvalidCustomModelKeyError,
-        LiteLLMModelManager,
+    api_key, credential_provider, _resolved_model = _get_credentials_and_model(
+        model, organization_id, workspace_id
     )
-    from model_hub.utils.custom_model_credentials import PROVIDER_UNKNOWN
+    return api_key, credential_provider
 
-    model_manager = LiteLLMModelManager(model, exclude_providers="custom")
-    api_key = model_manager.get_api_key(
-        organization_id=organization_id, workspace_id=workspace_id
-    )
 
-    if not api_key:
-        raise ValueError(f"No API key found for organization {organization_id}")
-    if not model_manager.credential_provider:
-        # Saved credentials with no provider can't be sent to a known provider.
-        raise InvalidCustomModelKeyError("", PROVIDER_UNKNOWN)
-
-    return api_key, model_manager.credential_provider
+_DEFAULT_GET_CREDENTIALS = _get_credentials
 
 
 def _get_futureagi_model_config(model="turing_large"):
@@ -316,6 +390,58 @@ def _prepare_futureagi_config(config, eval_template, model="turing_large", kb_id
     return config, criteria
 
 
+def _default_workspace_id(organization_id):
+    """The organization's active default workspace id, or None."""
+    from accounts.models.workspace import Workspace
+
+    workspace_id = (
+        Workspace.objects.filter(
+            organization_id=organization_id, is_default=True, is_active=True
+        )
+        .values_list("id", flat=True)
+        .first()
+    )
+    return str(workspace_id) if workspace_id else None
+
+
+def _resolve_eval_tenant_ids(
+    eval_template: Any,
+    organization_id: Any,
+    workspace_id: Any,
+) -> tuple[str | None, str | None]:
+    template_org_id = getattr(eval_template, "organization_id", None)
+    if template_org_id is None:
+        template_org = getattr(eval_template, "organization", None)
+        template_org_id = (
+            getattr(template_org, "id", None) if template_org is not None else None
+        )
+    resolved_org_id = (
+        str(organization_id)
+        if organization_id
+        else (str(template_org_id) if template_org_id is not None else None)
+    )
+
+    template_ws_id = getattr(eval_template, "workspace_id", None)
+    if template_ws_id is None:
+        template_ws = getattr(eval_template, "workspace", None)
+        template_ws_id = (
+            getattr(template_ws, "id", None) if template_ws is not None else None
+        )
+    same_org_as_template = not organization_id or (
+        template_org_id is not None and str(template_org_id) == str(organization_id)
+    )
+    resolved_ws_id = (
+        str(workspace_id)
+        if workspace_id
+        else (
+            str(template_ws_id)
+            if template_ws_id is not None and same_org_as_template
+            else None
+        )
+    )
+    return resolved_org_id, resolved_ws_id
+
+
 def prepare_eval_config(
     eval_template,
     config,
@@ -357,7 +483,8 @@ def prepare_eval_config(
         if eval_template.choice_scores and raw_output != "Pass/Fail":
             config["output_type"] = "choices"
         else:
-            config["output_type"] = raw_output
+            # An unset output reads as Pass/Fail, as the generic path does.
+            config["output_type"] = raw_output or "Pass/Fail"
         config["choices"] = eval_template.choices or (
             list(eval_template.choice_scores.keys())
             if eval_template.choice_scores
@@ -380,19 +507,32 @@ def prepare_eval_config(
         config["data_injection"] = eval_template.config.get("data_injection", {})
         config["summary"] = eval_template.config.get("summary", {"type": "concise"})
         config["multi_choice"] = bool(getattr(eval_template, "multi_choice", False))
-        # Pass org/workspace context for tool resolution
-        config["organization_id"] = (
-            str(eval_template.organization.id) if eval_template.organization else None
+        # Tools run in the scope of the run that was authorized, not of the
+        # template owner: system templates have no organization or workspace.
+        # The template's own scope is only a fallback when the caller passes
+        # none, and its workspace is only reused inside the same organization.
+        run_org_id, run_ws_id = _resolve_eval_tenant_ids(
+            eval_template, organization_id, workspace_id
         )
-        config["workspace_id"] = (
-            str(eval_template.workspace.id)
-            if getattr(eval_template, "workspace", None)
-            else None
-        )
+        if run_org_id and run_ws_id is None:
+            # As the trace and session runners do, a run without a workspace
+            # works in the organization's default one. If there is none the
+            # tools stay off: no workspace must never mean the whole org.
+            run_ws_id = _default_workspace_id(run_org_id)
+            if run_ws_id is None:
+                run_org_id = None
+        config["organization_id"] = run_org_id
+        config["workspace_id"] = run_ws_id
 
     # CustomPromptEvaluator — LLM-as-judge
     elif eval_type_id == "CustomPromptEvaluator":
-        config["provider"] = eval_template.config.get("provider")
+        template_model_cfg = eval_template.config.get("model")
+        model_switched = bool(
+            model and template_model_cfg and model != template_model_cfg
+        )
+        config["provider"] = (
+            None if model_switched else eval_template.config.get("provider")
+        )
         config["fractional_score"] = eval_template.config.get("fractional_score", False)
         config["rule_prompt"] = (
             config["rule_prompt"]
@@ -440,19 +580,22 @@ def prepare_eval_config(
             config["api_key"] = None
             config["provider"] = "turing"
         else:
-            org_id = organization_id or (
-                str(eval_template.organization.id)
-                if eval_template.organization
-                else None
+            org_id, ws_id = _resolve_eval_tenant_ids(
+                eval_template, organization_id, workspace_id
             )
-            ws_id = workspace_id or (
-                str(eval_template.workspace.id)
-                if getattr(eval_template, "workspace", None)
-                else None
-            )
-            config["api_key"], credential_provider = _get_credentials(
-                raw_model, org_id, ws_id
-            )
+            config["organization_id"] = str(org_id) if org_id is not None else None
+            config["workspace_id"] = str(ws_id) if ws_id is not None else None
+            if _get_credentials is _DEFAULT_GET_CREDENTIALS:
+                (
+                    config["api_key"],
+                    credential_provider,
+                    resolved_model,
+                ) = _get_credentials_and_model(raw_model, org_id, ws_id)
+                config["model"] = resolved_model
+            else:
+                config["api_key"], credential_provider = _get_credentials(
+                    raw_model, org_id, ws_id
+                )
             if config.get("provider") and config["provider"] != credential_provider:
                 logger.warning(
                     "eval_provider_overridden_by_credentials",
@@ -498,7 +641,6 @@ def _get_decision_api_key(model, organization_id, workspace_id):
         LiteLLMModelManager,
         MissingProviderKeyError,
     )
-
     from ee.decisions.errors import DecisionGatewayError
     from ee.jev.client import JevGatewayError
     from evaluations.decision_models import get_decision_model
@@ -731,13 +873,9 @@ def create_eval_instance(
 
         if kb_id:
             config = {**config, "knowledge_base_id": str(kb_id)}
-        org_id = organization_id or (
-            str(effective_template.organization.id)
-            if effective_template.organization
-            else None
+        org_id, ws_id = _resolve_eval_tenant_ids(
+            effective_template, organization_id, workspace_id
         )
-        ws = getattr(effective_template, "workspace", None)
-        ws_id = workspace_id or (str(ws.id) if ws is not None else None)
         # Validated first; the key is looked up only then and goes straight
         # to the evaluator.
         try:
@@ -770,6 +908,8 @@ def create_eval_instance(
     )
     if jev_selection:
         model = effective_model
+    elif binding_model and not has_decision_prefix(supplied_model):
+        model = binding_model
     elif model is _DEFAULT_MODEL:
         model = "turing_large"
 
@@ -844,9 +984,33 @@ def create_eval_instance(
 
     # Remove org/workspace for evaluators that don't accept them
     eval_type_id = _template_config.get("eval_type_id", "")
-    if config and eval_type_id != "AgentEvaluator":
+    if eval_type_id == "DeterministicEvaluator":
+        if config is None:
+            config = {}
+        template_org = getattr(effective_template, "organization", None)
+        template_ws = getattr(effective_template, "workspace", None)
+        resolved_org = organization_id
+        if not resolved_org:
+            if template_org is not None:
+                resolved_org = template_org.id
+            else:
+                resolved_org = getattr(effective_template, "organization_id", None)
+        if organization_id is not None or workspace_id is not None:
+            resolved_ws = workspace_id
+        elif template_ws is not None:
+            resolved_ws = template_ws.id
+        else:
+            resolved_ws = getattr(effective_template, "workspace_id", None)
+        config["organization_id"] = str(resolved_org) if resolved_org else None
+        config["workspace_id"] = str(resolved_ws) if resolved_ws else None
+        config.pop("user_id", None)
+    elif config and eval_type_id not in ("AgentEvaluator", "CustomPromptEvaluator"):
         config.pop("organization_id", None)
         config.pop("workspace_id", None)
+        config.pop("user_id", None)
+    elif config and eval_type_id in ("AgentEvaluator", "CustomPromptEvaluator"):
+        # A user id in a stored or request-supplied configuration never names
+        # the member an evaluator acts as.
         config.pop("user_id", None)
 
     # Pass template_format only to evaluators that support it (via **kwargs)

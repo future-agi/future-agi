@@ -53,6 +53,9 @@ logger = structlog.get_logger(__name__)
 _request_context: ContextVar[MCPRequestContext | None] = ContextVar(
     "mcp_request_context", default=None
 )
+_request_session_id: ContextVar[str | None] = ContextVar(
+    "mcp_request_session_id", default=None
+)
 
 # Create the low-level MCP server so inputSchema comes directly from OpenAPI.
 mcp = Server(
@@ -115,13 +118,11 @@ def _authenticate_and_set_context(
     from tfc.permissions.rbac import is_workspace_bound_org_key
 
     try:
-        # Use .all() to skip BaseModelManager workspace filtering. Not
-        # filtered on enabled: REST auth disables a key once it expires, and
+        # Use no_workspace_objects to skip BaseModelManager workspace filtering.
+        # Not filtered on enabled: REST auth disables a key once it expires, and
         # that key must still read as expired here, not as a wrong key.
-        org_api_key = (
-            OrgApiKey.objects.all()
-            .select_related("organization")
-            .get(api_key=api_key, secret_key=secret_key, deleted=False)
+        org_api_key = OrgApiKey.no_workspace_objects.select_related("organization").get(
+            api_key=api_key, secret_key=secret_key, deleted=False
         )
     except OrgApiKey.DoesNotExist:
         logger.warning("mcp_auth_failed", api_key_prefix=api_key[:8] if api_key else "")
@@ -186,8 +187,8 @@ def _authenticate_and_set_context(
         return None
 
     # Only a workspace-bound key is fixed to its stored workspace. The system
-    # key names its workspace like a person, and the acting user's access is
-    # checked for the one selected below.
+    # key uses its stored workspace when no header is sent and that workspace
+    # is usable, and otherwise chooses a workspace like an unbound key.
     bound_id = (
         org_api_key.workspace_id if is_workspace_bound_org_key(org_api_key) else None
     )
@@ -201,8 +202,6 @@ def _authenticate_and_set_context(
             memberships__is_active=True,
             memberships__deleted=False,
         )
-    elif not target_id:
-        workspaces = workspaces.filter(is_default=True)
 
     if target_id:
         try:
@@ -210,9 +209,15 @@ def _authenticate_and_set_context(
         except (ValueError, ValidationError):
             workspace = None
     else:
-        # Prefer the default when it is accessible; otherwise use the
-        # member's first active workspace, without creating a membership.
-        workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
+        workspace = (
+            workspaces.filter(pk=org_api_key.workspace_id).first()
+            if org_api_key.type == "system" and org_api_key.workspace_id is not None
+            else None
+        )
+        if workspace is None:
+            # Prefer the default when it is accessible; otherwise use the
+            # first accessible active workspace, without creating a membership.
+            workspace = workspaces.order_by("-is_default", "created_at", "pk").first()
     if workspace is None:
         logger.warning("mcp_auth_workspace_denied", org=str(organization))
         raise WorkspaceDenied
@@ -231,26 +236,44 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     """Authenticate via OAuth Bearer token and set per-request context."""
     from accounts.models.organization import Organization
     from accounts.models.user import User
-    from accounts.models.workspace import Workspace
-    from mcp_server.oauth_provider import access_token_is_revoked
-    from mcp_server.oauth_utils import decrypt_oauth_token
+    from mcp_server.oauth_provider import (
+        access_token_is_active_in_cache,
+        access_token_is_revoked,
+        grant_is_revoked,
+    )
+    from mcp_server.oauth_revocation import (
+        connection_is_usable,
+        resolve_accessible_workspace,
+    )
+    from mcp_server.oauth_utils import decrypt_oauth_token, session_hash_matches
 
     payload = decrypt_oauth_token(token)
     if not payload or payload.get("type") != "mcp_oauth":
         return None
-    # The token decrypts until it expires, so a revoked one is refused here.
-    if access_token_is_revoked(token):
+    # The token decrypts until it expires, so a revoked token or grant is
+    # refused here.
+    if access_token_is_revoked(token) or grant_is_revoked(payload.get("grant_id")):
         logger.warning("mcp_oauth_token_revoked", user_id=payload.get("user_id"))
+        return None
+    # Cache-backed SDK tokens also require their active allowlist entry, so
+    # losing a revocation marker or flushing cache never resurrects a token.
+    if payload.get("cache_backed") and not access_token_is_active_in_cache(token):
+        logger.warning(
+            "mcp_oauth_token_not_active_in_cache", user_id=payload.get("user_id")
+        )
         return None
 
     try:
         user = (
             User.objects.all().select_related("organization").get(id=payload["user_id"])
         )
-    except User.DoesNotExist:
+    except (User.DoesNotExist, ValueError, ValidationError):
         return None
     if not user.is_active:
         logger.warning("mcp_oauth_user_inactive", user_id=str(user.id))
+        return None
+    if not session_hash_matches(user, payload.get("session_hash")):
+        logger.warning("mcp_oauth_session_hash_mismatch", user_id=str(user.id))
         return None
 
     # Resolve the tenant from the token claim, not from mutable user state: a
@@ -260,7 +283,10 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
     if not org_id:
         logger.warning("mcp_oauth_missing_org_claim", user_id=str(user.id))
         return None
-    organization = Organization.objects.filter(id=org_id).first()
+    try:
+        organization = Organization.objects.filter(id=org_id).first()
+    except (ValueError, ValidationError):
+        organization = None
     if organization is None or user.get_membership_level(organization) is None:
         logger.warning(
             "mcp_oauth_org_claim_mismatch",
@@ -269,34 +295,42 @@ def _authenticate_via_oauth(token: str) -> MCPRequestContext | None:
         )
         return None
 
-    workspace = None
     claimed_workspace_id = payload.get("workspace_id")
-    if claimed_workspace_id:
-        workspace = (
-            Workspace.objects.all()
-            .filter(
-                id=claimed_workspace_id,
-                organization=organization,
-                is_active=True,
-            )
-            .first()
+    workspace, workspace_ok = resolve_accessible_workspace(
+        user, organization, claimed_workspace_id
+    )
+    if not workspace_ok or workspace is None:
+        # The workspace named by the token is gone, inactive, belongs to another
+        # organization, or the user no longer has access to it. Fail closed.
+        logger.warning(
+            "mcp_oauth_workspace_claim_invalid",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(claimed_workspace_id) if claimed_workspace_id else None,
         )
-        if workspace is None:
-            # The workspace named by the token is gone, inactive, or belongs to
-            # another organization. Fail closed instead of falling back.
-            logger.warning(
-                "mcp_oauth_workspace_claim_invalid",
-                user_id=str(user.id),
-                org_id=str(organization.id),
-                workspace_id=str(claimed_workspace_id),
-            )
-            return None
-    else:
-        workspace = (
-            Workspace.objects.all()
-            .filter(organization=organization, is_default=True, is_active=True)
-            .first()
+        return None
+
+    connection_id = payload.get("connection_id")
+    connection_generation = payload.get("connection_generation")
+    api_key_id = payload.get("api_key_id")
+    if not connection_is_usable(
+        user,
+        organization,
+        workspace,
+        connection_id=connection_id,
+        require_row=bool(connection_id),
+        expected_generation=connection_generation,
+        require_generation=bool(connection_id),
+        expected_api_key_id=api_key_id,
+        expected_db_token=token if payload.get("db_backed") else None,
+    ):
+        logger.warning(
+            "mcp_oauth_connection_inactive",
+            user_id=str(user.id),
+            org_id=str(organization.id),
+            workspace_id=str(workspace.id),
         )
+        return None
 
     return _bind_context(
         MCPRequestContext(
@@ -341,6 +375,7 @@ def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
 
 def _clear_context() -> None:
     _request_context.set(None)
+    _request_session_id.set(None)
     clear_workspace_context()
 
 
@@ -362,6 +397,8 @@ def _enabled_tools_for_context(context: MCPRequestContext):
     connection = get_or_create_connection(
         context.user, context.organization, context.workspace
     )
+    if not connection.is_active:
+        return connection, set()
     enabled = get_enabled_tools(connection)
     if context.api_key is None:
         enabled = {
@@ -428,10 +465,11 @@ async def call_generated_tool(name: str, arguments: dict):
             data={"required_scope": tool.group},
         )
 
-    from mcp_server.exceptions import RateLimitExceededError
+    from mcp_server.exceptions import RateLimitExceededError, SessionRevokedError
     from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
     from mcp_server.usage_helpers import (
         get_or_create_session,
+        is_session_revoked,
         record_usage,
         update_session_counters,
     )
@@ -440,15 +478,45 @@ async def call_generated_tool(name: str, arguments: dict):
     if name not in enabled_names:
         return _error_result(f"Tool is disabled: {name}", code="FORBIDDEN")
 
+    request_session_id = _request_session_id.get()
+    if await sync_to_async(is_session_revoked)(
+        connection,
+        request_session_id,
+        transport="streamable_http",
+    ):
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
+
     try:
         tier = await sync_to_async(get_rate_limit_tier)(context.organization)
         await sync_to_async(check_rate_limit)(str(context.organization.id), tier)
     except RateLimitExceededError as exc:
+        try:
+            throttled_session = await sync_to_async(get_or_create_session)(
+                connection, transport="streamable_http"
+            )
+            await sync_to_async(record_usage)(
+                session=throttled_session,
+                tool_name=name,
+                tool_group=tool.group,
+                params=arguments,
+                status="rate_limited",
+                error_msg=str(exc),
+                latency_ms=0,
+            )
+        except Exception:
+            logger.warning(
+                "mcp_rate_limit_usage_record_failed", tool=name, exc_info=True
+            )
         return _error_result(str(exc), code="RATE_LIMITED")
 
-    session = await sync_to_async(get_or_create_session)(
-        connection, transport="streamable_http"
-    )
+    try:
+        session = await sync_to_async(get_or_create_session)(
+            connection,
+            session_id=request_session_id,
+            transport="streamable_http",
+        )
+    except SessionRevokedError:
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
     started_at = time.time()
     try:
         data = await executor.execute(tool, arguments, context)
@@ -522,6 +590,51 @@ class _OAuthRegistrationJSONErrorMiddleware:
             await response(scope, receive, send)
 
 
+def _protected_resource_metadata_url(public_url: str) -> str:
+    """Build the protected-resource metadata URL advertised in 401 challenges.
+
+    Mounted under ``public_url`` so path-split reverse proxies (for example
+    ``/api/*`` stripped to ``/*``) forward metadata lookups to the backend's
+    ``/.well-known/oauth-protected-resource/mcp`` route.
+    """
+    return f"{public_url.rstrip('/')}/.well-known/oauth-protected-resource/mcp"
+
+
+def _mounted_well_known_routes(
+    base_url: str | None,
+    auth_routes: list[Route],
+    resource_routes: list[Route],
+) -> list[Route]:
+    """Expose path-stripped and RFC 8414 well-known aliases for prefixed URLs."""
+    base_path = urlsplit(base_url or "").path.rstrip("/")
+    if not base_path:
+        return []
+    existing = {route.path for route in auth_routes + resource_routes}
+    extra: list[Route] = []
+    stripped_resource_path = "/.well-known/oauth-protected-resource/mcp"
+    if resource_routes and stripped_resource_path not in existing:
+        extra.append(
+            Route(
+                stripped_resource_path,
+                endpoint=resource_routes[0].endpoint,
+                methods=["GET", "OPTIONS"],
+            )
+        )
+    prefixed_auth_path = f"/.well-known/oauth-authorization-server{base_path}"
+    if prefixed_auth_path not in existing:
+        for route in auth_routes:
+            if route.path == "/.well-known/oauth-authorization-server":
+                extra.append(
+                    Route(
+                        prefixed_auth_path,
+                        endpoint=route.endpoint,
+                        methods=["GET", "OPTIONS"],
+                    )
+                )
+                break
+    return extra
+
+
 def get_mcp_oauth_app():
     """Get cached Starlette app with MCP OAuth routes.
 
@@ -585,18 +698,35 @@ def get_mcp_oauth_app():
             )
             return _oauth_app
 
+        from mcp_server.oauth_routes import (
+            authorization_server_metadata_route,
+            registration_route,
+            revocation_route,
+        )
+
         provider = FutureAGIOAuthProvider()
+        client_registration_options = ClientRegistrationOptions(
+            enabled=True,
+            valid_scopes=list(TOOL_GROUPS.keys()),
+            default_scopes=list(TOOL_GROUPS.keys()),
+        )
 
         auth_routes = create_auth_routes(
             provider=provider,
             issuer_url=issuer_url,
-            client_registration_options=ClientRegistrationOptions(
-                enabled=True,
-                valid_scopes=list(TOOL_GROUPS.keys()),
-                default_scopes=list(TOOL_GROUPS.keys()),
-            ),
+            client_registration_options=client_registration_options,
             revocation_options=RevocationOptions(enabled=True),
         )
+        auth_routes = [
+            registration_route(provider, client_registration_options)
+            if route.path == "/register"
+            else revocation_route(provider)
+            if route.path == "/revoke"
+            else authorization_server_metadata_route(route)
+            if route.path == "/.well-known/oauth-authorization-server"
+            else route
+            for route in auth_routes
+        ]
 
         resource_routes = create_protected_resource_routes(
             resource_url=AnyHttpUrl(f"{base_url}/mcp"),
@@ -606,7 +736,10 @@ def get_mcp_oauth_app():
 
         from mcp_server.oauth_registration_limit import RegistrationLimit
 
-        app = Starlette(routes=auth_routes + resource_routes)
+        extra_routes = _mounted_well_known_routes(
+            base_url, auth_routes, resource_routes
+        )
+        app = Starlette(routes=auth_routes + resource_routes + extra_routes)
         for route in auth_routes:
             if route.path == "/register":
                 route.app = _OAuthRegistrationJSONErrorMiddleware(route.app)
@@ -665,6 +798,34 @@ async def mcp_streamable_with_auth(scope, receive, send):
             await sync_to_async(close_old_connections)()
 
 
+# The only request headers authentication reads. No other header is decoded,
+# so bytes in an unrelated header cannot fail the request.
+_AUTH_HEADER_NAMES = (
+    b"authorization",
+    b"x-api-key",
+    b"x-secret-key",
+    b"x-workspace-id",
+    b"mcp-session-id",
+)
+
+
+def _read_auth_headers(scope) -> dict[str, str] | None:
+    """The headers authentication reads, or None if one is not valid UTF-8.
+
+    A value that does not decode is refused as sent, never re-encoded or read
+    another way, so it cannot come to match a different key or token.
+    """
+    raw: dict[bytes, bytes] = {}
+    for name, value in scope.get("headers", []):
+        if name in _AUTH_HEADER_NAMES:
+            # A repeated header keeps its last value.
+            raw[name] = value
+    try:
+        return {name.decode(): value.decode() for name, value in raw.items()}
+    except UnicodeDecodeError:
+        return None
+
+
 async def _mcp_streamable_with_auth(scope, receive, send):
     """ASGI middleware that authenticates every request before delegating to MCP.
 
@@ -675,9 +836,6 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     """
     from starlette.responses import Response as StarletteResponse
 
-    headers = dict(scope.get("headers", []))
-    headers_str = {k.decode(): v.decode() for k, v in headers.items()}
-
     method = scope.get("method", "GET")
 
     # Build WWW-Authenticate header for 401 responses (RFC 9728). Without an
@@ -685,8 +843,23 @@ async def _mcp_streamable_with_auth(scope, receive, send):
     www_auth = "Bearer"
     public_url = absolute_mcp_public_url()
     if public_url:
-        resource_metadata = f"{public_url}/.well-known/oauth-protected-resource/mcp"
+        resource_metadata = _protected_resource_metadata_url(public_url)
         www_auth = f'Bearer resource_metadata="{resource_metadata}"'
+
+    # A malformed auth header gets the wrong-key answer before any lookup, and
+    # never falls through to another auth method.
+    headers_str = _read_auth_headers(scope)
+    if headers_str is None:
+        response = StarletteResponse(
+            content='{"error":"invalid_token","error_description":"Invalid credentials"}',
+            status_code=401,
+            headers={
+                "Content-Type": "application/json",
+                "WWW-Authenticate": www_auth,
+            },
+        )
+        await response(scope, receive, send)
+        return
 
     # Authenticate every request (GET for session init, POST for tool calls, DELETE for cleanup)
     context = None
@@ -766,6 +939,7 @@ async def _mcp_streamable_with_auth(scope, receive, send):
             await response(scope, receive, send)
             return
 
+    _request_session_id.set(headers_str.get("mcp-session-id") or None)
     logger.debug(
         "mcp_request_authenticated",
         method=method,
