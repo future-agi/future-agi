@@ -172,13 +172,19 @@ def _user_session_cache_keys(user_id, token_rows):
     return keys
 
 
-def revoke_user_sessions_in_atomic(user_id):
+def revoke_user_sessions_in_atomic(user_id, *, organization_id=None):
     """Deactivate DB tokens and delete session cache keys inside an atomic block.
+
+    When ``organization_id`` is provided, only ``AuthToken`` rows scoped to that
+    organization are deactivated and evicted, while user-level membership cache
+    keys are still cleared so access changes take effect immediately.
 
     Raises ``SessionCacheUnavailableError`` if the session cache cannot be
     updated so the caller's transaction rolls back and fails closed.
     """
     user_tokens = AuthToken.objects.filter(user_id=user_id, is_active=True)
+    if organization_id is not None:
+        user_tokens = user_tokens.filter(scoped_organization_id=organization_id)
     token_rows = list(user_tokens.values_list("id", "auth_type"))
     keys = _user_session_cache_keys(user_id, token_rows)
     user_tokens.update(is_active=False)
@@ -192,22 +198,8 @@ def revoke_user_sessions_in_atomic(user_id):
         ) from exc
 
 
-def clear_user_redis_cache(user_id, *, fail_closed: bool = False):
-    """
-    Clear all Redis cache entries for a user (access tokens and refresh tokens)
-    This ensures immediate logout when user is deleted or deactivated.
-
-    When ``fail_closed`` is True, raises ``SessionCacheUnavailableError`` if
-    the session cache cannot be cleared so callers can roll back or refuse
-    the membership change.
-    """
-    try:
-        revoke_user_sessions_in_atomic(user_id)
-    except SessionCacheUnavailableError:
-        if fail_closed:
-            raise
-        return False
-
+def revalidate_user_sockets_best_effort(user_id) -> bool:
+    """Notify open sockets for ``user_id`` to recheck tokens and membership."""
     try:
         # Once this commits, every open socket of the user rechecks its token,
         # whichever organization it is bound to, and one opened with a retired
@@ -224,6 +216,26 @@ def clear_user_redis_cache(user_id, *, fail_closed: bool = False):
             "user_socket_revalidation_failed", user_id=str(user_id), error=str(e)
         )
         return False
+
+
+def clear_user_redis_cache(user_id, *, fail_closed: bool = False, organization_id=None):
+    """
+    Clear Redis cache entries for a user (access tokens and refresh tokens).
+    When ``organization_id`` is set, only tokens scoped to that organization
+    are retired so sessions in other organizations remain active.
+
+    When ``fail_closed`` is True, raises ``SessionCacheUnavailableError`` if
+    the session cache cannot be cleared so callers can roll back or refuse
+    the membership change.
+    """
+    try:
+        revoke_user_sessions_in_atomic(user_id, organization_id=organization_id)
+    except SessionCacheUnavailableError:
+        if fail_closed:
+            raise
+        return False
+
+    return revalidate_user_sockets_best_effort(user_id)
 
 
 def _is_active_org_owner(user, organization, legacy_owner_ids) -> bool:
