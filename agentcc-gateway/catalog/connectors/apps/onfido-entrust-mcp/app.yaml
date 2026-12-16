@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "onfido-entrust-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "Entrust Onfido MCP"
 description: "Run automated passport OCR, facial similarity, and fraud studio workflows via Onfido MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://documentation.onfido.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://documentation.onfido.com/"

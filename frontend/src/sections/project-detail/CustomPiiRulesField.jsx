@@ -31,7 +31,9 @@ const RULE_FIELDS = [
   },
 ];
 
-const CustomPiiRulesField = ({ control, errors }) => {
+// ``disabled`` is set for a user who cannot edit the project: the rules show,
+// but none can be added, changed or removed. The sample preview stays usable.
+const CustomPiiRulesField = ({ control, errors, disabled = false }) => {
   const { fields, append, remove } = useFieldArray({
     control,
     name: "piiCustomRules",
@@ -79,6 +81,7 @@ const CustomPiiRulesField = ({ control, errors }) => {
                   inputRef={ref}
                   size="small"
                   label={label}
+                  disabled={disabled}
                   sx={{ flex }}
                   inputProps={{
                     "aria-label": `Rule ${index + 1} ${aria}`,
@@ -93,6 +96,7 @@ const CustomPiiRulesField = ({ control, errors }) => {
           <IconButton
             size="small"
             aria-label={`Remove rule ${index + 1}`}
+            disabled={disabled}
             onClick={() => remove(index)}
             sx={{ mt: 0.5 }}
           >
@@ -104,7 +108,7 @@ const CustomPiiRulesField = ({ control, errors }) => {
         <Button
           size="small"
           variant="outlined"
-          disabled={atLimit}
+          disabled={disabled || atLimit}
           onClick={() => append({ name: "", regex: "", replacement: "" })}
         >
           Add rule
@@ -158,6 +162,7 @@ const CustomPiiRulesField = ({ control, errors }) => {
 CustomPiiRulesField.propTypes = {
   control: PropTypes.object.isRequired,
   errors: PropTypes.object,
+  disabled: PropTypes.bool,
 };
 
 export default CustomPiiRulesField;
