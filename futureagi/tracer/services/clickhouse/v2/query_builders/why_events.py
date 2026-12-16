@@ -1,5 +1,6 @@
-"""Read-only hourly ramps and reads for the prompt, model, eval and tool lanes
-of a change explanation, and the sample of eval rows a re-score reads.
+"""Read-only hourly ramps and reads for the prompt, model, agent (release),
+eval and tool lanes of a change explanation, and the sample of eval rows a
+re-score reads.
 
 Every span read is bounded by project, time window and one observation type
 (``'llm'``, or ``'tool'`` for the tool lane); the eval reads by the
@@ -107,6 +108,23 @@ def model_ramp_query(project_id, start, end) -> tuple[str, dict]:
         GROUP BY project_id, hour, observation_type, status, model, provider
     )
     GROUP BY hour, model, provider
+    ORDER BY hour{STATEMENT_BOUNDS}"""
+    return sql, bounded_params(project_id, start, end)
+
+
+def release_ramp_query(project_id, start, end) -> tuple[str, dict]:
+    """LLM spans per hour per release, over the window.
+
+    ``release`` is the spans' own low-cardinality column (schema 028/039),
+    written from ``langfuse.release``, ``release`` or ``service.version``, so
+    the read never touches the attribute maps. Spans with no release count
+    toward the hour's total under "".
+    """
+    sql = f"""
+    SELECT toStartOfHour(start_time) AS hour, release, count() AS n
+    FROM spans
+    WHERE {_LLM_SPANS}
+    GROUP BY hour, release
     ORDER BY hour{STATEMENT_BOUNDS}"""
     return sql, bounded_params(project_id, start, end)
 
