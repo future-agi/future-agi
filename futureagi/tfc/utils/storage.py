@@ -1677,8 +1677,27 @@ def _verify_own_storage_key_owner(object_key: str, organization_id: str) -> None
     )
 
 
+_DEFAULT_OWN_STORAGE_READ_TIMEOUT_SECONDS = 30.0
+
+
+def _apply_response_socket_timeout(response, remaining: float) -> None:
+    """Propagate remaining read budget to an underlying urllib3/HTTPResponse socket."""
+    fp = getattr(response, "_fp", None)
+    raw = getattr(fp, "fp", None)
+    sock = getattr(raw, "_sock", None) or getattr(
+        getattr(response, "_connection", None), "sock", None
+    )
+    settimeout = getattr(sock, "settimeout", None)
+    if callable(settimeout):
+        settimeout(remaining)
+
+
 def _read_own_storage_object(
-    file_url: str, bucket_name: str, *, organization_id: str | None = None
+    file_url: str,
+    bucket_name: str,
+    *,
+    organization_id: str | None = None,
+    total_timeout: float = _DEFAULT_OWN_STORAGE_READ_TIMEOUT_SECONDS,
 ) -> bytes:
     """Read a verified first-party object without making an HTTP request.
 
@@ -1690,6 +1709,8 @@ def _read_own_storage_object(
     """
     if not is_own_storage_url(file_url, bucket_name):
         raise ValueError("URL is not a trusted platform storage URL")
+    if total_timeout <= 0:
+        raise ValueError("total_timeout must be positive")
 
     object_key = extract_object_key(file_url, bucket_name)
     if not object_key:
@@ -1697,14 +1718,21 @@ def _read_own_storage_object(
     if organization_id is not None:
         _verify_own_storage_key_owner(object_key, organization_id)
 
+    deadline = time.monotonic() + total_timeout
     response = get_storage_client().get_object(bucket_name, object_key)
     chunks = []
     total = 0
     try:
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Storage media read time budget exceeded.")
+            _apply_response_socket_timeout(response, remaining)
             chunk = response.read(8192)
             if not chunk:
                 break
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Storage media read time budget exceeded.")
             total += len(chunk)
             if total > MAX_AUDIO_FILE_SIZE:
                 raise ValueError(
