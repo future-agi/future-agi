@@ -134,6 +134,22 @@ def is_session_revoked(connection, session_id=None, *, transport="stdio") -> boo
     return False
 
 
+def get_existing_session(connection, session_id, transport="stdio"):
+    """Return an existing non-revoked MCPSession without allocating a new row."""
+    parsed_id = _parse_session_uuid(session_id)
+    if parsed_id is None:
+        return None
+    return (
+        MCPSession.objects.filter(
+            pk=parsed_id,
+            connection=connection,
+            transport=transport,
+        )
+        .exclude(status="revoked")
+        .first()
+    )
+
+
 def get_or_create_session(connection, session_id=None, transport="stdio"):
     """Get or create an MCPSession.
 
@@ -232,6 +248,11 @@ def _create_session(connection, transport):
 
 def get_enabled_tools(connection):
     """Get the set of enabled tool names for a connection."""
+    if not getattr(connection, "is_active", True) or getattr(
+        connection, "deleted", False
+    ):
+        return set()
+
     from mcp_server.generated_registry import registry
 
     try:

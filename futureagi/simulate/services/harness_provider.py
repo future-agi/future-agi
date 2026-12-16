@@ -3936,7 +3936,10 @@ class HostedHarnessProvider:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
         from simulate.services.harness_agent_versions import _require_ready
-        from simulate.services.harness_fit import resolved_pairing
+        from simulate.services.harness_fit import (
+            is_chat_endpoint_agent,
+            resolved_pairing,
+        )
         from simulate.services.harness_releases import (
             _run_measurable,
             adaptation_payload,
@@ -4034,6 +4037,9 @@ class HostedHarnessProvider:
                 agent_version,
                 agent=agent,
                 credential_values=data.get("credential_values"),
+                # A self-hosted chat endpoint has no tools of its own; the world's
+                # tools stay unpaired and it is reached through its URL.
+                allow_empty_tools=is_chat_endpoint_agent(agent_version),
             )
             secret_values = resolved_secrets.secret_values
             payload = adaptation_payload(
