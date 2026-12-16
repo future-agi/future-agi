@@ -5,11 +5,6 @@
 // listed here until they move to Solar icons and the shared components.
 // Remove a file from this list when it is migrated. Do not add new files.
 module.exports = [
-  "src/components/traceDetail/SpanTreeTimeline.jsx",
-  "src/components/two-factor-enforcement/TwoFactorBanner.jsx",
-  "src/sections/annotations/queues/annotate/annotate-end-screen.jsx",
-  "src/sections/annotations/queues/annotate/ReviewCandidates.jsx",
-  "src/sections/annotations/queues/components/add-to-queue-dialog.jsx",
   "src/sections/common/AddData/AddDataSheet.jsx",
   "src/sections/common/AddData/GenerateRowsDialog.jsx",
   "src/sections/common/AddData/KbChangesBanner.jsx",
