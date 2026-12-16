@@ -4523,17 +4523,46 @@ def _is_target_model_secret(alias: str) -> bool:
 
 
 def _model_hosts(
-    secrets_map: Mapping[str, Any], simulator_env: Mapping[str, Any]
+    secrets_map: Mapping[str, Any],
+    simulator_env: Mapping[str, Any],
+    payload: Mapping[str, Any] | None = None,
 ) -> tuple[str, ...]:
-    """The hosts the agent's model calls go to that the sandbox would not know as model APIs:
-    the platform's model gateway, and the host of any model base URL the agent declares."""
+    """The hosts the agent's model calls go to that the sandbox would not know as model
+    APIs: the platform's model gateway, and the host of any model base URL the agent
+    declares, in the run's resolved secrets, its non-secret environment values or the
+    agent's config.
+
+    Only hostnames, and only for measurement: nothing here widens what the sandbox may
+    reach.
+    """
+    payload = payload or {}
+    declared = (
+        secrets_map,
+        (payload.get("source") or {}).get("environment_values"),
+        (payload.get("agent") or {}).get("config"),
+    )
     hosts = {_hostname_from_url(simulator_env.get("AGENTCC_BASE_URL"))}
     hosts.update(
         _hostname_from_url(value)
-        for alias, value in secrets_map.items()
+        for values in declared
+        if isinstance(values, Mapping)
+        for alias, value in values.items()
         if _MODEL_BASE_URL_ALIAS.fullmatch(str(alias).upper())
     )
-    return tuple(sorted(host for host in hosts if host))
+    return tuple(
+        sorted({wire for host in hosts if host and (wire := _wire_host(host))})
+    )
+
+
+def _wire_host(host: str) -> str | None:
+    """The host as a request names it: an internationalized name as its IDNA A-label,
+    since the run's mark carries ASCII only, or None when it has no such form. One host
+    that cannot be written so is left out; it never costs the run its mark."""
+    try:
+        wire = host.encode("idna").decode("ascii").lower()
+    except UnicodeError:
+        return None
+    return wire if wire.isascii() and wire.isprintable() else None
 
 
 def _is_model_api_host(host: str) -> bool:
@@ -6918,7 +6947,9 @@ class HostedHarnessGateway:
                 max_egress_domains=self.client.max_egress_domains,
             )
         simulation_mark, mark_accepted = _simulation_mark(
-            job, export_plan, model_hosts=_model_hosts(all_secrets_map, simulator_env)
+            job,
+            export_plan,
+            model_hosts=_model_hosts(all_secrets_map, simulator_env, payload),
         )
         if not mark_accepted:
             # A guest must never get our key without the dictionary that says what to do
