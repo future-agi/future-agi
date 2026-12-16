@@ -46,8 +46,7 @@ logger = structlog.get_logger(__name__)
 PROBE_RATE = "10/min"
 
 CREDENTIAL_ID_REFUSED = (
-    "Stored credentials are not available here. Send the credential inline "
-    "as auth."
+    "Stored credentials are not available here. Send the credential inline as auth."
 )
 PROBE_URL_REFUSED = (
     "The MCP URL must be an http(s) URL. Link-local and cloud metadata "

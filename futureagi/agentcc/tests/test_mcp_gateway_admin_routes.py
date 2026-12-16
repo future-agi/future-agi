@@ -444,9 +444,7 @@ def test_approvals_list_names_requesters_and_deciders_of_the_organization(
     ]
 
 
-def test_approvals_list_does_not_take_names_from_the_gateway(
-    auth_client, organization
-):
+def test_approvals_list_does_not_take_names_from_the_gateway(auth_client, organization):
     row = _approval(
         organization,
         requested_by={"key_name": "Spoofed"},
@@ -860,7 +858,11 @@ def test_probe_leaves_a_host_that_does_not_resolve_to_the_gateway(
     assert probe.call_args.args[2] == {"url": url}
 
 
-@pytest.mark.parametrize("credential_id", [str(uuid.uuid4()), None, ""])
+# A fixed id: a value made at import differs per xdist worker, which then
+# collect different test ids.
+@pytest.mark.parametrize(
+    "credential_id", ["9b2f4c6e-3d1a-4e8b-a7c5-0f6d2e1b8a94", None, ""]
+)
 def test_probe_refuses_a_stored_credential(credential_id, auth_client, public_dns):
     payload = {"url": "https://mcp.example.test/mcp", "credential_id": credential_id}
     with _gateway("mcp_probe", returns=(200, PROBE_RESULT)) as probe:

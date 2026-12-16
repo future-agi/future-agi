@@ -44,7 +44,7 @@ class GatewayMCPServedToolIdentitySerializer(serializers.Serializer):
     platform = serializers.CharField()
     toolkit_slug = serializers.CharField(allow_blank=True)
     toolkit_name = serializers.CharField(allow_blank=True)
-    source = serializers.CharField(required=False, allow_blank=True)
+    source = serializers.CharField(required=False, allow_blank=True)  # type: ignore[assignment]
 
 
 class GatewayMCPServedToolPriceSerializer(serializers.Serializer):
