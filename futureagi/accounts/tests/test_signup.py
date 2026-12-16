@@ -1724,7 +1724,16 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
     def _issue(api_client, user):
         from django.core.cache import cache
 
-        cache.delete_many(["rate_limit_127.0.0.1", "rate_limit_requests_127.0.0.1"])
+        from accounts.views.signup import _password_reset_email_hash
+
+        email_hash = _password_reset_email_hash(user.email)
+        cache.delete_many(
+            [
+                "rate_limit_127.0.0.1",
+                "rate_limit_requests_127.0.0.1",
+                f"pw_reset:cooldown:{email_hash}",
+            ]
+        )
         with (
             patch("accounts.views.signup.is_oss", return_value=False),
             patch("accounts.services.password_reset.email_helper") as mail,
@@ -1807,24 +1816,51 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
         user.refresh_from_db()
         assert user.check_password(chosen)
 
-    def test_setting_an_invitation_password_retires_a_link(
-        self, api_client, user, second_user
-    ):
+    def test_setting_an_invitation_password_retires_a_link(self, api_client, user):
+        from django.utils import timezone
         from django.utils.encoding import force_bytes
         from django.utils.http import urlsafe_base64_encode
 
+        from accounts.authentication import generate_encrypted_message
+        from accounts.invite_tokens import invite_token_generator
+        from accounts.models.auth_token import (
+            PASSWORD_RESET_ORIGIN,
+            PASSWORD_RESET_PURPOSE,
+            AuthToken,
+            AuthTokenType,
+        )
         from accounts.models.organization_invite import OrganizationInvite
         from tfc.constants.levels import Level
 
-        token = self._issue(api_client, second_user)
+        invited = User.objects.create(
+            email="invited-retire-link@example.com",
+            name="Invited Retire",
+            organization=user.organization,
+            invited_by=user,
+            is_active=False,
+        )
+        reset_row = AuthToken.objects.create(
+            user=invited,
+            auth_type=AuthTokenType.ACCESS.value,
+            is_active=True,
+            last_used_at=timezone.now(),
+            auth_origin=PASSWORD_RESET_ORIGIN,
+        )
+        token = generate_encrypted_message(
+            {
+                "user_id": str(invited.id),
+                "id": str(reset_row.id),
+                "purpose": PASSWORD_RESET_PURPOSE,
+            }
+        )
         OrganizationInvite.objects.create(
             organization=user.organization,
-            target_email=second_user.email,
+            target_email=invited.email,
             invited_by=user,
             level=Level.MEMBER,
         )
-        uid = urlsafe_base64_encode(force_bytes(second_user.pk))
-        invitation = default_token_generator.make_token(second_user)
+        uid = urlsafe_base64_encode(force_bytes(invited.pk))
+        invitation = invite_token_generator.make_token(invited)
         chosen = "Invitation-Synthetic-Pass-7319!"
         accepted = api_client.post(
             f"/accounts/accept-invitation/{uid}/{invitation}/",
@@ -1833,9 +1869,9 @@ class TestPasswordResetConfirmAcceptsOnlyResetLinks:
         )
         assert accepted.status_code == 200, accepted.content
 
-        assert self._confirm(api_client, second_user, token).status_code == 403
-        second_user.refresh_from_db()
-        assert second_user.check_password(chosen)
+        assert self._confirm(api_client, invited, token).status_code == 403
+        invited.refresh_from_db()
+        assert invited.check_password(chosen)
 
     def test_an_issued_reset_link_sets_the_password_once(self, api_client, user):
         from django.contrib.auth.hashers import check_password

@@ -16,6 +16,7 @@ from django.contrib.auth.hashers import check_password as real_check_password
 from django.contrib.auth.hashers import make_password as real_make_password
 from django.core.cache import cache
 from django.db import OperationalError
+from django.test import override_settings
 from django.utils import timezone
 from psycopg.errors import LockNotAvailable
 from rest_framework import status
@@ -277,6 +278,7 @@ def test_cloud_reset_enqueues_before_checking_the_account(
     )
     before = timezone.now()
     with (
+        override_settings(PASSWORD_RESET_ACCOUNT_COOLDOWN_SECONDS=0),
         patch("accounts.views.signup.is_oss", return_value=False),
         patch.object(send_password_reset_email, "apply_async") as enqueue,
         CaptureQueriesContext(connection) as queries,

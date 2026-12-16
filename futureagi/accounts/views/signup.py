@@ -1153,6 +1153,8 @@ def _check_and_record_password_reset_rate_limit(email: str) -> tuple[str | None,
         )
         return "cache_unavailable", email_hash
     return None, email_hash
+
+
 @swagger_auto_schema(
     method="post",
     request_body=PasswordResetInitiateRequestSerializer,
