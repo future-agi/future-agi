@@ -630,9 +630,10 @@ def plan_write(
             vapi_config["monitorPlan"] = monitor_plan
             vapi_public_changed = True
         elif vapi_incoming and not is_masked(vapi_incoming):
-            from simulate.services.agent_api_key_storage import encrypt_api_key
+            from simulate.services.agent_api_key_storage import require_persistent_key
 
-            vapi_secret = encrypt_api_key(vapi_incoming) or ""
+            require_persistent_key()
+            vapi_secret = vapi_incoming
             vapi_config = deepcopy(existing_vapi_config)
             monitor_plan = vapi_config.get("monitorPlan")
             monitor_plan = dict(monitor_plan) if isinstance(monitor_plan, dict) else {}
