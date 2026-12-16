@@ -1,5 +1,24 @@
 import { create } from "src/utils/zustand";
 
+// Matches the WidgetPosition defaults of the render_widget tool.
+const DEFAULT_WIDGET_POSITION = { row: 0, col: 0, colSpan: 6, rowSpan: 1 };
+
+// A widget after a Falcon update; each tab applies it to its own widgets (see
+// ImagineTab). An update changes only the fields it carries, so an absent
+// position keeps the stored one and a null position clears it. A position
+// update merges per key: the keys it does not send keep their stored values,
+// or take the tool's defaults when no position is stored.
+export const mergeWidgetUpdate = (widget, updates) => {
+  const next = { ...widget, ...updates };
+  if (updates.position) {
+    next.position = {
+      ...(widget.position ?? DEFAULT_WIDGET_POSITION),
+      ...updates.position,
+    };
+  }
+  return next;
+};
+
 // One analysis per saved view, trace and widget: two saved views can ask
 // different questions of the same widget id on the same trace.
 export const analysisKey = (savedViewId, traceId, widgetId) =>

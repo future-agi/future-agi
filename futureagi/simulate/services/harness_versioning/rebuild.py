@@ -1899,7 +1899,13 @@ def _validate(
     taken = _taken_at(nudge)
     if suite is None or environment_version is None or taken is None:
         return
-    paired = member_rows(locked, (suite.documents or {}).get("scenarios") or [])
+    documents = (suite.documents or {}).get("scenarios") or []
+    # A version that counts scenarios but keeps no documents for them (a backfill that
+    # lost its archive) pairs none: pairing its empty list would remove every row.
+    if documents or not suite.scenario_count:
+        paired = member_rows(locked, documents)
+    else:
+        paired = []
     # Only proofs made after the turn started count: no clock-skew allowance (Q1).
     _validation(
         suite, environment_version, proofs, paired, locked, taken + PROOF_CLOCK_SKEW

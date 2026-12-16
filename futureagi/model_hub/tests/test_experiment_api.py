@@ -1701,6 +1701,75 @@ class TestAddExperimentEvalView:
         assert resp.status_code == status.HTTP_400_BAD_REQUEST
         assert bad_id in str(resp.data)
 
+    def test_add_experiment_eval_maps_source_column_to_its_snapshot_copy(
+        self,
+        auth_client,
+        organization,
+        workspace,
+        dataset,
+        output_column,
+        eval_template,
+    ):
+        """A source dataset column the snapshot copied is stored as that copy."""
+        snapshot = Dataset.objects.create(
+            name="Snapshot Dataset 3",
+            organization=organization,
+            workspace=workspace,
+            source=DatasetSourceChoices.EXPERIMENT_SNAPSHOT.value,
+        )
+        snapshot_copy = Column.objects.create(
+            name=output_column.name,
+            dataset=snapshot,
+            data_type=output_column.data_type,
+            source=output_column.source,
+            source_id=str(output_column.id),
+        )
+        exp = ExperimentsTable.objects.create(
+            name="V2 Snapshot Experiment 3",
+            dataset=dataset,
+            snapshot_dataset=snapshot,
+            column=output_column,
+            status=StatusType.COMPLETED.value,
+        )
+        unknown_uuid = str(uuid.uuid4())
+        bad_payload = {
+            "name": "source-col-unknown-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {"output": str(output_column.id), "context": unknown_uuid}
+            },
+        }
+
+        resp = auth_client.post(
+            f"/model-hub/experiments/{exp.id}/add-eval/", bad_payload, format="json"
+        )
+        assert resp.status_code == status.HTTP_400_BAD_REQUEST
+        assert unknown_uuid in str(resp.data)
+        assert str(output_column.id) not in str(resp.data)
+
+        payload = {
+            "name": "source-col-eval",
+            "template_id": str(eval_template.id),
+            "config": {
+                "mapping": {
+                    "output": str(output_column.id),
+                    "context": "prompt_chain",
+                }
+            },
+        }
+        with patch("model_hub.views.experiments.ExperimentRunner"):
+            resp = auth_client.post(
+                f"/model-hub/experiments/{exp.id}/add-eval/", payload, format="json"
+            )
+
+        assert resp.status_code == status.HTTP_200_OK, resp.data
+        metric = UserEvalMetric.objects.get(
+            name="source-col-eval", source_id=str(exp.id)
+        )
+        assert metric.dataset_id == snapshot.id
+        assert metric.config["mapping"]["output"] == str(snapshot_copy.id)
+        assert metric.config["mapping"]["context"] == "prompt_chain"
+
     def test_add_experiment_eval_save_as_template_bad_column_saves_no_template(
         self,
         auth_client,

@@ -16,6 +16,7 @@ from simulate.serializers.response.call_execution import (
 )
 from simulate.utils.recording_visibility import call_recordings_kept
 from simulate.utils.session_comparison import (
+    SessionOutOfScopeError,
     fetch_baseline_trace_recordings,
     fetch_comparison_metrics,
     fetch_comparison_recordings,
@@ -198,6 +199,12 @@ class SessionComparisonChatSimView(APIView):
                         baseline_id,
                         project_id=project_id,
                     )
+                except SessionOutOfScopeError as exc:
+                    if baseline_type == "intent_session":
+                        raise ValidationError(
+                            "No session ID found for comparison"
+                        ) from exc
+                    return self._gm.not_found("Session not found")
                 except ValueError as exc:
                     # An intent ID that names no session in scope, or a session
                     # with no recorded duration, such as a trace ID that a replay

@@ -178,7 +178,7 @@ const JSON_VALUE_SCHEMA = z.lazy(() =>
     z.boolean(),
     z.null(),
     z.array(JSON_VALUE_SCHEMA),
-    z.record(JSON_VALUE_SCHEMA),
+    z.record(z.string(), JSON_VALUE_SCHEMA),
   ]),
 );
 
@@ -299,7 +299,7 @@ function schemaToZod(schema, options = {}) {
       break;
     case "string":
       compiled = z.string();
-      if (schema.format === "uuid") compiled = compiled.uuid();
+      if (schema.format === "uuid") compiled = z.guid();
       if (typeof schema.pattern === "string")
         compiled = compiled.regex(new RegExp(schema.pattern));
       if (Number.isInteger(schema.minLength))
@@ -340,12 +340,12 @@ function objectSchemaToZod(schema, { multipart, ...options }) {
 
   if (!keys.length) {
     if (additionalProperties && typeof additionalProperties === "object") {
-      return z.record(schemaToZod(additionalProperties, options));
+      return z.record(z.string(), schemaToZod(additionalProperties, options));
     }
     if (additionalProperties === false) {
       return z.object({}).strict();
     }
-    return z.record(z.any());
+    return z.record(z.string(), z.any());
   }
 
   const shape = Object.fromEntries(
