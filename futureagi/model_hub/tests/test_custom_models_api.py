@@ -157,6 +157,7 @@ class CustomModelsAPITestCase(APITestCase):
 
     def tearDown(self):
         """Clean up workspace context after each test."""
+        self.client.stop_workspace_injection()
         self._model_volume_patcher.stop()
         clear_workspace_context()
 
@@ -477,7 +478,7 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
                 "output_token_cost": 0,
                 "config_json": {
                     "key": "sk-local",
-                    "api_base": "http://llm.internal:8000/v1",
+                    "api_base": "https://llm.example.test/v1",
                 },
             },
             format="json",
@@ -1024,7 +1025,7 @@ class TestCustomModelsCreateView(CustomModelsAPITestCase):
             "output_token_cost": 0.0,
             "config_json": {
                 "key": "not-needed",
-                "api_base": "http://localhost:8000/v1",
+                "api_base": "https://llm.example.test/v1",
             },
         }
 
@@ -1586,8 +1587,8 @@ class TestEditCustomModelView(CustomModelsAPITestCase):
 
         def mutate_validation_config(model_name, api_key, provider):
             del model_name, provider
-            api_key["config_json"].pop("api_base")
-            api_key["config_json"].pop("headers")
+            api_key.pop("api_base")
+            api_key.pop("headers")
             return "ok"
 
         mock_validate.side_effect = mutate_validation_config

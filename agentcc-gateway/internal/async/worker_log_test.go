@@ -132,3 +132,39 @@ func TestJobResponseErrorOmitsProviderCredential(t *testing.T) {
 		t.Errorf("the served error lost its detail: code=%q status=%d", served.Code, served.Status)
 	}
 }
+
+func TestWorkerLogAndStoredErrorOmitRequestOrgSecret(t *testing.T) {
+	orgKey := "async-org-unshaped-secret-" + strings.Repeat("7", 16)
+	buf := captureDebugLog(t)
+
+	s := NewStore()
+	s.Put(&Job{
+		ID:      "org-secret-job",
+		Status:  StatusQueued,
+		Request: &models.ChatCompletionRequest{Model: "test"},
+		Exec: func(ctx context.Context) (*Execution, error) {
+			models.AddContextLogSecrets(ctx, orgKey)
+			return &Execution{Provider: "fixture"}, errors.New("upstream rejected org key " + orgKey)
+		},
+	})
+	w := NewWorker(s, WorkerConfig{MaxWorkers: 1})
+	w.processJob("org-secret-job")
+
+	out := buf.String()
+	if !strings.Contains(out, "async job failed") {
+		t.Fatal("failure line missing from log output")
+	}
+	if strings.Contains(out, orgKey) {
+		t.Error("request org secret reached async worker log")
+	}
+	job := s.Get("org-secret-job")
+	if job == nil || job.Error == nil {
+		t.Fatal("job recorded no error")
+	}
+	if strings.Contains(job.Error.Message, orgKey) {
+		t.Error("request org secret reached stored async job error")
+	}
+	if !strings.Contains(job.Error.Message, "upstream rejected org key") {
+		t.Errorf("stored async job error lost diagnosis: %q", job.Error.Message)
+	}
+}

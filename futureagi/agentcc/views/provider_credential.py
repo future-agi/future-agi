@@ -1,3 +1,4 @@
+import re
 from http import HTTPStatus
 
 import requests as http_requests
@@ -7,11 +8,11 @@ from django.http import Http404
 from django.utils import timezone
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import SAFE_METHODS, IsAuthenticated
 from rest_framework.viewsets import ModelViewSet
 from urllib3.exceptions import ReadTimeoutError
 
-from agentcc.models.org_config import AgentccOrgConfig
+from accounts.permissions import RefusesSupportSession
 from agentcc.models.provider_credential import AgentccProviderCredential
 from agentcc.permissions import (
     GatewaySettingsWritePermissionMixin,
@@ -35,6 +36,7 @@ from agentcc.services.config_push import (
     error_log_fields,
     extra_config_secret_fallback,
     kept_extra_config_secrets,
+    lock_org_payload,
     measure_org_payload,
     provider_write_error,
     push_org_config,
@@ -44,6 +46,8 @@ from agentcc.services.credential_manager import (
     secret_keys_in,
     without_secret_keys,
 )
+from agentcc.services.guardrail_sync import push_active_org_config
+from agentcc.services.org_config_service import get_or_create_org_config
 from agentcc.services.url_safety import (
     PROVIDER_PRIVATE_URL_ERROR,
     PROVIDER_URL_ERROR,
@@ -74,11 +78,31 @@ _BLOCKED_CONNECTION_ERROR = "Connection to private address blocked"
 
 _RAW_KEY_NEEDS_BASE_URL = "base_url is required to fetch models with an api_key."
 
-# The listing errors whose text is shown: the URL checks' fixed messages,
-# which carry no part of the URL or key.
+_INVALID_CREDENTIAL_FORMAT_ERROR = "Invalid credential format."
+_HEADER_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+# The listing errors whose text is shown: fixed messages that carry no part of
+# the URL or credential value.
 _LISTING_URL_ERRORS = frozenset(
-    {PROVIDER_URL_ERROR, PROVIDER_PRIVATE_URL_ERROR, _BLOCKED_CONNECTION_ERROR}
+    {
+        PROVIDER_URL_ERROR,
+        PROVIDER_PRIVATE_URL_ERROR,
+        _BLOCKED_CONNECTION_ERROR,
+        _INVALID_CREDENTIAL_FORMAT_ERROR,
+    }
 )
+
+
+def _validate_header_api_key(api_key: object) -> None:
+    """Reject keys unsafe to send in an HTTP header before any network call."""
+    if (
+        not isinstance(api_key, str)
+        or not api_key
+        or api_key != api_key.strip()
+        or _HEADER_CONTROL_CHARS_RE.search(api_key) is not None
+    ):
+        raise ValueError(_INVALID_CREDENTIAL_FORMAT_ERROR)
+
 
 # Google answers an invalid key with 400 and the reason API_KEY_INVALID, not
 # with 401 or 403.
@@ -203,10 +227,14 @@ class AgentccProviderCredentialViewSet(
     def get_permissions(self):
         # Every change needs the organization role
         # GatewaySettingsWritePermissionMixin asks for, checked first; these
-        # writes also need an organization Owner or Admin.
+        # writes also need an organization Owner or Admin. Support sessions
+        # may not perform writes.
         permissions = list(super().get_permissions())
         if self.action in self._ADMIN_WRITE_ACTIONS:
             permissions.append(IsOrgGatewayAdmin())
+        request = getattr(self, "request", None)
+        if request is not None and request.method not in SAFE_METHODS:
+            permissions.append(RefusesSupportSession())
         return permissions
 
     def get_queryset(self):
@@ -298,6 +326,7 @@ class AgentccProviderCredentialViewSet(
             encrypted = CredentialManager.encrypt(data["credentials"])
 
             with transaction.atomic():
+                lock_org_payload(org.id)
                 before = measure_org_payload(org.id)
                 credential = AgentccProviderCredential.no_workspace_objects.create(
                     organization=org,
@@ -370,6 +399,7 @@ class AgentccProviderCredentialViewSet(
                 return self._gm.bad_request(str(e))
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 instance = self._lock_scoped(scoped)
                 serializer = AgentccProviderCredentialUpdateSerializer(
                     instance, data=request.data
@@ -463,10 +493,13 @@ class AgentccProviderCredentialViewSet(
 
     def destroy(self, request, *args, **kwargs):
         try:
-            instance = self.get_object()
-            instance.deleted = True
-            instance.deleted_at = timezone.now()
-            instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
+            scoped = self.get_object()
+            with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
+                instance = self._lock_scoped(scoped)
+                instance.deleted = True
+                instance.deleted_at = timezone.now()
+                instance.save(update_fields=["deleted", "deleted_at", "updated_at"])
             # Never refused: removing a provider only shrinks the config. The
             # push reports it not synced while the organization is still over
             # its size limit, or the last bulk sync left it out.
@@ -492,6 +525,7 @@ class AgentccProviderCredentialViewSet(
                 )
 
             with transaction.atomic():
+                lock_org_payload(scoped.organization_id)
                 # Checked on the row as it is now, not as first read, and on
                 # the values as sent: an older mask can end in a space or
                 # line break that trimming would take away.
@@ -741,6 +775,8 @@ class AgentccProviderCredentialViewSet(
         if api_format == "azure":
             return []
 
+        _validate_header_api_key(api_key)
+
         timeout = (3.05, 15)  # Connect, then read (seconds).
 
         # Validate user-supplied base_url and use safe session to prevent SSRF
@@ -829,7 +865,7 @@ class AgentccProviderCredentialViewSet(
             )
             resp = http.get(
                 url,
-                params={"key": api_key},
+                headers={"x-goog-api-key": api_key},
                 timeout=timeout,
             )
             resp.raise_for_status()
@@ -893,14 +929,9 @@ class AgentccProviderCredentialViewSet(
     def _push_config_to_gateway(self, org):
         """Returns True if gateway was updated, False if push failed."""
         try:
-            config = AgentccOrgConfig.no_workspace_objects.filter(
-                organization=org, is_active=True, deleted=False
-            ).first()
-            if not config:
-                config = AgentccOrgConfig.no_workspace_objects.create(
-                    organization=org, version=1, is_active=True
-                )
-            return push_org_config(str(org.id), config)
+            get_or_create_org_config(org)
+            synced, _ = push_active_org_config(org, push_org_config)
+            return synced
         except Exception as e:
             logger.warning(
                 "config_push_failed", org_id=str(org.id), **error_log_fields(e)

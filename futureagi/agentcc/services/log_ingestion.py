@@ -297,11 +297,11 @@ def _compute_cost(entry):
     ):
         return 0
 
-    # The gateway recorded what the provider itself said the request cost.
-    # That is the cost even when it is 0 (free tiers exist), so it is never
-    # re-priced from the catalogue below.
+    # The gateway recorded an authoritative cost from org custom pricing or the
+    # provider's own response. That is the cost even when it is 0 (custom zero
+    # rates and free tiers exist), so it is never re-priced from the catalogue.
     if (
-        metadata.get("cost_source") == "provider_reported"
+        metadata.get("cost_source") in {"org_custom", "provider_reported"}
         and isinstance(gateway_cost, (int, float))
         and not isinstance(gateway_cost, bool)
         and math.isfinite(gateway_cost)
@@ -310,7 +310,8 @@ def _compute_cost(entry):
         return gateway_cost
 
     try:
-        if gateway_cost and Decimal(str(gateway_cost)) > 0:
+        parsed_cost = Decimal(str(gateway_cost))
+        if parsed_cost.is_finite() and parsed_cost > 0:
             return gateway_cost
     except (InvalidOperation, TypeError):
         pass
@@ -835,6 +836,7 @@ def _ingest_org_logs(org, logs):
         AgentccAPIKey.no_workspace_objects.filter(
             organization=org,
             gateway_key_id__in=api_key_ids,
+            status=AgentccAPIKey.ACTIVE,
         ).update(last_used_at=now)
 
     return len(objects)
@@ -904,15 +906,18 @@ def _group_by_org(logs):
         )
     key_ids = {_entry_key_id(entry) for entry in entries} - {""}
     key_orgs: dict[str, dict[str, Organization]] = {}
-    # The orgs of every live (not deleted) key with each id. Live ids are
-    # unique, so more than one org for an id is ambiguous and never used.
-    for api_key in AgentccAPIKey.no_workspace_objects.filter(
-        gateway_key_id__in=key_ids
-    ).select_related("organization"):
-        if api_key.organization:
-            key_orgs.setdefault(api_key.gateway_key_id, {})[
-                str(api_key.organization_id)
-            ] = api_key.organization
+    # The orgs of every live active (non-revoked, non-expired, non-deleted) key
+    # with each id. Live ids are unique, so more than one org for an id is
+    # ambiguous and never used.
+    if key_ids:
+        for api_key in AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=key_ids,
+            status=AgentccAPIKey.ACTIVE,
+        ).select_related("organization"):
+            if api_key.organization:
+                key_orgs.setdefault(api_key.gateway_key_id, {})[
+                    str(api_key.organization_id)
+                ] = api_key.organization
 
     metadata_org_ids = {
         _metadata_org_id(entry)
@@ -983,14 +988,15 @@ def _entry_key_id(entry):
 
     The key the gateway authenticated (``auth_key_id``) comes first, then
     ``api_key_id``; a field that is absent or empty text is passed over. Only
-    text is a key id: any other value in the first field set, even 0 or an
-    empty list, marks the entry malformed rather than falling through.
+    NUL-free text is a key id: any non-string or NUL-containing value in the
+    first field set, even 0 or an empty list, marks the entry malformed rather
+    than falling through.
     """
     for field in ("auth_key_id", "api_key_id"):
         key_id = entry.get(field)
         if key_id is None or key_id == "":
             continue
-        return key_id if isinstance(key_id, str) else None
+        return key_id if isinstance(key_id, str) and "\x00" not in key_id else None
     return ""
 
 

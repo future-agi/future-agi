@@ -266,9 +266,11 @@ func main() {
 	}
 
 	// Create RBAC plugin.
+	var rbacPlugin *rbacplugin.Plugin
 	if cfg.RBAC.Enabled {
 		rbacStore := rbac.NewStore(cfg.RBAC)
-		plugins = append(plugins, rbacplugin.New(rbacStore, true))
+		rbacPlugin = rbacplugin.New(rbacStore, true)
+		plugins = append(plugins, rbacPlugin)
 		slog.Info("rbac enabled",
 			"roles", len(cfg.RBAC.Roles),
 			"teams", len(cfg.RBAC.Teams),
@@ -403,6 +405,11 @@ func main() {
 		cachePlugin.SetTenantStore(tenantStore)
 		if guardrailPlugin != nil {
 			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
+		if rbacPlugin != nil {
+			cachePlugin.SetHitPermissionChecker(func(ctx context.Context, rc *models.RequestContext, servedModel, servedProvider string) bool {
+				return rbacPlugin.CheckHop(ctx, rc, servedProvider, servedModel) == nil
+			})
 		}
 
 		if cfg.Cache.Semantic.Enabled {
@@ -1200,18 +1207,37 @@ func (s *spendSeeder) run() {
 	start := logspool.SummaryPeriodStart(summary, period, time.Now())
 	summary = logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start)
 	seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period, summary)
-	s.seedOtherPeriods(period)
+	s.seedOtherPeriods(period, spooled)
 	markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
 }
 
-// seedOtherPeriods seeds the node's levels that count over a period other than
-// the default, each from a summary read for that period. A read that fails
-// is warned about and leaves those levels counting from zero.
-func (s *spendSeeder) seedOtherPeriods(defaultPeriod string) {
-	if s.tracker == nil {
-		return
+// seedOtherPeriods seeds node and tenant budget levels that count over a period
+// other than the default, reading each distinct non-default period once from
+// the control plane. A read that fails is warned about and leaves those levels
+// counting from zero.
+func (s *spendSeeder) seedOtherPeriods(defaultPeriod string, spooled *logspool.Raw) {
+	seen := map[string]bool{defaultPeriod: true}
+	var periods []string
+	addPeriod := func(p string) {
+		if p == "" || seen[p] {
+			return
+		}
+		seen[p] = true
+		periods = append(periods, p)
 	}
-	for _, p := range s.tracker.OtherSeedPeriods() {
+	if s.tracker != nil {
+		for _, p := range s.tracker.OtherSeedPeriods() {
+			addPeriod(p)
+		}
+	}
+	if s.budgetPlugin != nil && s.tenantStore != nil {
+		for orgID := range s.tenantStore.GetAll() {
+			for _, p := range s.budgetPlugin.OrgBudgetPeriods(orgID) {
+				addPeriod(p)
+			}
+		}
+	}
+	for _, p := range periods {
 		if s.stopped() {
 			return
 		}
@@ -1222,8 +1248,18 @@ func (s *spendSeeder) seedOtherPeriods(defaultPeriod string) {
 			slog.Warn("spend seed: the summary for another budget period could not be read; its levels count from zero", "period", p, "default_period", defaultPeriod, "error", err)
 			continue
 		}
-		if summary != nil {
+		if summary == nil {
+			continue
+		}
+		start := logspool.SummaryPeriodStart(summary, p, time.Now())
+		summary = logspool.Merge(summary, spooledRaw(spooled).Spend(p, start), p, start)
+		if s.tracker != nil {
 			seedNodeTracker(s.tracker, p, summary)
+		}
+		if s.budgetPlugin != nil {
+			for orgID := range summary.Orgs {
+				s.budgetPlugin.SeedOrgFromSummary(orgID, summary)
+			}
 		}
 	}
 }
@@ -1458,7 +1494,7 @@ func (s *spendSeeder) retrySeedSummary(period string, spooled *logspool.Raw, bac
 			start := logspool.SummaryPeriodStart(summary, period, time.Now())
 			seedSummary(cfg, tenantStore, budgetPlugin, tracker, redisBudgetStore, period,
 				logspool.Merge(summary, spooledRaw(spooled).Spend(period, start), period, start))
-			s.seedOtherPeriods(period)
+			s.seedOtherPeriods(period, spooled)
 			markSpendSeeded(budgetPlugin, len(summary.Orgs), attempt)
 			return
 		}

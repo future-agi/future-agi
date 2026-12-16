@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "equifax-commercial"
-version: "1.0.0"
+version: "1.0.1"
 name: "Equifax Commercial"
 description: "Commercial credit risk scoring, small business financial exchange data, and income verification API."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.equifax.com/"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.equifax.com/"

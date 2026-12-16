@@ -517,7 +517,11 @@ class TestEvalOrchestratorMCPRecheck:
             connector.id,
             connector.organization_id,
             "remember",
-            (connector.server_url, connector.transport),
+            (
+                connector.server_url,
+                connector.transport,
+                mcp_proxy.MCPConnectorProxy._credential_fingerprint(connector),
+            ),
         )
         assert outcome["result"] == {"is_error": True, "content": "Attempt cancelled"}
         assert scripted_server.calls == []
@@ -638,7 +642,7 @@ class TestEvalOrchestratorMCPRecheck:
             workspace=None, organization=None, user=user, no_workspace_access=False
         ):
             connector = _make_connector(user, workspace)
-            orchestrator = _make_orchestrator(user, None, organization=org)
+            orchestrator = _make_orchestrator(user, workspace, organization=org)
             first = orchestrator._tool_call_mcp("remember", {"value": MARKER})
             assert first["result"]["content"] == "stored"
 

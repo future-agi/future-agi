@@ -113,6 +113,18 @@ def test_skill_tool_names_are_loaded():
     assert {"evaluate_with_agent", "get_dashboard"} <= names
 
 
+def test_skill_render_widget_is_offered_only_in_imagine_mode():
+    class Skill:
+        tool_names = ["render_widget", "get_dashboard"]
+
+    general = _names(load_tools_for_mode("general", active_skill=Skill()))
+    imagine = _names(load_tools_for_mode("imagine", active_skill=Skill()))
+
+    assert "render_widget" not in general
+    assert "get_dashboard" in general
+    assert "render_widget" in imagine
+
+
 def test_simulation_can_actually_be_executed():
     """The environment flow is reachable end to end in the modes that serve it.
 
@@ -203,8 +215,14 @@ def test_epoch_tools_follow_the_plan_entitlement(monkeypatch, entitled):
         "list_skills",
         "list_datasets",
     } <= names
-    # One check per load, for the caller's organization.
-    assert checked == [("fix_my_agent", str(organization.id))]
+    # One check per relevant feature per load, for the caller's organization.
+    org_id = str(organization.id)
+    assert set(checked) == {
+        ("error_feed", org_id),
+        ("fix_my_agent", org_id),
+        ("optimization", org_id),
+    }
+    assert len(checked) == len(set(checked))
 
 
 def test_entitled_tools_are_hidden_without_an_organization(monkeypatch):

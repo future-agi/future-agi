@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "mews-pms"
-version: "1.0.0"
+version: "1.0.1"
 name: "Mews Hospitality"
 description: "Automate hotel reservations, guest folios, keycard encoders, and room status in Mews PMS."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://mews-systems.gitbook.io/connector-api"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://mews-systems.gitbook.io/connector-api"

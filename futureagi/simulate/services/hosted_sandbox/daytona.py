@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import ipaddress
+import re
 import shlex
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
+from uuid import UUID
 
 from django.conf import settings
 
 from .base import (
     SandboxCapacityError,
+    SandboxCommandNotSentError,
     SandboxCommandRequest,
     SandboxConflictError,
     SandboxIsolationUnavailable,
@@ -19,6 +23,44 @@ from .base import (
     SandboxProviderUnavailableError,
     SandboxRuntimeProvider,
 )
+
+_DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+_ALLOWED_DOMAIN_PATTERN = re.compile(rf"^(?:\*\.)?(?:{_DNS_LABEL}\.)+{_DNS_LABEL}$")
+
+
+def _validate_daytona_allowed_domains(domains: tuple[str, ...]) -> tuple[str, ...]:
+    """Validate egress domain entries before comma-joining for Daytona."""
+    validated: list[str] = []
+    for raw in domains:
+        domain = raw.strip().lower().rstrip(".")
+        if not domain or "," in raw or domain != raw.lower().rstrip("."):
+            raise SandboxProviderConfigurationError(
+                f"invalid Daytona egress domain {raw!r}"
+            )
+        is_wildcard = domain.startswith("*.")
+        host = domain[2:] if is_wildcard else domain
+        try:
+            ipaddress.ip_address(host)
+            is_ip = True
+        except ValueError:
+            is_ip = False
+        if is_ip:
+            if is_wildcard:
+                raise SandboxProviderConfigurationError(
+                    f"invalid Daytona egress domain {raw!r}"
+                )
+            validated.append(domain)
+            continue
+        if (
+            len(host) > 253
+            or not _ALLOWED_DOMAIN_PATTERN.fullmatch(domain)
+            or host.rsplit(".", 1)[-1].isdigit()
+        ):
+            raise SandboxProviderConfigurationError(
+                f"invalid Daytona egress domain {raw!r}"
+            )
+        validated.append(domain)
+    return tuple(validated)
 
 
 def _parse_retry_after(headers: Any) -> float | None:
@@ -86,26 +128,45 @@ class DaytonaToolboxProxy:
 
 
 class DaytonaProcessProxy(DaytonaToolboxProxy):
+    def recover_command_id(
+        self,
+        session_id: str,
+        _token: UUID,
+        *,
+        request_timeout: int,
+        legacy_others: Collection[str] | None = None,
+    ) -> str | None:
+        # Launch creates a dedicated session for its one entrypoint command, so a
+        # command submitted before recovery tokens existed is found the same way.
+        session = self.get_session(session_id, request_timeout=request_timeout)
+        return session.commands[0].id if session.commands else None
+
     def execute_session_command(
         self, session_id: str, request: SandboxCommandRequest
     ) -> Any:
         if request.require_isolation:
             raise SandboxIsolationUnavailable("provider cannot isolate")
 
-        from daytona import SessionExecuteRequest
+        try:
+            from daytona import SessionExecuteRequest
 
-        command = request.command
-        if request.env:
-            exports = " ".join(
-                f"{name}={shlex.quote(value)}"
-                for name, value in sorted(request.env.items())
+            command = request.command
+            if request.env:
+                exports = " ".join(
+                    f"{name}={shlex.quote(value)}"
+                    for name, value in sorted(request.env.items())
+                )
+                command = f"export {exports} && {command}"
+            daytona_request = SessionExecuteRequest(
+                command=command,
+                run_async=request.run_async,
+                suppress_input_echo=request.suppress_input_echo,
             )
-            command = f"export {exports} && {command}"
-        daytona_request = SessionExecuteRequest(
-            command=command,
-            run_async=request.run_async,
-            suppress_input_echo=request.suppress_input_echo,
-        )
+        except Exception as exc:
+            # Nothing was sent. The message is fixed: the command carries secrets.
+            raise SandboxCommandNotSentError(
+                "session command could not be built"
+            ) from exc
         return _call(
             self._toolbox.execute_session_command,
             session_id,
@@ -180,8 +241,13 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
         )
 
         ttl_minutes = max(1, (spec.ttl_seconds + 59) // 60)
+        allowed_domains = (
+            ()
+            if spec.unrestricted_egress
+            else _validate_daytona_allowed_domains(spec.allowed_domains)
+        )
         domain_allow_list = (
-            None if spec.unrestricted_egress else ",".join(spec.allowed_domains) or None
+            None if spec.unrestricted_egress else ",".join(allowed_domains) or None
         )
         common = {
             "language": "python",
