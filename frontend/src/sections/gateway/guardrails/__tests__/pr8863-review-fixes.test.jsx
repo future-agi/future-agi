@@ -138,7 +138,7 @@ describe("OME-1857: P2 gateway UI fixes", () => {
         trends: { isLoading: true },
       }),
     );
-    expect(withLatency.find((i) => i.label === "Avg latency")?.value).toBe("14ms");
+    expect(withLatency.find((i) => i.label === "Avg latency")?.value).toBe("14 ms");
 
     const withZero = guardrailTotalItems(
       guardrailTotals({
@@ -147,7 +147,7 @@ describe("OME-1857: P2 gateway UI fixes", () => {
         trends: { isLoading: true },
       }),
     );
-    expect(withZero.find((i) => i.label === "Avg latency")?.value).toBe("0ms");
+    expect(withZero.find((i) => i.label === "Avg latency")?.value).toBe("0 ms");
 
     const withoutSamples = guardrailTotalItems(
       guardrailTotals({

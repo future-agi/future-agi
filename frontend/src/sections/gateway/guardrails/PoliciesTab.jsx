@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import {
   Box,
   Button,
+  Divider,
   IconButton,
   ListItemIcon,
   Menu,
@@ -17,6 +18,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
+import { visuallyHidden } from "@mui/utils";
 import { enqueueSnackbar } from "notistack";
 import Iconify from "src/components/iconify";
 import StatusBadge from "src/components/status-badge";
@@ -32,6 +34,21 @@ import {
 } from "./hooks/useGuardrailPolicies";
 import PolicyDialog from "./PolicyDialog";
 import { DORMANT_POLICY_LABEL, isDormantPolicy } from "./policyStatus";
+
+// The design system's table: no box, 11/500 headers, 12 px values in the
+// secondary text colour, 36 px rows.
+const POLICY_TABLE_SX = {
+  "& .MuiTableCell-head": { fontSize: 11, lineHeight: "16px" },
+  "& .MuiTableCell-body": { py: 0 },
+};
+
+// "Dec 10, 2026": the date, short. The full time is in the cell's title.
+const updatedText = (iso) =>
+  new Date(iso).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 
 export default function PoliciesTab({ gatewayId }) {
   const {
@@ -148,15 +165,21 @@ export default function PoliciesTab({ gatewayId }) {
           }
         />
       ) : (
-        <Table size="small">
+        <Table size="small" sx={POLICY_TABLE_SX}>
           <TableHead>
             <TableRow sx={{ height: TABLE_HEADER_HEIGHT.default }}>
               <TableCell>Name</TableCell>
-              <TableCell>Keys</TableCell>
+              <TableCell align="right" sx={{ width: 88 }}>
+                Keys
+              </TableCell>
               <TableCell>Mode</TableCell>
-              <TableCell>Active</TableCell>
-              <TableCell>Updated</TableCell>
-              <TableCell align="right">Actions</TableCell>
+              <TableCell sx={{ width: 160 }}>Active</TableCell>
+              <TableCell sx={{ width: 140 }}>Updated</TableCell>
+              <TableCell align="right" sx={{ width: 56 }}>
+                <Box component="span" sx={visuallyHidden}>
+                  Actions
+                </Box>
+              </TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -167,21 +190,35 @@ export default function PoliciesTab({ gatewayId }) {
                 sx={{ height: ROW_HEIGHT.default }}
                 data-testid={`guardrail-policy-row-${policy.id}`}
               >
-                <TableCell>
-                  <Typography variant="s1">{policy.name}</Typography>
+                <TableCell
+                  sx={{ color: "text.primary", fontWeight: "fontWeightMedium" }}
+                >
+                  {policy.name}
                 </TableCell>
-                <TableCell>{policy.applied_keys?.length || 0}</TableCell>
+                <TableCell
+                  align="right"
+                  sx={{
+                    fontVariantNumeric: "tabular-nums",
+                    ...(!policy.applied_keys?.length && {
+                      color: "text.tertiary",
+                    }),
+                  }}
+                >
+                  {policy.applied_keys?.length || 0}
+                </TableCell>
+                {/* Mode is a setting: plain text. The table's filled badge
+                    is kept for status (a dormant policy). */}
                 <TableCell>
                   <Stack direction="row" alignItems="center" spacing={1}>
-                    <StatusBadge
-                      status={policy.mode}
-                      label={policy.mode === "monitor" ? "Monitor" : "Enforce"}
-                      role={policy.mode === "monitor" ? "info" : "warning"}
-                    />
+                    <span data-testid={`guardrail-policy-mode-${policy.id}`}>
+                      {policy.mode === "monitor" ? "Monitor" : "Enforce"}
+                    </span>
                     {policy.mode === "enforce" && (
                       <Typography
-                        variant="caption"
-                        color="text.secondary"
+                        component="span"
+                        typography="s2"
+                        color="text.tertiary"
+                        noWrap
                         data-testid={`guardrail-policy-route-scope-${policy.id}`}
                       >
                         Not enforceable on pass-through routes
@@ -208,10 +245,15 @@ export default function PoliciesTab({ gatewayId }) {
                     )}
                   </Stack>
                 </TableCell>
-                <TableCell>
-                  {policy.updated_at
-                    ? new Date(policy.updated_at).toLocaleString()
-                    : "—"}
+                <TableCell
+                  title={
+                    policy.updated_at
+                      ? new Date(policy.updated_at).toLocaleString()
+                      : undefined
+                  }
+                  sx={policy.updated_at ? undefined : { color: "text.tertiary" }}
+                >
+                  {policy.updated_at ? updatedText(policy.updated_at) : "—"}
                 </TableCell>
                 <TableCell align="right">
                   <IconButton
@@ -245,6 +287,7 @@ export default function PoliciesTab({ gatewayId }) {
           </ListItemIcon>
           Edit
         </MenuItem>
+        <Divider />
         <MenuItem
           onClick={() => {
             setDeleting(menu.policy);

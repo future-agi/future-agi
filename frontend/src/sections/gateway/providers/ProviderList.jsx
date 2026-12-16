@@ -17,10 +17,7 @@ import { enqueueSnackbar } from "notistack";
 import axios, { endpoints } from "src/utils/axios";
 import { useResponsive } from "src/hooks/use-responsive";
 import { typography } from "src/theme/typography";
-import {
-  ROW_HEIGHT as ROW_HEIGHTS,
-  TABLE_HEADER_HEIGHT,
-} from "src/theme/sizes";
+import { ROW_HEIGHT as ROW_HEIGHTS } from "src/theme/sizes";
 import { DIRECT_PROVIDER_CALL_NOTICE } from "src/components/custom-model-dropdown/KeysHelper";
 
 import {
@@ -238,7 +235,7 @@ function ActionsCell({ data, context }) {
 
   // MUI's MenuList clones its direct child for focus, so an item is the
   // menu's own child whenever it can be used (as Reload config is).
-  const adminItem = (label, icon, onClick, danger = false) => {
+  const adminItem = (label, icon, onClick) => {
     const item = (
       <MenuItem
         component="button"
@@ -246,9 +243,9 @@ function ActionsCell({ data, context }) {
         aria-label={`${label} provider ${data.name}`}
         onClick={pick(onClick)}
         disabled={!canWrite}
-        sx={{ width: "100%", ...(danger && { color: "error.main" }) }}
+        sx={{ width: "100%" }}
       >
-        <ListItemIcon sx={danger ? { color: "error.main" } : undefined}>
+        <ListItemIcon>
           <FaIcon name={icon} />
         </ListItemIcon>
         <ListItemText>{label}</ListItemText>
@@ -319,7 +316,7 @@ function ActionsCell({ data, context }) {
         </MenuItem>
         {adminItem("Edit", "edit", onEdit)}
         <Divider />
-        {adminItem("Remove", "delete", onRemove, true)}
+        {adminItem("Remove", "delete", onRemove)}
       </Menu>
     </Box>
   );
@@ -337,11 +334,9 @@ ActionsCell.propTypes = {
   }).isRequired,
 };
 
-// The design system's two-line row (src/theme/sizes.js), and plain-text
-// cells line-height'd to it so their text sits on the same centre line as
-// the rendered cells (logo, status, actions).
+// The design system's two-line row (src/theme/sizes.js): name over a meta
+// line. GatewayGrid hands the height to the theme, which centres the text.
 const ROW_HEIGHT = ROW_HEIGHTS.twoLine;
-const TEXT_CELL = { lineHeight: `${ROW_HEIGHT - 2}px` };
 const NUMERIC = { type: "rightAligned", maxWidth: 124, minWidth: 86 };
 
 export default function ProviderList({
@@ -448,7 +443,6 @@ export default function ProviderList({
           ? params.colDef.valueFormatter(params)
           : params.value;
         return {
-          ...TEXT_CELL,
           ...base,
           ...(figures && isQuietValue(shown) && { color: quiet }),
         };
@@ -679,7 +673,6 @@ export default function ProviderList({
                 setOpenId(event.data.id);
               }}
               rowHeight={ROW_HEIGHT}
-              headerHeight={TABLE_HEADER_HEIGHT.default}
               domLayout="autoHeight"
               height="auto"
               rowStyle={{ cursor: "pointer" }}

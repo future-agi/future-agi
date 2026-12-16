@@ -96,18 +96,6 @@ describe("Providers screen audit", () => {
     expect(column("actions").width).toBe(56);
   });
 
-  it("centres plain-text cells on the 48 px row", () => {
-    renderList();
-    for (const id of ["endpoint", "format", "models", "requests", "latency"]) {
-      const style = column(id).cellStyle({
-        value: 1,
-        colDef: column(id),
-        data: row,
-      });
-      expect(style.lineHeight).toBe("46px");
-    }
-  });
-
   it("mutes 0, — and No calls to tertiary; real figures keep the table colour", () => {
     renderList();
     const style = (id, value) =>

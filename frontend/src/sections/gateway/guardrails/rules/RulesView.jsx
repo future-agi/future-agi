@@ -1,5 +1,6 @@
 import React, { useCallback, useMemo, useState } from "react";
 import PropTypes from "prop-types";
+import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
@@ -16,6 +17,7 @@ import useCardLayout from "../../components/useCardLayout";
 import StackedCardsSkeleton from "../../components/StackedCardsSkeleton";
 import SegmentedFilter from "../../components/SegmentedFilter";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import InfoTip from "../../components/InfoTip";
 import { useGatewayAdmin } from "../../hooks/useGatewayAdmin";
 import { isStoredChecksMap } from "../../hooks/useConfigPatch";
 import { useGatewayConfig } from "../../providers/hooks/useGatewayConfig";
@@ -88,8 +90,11 @@ function useLastWeek() {
   }, []);
 }
 
-// Said when any rule reads the model's answer: which answers those checks
-// read, and what a block does to a stream.
+// Said when any rule reads the model's answer: one line on the page, and in
+// its tooltip which answers those checks read and what a block does to a
+// stream.
+const AFTER_LLM_SHORT =
+  "After LLM checks read the model's answer; a stream they can block starts once it passes.";
 const AFTER_LLM_NOTE =
   "After LLM checks read the text of the model's answer, not the prompt, on chat, completions, Anthropic Messages, Gemini and Responses requests, streamed or not. Other APIs' output (transcriptions, OCR, Assistants, Realtime) is not read. A stream that an After LLM check in block mode reads is held until the check passes, so its answer starts once it is complete; a blocked stream carries none of the answer and ends with the guardrail's error. A background Responses request is refused when an After LLM check would block it, as its answer never reaches the gateway.";
 
@@ -339,7 +344,6 @@ export default function RulesView({ gatewayId }) {
               getRowId={(params) => params.data.id}
               height="auto"
               domLayout="autoHeight"
-              rowHeight={52}
               onRowClicked={(event) => {
                 if (event.event?.target?.closest?.(`[${ROW_ACTION}]`)) return;
                 openRow(event.data);
@@ -353,9 +357,18 @@ export default function RulesView({ gatewayId }) {
             />
           )}
           {readsAnswer && (
-            <Typography typography="s3" color="text.secondary">
-              {AFTER_LLM_NOTE}
-            </Typography>
+            <Box
+              data-testid="after-llm-note"
+              sx={{ display: "flex", alignItems: "center", gap: 0.5 }}
+            >
+              <Typography typography="s2" color="text.secondary">
+                {AFTER_LLM_SHORT}
+              </Typography>
+              <InfoTip
+                title={AFTER_LLM_NOTE}
+                label="What After LLM checks read"
+              />
+            </Box>
           )}
           {!orgConfig.isLoading && (
             <PipelineSettings

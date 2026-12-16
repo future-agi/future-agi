@@ -9,8 +9,8 @@ import Typography from "@mui/material/Typography";
 import { paths } from "src/routes/paths";
 import { RouterLink } from "src/routes/components";
 
-import { GatewayStatusChip } from "../../components/frame";
 import GatewayAdminOnly from "../../components/GatewayAdminOnly";
+import InfoTip from "../../components/InfoTip";
 import { nodePipelineSentence } from "../../utils/guardrailPipeline";
 import RequestRoutesCard from "../RequestRoutesCard";
 
@@ -65,38 +65,52 @@ const SETTINGS_HREF = `${paths.dashboard.gateway.settings}/org-config`;
 // they are changed in Settings. The sentence is always the gateway's
 // default, which applies only to the checks in its own configuration.
 function NodePipelineRow({ node, stored }) {
+  // One line: the setting, its value as plain text (a setting, not a
+  // status), and the link to change it. The gateway's own default for the
+  // checks in its configuration is detail, kept in the tooltip.
   return (
     <Box
       role="group"
       aria-label="Fail-open and run mode"
       data-read-only=""
-      sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}
+      sx={{
+        display: "flex",
+        alignItems: { xs: "flex-start", sm: "center" },
+        flexDirection: { xs: "column", sm: "row" },
+        columnGap: 1,
+        rowGap: 0.5,
+      }}
     >
-      <Box
-        sx={{
-          display: "flex",
-          alignItems: { xs: "flex-start", sm: "center" },
-          flexDirection: { xs: "column", sm: "row" },
-          gap: 1,
-        }}
-      >
-        <Typography typography="s2" color="text.primary">
+      <Box sx={{ display: "flex", alignItems: "center", gap: 0.25 }}>
+        <Typography
+          typography="s1"
+          fontWeight="fontWeightMedium"
+          color="text.primary"
+        >
           Mode and fail open
         </Typography>
-        <GatewayStatusChip tone="neutral" label={storedChip(stored)} />
-        <Link
-          component={RouterLink}
-          href={SETTINGS_HREF}
-          typography="s2"
-          color="text.link"
-          underline="always"
-        >
-          Change in Settings
-        </Link>
+        <InfoTip
+          title={nodePipelineSentence(node)}
+          label="How this gateway runs its own checks"
+          data-testid="node-pipeline-sentence"
+        />
       </Box>
-      <Typography typography="s3" color="text.secondary">
-        {nodePipelineSentence(node)}
+      <Typography
+        typography="s1"
+        color="text.secondary"
+        data-testid="stored-pipeline"
+      >
+        {storedChip(stored)}
       </Typography>
+      <Link
+        component={RouterLink}
+        href={SETTINGS_HREF}
+        typography="s1"
+        color="text.link"
+        underline="always"
+      >
+        Change in Settings
+      </Link>
     </Box>
   );
 }
@@ -112,7 +126,7 @@ NodePipelineRow.propTypes = {
 const SECTION_SX = {
   display: "flex",
   flexDirection: "column",
-  gap: 1.5,
+  gap: 2,
   p: 2,
   border: "1px solid",
   borderColor: "divider",
@@ -186,7 +200,8 @@ export default function PipelineSettings({
       <Box
         sx={{
           display: "flex",
-          alignItems: "flex-start",
+          // The button lines up with the input, under the field's label.
+          alignItems: valid && isEmpty ? "flex-end" : "flex-start",
           gap: 1,
           flexWrap: "wrap",
         }}
@@ -214,11 +229,13 @@ export default function PipelineSettings({
           }}
           error={!valid}
           disabled={!canEdit}
+          // The placeholder already says an empty field uses the gateway
+          // default; the helper speaks only when there is more to say.
           helperText={
             valid
               ? isEmpty
-                ? `Using gateway default (${DEFAULT_TIMEOUT_MS} ms). Clear to restore default.`
-                : "A check that runs longer than this times out. Clear to use gateway default."
+                ? undefined
+                : "Clear to use the gateway default."
               : "Between 100 and 60000 ms, or leave empty for gateway default."
           }
           inputProps={{ min: 100, max: 60000, step: 100 }}
@@ -226,11 +243,14 @@ export default function PipelineSettings({
         />
         {onSaveTimeout && (
           <GatewayAdminOnly allowed={canEdit}>
+            {/* Beside the field, at the input's height, and only enabled
+                when the value changed. */}
             <Button
               variant="outlined"
+              size="small"
               disabled={!changed || busy || !canEdit}
               onClick={() => onSaveTimeout(parsed)}
-              sx={{ mt: 0.5 }}
+              sx={{ height: 32, ...(!(valid && isEmpty) && { mt: 3 }) }}
             >
               Save timeout
             </Button>
