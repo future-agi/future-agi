@@ -7,6 +7,7 @@ reads reach the storage client by key only for the active request or dataset
 organization. All records, keys, and audio bytes are synthetic.
 """
 
+import base64
 import io
 import json
 import uuid
@@ -676,13 +677,7 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
     agent_runs = []
 
     async def fake_agent_run(self, *args, **kwargs):
-        org = self.tool_context.organization if self.tool_context else None
-        agent_runs.append(
-            {
-                "org_id": str(org.id) if org is not None else None,
-                "file_images": kwargs.get("file_images"),
-            }
-        )
+        agent_runs.append({"file_images": kwargs.get("file_images")})
         verdict = json.dumps({"result": "Pass", "explanation": "clear audio"})
         self.final_turn_content = verdict
         return {
@@ -728,6 +723,7 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
     }
     try:
         env.storage_client.get_object.reset_mock()
+        env.api_logs.clear()
         agent_runs.clear()
         ok_resp = client.post(preview_url, preview_payload, format="json")
         assert ok_resp.status_code == status.HTTP_200_OK, ok_resp.content
@@ -739,9 +735,11 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
             env.bucket,
             env.active_rec_key,
         )
+        assert env.api_logs[-1]["org"].id == env.active_org.id
         assert len(agent_runs) == 1
-        assert agent_runs[0]["org_id"] == str(env.active_org.id)
-        assert agent_runs[0]["file_images"][0]["type"] == "input_audio"
+        preview_block = agent_runs[0]["file_images"][0]
+        assert preview_block["type"] == "input_audio"
+        assert base64.b64decode(preview_block["input_audio"]["data"]) == WAV_BYTES
 
         # Preview refuses audio belonging to user.organization (home_org).
         env.active_cell.value = env.storage_url(env.home_rec_key)
@@ -779,6 +777,7 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
     env.active_cell.value = env.storage_url(env.active_ds_key)
     env.active_cell.save(update_fields=["value"])
     env.storage_client.get_object.reset_mock()
+    env.api_logs.clear()
     agent_runs.clear()
 
     runner = EvaluationRunner(
@@ -792,8 +791,11 @@ def test_eval_runners_drive_real_request_and_dataset_orgs_to_storage_read(
         env.bucket,
         env.active_ds_key,
     )
+    assert env.api_logs[-1]["org"].id == env.active_org.id
     assert len(agent_runs) == 1
-    assert agent_runs[0]["org_id"] == str(env.active_org.id)
+    runner_block = agent_runs[0]["file_images"][0]
+    assert runner_block["type"] == "input_audio"
+    assert base64.b64decode(runner_block["input_audio"]["data"]) == WAV_BYTES
     eval_cell = Cell.no_workspace_objects.get(
         dataset=env.active_ds,
         column=eval_col,
