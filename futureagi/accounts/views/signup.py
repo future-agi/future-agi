@@ -79,7 +79,7 @@ from accounts.services.password_reset import (
     PasswordResetUnavailable,
     enqueue_password_reset,
     issue_password_reset,
-    signs_in_with_sso,
+    signs_in_with_sso as _signs_in_with_sso,
 )
 from accounts.services.token_service import issue_tokens
 from accounts.services.two_factor_challenge import (
@@ -97,6 +97,7 @@ from accounts.views.workspace_management import (
     clear_user_redis_cache,
     is_last_active_owner,
 )
+from analytics.utils import track_mixpanel_event as track_mixpanel_event
 from tfc.constants.email import (
     EmailDomainKind,
     classify_email_domain,
@@ -1312,7 +1313,7 @@ def reset_password_confirm(request, uidb64, token):
             # A deactivated account, or one that now signs in through SSO, has
             # no password to set here. The link is spent and the account is
             # left exactly as it was.
-            if not user.is_active or signs_in_with_sso(user):
+            if not user.is_active or _signs_in_with_sso(user):
                 AuthToken.objects.filter(id=auth_token_obj.id).update(is_active=False)
                 return _gm.forbidden_response("Invalid token.")
 
@@ -1486,7 +1487,7 @@ def change_password(request):
 
             if (
                 not user.is_active
-                or signs_in_with_sso(user)
+                or _signs_in_with_sso(user)
                 or not user.has_usable_password()
             ):
                 return _gm.forbidden_response(
