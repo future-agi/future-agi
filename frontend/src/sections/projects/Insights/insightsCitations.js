@@ -1,6 +1,58 @@
+import { highlightTitle } from "./insightsFindings";
+
 // The executive summary cites examples as "#n" ("... (#3, #11)."). The report
 // carries the map from n to the unit it means; these helpers turn the text
 // into segments so each citation renders as a clickable chip.
+
+// What a cited unit is called in the hub: a session is a conversation, as
+// the design names it; other units keep their own word.
+const CITED_NOUNS = {
+  sessions: { one: "conversation", many: "conversations" },
+  traces: { one: "trace", many: "traces" },
+  spans: { one: "span", many: "spans" },
+  users: { one: "user", many: "users" },
+};
+export const citedNoun = (unit) => CITED_NOUNS[unit] || CITED_NOUNS.traces;
+
+// Other cited examples the example panel offers from the same category.
+const MORE_FROM_CATEGORY = 3;
+
+/** The citation number a report gives this unit ("#3"), or null. */
+export function citationOf(refIndex, unitId) {
+  let found = null;
+  refIndex?.forEach((entry, n) => {
+    if (entry?.unitId === unitId && (found === null || n < found)) found = n;
+  });
+  return found;
+}
+
+/**
+ * Up to three other cited units in the same category as this one, each
+ * `{n, unitId, title}`, in citation order. `report` holds the report's
+ * `refIndex` and `previews`.
+ */
+export function moreFromCategory(report, unitId, categoryIds) {
+  const wanted = new Set(categoryIds.filter(Boolean));
+  if (!wanted.size) return [];
+  const byUnit = new Map();
+  report?.refIndex?.forEach((entry, n) => {
+    const other = entry?.unitId;
+    if (!other || other === unitId) return;
+    const preview = report.previews?.get(other) || {};
+    const category = entry.categoryId || preview.categoryId;
+    if (!wanted.has(category)) return;
+    const known = byUnit.get(other);
+    if (known && known.n < n) return;
+    const title =
+      (preview.title && highlightTitle({ title: preview.title })) ||
+      preview.quote ||
+      other;
+    byUnit.set(other, { n, unitId: other, title });
+  });
+  return [...byUnit.values()]
+    .sort((a, b) => a.n - b.n)
+    .slice(0, MORE_FROM_CATEGORY);
+}
 
 // A parenthesised run of citations "(#3, #11)" or "(#1 and #2)", or a lone "#7".
 const CITATION = /\(\s*#\d+(?:\s*(?:,|;|and|&)\s*#\d+)*\s*\)|#\d+/g;

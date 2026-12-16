@@ -200,7 +200,12 @@ export default function EvaluateMenu({
             >
               {/* With the hub on, the tooltip says the rest and where the
                   result lands. */}
-              <CustomTooltip show={hub} title={action.tip} placement="left">
+              <CustomTooltip
+                show={hub}
+                describeChild
+                title={action.tip}
+                placement="left"
+              >
                 {itemBody(action)}
               </CustomTooltip>
             </MenuItem>,

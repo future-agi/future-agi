@@ -2659,6 +2659,43 @@ describe("InsightsView", () => {
       expect(screen.queryByText(FROM)).toBeNull();
       expect(screen.queryByRole("link", { name: "Back to topic" })).toBeNull();
     });
+
+    // One banner in the hub: New report leaves out its own source line.
+    it("says where it came from once in the hub", async () => {
+      stash("seedback4");
+      renderAt("?new=1&seed=seedback4", { hub: true });
+      await opened();
+      expect(screen.getByText(FROM)).toBeInTheDocument();
+      expect(screen.queryByText(/From Topics: Refund delayed/)).toBeNull();
+    });
+
+    it("names an explanation and what its report compares, with the way back", async () => {
+      sessionStorage.setItem(
+        "observe-handoff:seedwhy1",
+        JSON.stringify({
+          unit: "traces",
+          source: "Change explanation",
+          title: "Why did Refund status drop?",
+          explanationId: "e1",
+          split: { lane: "prompt", value: "v2.4", label: "Prompt v2.4" },
+          label: "Whole project · Nov 26 – Dec 2",
+        }),
+      );
+      renderAt("?new=1&seed=seedwhy1", { hub: true });
+      await opened();
+      const banner = screen
+        .getByText(
+          "From Why did Refund status drop? · compares Prompt v2.4 with other versions",
+        )
+        .closest('[role="alert"]');
+      expect(
+        within(banner).getByRole("link", { name: "Back to the explanation" }),
+      ).toHaveAttribute(
+        "href",
+        `/dashboard/insights/${PROJECT}/reports/why/e1`,
+      );
+      expect(screen.queryByText(/From Change explanation/)).toBeNull();
+    });
   });
 
   // Three or fewer themes make each its own top with a same-named sub.

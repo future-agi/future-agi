@@ -25,6 +25,8 @@ export default function TopicRowMenu({
   onOpen,
   onExplain,
   onCheck,
+  onReport,
+  unitsWord = "sessions",
   live = false,
   whyOn = true,
   onToggle,
@@ -111,6 +113,18 @@ export default function TopicRowMenu({
             </ListItemText>
           </MenuItem>
         )}
+        {/* A live row hands its sessions to a new report, as the design's
+            row menu does. */}
+        {live && onReport && (
+          <MenuItem disabled={busy || empty} onClick={choose(onReport)}>
+            <ListItemIcon>
+              <Iconify icon="solar:stars-minimalistic-linear" width={16} />
+            </ListItemIcon>
+            <ListItemText secondary={`New report on these ${unitsWord}`}>
+              Explain in Reports
+            </ListItemText>
+          </MenuItem>
+        )}
         <MenuItem disabled={busy || empty} onClick={choose(onCheck)}>
           <ListItemIcon>
             <Iconify icon="solar:chat-round-line-linear" width={16} />
@@ -139,6 +153,10 @@ TopicRowMenu.propTypes = {
   onOpen: PropTypes.func.isRequired,
   onExplain: PropTypes.func.isRequired,
   onCheck: PropTypes.func.isRequired,
+  // A live row's Explain in Reports: a new report on the topic's sessions.
+  onReport: PropTypes.func,
+  // What the project's units are called ("sessions", "calls").
+  unitsWord: PropTypes.string,
   // Called with true when the menu opens and false when it closes.
   onToggle: PropTypes.func,
 };

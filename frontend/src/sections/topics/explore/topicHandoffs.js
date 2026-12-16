@@ -59,6 +59,16 @@ export function checkEverySeed(topic, rows) {
   };
 }
 
+/**
+ * The question a report on a live topic's sessions starts with, as the
+ * design words it: what keeps a request unresolved on What users want,
+ * else why the topic happens at all.
+ */
+export const explainQuestion = (lens, name) =>
+  lens === "want"
+    ? `Why is “${name}” unresolved?`
+    : `Why does “${name}” happen?`;
+
 /** A new report over the topic's sampled sessions. */
 export const newReportSeed = (topic, rows) => ({
   unit: "sessions",

@@ -731,6 +731,8 @@ function ReadyDashboard({
     whyOn,
     explain: (topic) => open(topic, "why"),
     check: (topic) => open(topic, "fix"),
+    // Explain in Reports: the topic page hands its sessions to a report.
+    report: (topic) => open(topic, "report"),
   };
   const jump = () => {
     section.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });

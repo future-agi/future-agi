@@ -5,8 +5,12 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
-import { CitedText, citedNoun } from "../Citation";
-import { buildPreviewIndex, buildRefIndex } from "../insightsCitations";
+import { CitedText } from "../Citation";
+import {
+  buildPreviewIndex,
+  buildRefIndex,
+  citedNoun,
+} from "../insightsCitations";
 import { ReportProvider } from "../reportContext";
 
 vi.mock("src/components/iconify", () => ({ default: () => null }));

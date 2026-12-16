@@ -322,6 +322,39 @@ export const effectiveSample = (total, sampleSize) =>
   Number.isFinite(total) ? Math.min(total, sampleSize) : sampleSize;
 
 /**
+ * The hub's sample picker's tooltip: "Reads 2% of them, picked at random",
+ * "Reads every one", or, before the count is known, how they are picked.
+ * Rows handed over are read as an even sample, not a random one.
+ */
+export function sampleTip({ sampleSize, total, isLowerBound, handedOver }) {
+  const picked = handedOver ? "spread evenly" : "picked at random";
+  if (!Number.isFinite(total) || total <= 0) {
+    return handedOver ? "Spread evenly" : "Picked at random";
+  }
+  if (sampleSize >= total && !isLowerBound) return "Reads every one";
+  const share = (Math.min(sampleSize, total) / total) * 100;
+  const percent = share < 1 ? "under 1" : String(Math.round(share));
+  return `Reads ${isLowerBound ? "at most " : ""}${percent}% of them, ${picked}`;
+}
+
+/**
+ * Why a report on a topic's units costs more than Topics did to sort them,
+ * as the design says it under a topic's New report. The credits come from
+ * the project's prices (E38: per 1,000 units) where it is billed; Topics'
+ * at the model it reads with.
+ */
+export function topicCostNote({ one = "session", pricing, model = "fast" }) {
+  const perK = pricing?.billed ? pricing.per_1k || {} : {};
+  const each = Number.isFinite(perK.reports) ? perK.reports / 1000 : null;
+  const sort = perK.topics?.[model];
+  const credits = (n) =>
+    `about ${Number(n.toFixed(n < 10 ? 1 : 0)).toLocaleString("en-US")} ${n === 1 ? "credit" : "credits"}`;
+  const report = each === null ? "" : `, ${credits(each)} each`;
+  const topics = Number.isFinite(sort) ? `, ${credits(sort)} per 1,000` : "";
+  return `Why it costs more than Topics: a report reads each ${one} in depth with a larger model${report}. Topics sorts every ${one} with a small model${topics}.`;
+}
+
+/**
  * Evenly spaced picks, so a preview sees the window's spread rather than one
  * busy hour; each `offset` shifts to a different, still spread, set.
  */

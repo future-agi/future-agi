@@ -17,6 +17,7 @@ import { useInsightsHub } from "src/sections/insights-hub/hubContext";
 import { UNITS } from "src/sections/projects/observePopulation";
 import { EvidenceQuote } from "./Citation";
 import { useCitedImage, useRunUnit } from "./insightsApi";
+import { citationOf, moreFromCategory } from "./insightsCitations";
 import { categoriesFor } from "./insightsDistribution";
 import {
   evidenceRanges,
@@ -77,44 +78,6 @@ function Label({ children }) {
 Label.propTypes = { children: PropTypes.node };
 
 const MONO = "ui-monospace, SFMono-Regular, monospace";
-// Other cited examples the panel offers from the same category.
-const MORE_FROM_CATEGORY = 3;
-
-/** The citation number a report gives this unit ("#3"), or null. */
-export function citationOf(refIndex, unitId) {
-  let found = null;
-  refIndex?.forEach((entry, n) => {
-    if (entry?.unitId === unitId && (found === null || n < found)) found = n;
-  });
-  return found;
-}
-
-/**
- * Up to three other cited units in the same category as this one, each
- * `{n, unitId, title}`, in citation order.
- */
-export function moreFromCategory(report, unitId, categoryIds) {
-  const wanted = new Set(categoryIds.filter(Boolean));
-  if (!wanted.size) return [];
-  const byUnit = new Map();
-  report?.refIndex?.forEach((entry, n) => {
-    const other = entry?.unitId;
-    if (!other || other === unitId) return;
-    const preview = report.previews?.get(other) || {};
-    const category = entry.categoryId || preview.categoryId;
-    if (!wanted.has(category)) return;
-    const known = byUnit.get(other);
-    if (known && known.n < n) return;
-    const title =
-      (preview.title && highlightTitle({ title: preview.title })) ||
-      preview.quote ||
-      other;
-    byUnit.set(other, { n, unitId: other, title });
-  });
-  return [...byUnit.values()]
-    .sort((a, b) => a.n - b.n)
-    .slice(0, MORE_FROM_CATEGORY);
-}
 
 // "Customer:" / "Assistant:" at the start of a line, optionally after a
 // "[Turn 2]" marker: the marker is quiet, the speaker semibold.

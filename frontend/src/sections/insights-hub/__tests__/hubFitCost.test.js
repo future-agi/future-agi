@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costLine, tabPrices } from "../HubFitCost";
+import { costLine, tabPrices } from "../hubFitCostLine";
 
 const ALL_TABS = ["topics", "ask", "reports"];
 // E38 for a billed project: credits per 1,000 units.

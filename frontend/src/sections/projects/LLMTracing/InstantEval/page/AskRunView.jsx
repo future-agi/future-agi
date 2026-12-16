@@ -28,7 +28,11 @@ import {
   Tooltip,
   Typography,
 } from "@mui/material";
-import { Link as RouterLink, useNavigate } from "react-router-dom";
+import {
+  Link as RouterLink,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import { useSafeAuthContext } from "src/auth/hooks/use-auth-context";
 import EnterpriseMark from "src/components/capability-gate/EnterpriseMark";
 import Iconify from "src/components/iconify";
@@ -974,6 +978,7 @@ export default function AskRunView({
   initialQuestion,
 }) {
   const navigate = useNavigate();
+  const here = useLocation();
   const canRun = useCanStartRuns();
   const { inHub } = useInsightsHub();
   const { user } = useSafeAuthContext();
@@ -1366,6 +1371,15 @@ export default function AskRunView({
                       : `What do ${subject} have in common?`,
                     label: filterLabel || question.question,
                     source: `Instant eval: ${question.question}`,
+                    // In the hub the report says it came from these
+                    // answers, with the way back to them.
+                    ...(inHub && {
+                      back: {
+                        label: "Back to the answers",
+                        href: `${here.pathname}${here.search}`,
+                        from: `From Ask: ${question.question}`,
+                      },
+                    }),
                   },
                   inHub ? { target: HUB_TARGET } : undefined,
                 ),

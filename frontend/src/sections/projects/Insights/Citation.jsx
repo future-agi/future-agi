@@ -12,9 +12,8 @@ import {
   Typography,
 } from "@mui/material";
 import { useInsightsHub } from "src/sections/insights-hub/hubContext";
-import { UNITS } from "src/sections/projects/observePopulation";
 import { useRunUnit } from "./insightsApi";
-import { parseCitations } from "./insightsCitations";
+import { citedNoun, parseCitations } from "./insightsCitations";
 import { highlightTitle } from "./insightsFindings";
 import { useReport } from "./reportContext";
 import { Swatch } from "./parts";
@@ -22,16 +21,6 @@ import { Swatch } from "./parts";
 const OPEN_DELAY = 220;
 const CLOSE_DELAY = 160;
 const MONO = "ui-monospace, SFMono-Regular, monospace";
-
-/**
- * What a cited unit is called in the hub: a session is a conversation, as
- * the design names it; other units keep their own word.
- */
-export function citedNoun(unit) {
-  if (unit === "sessions") return { one: "conversation", many: "conversations" };
-  const meta = UNITS[unit] || UNITS.traces;
-  return { one: meta.noun, many: meta.plural };
-}
 
 // A fragment of JSON or code (`"status": "failed"`, `{"sent": true}`) is
 // shown as written, in monospace; a quote that carries its own quote marks

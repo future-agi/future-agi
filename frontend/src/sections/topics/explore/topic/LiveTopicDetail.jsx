@@ -55,7 +55,7 @@ import TopicConversations from "./TopicConversations";
 import TopicFacts, { headerChips } from "./TopicFacts";
 import TopicMenu from "./TopicMenu";
 import { runTopicEdit, undoTopicChange } from "./topicEdits";
-import { checkQuestion } from "../topicHandoffs";
+import { checkQuestion, explainQuestion } from "../topicHandoffs";
 
 const row = {
   direction: "row",
@@ -874,6 +874,19 @@ function ScopedTopic({ cohort, filters, start, end }) {
   const denied = useFeatureDenied(CAPABILITY.INSTANT_EVAL);
   const active = useRef(null);
   useEffect(() => () => active.current?.abort(), []);
+  // The overview row's ⋯ › Explain in Reports opens this page with
+  // ?action=report: once the topic has read, its sessions go to a new
+  // report as this page's own New report sends them. `startReport` is set
+  // below, on each render that has the topic.
+  const startReport = useRef(null);
+  const asksReport = params.get("action") === "report";
+  useEffect(() => {
+    if (!asksReport || !startReport.current) return;
+    const next = new URLSearchParams(params);
+    next.delete("action");
+    setParams(next, { replace: true });
+    startReport.current();
+  }, [asksReport, data, params, setParams]);
   // The conversations moved out of this topic here, each with its undo:
   // their cards say so until the page is left.
   const [moved, setMoved] = useState({});
@@ -1091,7 +1104,12 @@ function ScopedTopic({ cohort, filters, start, end }) {
               projectId,
               {
                 ...base,
-                question: `What prevents resolution for “${topic.name}”?`,
+                // As the design words a report from a topic, and its banner.
+                question: explainQuestion(lens, topic.name),
+                back: {
+                  ...backToTopic,
+                  from: `From Topics: ${data.lens?.name || lens} · ${topic.name}`,
+                },
               },
               { target: "hub" },
             ),
@@ -1103,6 +1121,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
       if (!controller.signal.aborted) setBusy(false);
     }
   };
+  // What ?action=report starts (above): nothing for a topic with no sessions.
+  startReport.current = topic.sessions > 0 ? () => handoff(false) : null;
   // The ⋯ menu's changes, each with its message, where the page goes after
   // it, and where Undo brings it back.
   const editTopic = (body, extra = {}) => {

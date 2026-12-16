@@ -279,6 +279,7 @@ function mount({
   goal,
   example,
   client,
+  action,
 } = {}) {
   const liveCohorts = store ?? createLiveCohorts("p1", "ws");
   const url = liveTopicPath(
@@ -292,7 +293,7 @@ function mount({
       end,
     },
     { id: "t1", ...(goal != null ? { goal } : {}) },
-    undefined,
+    action,
     example,
   );
   const page = (
@@ -764,6 +765,29 @@ describe("live topic page header", () => {
     expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
     expect(seed).not.toHaveProperty("topic");
     expect(h.ask).not.toHaveBeenCalled();
+  });
+
+  // The overview row's ⋯ › Explain in Reports opens the page this way.
+  it("hands its sessions to a new report when opened to explain it in Reports", async () => {
+    h.units.mockResolvedValue({
+      unit: "sessions",
+      unit_ids: ["u1", "u2"],
+      truncated: false,
+    });
+    mount({ action: "report" });
+    await waitFor(() =>
+      expect(pathname()).toBe("/dashboard/insights/p1/reports"),
+    );
+    const seed = readHandoff(search().get("seed"));
+    expect(seed.question).toBe("Why is “Refund status” unresolved?");
+    expect(seed.back).toMatchObject({
+      label: "Back to topic",
+      from: "From Topics: What users want · Refund status",
+    });
+    // The way back opens the topic, not another report.
+    expect(seed.back.href).not.toContain("action=");
+    expect(seed.population.map((row) => row.id)).toEqual(["u1", "u2"]);
+    expect(h.units).toHaveBeenCalledTimes(1);
   });
 });
 
