@@ -1,7 +1,10 @@
 import React, { Suspense, lazy, useEffect } from "react";
 import PropTypes from "prop-types";
+import "src/utils/apexchartsCompat";
+import "quill/dist/quill.snow.css";
 
 import Box from "@mui/material/Box";
+import { LocalizationProvider } from "src/locales";
 
 import { useBoolean } from "src/hooks/use-boolean";
 import { useResponsive } from "src/hooks/use-responsive";
@@ -102,7 +105,8 @@ export default function DashboardLayout({ children }) {
   // Skills pages also contain and clip absolutely positioned content, so it
   // can never scroll the shell (see dashboardFrameSx).
   const skillsRoot = paths.dashboard.skills.root;
-  const inSkills = pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
+  const inSkills =
+    pathname === skillsRoot || pathname.startsWith(`${skillsRoot}/`);
   const boxStyles = dashboardFrameSx({
     horizontal: isHorizontal,
     mini: isMini,
@@ -111,56 +115,60 @@ export default function DashboardLayout({ children }) {
   });
 
   return (
-    <GatewayNavigationFocus pathname={pathname}>
-      {/* Below md the sidebar is a drawer with the product switcher beside the menu button. */}
-      {!lgUp && (
-        <OmegaMobileBar onOpenNav={nav.onTrue} navOpen={nav.value} />
-      )}
-      <TwoFactorBanner />
-      <NoWorkspaceAccessBanner />
-      <CreateWorkspaceModal />
-      <ShowComponent condition={isSOSMode}>
-        <Box
-          sx={{
-            position: "absolute",
-            top: 0,
-            left: "50%",
-            transform: "translateX(-50%)",
-            background: "status.warning.solid",
-            padding: 0.5,
-            borderRadius: "4px",
-            zIndex: 1000,
-          }}
-        >
-          <Typography
-            fontSize={12}
-            fontWeight="fontWeightSemiBold"
-            color="status.warning.onSolid"
+    <LocalizationProvider>
+      <GatewayNavigationFocus pathname={pathname}>
+        {/* Below md the sidebar is a drawer with the product switcher beside the menu button. */}
+        {!lgUp && <OmegaMobileBar onOpenNav={nav.onTrue} navOpen={nav.value} />}
+        <TwoFactorBanner />
+        <NoWorkspaceAccessBanner />
+        <CreateWorkspaceModal />
+        <ShowComponent condition={isSOSMode}>
+          <Box
+            sx={{
+              position: "absolute",
+              top: 0,
+              left: "50%",
+              transform: "translateX(-50%)",
+              background: "status.warning.solid",
+              padding: 0.5,
+              borderRadius: "4px",
+              zIndex: 1000,
+            }}
           >
-            🚨 You are in SOS Mode, and have access to user account please be
-            careful and avoid making any drastic changes 🚨
-          </Typography>
+            <Typography
+              fontSize={12}
+              fontWeight="fontWeightSemiBold"
+              color="status.warning.onSolid"
+            >
+              🚨 You are in SOS Mode, and have access to user account please be
+              careful and avoid making any drastic changes 🚨
+            </Typography>
+          </Box>
+        </ShowComponent>
+        <Box sx={boxStyles}>
+          {navComponent}
+          {/* The phone bar sits above the scrolling panel; the panel fills the frame under it. */}
+          <Main
+            id="main-content"
+            tabIndex={-1}
+            sx={
+              lgUp
+                ? undefined
+                : { height: `calc(100vh - ${PHONE_BAR_HEIGHT}px)` }
+            }
+          >
+            <HostUpdateNotice />
+            {children}
+          </Main>
+          {falconAllowed && (
+            <Suspense fallback={null}>
+              <FalconAISidebar />
+            </Suspense>
+          )}
         </Box>
-      </ShowComponent>
-      <Box sx={boxStyles}>
-        {navComponent}
-        {/* The phone bar sits above the scrolling panel; the panel fills the frame under it. */}
-        <Main
-          id="main-content"
-          tabIndex={-1}
-          sx={lgUp ? undefined : { height: `calc(100vh - ${PHONE_BAR_HEIGHT}px)` }}
-        >
-          <HostUpdateNotice />
-          {children}
-        </Main>
-        {falconAllowed && (
-          <Suspense fallback={null}>
-            <FalconAISidebar />
-          </Suspense>
-        )}
-      </Box>
-      <FalconAIFab />
-    </GatewayNavigationFocus>
+        <FalconAIFab />
+      </GatewayNavigationFocus>
+    </LocalizationProvider>
   );
 }
 

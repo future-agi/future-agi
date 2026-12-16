@@ -753,6 +753,14 @@ def retire_workspace_keys(
     return revoked
 
 
+_CONTROL_PLANE_KEY_SOURCE = "sync"
+
+
+def _is_control_plane_gateway_entry(entry: dict) -> bool:
+    """Return True only for gateway key entries owned by the control plane."""
+    return isinstance(entry, dict) and entry.get("source") == _CONTROL_PLANE_KEY_SOURCE
+
+
 def sync_keys(org=None):
     """
     Bidirectional sync between Go gateway and Django DB.
@@ -784,6 +792,13 @@ def sync_keys(org=None):
                 _clear_orphan_gateway_key(orphan_id)
                 reconciled_orphan_ids.add(orphan_id)
                 continue
+            if not _is_control_plane_gateway_entry(gw_entry):
+                logger.warning(
+                    "sync_keys_skip_non_control_plane_orphan",
+                    key_id=orphan_id,
+                    source=gw_entry.get("source"),
+                )
+                continue
             local_row = AgentccAPIKey.no_workspace_objects.filter(
                 gateway_key_id=orphan_id
             ).first()
@@ -797,11 +812,21 @@ def sync_keys(org=None):
             else:
                 logger.warning("sync_keys_orphan_revoke_failed", key_id=orphan_id)
 
-    # Pre-filter to org keys and collect their IDs
+    # Pre-filter to control-plane org keys and collect their IDs.
+    # Configuration-owned ("config") and other non-control-plane entries stay
+    # managed in gateway configuration: sync never creates, revokes, or
+    # re-homes them.
     org_gateway_keys = []
     for gk in gateway_keys:
         gateway_key_id = gk.get("id", "")
         if not gateway_key_id:
+            continue
+        if not _is_control_plane_gateway_entry(gk):
+            logger.debug(
+                "sync_keys_skip_non_control_plane_key",
+                gateway_key_id=gateway_key_id,
+                source=gk.get("source"),
+            )
             continue
         gw_metadata = gk.get("metadata") or {}
         gw_org_id = gw_metadata.get("org_id", "")
@@ -818,12 +843,14 @@ def sync_keys(org=None):
         )
     }
     # Keys deleted in Django stay deleted: Sync never stores them again.
-    deleted_keys = {
-        k.gateway_key_id: k
-        for k in AgentccAPIKey._base_manager.filter(
-            gateway_key_id__in=all_gw_ids, deleted=True
-        )
-    }
+    deleted_qs = AgentccAPIKey._base_manager.filter(
+        gateway_key_id__in=all_gw_ids, deleted=True
+    )
+    if org is not None:
+        deleted_qs = deleted_qs.filter(organization=org)
+    deleted_keys_by_id: dict[str, list[AgentccAPIKey]] = {}
+    for row in deleted_qs:
+        deleted_keys_by_id.setdefault(row.gateway_key_id, []).append(row)
 
     for gk in org_gateway_keys:
         gateway_key_id = gk.get("id", "")
@@ -869,8 +896,14 @@ def sync_keys(org=None):
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
-        elif gateway_key_id in deleted_keys and _is_same_key(
-            deleted_keys[gateway_key_id], key_prefix=gk.get("key_prefix", "")
+        elif any(
+            (
+                org is not None
+                or str(row.organization_id)
+                == str((gk.get("metadata") or {}).get("org_id", ""))
+            )
+            and _is_same_key(row, key_prefix=gk.get("key_prefix", ""))
+            for row in deleted_keys_by_id.get(gateway_key_id, [])
         ):
             # Deleted in Django: revoke it on the gateway if still active.
             if gk.get("status", "active") != "revoked":

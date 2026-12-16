@@ -1,7 +1,7 @@
 import React from "react";
 import { Helmet } from "react-helmet-async";
 
-import { JwtRegisterView } from "src/sections/auth/jwt";
+import JwtRegisterView from "src/sections/auth/jwt/jwt-register-view";
 
 // ----------------------------------------------------------------------
 
