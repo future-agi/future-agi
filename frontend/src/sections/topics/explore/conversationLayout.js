@@ -425,7 +425,8 @@ export function semanticCloud(
   }
   return {
     spatial: true,
-    groups: groups.filter((g) => g.points.length),
+    // A group the filters leave no dot of stays, to fade where it sits.
+    groups: groups.filter((g) => g.points.length || faded.has(g.topic.id)),
     total,
     days: dates,
     window: Math.max(1, Math.min(dates.length, days)),

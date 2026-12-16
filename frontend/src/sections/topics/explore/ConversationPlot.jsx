@@ -317,6 +317,15 @@ export default function ConversationPlot({
       }),
     [world, visible, project, spread, spatial, extras],
   );
+  // A group with no dot in view still draws its faded or last week's dots.
+  const loose = useMemo(() => {
+    if (!spatial || !extras?.size) return [];
+    return world.flatMap((group) => {
+      const more = extras.get(group.topic.id);
+      if (visible.get(group.topic.id)?.length || !more?.length) return [];
+      return [projectGroup({ ...group, points: more }, project)];
+    });
+  }, [spatial, extras, world, visible, project]);
   const { drawn: projected, motion } = useRegrouping(target, grouping);
   view.current = { camera, width, height, projected };
   const showLobes = spatial && scale?.kind !== "ramp" && !isolated;
@@ -734,6 +743,17 @@ export default function ConversationPlot({
               />
             </g>
           ))}
+        {loose.map((group) => (
+          <MapDots
+            key={`loose:${group.topic.id}`}
+            points={group.points.map((p) =>
+              p.look === "ghost" ? { ...p, placed: true } : p,
+            )}
+            colorOf={(p) => dotColor(p, group, groupColor(group))}
+            size={dotSize(group)}
+            opacityOf={(p) => (p.look === "ghost" ? 0.35 : 0.12)}
+          />
+        ))}
         {projected.map((group) => {
           const color = groupColor(group);
           const active = selected === group.topic.id;

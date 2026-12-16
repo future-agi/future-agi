@@ -39,6 +39,7 @@ export default function MapSelectionBar({
   projectId,
   lens,
   layoutVersion = null,
+  week = "this",
   onClear,
 }) {
   const [more, setMore] = useState(null);
@@ -51,7 +52,7 @@ export default function MapSelectionBar({
     () => explainTarget({ ids: points.map((p) => p.id) }),
     [points],
   );
-  const read = useMapExplain({ projectId, lens, layoutVersion, target });
+  const read = useMapExplain({ projectId, lens, layoutVersion, target, week });
   const explain = read.data ?? null;
   const top = explain?.stands_out?.[0] ?? null;
   const overall = top ? overallShare(mapPoints, top.key, top.v) : 0;
@@ -234,5 +235,7 @@ MapSelectionBar.propTypes = {
   projectId: PropTypes.string,
   lens: PropTypes.string.isRequired,
   layoutVersion: PropTypes.string,
+  // The weeks the read covers, as the selection's panel reads them.
+  week: PropTypes.string,
   onClear: PropTypes.func.isRequired,
 };

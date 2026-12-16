@@ -19,6 +19,7 @@ import {
   MAX_EDIT_IDS,
   MOSTLY_ONE,
   mapAskSeed,
+  pct,
   mapReportSeed,
   selectionTop,
   topicAskSeed,
@@ -90,6 +91,15 @@ export function useMapHandoffs({
     Boolean(topic?.topic_id) && !mapOnly && !NO_PAGE.has(topic.kind);
   const say = (text, variant = "success", action) =>
     enqueueSnackbar(text, { variant, ...(action ? { action } : {}) });
+  // An edit takes at most 500 units; a larger set says how many went.
+  const seeded = (n) =>
+    n > MAX_EDIT_IDS
+      ? ` · seeded with the first ${formatCount(MAX_EDIT_IDS)} of ${formatCount(n)}`
+      : "";
+  const firstOf = (n) =>
+    n > MAX_EDIT_IDS
+      ? ` (the first ${formatCount(MAX_EDIT_IDS)} of ${formatCount(n)} selected)`
+      : "";
   function undoAction(onUndo) {
     return function UndoAction(key) {
       return (
@@ -190,7 +200,7 @@ export function useMapHandoffs({
       const opened = await openTopicUnits(host);
       if (opened)
         say(
-          `Opened Topic is ${host.name} · ${formatCount(top.inTop)} of the ${formatCount(top.sessions)} selected are in it`,
+          `Opened the newest ${formatCount(opened.ids.length)} of ${host.name} · about ${pct(top.share)} of the selection is in it`,
           "info",
         );
     } catch {
@@ -198,14 +208,19 @@ export function useMapHandoffs({
     }
   };
 
+  // A real rename shows on the map at once: the map's own read is kept for
+  // a few minutes, so the new name is drawn until it catches up.
   const rename = async (topic, name) => {
     if (routed(topic) || (topic.topic_id && topic.kind === "added")) {
+      const was = topic.localName ?? null;
       await runTopicEdit({
         client,
         projectId,
         lens,
         body: { op: "rename", topic_ids: [topic.topic_id], name },
         message: `Renamed to “${name}”. Past and new ${many} show the new name.`,
+        onDone: () => onRenamed(topic.id, name),
+        onUndone: () => onRenamed(topic.id, was),
       });
       return;
     }
@@ -237,7 +252,7 @@ export function useMapHandoffs({
         description: `Split from ${topic.name}.`,
         unit_ids: part.unit_ids.slice(0, MAX_EDIT_IDS),
       },
-      message: `Split “${topic.name}” into 2 topics in ${lensName}. They fill in as ${many} are re-sorted.`,
+      message: `Split “${topic.name}” into 2 topics in ${lensName}${seeded(part.unit_ids.length)}. They fill in as ${many} are re-sorted.`,
     });
     if (!done) return;
     const ids = new Set(part.unit_ids);
@@ -245,6 +260,13 @@ export function useMapHandoffs({
   };
 
   const merge = async (topic, target, points) => {
+    const move = {
+      key: `move:${topic.id}:${target.id}`,
+      ids: new Set(points.map((p) => p.id)),
+      into: { id: target.topic_id ?? target.id, name: target.name },
+    };
+    // A real merge rings the group's dots, moving into the target, until
+    // the map's own read catches up.
     if (routed(topic) && target.topic_id) {
       await runTopicEdit({
         client,
@@ -256,14 +278,11 @@ export function useMapHandoffs({
           into: target.topic_id,
         },
         message: `Merged “${topic.name}” into “${target.name}”. ${formatCount(topic.size ?? 0)} ${many} now count there.`,
+        onDone: () => onMoved(move, true),
+        onUndone: () => onMoved(move, false),
       });
       return;
     }
-    const move = {
-      key: `move:${topic.id}:${target.id}`,
-      ids: new Set(points.map((p) => p.id)),
-      into: { id: target.id, name: target.name },
-    };
     onMoved(move, true);
     say(
       `Merged “${topic.name}” into “${target.name}” on this map.`,
@@ -288,7 +307,7 @@ export function useMapHandoffs({
       const id = result?.topic_ids?.[0];
       const added = { id, topic_id: id, name, lens: editLens };
       say(
-        `Added “${name}” to ${lensName} · sorting 30 days`,
+        `Added “${name}” to ${lensName} · sorting 30 days${seeded(points.length)}`,
         "success",
         id && onOpenTopic
           ? (key) => (
@@ -335,7 +354,7 @@ export function useMapHandoffs({
       projectId,
       lens,
       body: { op: "move_session", unit_ids: ids, into: target.topic_id },
-      message: `Moved ${formatCount(ids.length)} ${many} to “${target.name}”. Their dots move on the map in about 10 minutes.`,
+      message: `Moved ${formatCount(ids.length)} ${many}${firstOf(points.length)} to “${target.name}”. Their dots move on the map in about 10 minutes.`,
       onUndone: () => onMoved(move, false),
     });
     if (done) onMoved(move, true);

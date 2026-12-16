@@ -85,12 +85,13 @@ export default function LiveMap({
     () => semanticCloud(payload, period, basic, behaviours),
     [payload, period, basic, behaviours],
   );
-  // Each topic's main measure this week against the last, as the Topics
-  // list reads it, for a group panel's header. What the AI did has no
+  // Each topic's main measure this week against the last, and whether why
+  // it moved can be explained, as the Topics list reads them (the same
+  // read, so it is shared), for a group panel. What the AI did has no
   // topics of its own.
   const overview = useLiveRead(
     "overview",
-    { ...scope, lens, sort: "sessions", with_why: 0 },
+    { ...scope, lens, sort: "sessions", with_why: onWhy ? 1 : 0 },
     !basic && lens !== "did" && Boolean(scope.measure),
   );
   const readings = useMemo(() => {
@@ -100,7 +101,12 @@ export default function LiveMap({
     return new Map(
       (read.topics ?? []).map((t) => [
         t.id,
-        { reading: t.measure, measure: read.measure, comparison },
+        {
+          reading: t.measure,
+          measure: read.measure,
+          comparison,
+          why: t.why ?? null,
+        },
       ]),
     );
   }, [overview.data]);

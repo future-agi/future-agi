@@ -829,11 +829,15 @@ export function MapView({
         : null,
     [compare, days, win],
   );
-  const ending = win.start + win.len >= days.length;
-  // The week the explain read covers: this week, last week, or none.
+  // This week drawn: exactly the last seven days, the server's own week.
+  const thisWeek =
+    win.len === Math.min(WEEK, days.length) &&
+    win.start + win.len >= days.length;
+  // The weeks the explain read covers: this, last, both, or none.
   let explainWeek = null;
-  if (ending) explainWeek = "this";
+  if (thisWeek) explainWeek = "this";
   else if (win.start === 0 && win.len === WEEK) explainWeek = "last";
+  else if (win.start === 0 && win.len >= days.length) explainWeek = "both";
   // Another grouping keeps the map mounted: its dots fly to their new
   // groups, and the selection, isolation and view start again.
   const seenLens = useRef(lens);
@@ -942,7 +946,7 @@ export function MapView({
     const out = new Map();
     if (!spatial) return out;
     for (const { topic, points } of groups) {
-      if (!visible.has(topic.id)) continue;
+      if (!showOther && topic.kind === "other") continue;
       const list = (model.faded?.get(topic.id) ?? [])
         .filter((p) => winDays.has(p.day))
         .map((p) => ({ ...p, look: "faded" }));
@@ -952,7 +956,7 @@ export function MapView({
       if (list.length) out.set(topic.id, list);
     }
     return out;
-  }, [spatial, groups, visible, model.faded, winDays, ghostDays]);
+  }, [spatial, groups, showOther, model.faded, winDays, ghostDays]);
   const active = groups.filter(({ topic }) => visible.has(topic.id));
   const count = [...visible.values()].reduce(
     (sum, points) => sum + points.length,
@@ -992,7 +996,8 @@ export function MapView({
         : [],
     [picked, visible],
   );
-  const mapPoints = useMemo(() => sources.flatMap((g) => g.points), [sources]);
+  // Every dot in the window: "overall" in a panel's What stands out.
+  const mapPoints = useMemo(() => [...visible.values()].flat(), [visible]);
   const follow = (next, points) => {
     setFieldId(next?.id ?? "");
     selectPoints(points);
@@ -1042,7 +1047,7 @@ export function MapView({
   // The live map: the whole week drawn (exact counts) unless the window or a
   // selection narrows it; the hub's filters narrow it too.
   let exact = index === days.length - 1 && !chosen;
-  if (spatial) exact = ending && win.len === firstLen && !chosen;
+  if (spatial) exact = thisWeek && !chosen;
   const drawnSessions = Math.round(
     [...visible.values()].flat().reduce((sum, p) => sum + weightOf(p), 0),
   );
@@ -1166,6 +1171,13 @@ export function MapView({
     if (!Number.isFinite(found?.reading?.value)) return null;
     const value = metric(found.reading.value, found.measure.unit);
     return { ...found, text: `${found.measure.label} ${value}` };
+  };
+  // Why different? only where the explainer can answer: the Topics list
+  // says so per topic, and its saved explanation opens when there is one.
+  const whyFor = (topic) => {
+    const why = topic?.topic_id ? readings?.get(topic.topic_id)?.why : null;
+    if (!onWhy || why?.clickable === false) return undefined;
+    return (t) => onWhy({ ...t, why: why ?? null });
   };
   const readDot = (id) => {
     for (const [groupId, points] of visible) {
@@ -1594,6 +1606,7 @@ export function MapView({
                   projectId={projectId}
                   lens={lens}
                   layoutVersion={model.layoutVersion}
+                  week={explainWeek ?? "both"}
                   onClear={() => setPicked(null)}
                 />
               )}
@@ -1645,7 +1658,7 @@ export function MapView({
                 projectId={projectId}
                 layoutVersion={model.layoutVersion}
                 week={explainWeek}
-                reading={readingOf(selected)}
+                reading={thisWeek ? readingOf(selected) : null}
                 onClose={clear}
                 onOpen={(id) => flyTo(id)}
                 onExplainLobe={(lobeId) => flyTo(selected.id, lobeId, true)}
@@ -1661,7 +1674,7 @@ export function MapView({
                     points={lobeDots ?? visible.get(selected.id)}
                     groups={active}
                     handoffs={handoffs}
-                    onWhy={onWhy}
+                    onWhy={whyFor(selected)}
                     onOpenTopic={onOpenTopic}
                     onSelect={selectLive}
                   />

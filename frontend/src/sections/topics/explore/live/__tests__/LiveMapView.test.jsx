@@ -814,6 +814,31 @@ describe("a group's panel and a selection", () => {
     expect(onNavigate.mock.calls[0][0]).toContain("/reports?new=1");
   });
 
+  it("leads with the topic's measure and hides Why when it can't answer", () => {
+    const readings = new Map([
+      [
+        "Refunds",
+        {
+          reading: { value: 0.61, previous: 0.92, delta: -0.31 },
+          measure: {
+            id: "resolution_rate",
+            label: "Resolution rate",
+            unit: "pct",
+            higher_is_better: true,
+          },
+          comparison: "Previous 7 days",
+          why: { clickable: false },
+        },
+      ],
+    ]);
+    const { panel } = openRefunds({ readings, onWhy: vi.fn() });
+    expect(panel).toHaveTextContent("· Resolution rate 61%");
+    expect(panel).toHaveTextContent("↓ 31");
+    expect(
+      within(panel).queryByRole("button", { name: "Why different?" }),
+    ).toBeNull();
+  });
+
   it("renames a topic from its panel, with Undo", async () => {
     edits.post.mockReset();
     edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e1" } });
@@ -1027,8 +1052,9 @@ describe("the map's days", () => {
     const filtered = semanticCloud(
       {
         ...payload,
+        // Every Promo code dot and half the rest are left out.
         points: payload.points.map((p, i) =>
-          i % 2 ? { ...p, matches: false } : p,
+          p.cluster_id === "Promo code" || i % 2 ? { ...p, matches: false } : p,
         ),
       },
       7,
@@ -1042,7 +1068,10 @@ describe("the map's days", () => {
         />
       </ThemeProvider>,
     );
-    expect(filtered.faded.get("Promo code")).toHaveLength(5);
+    expect(filtered.faded.get("Promo code")).toHaveLength(10);
+    // Promo code keeps its place, faded, with no label of its own.
+    expect(filtered.groups.map((g) => g.topic.id)).toContain("Promo code");
+    expect(screen.queryByRole("button", { name: /^Promo code/ })).toBeNull();
     expect(container.querySelector('path[opacity="0.12"]')).not.toBeNull();
   });
 
