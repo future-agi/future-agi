@@ -294,6 +294,9 @@ services:
     environment:
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
+      # Readings, scans and the scenario writer run on this queue; their sandbox reaches
+      # models through the platform's endpoint, so it needs the backend's public base URL.
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
   worker-reading:
     extends:
       file: ./docker-compose.distributed.yml
@@ -307,6 +310,8 @@ services:
       HARNESS_ACTORS_ENABLED: "true"
       HARNESS_BUNDLE_CERTIFY_ENABLED: "true"
       HARNESS_AGENT_READING_ENABLED: "true"
+      # The reading sandbox's model endpoint is under the backend's public base URL.
+      HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9

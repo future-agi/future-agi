@@ -4,6 +4,10 @@ Instead of handing a shared long-lived ``AGENTCC_HARNESS_API_KEY`` to untrusted
 sandbox environments, each sandbox launch mints an ephemeral gateway key scoped
 to only the models that run needs, carrying an expiration timestamp and a
 per-run spend cap, and revokes it as soon as the sandbox terminates.
+
+Readings, source scans and the scenario writer do not use these keys: their
+sandboxes get a run token for the platform's model endpoint instead
+(``simulate.services.reading_model_credentials``).
 """
 
 from __future__ import annotations
