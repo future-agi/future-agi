@@ -40,7 +40,7 @@ func TestAccountPoolProxyWorkspaceAdminCannotManageThePool(t *testing.T) {
 		srv.httpServer.Handler.ServeHTTP(rec, req)
 		return rec
 	}
-	createShared := `{"provider":"xai","label":"Shared","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-role","models":["gpt-4o"]}`
+	createShared := `{"provider":"xai","label":"Shared","auth_type":"oauth2","scope":"workspace_pool","oauth_access_token":"test-fixture-shared-role","models":["grok-4.5"]}`
 
 	if w := send(http.MethodPost, "/-/account-pools", createShared, "workspace_admin"); w.Code != http.StatusForbidden {
 		t.Fatalf("workspace_admin create workspace_pool = %d, want 403; body=%s", w.Code, w.Body.String())
