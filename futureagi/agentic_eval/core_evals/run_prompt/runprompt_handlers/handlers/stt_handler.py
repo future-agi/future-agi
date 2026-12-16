@@ -70,7 +70,9 @@ class StandardSTTHandler(BaseModelHandler):
             pass
 
         # Normalize audio input
-        audio_bytes, file_ext = AudioProcessor.normalize_audio_for_stt(audio_input)
+        audio_bytes, file_ext = AudioProcessor.normalize_audio_for_stt(
+            audio_input, organization_id=self.context.organization_id
+        )
 
         # Create audio buffer with proper name attribute
         buf = AudioProcessor.create_audio_buffer(audio_bytes, file_ext)

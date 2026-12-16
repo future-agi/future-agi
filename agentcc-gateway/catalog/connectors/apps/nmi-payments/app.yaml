@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nmi-payments"
-version: "1.0.0"
+version: "1.0.1"
 name: "NMI Payment Gateway"
 description: "Omnichannel white-label payment gateway for ISVs with Customer Vault, ACH, and POS SDKs."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://secure.nmi.com/merchants/resources/integration/integration_portal.php"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://secure.nmi.com/merchants/resources/integration/integration_portal.php"

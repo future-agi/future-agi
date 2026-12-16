@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "uniprot-mcp"
-version: "1.0.0"
+version: "1.0.1"
 name: "UniProt MCP"
 description: "Query curated protein sequences, functional annotations, and GO terms via UniProt MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://www.uniprot.org/help/api"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://www.uniprot.org/help/api"

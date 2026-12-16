@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "demandbase"
-version: "1.0.0"
+version: "1.0.1"
 name: "Demandbase"
 description: "Account-based GTM platform measuring account engagement minutes, intent, and buying groups."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developers.demandbase.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developers.demandbase.com/"
