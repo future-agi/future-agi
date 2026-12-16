@@ -5,6 +5,7 @@ import {
   Button,
   Checkbox,
   IconButton,
+  Link,
   Stack,
   Table,
   TableBody,
@@ -278,7 +279,7 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
             >
               {body}
             </Typography>
-            <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+            <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 0.5 }}>
               {project && onConfigureProject ? (
                 <>
                   <Button
@@ -288,14 +289,14 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
                   >
                     Turn on scanning
                   </Button>
-                  <Button
-                    variant="outlined"
-                    size="small"
+                  <Link
                     component={RouterLink}
                     href={`${paths.dashboard.observe}/${project.value}/llm-tracing`}
+                    underline="always"
+                    typography="s1"
                   >
                     Open project
-                  </Button>
+                  </Link>
                 </>
               ) : (
                 <>
@@ -307,16 +308,17 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
                   >
                     Configure in Observe
                   </Button>
-                  <Button
-                    variant="outlined"
-                    size="small"
-                    component="a"
+                  <Link
                     href="https://docs.futureagi.com/docs/error-feed/guides/turn-on-error-feed"
                     target="_blank"
                     rel="noreferrer"
+                    underline="always"
+                    typography="s1"
+                    sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
                   >
                     Sampling docs
-                  </Button>
+                    <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                  </Link>
                 </>
               )}
             </Stack>
@@ -375,24 +377,24 @@ function EmptyState({ filtered, scanEmptyState, onConfigureProject, onRetry }) {
             >
               {body}
             </Typography>
-            <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+            <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 0.5 }}>
               {onRetry ? (
                 <Button variant="outlined" size="small" onClick={onRetry}>
                   Refresh
                 </Button>
               ) : null}
-              <Button
-                variant="outlined"
-                size="small"
+              <Link
                 component={RouterLink}
                 href={
                   project
                     ? `${paths.dashboard.observe}/${project.value}/llm-tracing`
                     : paths.dashboard.observe
                 }
+                underline="always"
+                typography="s1"
               >
                 Open Observe
-              </Button>
+              </Link>
             </Stack>
           </Stack>
         </TableCell>
@@ -496,7 +498,7 @@ function NoProjectsState() {
           <Typography typography="s2" color="text.secondary">
             {NO_PROJECTS_BODY}
           </Typography>
-          <Stack direction="row" gap={1} sx={{ mt: 0.5 }}>
+          <Stack direction="row" alignItems="center" gap={1} sx={{ mt: 0.5 }}>
             <Button
               variant="contained"
               size="small"
@@ -505,16 +507,17 @@ function NoProjectsState() {
             >
               Open Observe
             </Button>
-            <Button
-              variant="outlined"
-              size="small"
-              component="a"
+            <Link
               href="https://docs.futureagi.com/docs/error-feed"
               target="_blank"
               rel="noreferrer"
+              underline="always"
+              typography="s1"
+              sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
             >
               Error Feed docs
-            </Button>
+              <Iconify icon="solar:arrow-right-up-linear" width={14} />
+            </Link>
           </Stack>
         </Stack>
       </TableCell>

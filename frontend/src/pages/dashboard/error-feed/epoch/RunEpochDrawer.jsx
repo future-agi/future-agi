@@ -530,15 +530,16 @@ function BlockedAlert({ blocked, environmentId, onChangeEnvironment }) {
   let action = null;
   if (next) {
     action = (
-      <Button variant="outlined"
-        color="inherit"
-        size="small"
+      <Link
         component={RouterLink}
         href={next.href}
+        color="inherit"
+        underline="always"
+        typography="s1"
         data-testid="epoch-blocker-action"
       >
         {next.label}
-      </Button>
+      </Link>
     );
   } else if (blocked.code === "fix_agent_not_editable") {
     action = (
@@ -1151,14 +1152,15 @@ function runFailure(error, environmentId) {
         severity="error"
         action={
           next ? (
-            <Button variant="outlined"
-              color="inherit"
-              size="small"
+            <Link
               component={RouterLink}
               href={next.href}
+              color="inherit"
+              underline="always"
+              typography="s1"
             >
               {next.label}
-            </Button>
+            </Link>
           ) : null
         }
       >
@@ -1173,14 +1175,15 @@ function runFailure(error, environmentId) {
     <Alert
       severity="warning"
       action={
-        <Button variant="outlined"
-          color="inherit"
-          size="small"
+        <Link
           component={RouterLink}
           href={scenariosHref(environmentId)}
+          color="inherit"
+          underline="always"
+          typography="s1"
         >
           Open scenarios
-        </Button>
+        </Link>
       }
     >
       {`This environment already holds ${held} of at most ${limit} scenarios from issues. Remove some on its Scenarios tab, then run the epoch.`}
@@ -1436,16 +1439,19 @@ function DrawerBody({
     enqueueSnackbar(live ? `${fixName(fix)} started.` : epochSentence(status), {
       variant: live ? "success" : "info",
       action: (id) => (
-        <Button variant="outlined"
-          size="small"
+        <Link
+          component="button"
+          type="button"
           color="inherit"
+          underline="always"
+          typography="s1"
           onClick={() => {
             closeSnackbar(id);
             router.push(epochHref(fix));
           }}
         >
           {`View ${fixName(fix)}`}
-        </Button>
+        </Link>
       ),
     });
     onClose();

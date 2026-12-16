@@ -273,6 +273,7 @@ export default function EvaluateTab({
         </Stack>
         {hasNextPage && (
           <Button
+            variant="outlined"
             size="small"
             onClick={() => fetchNextPage()}
             disabled={isFetchingNextPage}

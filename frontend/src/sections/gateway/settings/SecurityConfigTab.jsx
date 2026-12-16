@@ -14,6 +14,7 @@ import {
   Chip,
   IconButton,
   Button,
+  Link,
 } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { GATEWAY_MONO } from "../utils/fonts";
@@ -331,15 +332,18 @@ const SecurityConfigTab = ({
             severity="info"
             sx={{ mb: 2 }}
             action={
-              <Button
+              <Link
                 color="inherit"
-                size="small"
                 href={CONTACT_URL}
                 target="_blank"
                 rel="noopener"
+                underline="always"
+                typography="s2"
+                sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
               >
                 {UPGRADE_CTA}
-              </Button>
+                <Icon icon="solar:arrow-right-up-linear" width={14} />
+              </Link>
             }
           >
             Privacy &amp; PII redaction requires an Enterprise license. Upgrade

@@ -897,7 +897,9 @@ const MCPManagementSession = ({ gatewayId }) => {
                   verdict.kind !== "unreachable" &&
                   fetchStatus === "idle" &&
                   refetchStatus && (
-                    <Button onClick={() => refetchStatus()}>Try again</Button>
+                    <Button variant="outlined" onClick={() => refetchStatus()}>
+                      Try again
+                    </Button>
                   )}
               </>
             )}

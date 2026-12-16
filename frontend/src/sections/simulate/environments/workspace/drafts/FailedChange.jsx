@@ -60,6 +60,7 @@ export default function FailedChange({ failed, canEdit, onFix, onDismiss }) {
             </OverflowTooltip>
           </Button>
           <Button
+            variant="outlined"
             size="small"
             color="inherit"
             data-review-focus

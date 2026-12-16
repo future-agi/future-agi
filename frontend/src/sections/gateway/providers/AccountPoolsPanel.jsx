@@ -280,15 +280,15 @@ export default function AccountPoolsPanel({ onInspectLogs }) {
                   </TableCell>
                   <TableCell align="right">
                     <Stack direction="row" spacing={1} justifyContent="flex-end">
-                      {onInspectLogs && <Button size="small" onClick={() => onInspectLogs(acc.id)}>Logs</Button>}
+                      {onInspectLogs && <Button variant="outlined" size="small" onClick={() => onInspectLogs(acc.id)}>Logs</Button>}
                       {acc.needs_reconnect ? (
-                        <Button size="small" onClick={() => connect(acc.provider, acc.label || "", acc.scope || "personal")}>Reconnect</Button>
+                        <Button variant="outlined" size="small" onClick={() => connect(acc.provider, acc.label || "", acc.scope || "personal")}>Reconnect</Button>
                       ) : (
-                        <Button size="small" onClick={() => run(() => refreshOAuth(acc.id), "Failed to refresh the account.")}>Refresh</Button>
+                        <Button variant="outlined" size="small" onClick={() => run(() => refreshOAuth(acc.id), "Failed to refresh the account.")}>Refresh</Button>
                       )}
-                      <Button size="small" onClick={() => openLimits(acc)}>Limits</Button>
-                      <Button size="small" onClick={() => run(() => togglePaused(acc.id, !acc.paused), "Failed to update the account.")}>{acc.paused ? "Resume" : "Pause"}</Button>
-                      <Button size="small" color="error" onClick={() => run(() => removeAccount(acc.id), "Failed to disconnect the account.")}>Disconnect</Button>
+                      <Button variant="outlined" size="small" onClick={() => openLimits(acc)}>Limits</Button>
+                      <Button variant="outlined" size="small" onClick={() => run(() => togglePaused(acc.id, !acc.paused), "Failed to update the account.")}>{acc.paused ? "Resume" : "Pause"}</Button>
+                      <Button variant="outlined" size="small" color="error" onClick={() => run(() => removeAccount(acc.id), "Failed to disconnect the account.")}>Disconnect</Button>
                     </Stack>
                   </TableCell>
                 </TableRow>

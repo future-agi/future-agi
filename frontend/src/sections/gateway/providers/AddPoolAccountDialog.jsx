@@ -3,6 +3,7 @@ import PropTypes from "prop-types";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Chip from "@mui/material/Chip";
 import Collapse from "@mui/material/Collapse";
 import DialogActions from "@mui/material/DialogActions";
@@ -581,20 +582,21 @@ export default function AddPoolAccountDialog({
                   flexWrap="wrap"
                   useFlexGap
                 >
-                  <Stack direction="row" spacing={1}>
-                    <Button
-                      size="small"
-                      variant="text"
-                      component="a"
+                  <Stack direction="row" alignItems="center" spacing={1}>
+                    <Link
                       href={oauthSession.authorization_url}
                       target="_blank"
                       rel="noopener noreferrer"
+                      underline="always"
+                      typography="s2"
+                      sx={{ display: "inline-flex", alignItems: "center", gap: 0.5 }}
                     >
-                      Open Login Again ↗
-                    </Button>
+                      Open Login Again
+                      <Iconify icon="solar:arrow-right-up-linear" width={14} />
+                    </Link>
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       onClick={() => {
                         navigator.clipboard?.writeText(
                           oauthSession.authorization_url,

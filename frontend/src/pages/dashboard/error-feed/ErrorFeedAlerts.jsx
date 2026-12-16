@@ -1602,7 +1602,7 @@ export default function ErrorFeedAlerts() {
         }}
       >
         <Box sx={{ minWidth: 0 }}>
-          <Button variant="outlined"
+          <Button
             size="small"
             startIcon={<Iconify icon="solar:alt-arrow-left-linear" />}
             onClick={() => navigate(paths.dashboard.errorFeed.root)}

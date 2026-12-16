@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
+import Link from "@mui/material/Link";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 import { useNavigate } from "react-router-dom";
@@ -65,15 +65,16 @@ export function SavedOverview({ gatewayId }) {
           ))}
         </>
       )}
-      {/* ml -1 takes back the text button's 8 px padding, so its label
-          lines up with the content edge like the text above it. */}
-      <Box sx={{ ml: -1 }}>
-        <Button
-          onClick={() => navigate(`${paths.dashboard.gateway.mcp}?tab=servers`)}
-        >
-          All servers
-        </Button>
-      </Box>
+      <Link
+        component="button"
+        type="button"
+        underline="always"
+        typography="s2"
+        onClick={() => navigate(`${paths.dashboard.gateway.mcp}?tab=servers`)}
+        sx={{ alignSelf: "flex-start" }}
+      >
+        All servers
+      </Link>
     </Box>
   );
 }

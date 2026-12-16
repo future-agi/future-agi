@@ -821,7 +821,11 @@ const RequestExplorerSection = () => {
             </IconButton>
           </Tooltip>
 
-          <Button onClick={copyView} sx={phone ? { minHeight: 44 } : undefined}>
+          <Button
+            variant="outlined"
+            onClick={copyView}
+            sx={phone ? { minHeight: 44 } : undefined}
+          >
             Copy view link
           </Button>
 

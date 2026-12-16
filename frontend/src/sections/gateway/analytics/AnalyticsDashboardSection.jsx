@@ -204,14 +204,19 @@ export default function AnalyticsDashboardSection({
               )
             }
           />
-          <Button onClick={() => setCustomOpen(true)}>Custom interval</Button>
+          <Button variant="outlined" onClick={() => setCustomOpen(true)}>
+            Custom interval
+          </Button>
           <Button
+            variant="outlined"
             onClick={refresh}
             disabled={overview.isFetching || panelFetching}
           >
             Refresh
           </Button>
-          <Button onClick={copy}>Copy view link</Button>
+          <Button variant="outlined" onClick={copy}>
+            Copy view link
+          </Button>
         </>
       }
     >
@@ -264,7 +269,11 @@ export default function AnalyticsDashboardSection({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={() => overview.refetch()}>
+              <Button
+                variant="outlined"
+                color="inherit"
+                onClick={() => overview.refetch()}
+              >
                 Try again
               </Button>
             }

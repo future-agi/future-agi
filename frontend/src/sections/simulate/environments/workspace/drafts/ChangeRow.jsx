@@ -214,6 +214,7 @@ export default function ChangeRow({
         </Box>
         <Button
           className="row-hover"
+          variant="outlined"
           size="small"
           color="inherit"
           onClick={() => onOpen(link)}

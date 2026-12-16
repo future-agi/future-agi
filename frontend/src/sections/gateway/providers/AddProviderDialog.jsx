@@ -1746,6 +1746,7 @@ const AddProviderDialog = ({
                 sx={{ mb: 1 }}
                 action={
                   <Button
+                    variant="outlined"
                     color="inherit"
                     onClick={() => loadSavedModels(provider.name)}
                   >
