@@ -2614,8 +2614,10 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
 
             gateway_health = {}
+            gw_health_ok = False
             try:
                 provider_health = client.provider_health()
+                gw_health_ok = True
                 gw_providers = provider_health.get("providers", [])
                 if isinstance(gw_providers, list):
                     for p in gw_providers:
@@ -2684,7 +2686,19 @@ class AgentccGatewayViewSet(GatewaySettingsWritePermissionMixin, ViewSet):
                     }
                 )
 
-            return self._gm.success_response({"providers": merged})
+            payload = {"providers": merged}
+            if gw_health_ok and org is not None:
+                try:
+                    models_resp = client.get_org_models(str(org.id))
+                    if isinstance(models_resp, dict) and isinstance(
+                        models_resp.get("data"), list
+                    ):
+                        payload["gateway_models"] = [
+                            m for m in models_resp["data"] if isinstance(m, dict)
+                        ]
+                except Exception:  # noqa: BLE001 - optional pricing metadata
+                    pass
+            return self._gm.success_response(payload)
         except Exception as e:  # noqa: BLE001 - the action's boundary: a fixed answer, logged by class
             return self._failed("providers_error", e, READ_FAILED)
 

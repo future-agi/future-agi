@@ -41,30 +41,7 @@ func (h *Handlers) ListModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	allModels := h.registry.ListAllModels()
-	db := h.ModelDB()
-	quote := h.discoveryQuote(r)
-
-	if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
-		allModels = mergeModelObjects(allModels, scopedModels)
-	}
-
-	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
-	for _, m := range allModels {
-		em := models.EnrichedModelObject{
-			ID:      m.ID,
-			Object:  m.Object,
-			Created: m.Created,
-			OwnedBy: m.OwnedBy,
-		}
-		if db != nil {
-			table := quote(m)
-			if info, ok := db.Get(db.PriceKey(m.ID, m.OwnedBy, table)); ok {
-				enrichModelObject(&em, info)
-			}
-		}
-		enriched = append(enriched, em)
-	}
+	enriched := h.unscopedModelObjects(r)
 
 	enriched = append(enriched, h.extraModelObjects(r, enriched)...)
 	enriched = h.mergeAccountPoolModels(r, enriched)
@@ -138,7 +115,59 @@ func (h *Handlers) modelsScope(r *http.Request) (*authpkg.APIKey, *tenant.OrgCon
 // model database, orgdb.Info); "auto"; and the managed catalog when the org
 // has opted in to managed models. No operator (global) provider's model is
 // listed: chat refuses them to this key.
+func (h *Handlers) unscopedModelObjects(r *http.Request) []models.EnrichedModelObject {
+	allModels := h.registry.ListAllModels()
+	db := h.ModelDB()
+	quote := h.discoveryQuote(r)
+
+	if r != nil {
+		if scopedModels, ok := h.orgScopedModels(r, allModels); ok {
+			allModels = mergeModelObjects(allModels, scopedModels)
+		}
+	}
+
+	enriched := make([]models.EnrichedModelObject, 0, len(allModels))
+	for _, m := range allModels {
+		em := models.EnrichedModelObject{
+			ID:      m.ID,
+			Object:  m.Object,
+			Created: m.Created,
+			OwnedBy: m.OwnedBy,
+		}
+		if db != nil {
+			table := quote(m)
+			if info, ok := db.Get(db.PriceKey(m.ID, m.OwnedBy, table)); ok {
+				enrichModelObject(&em, info)
+			}
+		}
+		enriched = append(enriched, em)
+	}
+	return enriched
+}
+
+// OrgModelObjectsForOrg returns enriched models visible to orgID for admin reads.
+// In multi-tenant deployments it inspects orgCfg with strict tenant isolation;
+// in single-tenant deployments without tenantStore it falls back to the unscoped registry.
+func (h *Handlers) OrgModelObjectsForOrg(r *http.Request, orgID string) []models.EnrichedModelObject {
+	if h.tenantStore == nil {
+		return h.unscopedModelObjects(r)
+	}
+	orgCfg := h.tenantStore.Get(orgID)
+	if orgCfg == nil {
+		return []models.EnrichedModelObject{}
+	}
+	return h.orgModelObjectsForID(orgID, nil, orgCfg)
+}
+
 func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig) []models.EnrichedModelObject {
+	orgID := ""
+	if key != nil {
+		orgID = key.Metadata["org_id"]
+	}
+	return h.orgModelObjectsForID(orgID, key, orgCfg)
+}
+
+func (h *Handlers) orgModelObjectsForID(orgID string, key *authpkg.APIKey, orgCfg *tenant.OrgConfig) []models.EnrichedModelObject {
 	var out []models.EnrichedModelObject
 	seen := map[string]bool{}
 	if orgCfg != nil {
@@ -196,11 +225,11 @@ func (h *Handlers) orgModelObjects(key *authpkg.APIKey, orgCfg *tenant.OrgConfig
 				em := models.EnrichedModelObject{ID: displayID, Object: "model", OwnedBy: owner}
 				var base *modeldb.ModelInfo
 				if db != nil {
-					orgID := ""
-					if key != nil {
-						orgID = key.Metadata["org_id"]
+					lookupOrgID := orgID
+					if lookupOrgID == "" && key != nil {
+						lookupOrgID = key.Metadata["org_id"]
 					}
-					if table := h.priceTableName(orgID, owner); table != "" {
+					if table := h.priceTableName(lookupOrgID, owner); table != "" {
 						base, _ = db.Get(db.PriceKey(m, owner, table))
 					}
 					if base == nil {

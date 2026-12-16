@@ -140532,6 +140532,12 @@
                     "items": {
                         "$ref": "#/definitions/GatewayProviderStatus"
                     }
+                },
+                "gateway_models": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    }
                 }
             }
         },

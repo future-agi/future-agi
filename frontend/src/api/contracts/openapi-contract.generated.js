@@ -156588,6 +156588,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/GatewayProviderStatus",
           },
         },
+        gateway_models: {
+          type: "array",
+          items: {
+            type: "object",
+          },
+        },
       },
     },
     AnnotationLabelResponse: {

@@ -6296,6 +6296,7 @@ export const AgentccGatewaysProvidersResponse = zod.object({
         error_rate: zod.number().optional(),
       }),
     ),
+    gateway_models: zod.array(zod.looseObject({})).optional(),
   }),
 });
 
