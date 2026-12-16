@@ -121,7 +121,7 @@ class AgentccEEAgentKey(models.Model):
         null=True,
         blank=True,
     )
-    # Service rotation of a person-owned key (fi-security ruling). consent_at
+    # Service rotation of a person-owned key. consent_at
     # is when a signed-in person last minted this key's lineage or re-enabled
     # it: a rotation carries it over, never refreshes it, so rotation cannot
     # outlive that person's consent past the horizon. Null: not person-minted,

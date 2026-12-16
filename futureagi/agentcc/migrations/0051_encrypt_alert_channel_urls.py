@@ -1,6 +1,5 @@
 """Encrypt the alert channel URLs that carry a credential, stored in clear in
-every org-config row (REL-FUP item 3; ORCHESTRATOR-NOTES 2026-10-21 13:50
-ruling 2; the D-A line's migration 0030, ported).
+every org-config row.
 
 A Slack incoming-webhook URL is the credential for its channel, and so is a
 webhook URL with a token in its path or query. Before this release such a URL

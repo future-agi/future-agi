@@ -1,7 +1,6 @@
 """The agent service deployments' public keys for FA's console-run signer.
 
-fi-security ruling 4 (GWC2197-CONSOLE-RUN-SIGNER-DESIGN-R1-RULINGS-r1-FISEC.json):
-rows are written only by the operator command
+Security design: rows are written only by the operator command
 ``manage.py agentcc_console_run_signer_keys``, never by an HTTP route or a
 default admin form; at most two active keys per deployment; list and revoke;
 every change audit-logged. A row holds the raw 32-byte Ed25519 PUBLIC key; no

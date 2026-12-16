@@ -25,15 +25,10 @@ UPDATE_SAFETY = {
         "this migration) and the index builds read them again, so time grows with that "
         "table: one row per registered upstream OAuth client. Reverse runs the same block with ON DELETE NO ACTION; reversing "
         "0108 fails while two clients share (issuer, redirect_uri), and a reverse that "
-        "succeeds drops app ownership and metadata digests "
-        "(docs/release/UPDATE-SAFETY-0108.md). A database that applied the first 0108 "
-        "body, which had no RunSQL, keeps the NO ACTION key, because migrate does not run "
-        "0108 again: docs/release/sql/0108_app_organization_fk_cascade.sql repairs it; "
-        "on Docker Compose bin/update apply runs it after migrations "
-        "(deploy/update/remedy_0108.py), and Helm and custom installs run it by hand."
+        "succeeds drops app ownership and metadata digests."
     ),
-    "reviewer": "fi-security (AI review session)",
-    "review": "release/security/reviews/FA-H-PR14-3-MIGRATION-SAFETY-REVIEW-r1-FISEC.json#sha256=e2d30b0a8ef64bbff72730826cbf26b9991d2896bbc32482e2ebf3a971e49452",
+    "reviewer": "<actual-github-login>",
+    "review": "<actual-PR-review-discussion-permalink>",
     "large_volume_rehearsal": False,
     "rehearsal_reference": "pending staging rehearsal",
 }
