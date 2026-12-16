@@ -5,6 +5,7 @@ import structlog
 from django.conf import settings
 from django.db import transaction
 from drf_yasg.utils import swagger_auto_schema
+from tfc.utils.api_contracts import validated_request
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -40,6 +41,7 @@ from tracer.services.dataset_bulk import SPANS_UNAVAILABLE, import_spans_bulk
 from tracer.services.dataset_export_scope import export_scope, workspace_scope_q
 from tracer.services.dataset_sources import (
     DatasetSourcePreviewSerializer,
+    DatasetSourceResponseSerializer,
     preview_sources,
     validate_import_mapping,
 )
@@ -115,10 +117,13 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return None
         return export_scope(organization, workspace, request.user)
 
+    @validated_request(
+        request_serializer=DatasetSourcePreviewSerializer,
+        responses={200: DatasetSourceResponseSerializer},
+    )
     @action(detail=False, methods=["post"])
     def preview_sources(self, request, *args, **kwargs):
-        serializer = DatasetSourcePreviewSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
+        validated_data = request.validated_data
 
         org = _request_organization(request)
         workspace = _request_workspace(request)
@@ -127,7 +132,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
 
         project = Project.no_workspace_objects.filter(
             workspace_scope_q("workspace", workspace, org),
-            id=serializer.validated_data["project"],
+            id=validated_data["project"],
             organization=org,
             deleted=False,
         ).first()
@@ -135,7 +140,7 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             return self._gm.bad_request(get_error_message("PROJECT_NOT_FOUND"))
 
         return self._gm.success_response(
-            preview_sources(project, serializer.validated_data, request=request)
+            preview_sources(project, validated_data, request=request)
         )
 
     @swagger_auto_schema(responses={503: DatasetLimitCheckFailedErrorSerializer})
@@ -218,16 +223,18 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         ),
                         source_context=_bulk_source_context(source_kind, project),
                     )
-                else:
-                    # Submit batch tasks asynchronously - returns nothing
-                    create_new_cells(
-                        span_id_list,
-                        dataset,
-                        column_span_mapping,
-                        project_id=project,
-                        org_id=org.id,
-                        scope=scope,
-                    )
+
+            if not bulk_sync:
+                # Submit batch tasks only after the dataset/column transaction
+                # commits so workers checking scope on another connection see them.
+                create_new_cells(
+                    span_id_list,
+                    dataset,
+                    column_span_mapping,
+                    project_id=project,
+                    org_id=org.id,
+                    scope=scope,
+                )
 
             if bulk_sync:
                 return self._gm.success_response(
@@ -406,16 +413,18 @@ class DatasetView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
                         ),
                         source_context=_bulk_source_context(source_kind, project),
                     )
-                else:
-                    # Submit batch tasks asynchronously - returns nothing
-                    create_new_cells(
-                        span_id_list,
-                        dataset,
-                        columns_to_span_fields,
-                        project_id=project,
-                        org_id=org.id,
-                        scope=scope,
-                    )
+
+            if not bulk_sync:
+                # Submit batch tasks only after new columns commit so workers
+                # inspecting scope on another connection see the committed rows.
+                create_new_cells(
+                    span_id_list,
+                    dataset,
+                    columns_to_span_fields,
+                    project_id=project,
+                    org_id=org.id,
+                    scope=scope,
+                )
 
             if bulk_sync:
                 return self._gm.success_response(

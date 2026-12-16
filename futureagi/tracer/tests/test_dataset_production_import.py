@@ -435,3 +435,83 @@ class TestProductionTraceDatasetImport:
         names = {item["name"] for item in get_result(response)}
         assert "session_id" in names
         assert "child_spans" in names
+
+
+@pytest.mark.api
+@pytest.mark.django_db(transaction=True)
+class TestBackgroundDatasetDispatchAfterCommit:
+    """Verify async background exports dispatch only after dataset/column commit."""
+
+    @patch("tracer.views.dataset.process_spans_chunk_task")
+    @patch("tracer.views.dataset._resolve_selected_span_ids")
+    @patch("tracer.views.dataset.check_if_dataset_creation_is_allowed")
+    def test_add_to_new_and_existing_dispatch_only_after_commit(
+        self,
+        mock_check_allowed,
+        mock_resolve_spans,
+        mock_chunk_task,
+        auth_client,
+        observe_project,
+    ):
+        from django.db import connections
+
+        mock_check_allowed.return_value = DatasetLimitCheck(DatasetLimitOutcome.ALLOWED)
+        mock_resolve_spans.return_value = [f"span_{uuid.uuid4().hex[:8]}"]
+        seen_on_separate_conn = []
+
+        def _check_committed(batch, dataset_id, *_args, **_kwargs):
+            del batch
+            conn2 = connections.create_connection("default")
+            try:
+                with conn2.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT count(*) FROM model_hub_dataset WHERE id = %s AND deleted = false",
+                        [dataset_id],
+                    )
+                    ds_count = cursor.fetchone()[0]
+                    cursor.execute(
+                        "SELECT count(*) FROM model_hub_column WHERE dataset_id = %s AND deleted = false",
+                        [dataset_id],
+                    )
+                    col_count = cursor.fetchone()[0]
+                seen_on_separate_conn.append((dataset_id, ds_count, col_count))
+            finally:
+                conn2.close()
+
+        mock_chunk_task.delay.side_effect = _check_committed
+
+        resp_new = auth_client.post(
+            "/tracer/dataset/add_to_new_dataset/",
+            {
+                "new_dataset_name": f"Async Post Commit {uuid.uuid4().hex[:8]}",
+                "project": str(observe_project.id),
+                "bulk_sync": False,
+                "span_ids": ["span-1"],
+                "mapping_config": [
+                    {"col_name": "input", "span_field": "input", "data_type": "text"}
+                ],
+            },
+            format="json",
+        )
+        assert resp_new.status_code == status.HTTP_200_OK, resp_new.json()
+        res_new = get_result(resp_new)
+        assert res_new["status"] == "processing"
+        dataset_id = res_new["dataset_id"]
+        assert seen_on_separate_conn == [(dataset_id, 1, 1)]
+
+        seen_on_separate_conn.clear()
+        resp_existing = auth_client.post(
+            "/tracer/dataset/add_to_existing_dataset/",
+            {
+                "dataset_id": dataset_id,
+                "project": str(observe_project.id),
+                "bulk_sync": False,
+                "span_ids": ["span-2"],
+                "new_mapping_config": [
+                    {"col_name": "output", "span_field": "output", "data_type": "text"}
+                ],
+            },
+            format="json",
+        )
+        assert resp_existing.status_code == status.HTTP_200_OK, resp_existing.json()
+        assert seen_on_separate_conn == [(dataset_id, 1, 2)]
