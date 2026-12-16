@@ -101,9 +101,7 @@ async def test_cancelling_attachment_read_while_waiting_on_org_semaphore_release
     """Cancelling reads blocked on the org semaphore must release per-socket slots."""
     org_id = str(uuid4())
     consumer = _make_attachment_consumer(org_id)
-    consumer._read_attachment = (
-        lambda falcon_file, size, deadline=None: "recovered-ok"
-    )
+    consumer._read_attachment = lambda falcon_file, size, deadline=None: "recovered-ok"
 
     loop = asyncio.get_running_loop()
     org_sem = _get_org_attachment_semaphore(loop, org_id)
