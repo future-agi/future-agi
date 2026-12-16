@@ -68,7 +68,7 @@ describe("auth guard first load after sign-in", () => {
     vi.clearAllMocks();
     localStorage.clear();
     sessionStorage.clear();
-    window.history.replaceState({}, "", "/dashboard/develop");
+    window.history.replaceState({}, "", "/dashboard");
   });
 
   it.each(["/dashboard/falcon-ai", "/Dashboard/Falcon-AI/abc"])(
