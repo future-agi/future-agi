@@ -562,17 +562,16 @@ const EvalDetailPage = () => {
       }
 
       const nextForm = deriveEvalFormStateFromVersion(versionToLoad, evalData);
-      const hydratedForm = {
-        ...nextForm,
+      Object.assign(nextForm, {
         allowNa: Boolean(config.allow_na ?? evalData?.config?.allow_na),
         temperature:
           config.temperature != null ? Number(config.temperature) : null,
         maxTokens:
           config.max_tokens != null ? Number(config.max_tokens) : null,
-      };
-      applyFormState(hydratedForm);
+      });
+      applyFormState(nextForm);
       if (version?.activated) {
-        baselineFormStateRef.current = hydratedForm;
+        baselineFormStateRef.current = nextForm;
         staleEvalDataBeforeActivationRef.current = evalData;
       }
       setIsDirty(false);
