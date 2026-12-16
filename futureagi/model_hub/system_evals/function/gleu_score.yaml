@@ -1,5 +1,6 @@
 eval_id: 141
 name: gleu_score
+display_name: "GLEU Score"
 description: Computes Google BLEU (GLEU) score. A sentence-level BLEU variant that takes the minimum of precision and recall
   over 1- to 4-gram counts pooled together, making it more balanced than standard BLEU.
 criteria: Measures sentence-level text generation quality using balanced n-gram precision and recall.

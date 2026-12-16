@@ -208,7 +208,7 @@ def socket_or_refusal(url, *, subprotocols=None):
     HTTP status on the handshake, unlike a socket that opens and then drops.
     """
     try:
-        ws = connect(url, proxy=None, open_timeout=30)
+        ws = connect(url, subprotocols=subprotocols, proxy=None, open_timeout=30)
     except InvalidStatus as exc:
         yield None, exc.response.status_code
         return

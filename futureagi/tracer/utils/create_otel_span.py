@@ -7,6 +7,7 @@ the row via PeerDB CDC after the PG transaction commits. There is no
 CH-write path by design; CHSpanReader cannot be applied here.
 """
 
+import json
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any, cast
@@ -335,14 +336,13 @@ def _redaction_settings(
 ) -> dict[str, bool]:
     """Whether each project name of *span_dicts* redacts; empty when none of them
     names a project."""
-    # A project is identified as conversion resolves it: by name, project type and
-    # the request's workspace.
+    # The setting is read per name in the request's workspace, across project
+    # types: any project with the name and redaction on redacts it.
     projects: set[tuple[str, str | None]] = set()
     for span in span_dicts:
         name = _project_name(span)
         if name:
-            # Conversion stores a span with a non-text type under "experiment",
-            # as the lookup does for None; a list or dict could not be hashed.
+            # A list or dict type could not be hashed; the type does not decide.
             kind: object = span.get("project_type")
             projects.add((name, kind if isinstance(kind, str) else None))
     if not projects:
@@ -790,6 +790,17 @@ def _scrub_event(entry: object, cache: ScrubCache | None = None) -> object:
     }
 
 
+def _scrub_call_logs_attribute(attributes: dict) -> dict:
+    """Scrub Vapi ``call_logs`` in *attributes* using the voice-call rules."""
+    if "call_logs" not in attributes or attributes["call_logs"] is None:
+        return attributes
+    from tracer.utils.observability_provider import scrub_call_logs
+
+    updated = dict(attributes)
+    updated["call_logs"] = scrub_call_logs(attributes["call_logs"])
+    return updated
+
+
 def _scrub_row_field(
     field: str,
     value: object,
@@ -822,7 +833,8 @@ def _scrub_row_field(
             # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``),
             # and the end user's ids and the links' span ids, as the OTLP paths
             # scrub them.
-            return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            scrubbed = _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            return _scrub_call_logs_attribute(scrubbed)
         if field == "resource_attributes":
             return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
@@ -830,7 +842,7 @@ def _scrub_row_field(
         # The legacy copy of the attributes, which reads fall back to: the same
         # rules as span_attributes.
         scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
-        return _scrub_keyed_ids(scrubbed, sign)
+        return _scrub_call_logs_attribute(_scrub_keyed_ids(scrubbed, sign))
     return _scrub_whole(field, value, cache)
 
 
@@ -996,27 +1008,51 @@ def _scrub_link_id(value: object, sign: IdSigner | None) -> object:
     return value if scrubbed == str(value) else scrubbed
 
 
+def _try_parse_json_link_container(value: str) -> list | dict | None:
+    """Decode JSON text carrying a link list or object; return None otherwise."""
+    stripped = value.strip()
+    if not stripped or stripped[0] not in "[{":
+        return None
+    try:
+        parsed = json.loads(stripped)
+    except (ValueError, TypeError):
+        return None
+    return parsed if isinstance(parsed, (list, dict)) else None
+
+
 def _scrub_link_ids(link: object, sign: IdSigner | None) -> object:
     """*link*, one stored link, with each id of ``_LINK_ID_KEYS`` scrubbed
-    (``_scrub_link_id``); the dict is not edited. An entry that is not a dict
-    is left as it is."""
-    if not isinstance(link, dict):
-        return link
-    scrubbed = dict(link)
-    for key in _LINK_ID_KEYS:
-        if scrubbed.get(key) is not None:
-            scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
-    return scrubbed
+    (``_scrub_link_id``); the dict is not edited. Non-dict entries (JSON
+    strings, nested lists, or opaque values) are parsed when JSON-structured
+    or scrubbed directly with ``_scrub_link_id``."""
+    if isinstance(link, dict):
+        scrubbed = dict(link)
+        for key in _LINK_ID_KEYS:
+            if scrubbed.get(key) is not None:
+                scrubbed[key] = _scrub_link_id(scrubbed[key], sign)
+        return scrubbed
+    if isinstance(link, list):
+        return [_scrub_link_ids(item, sign) for item in link]
+    if isinstance(link, str):
+        parsed = _try_parse_json_link_container(link)
+        if parsed is not None:
+            return json.dumps(_scrub_link_ids(parsed, sign))
+        return _scrub_link_id(link, sign)
+    return _scrub_link_id(link, sign) if link is not None else link
 
 
 def _scrub_stored_links(attributes: dict, sign: IdSigner | None) -> dict:
     """*attributes* with each link stored under ``_LINKS_ATTRIBUTE`` scrubbed
-    (``_scrub_link_ids``); neither the dict nor the list is edited. A value
-    there that is not a list is left as it is."""
-    links: object = attributes.get(_LINKS_ATTRIBUTE)
-    if not isinstance(links, list):
+    (``_scrub_link_ids``); neither the dict nor the list is edited. Non-list
+    values (such as JSON-encoded link arrays, single dicts, or opaque strings)
+    are parsed when JSON-structured or scrubbed directly so the same span-id
+    redaction rule applies on every path."""
+    if _LINKS_ATTRIBUTE not in attributes:
         return attributes
-    scrubbed: list = [_scrub_link_ids(link, sign) for link in links]
+    links: object = attributes.get(_LINKS_ATTRIBUTE)
+    if links is None:
+        return attributes
+    scrubbed = _scrub_link_ids(links, sign)
     return {**attributes, _LINKS_ATTRIBUTE: scrubbed}
 
 
@@ -1615,6 +1651,13 @@ def _store_otel_span(parsed_data: dict, organization_id: UUID | str):
             trace.input = input_val
         if output_val:
             trace.output = output_val
+    span_tags = getattr(observation_span, "tags", None)
+    if span_tags:
+        from tracer.utils.trace_ingestion import _merge_trace_tags
+
+        merged_tags = _merge_trace_tags(getattr(trace, "tags", None), span_tags)
+        if merged_tags:
+            trace.tags = merged_tags
     trace.save()
 
     # CH-derived-dimensions P3b flip: NO PG ``TraceSession.get/create``. STAMP the
