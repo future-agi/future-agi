@@ -9,6 +9,29 @@ from simulate.utils.script_url import script_url_error
 from tracer.serializers.filters import StrictInputSerializer
 
 
+def validate_usable_persona_ids(request, value):
+    """Refuse persona ids that are not built-in or usable by this request.
+
+    Shared by every serializer that accepts persona ids. The message is fixed
+    and never echoes the ids.
+    """
+    if not value:
+        return value
+    if not request:
+        raise serializers.ValidationError("Request context is required.")
+    from simulate.views.persona import accessible_persona_queryset
+
+    wanted = set(value)
+    found = set(
+        accessible_persona_queryset(request)
+        .filter(id__in=wanted, deleted=False)
+        .values_list("id", flat=True)
+    )
+    if wanted - found:
+        raise serializers.ValidationError("Persona not found or not accessible.")
+    return value
+
+
 class ColumnDefinitionSerializer(StrictInputSerializer):
     """Typed column definition — replaces DictField() in scenario create/add-columns."""
 
@@ -161,6 +184,10 @@ class ScenarioCreateRequestSerializer(serializers.Serializer):
         if problem:
             raise serializers.ValidationError(problem)
         return value
+
+    def validate_personas(self, value):
+        """Accept only built-in personas and ones the caller may use."""
+        return validate_usable_persona_ids(self.context.get("request"), value)
 
     def validate_dataset_id(self, value):
         if not value:

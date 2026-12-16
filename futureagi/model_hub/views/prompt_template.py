@@ -79,6 +79,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
@@ -173,6 +174,7 @@ from model_hub.utils.workspace_scope import (
     request_workspace_filter,
     scoped_column_queryset,
     scoped_dataset_queryset,
+    workspace_filter,
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -575,12 +577,14 @@ def replace_variables(
     return processed_messages
 
 
-def replace_ids_with_column_name(prompt: str) -> str:
+def replace_ids_with_column_name(prompt: str, request) -> str:
     """
     Replace column ID placeholders in the prompt with their corresponding column names.
 
     Args:
         prompt: A string containing placeholders in the format {{column_id}}
+        request: The caller's request; only columns of its organization and
+            workspace are resolved, other IDs are left as they are.
 
     Returns:
         The prompt string with column IDs replaced by their names
@@ -602,7 +606,9 @@ def replace_ids_with_column_name(prompt: str) -> str:
         # Fetch all columns in a single query
         columns = {
             str(col.id): col.name
-            for col in Column.objects.filter(id__in=filtered_placeholders)
+            for col in scoped_column_queryset(request).filter(
+                id__in=filtered_placeholders
+            )
         }
         for placeholder in filtered_placeholders:
             try:
@@ -618,7 +624,9 @@ def replace_ids_with_column_name(prompt: str) -> str:
         return prompt
 
 
-async def replace_ids_with_column_name_async(prompt: str) -> str:
+async def replace_ids_with_column_name_async(
+    prompt: str, workspace, organization_id
+) -> str:
     """
     Async version of replace_ids_with_column_name for use in async contexts (e.g., WebSocket consumers).
 
@@ -626,6 +634,9 @@ async def replace_ids_with_column_name_async(prompt: str) -> str:
 
     Args:
         prompt: A string containing placeholders in the format {{column_id}}
+        workspace: The caller's workspace.
+        organization_id: The caller's organization; only its columns, in the
+            workspace, are resolved, other IDs are left as they are.
 
     Returns:
         The prompt string with column IDs replaced by their names
@@ -651,7 +662,12 @@ async def replace_ids_with_column_name_async(prompt: str) -> str:
         def fetch_columns():
             return {
                 str(col.id): col.name
-                for col in Column.objects.filter(id__in=filtered_placeholders)
+                for col in Column.no_workspace_objects.filter(
+                    workspace_filter(workspace, field_name="dataset__workspace"),
+                    id__in=filtered_placeholders,
+                    dataset__organization_id=organization_id,
+                    dataset__deleted=False,
+                )
             }
 
         columns = await fetch_columns()
@@ -1494,8 +1510,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if prompt_base_template:
                 try:
                     prompt_base_template = PromptBaseTemplate.no_workspace_objects.get(
-                        models.Q(workspace=self.request.workspace)
-                        | models.Q(is_sample=True),
+                        (
+                            models.Q(organization_id=_request_organization_id(request))
+                            & request_workspace_filter(request)
+                        )
+                        | models.Q(
+                            is_sample=True,
+                            organization__isnull=True,
+                            workspace__isnull=True,
+                        ),
                         id=prompt_base_template,
                         deleted=False,
                     )
@@ -3396,15 +3419,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return value, response
 
         except Exception as e:
-            if api_call_log_row is not None:
-                try:
-                    api_call_log_row.status = APICallStatusChoices.ERROR.value
-                    config_dict = json.loads(api_call_log_row.config)
-                    config_dict.update({"output": {"output": None, "reason": str(e)}})
-                    api_call_log_row.config = json.dumps(config_dict)
-                    api_call_log_row.save()
-                except Exception:
-                    pass
+            record_eval_call_error(api_call_log_row, e)
             if input_too_large_refusal(e) is not None:
                 logger.warning(
                     "prompt_eval_input_too_large_not_sent",
@@ -3412,7 +3427,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             else:
                 logger.exception(f"{e} error")
-            raise e
+            raise
 
     def _setup_eval_params(
         self,
@@ -4160,7 +4175,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 Response: A response with the improved prompt.
             """
             existing_prompt = request.data.get("existing_prompt")
-            existing_prompt = replace_ids_with_column_name(existing_prompt)
+            existing_prompt = replace_ids_with_column_name(existing_prompt, request)
             improvement_requirements = request.data.get("improvement_requirements", "")
 
             # Validate the input
@@ -4439,7 +4454,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 Response: A response with improvement suggestions.
             """
             prompt = request.data.get("prompt")
-            prompt = replace_ids_with_column_name(prompt)
+            prompt = replace_ids_with_column_name(prompt, request)
             explanation = request.data.get("explanation")
             example = request.data.get("example", {})
 
