@@ -23,6 +23,7 @@ from mcp.types import (
     ResourceTemplate,
     TextContent,
 )
+from pydantic import AnyUrl
 
 from mcp_server.response_limits import ResponseTooLargeError, bounded_response
 from tfc.utils.base_model import workspace_scope_q
@@ -40,7 +41,9 @@ _PLACEHOLDER_RE = re.compile(r"\{\{\s*([^{}]+?)\s*\}\}")
 _NATIVE_PROMPT_ROLES = frozenset({"user", "assistant"})
 
 
-def _mcp_error(code: int, message: str, *, details: dict[str, Any] | None = None) -> McpError:
+def _mcp_error(
+    code: int, message: str, *, details: dict[str, Any] | None = None
+) -> McpError:
     return McpError(
         ErrorData(
             code=code,
@@ -173,8 +176,10 @@ def _collect_text_from_content(content: Any) -> str:
             else:
                 parts.append(str(item))
         return "\n".join(parts)
-    if isinstance(content, dict) and isinstance(content.get("text"), str):
-        return content["text"]
+    if isinstance(content, dict):
+        text = content.get("text")
+        if isinstance(text, str):
+            return text
     if content is None:
         return ""
     return json.dumps(content, ensure_ascii=False, default=str)
@@ -272,7 +277,7 @@ def build_resource_list(context) -> list[Resource]:
             Resource(
                 name="workspace_context",
                 title="Current Workspace Context",
-                uri=WORKSPACE_RESOURCE_URI,
+                uri=AnyUrl(WORKSPACE_RESOURCE_URI),
                 description="Current authenticated organization, workspace, and user context.",
                 mimeType="application/json",
             )
@@ -283,8 +288,9 @@ def build_resource_list(context) -> list[Resource]:
                 Resource(
                     name=template.name,
                     title=template.name,
-                    uri=f"futureagi://prompts/{template.id}",
-                    description=template.description or f"Prompt template {template.name}",
+                    uri=AnyUrl(f"futureagi://prompts/{template.id}"),
+                    description=template.description
+                    or f"Prompt template {template.name}",
                     mimeType="application/json",
                 )
             )
@@ -373,9 +379,9 @@ def load_resource_contents(
             },
         }
     else:
-        template = _workspace_prompt_queryset(context).filter(
-            id=target["template_id"]
-        ).first()
+        template = (
+            _workspace_prompt_queryset(context).filter(id=target["template_id"]).first()
+        )
         if template is None:
             raise _mcp_error(
                 INVALID_PARAMS,
@@ -399,7 +405,9 @@ def load_resource_contents(
             "is_default": bool(version.is_default),
             "is_draft": bool(version.is_draft),
             "variables": _extract_prompt_variables(template, version),
-            "configuration": _extract_snapshot_configuration(version.prompt_config_snapshot),
+            "configuration": _extract_snapshot_configuration(
+                version.prompt_config_snapshot
+            ),
             "messages": _extract_snapshot_messages(version.prompt_config_snapshot),
         }
 
@@ -453,8 +461,7 @@ def render_prompt_result(
         raise _mcp_error(INVALID_PARAMS, "Prompt arguments must be an object.")
 
     normalized_args = {
-        str(k): "" if v is None else str(v)
-        for k, v in (arguments or {}).items()
+        str(k): "" if v is None else str(v) for k, v in (arguments or {}).items()
     }
     template = _resolve_prompt_template(context, name.strip())
     version = _select_prompt_version(template)
@@ -487,7 +494,9 @@ def render_prompt_result(
             # MCP PromptMessage schema only allows "user" or "assistant"; preserve
             # system/developer roles explicitly without dropping instructions.
             mcp_role = "user"
-            message_text = f"[{raw_role}]\n{rendered_text}" if rendered_text else f"[{raw_role}]"
+            message_text = (
+                f"[{raw_role}]\n{rendered_text}" if rendered_text else f"[{raw_role}]"
+            )
 
         serialized_for_limit.append({"role": mcp_role, "text": message_text})
         rendered_messages.append(

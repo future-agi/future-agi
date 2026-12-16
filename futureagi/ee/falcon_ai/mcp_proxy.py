@@ -1417,6 +1417,9 @@ class MCPConnectorProxy:
     def _map_read_error(
         error: BaseException, *, log_event: str, connector
     ) -> dict[str, Any]:
+        if isinstance(error, TokenRefreshTimeout):
+            logger.warning("mcp_token_refresh_timeout", connector=connector.name)
+            return {"success": False, "error": TOKEN_REFRESH_TIMEOUT}
         if isinstance(error, AttemptRefused):
             return {"success": False, "error": str(error)}
         if isinstance(error, FalconCredentialError):
@@ -1480,7 +1483,9 @@ class MCPConnectorProxy:
             return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as error:  # noqa: BLE001 - fail closed
             return self._map_read_error(
-                error, log_event="mcp_list_resource_templates_error", connector=connector
+                error,
+                log_event="mcp_list_resource_templates_error",
+                connector=connector,
             )
 
     def list_resource_templates_sync(self, connector):
@@ -1502,7 +1507,9 @@ class MCPConnectorProxy:
             return {"success": False, "error": CONNECTOR_CHANGED}
         except Exception as error:  # noqa: BLE001 - fail closed
             return self._map_read_error(
-                error, log_event="mcp_list_resource_templates_error", connector=connector
+                error,
+                log_event="mcp_list_resource_templates_error",
+                connector=connector,
             )
 
     @staticmethod
@@ -1606,7 +1613,9 @@ class MCPConnectorProxy:
             )
 
     @staticmethod
-    def _validate_get_prompt_params(name: Any, arguments: Any) -> tuple[str, dict[str, Any]]:
+    def _validate_get_prompt_params(
+        name: Any, arguments: Any
+    ) -> tuple[str, dict[str, Any]]:
         if not isinstance(name, str) or not name.strip():
             raise ValueError("Prompt name must be a non-empty string")
         if arguments is not None and not isinstance(arguments, dict):

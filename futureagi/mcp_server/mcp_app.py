@@ -594,7 +594,9 @@ async def _authorize_group_session(
             )
         )
 
-    connection, allowed_groups = await sync_to_async(allowed_groups_for_context)(context)
+    connection, allowed_groups = await sync_to_async(allowed_groups_for_context)(
+        context
+    )
     if required_group not in allowed_groups:
         raise McpError(
             ErrorData(
@@ -769,7 +771,9 @@ async def get_mcp_prompt(name: str, arguments: dict[str, str] | None = None):
 
     usage_params = {
         "name": str(name),
-        "argument_keys": sorted(arguments.keys()) if isinstance(arguments, dict) else [],
+        "argument_keys": sorted(arguments.keys())
+        if isinstance(arguments, dict)
+        else [],
     }
     context, session = await _authorize_group_session(
         "prompts",

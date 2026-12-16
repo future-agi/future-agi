@@ -105,7 +105,9 @@ def mcp_oauth_client(user, workspace, monkeypatch):
     return connect
 
 
-def _create_prompt_with_versions(user, workspace, *, name="Summarize Trace", extra=None):
+def _create_prompt_with_versions(
+    user, workspace, *, name="Summarize Trace", extra=None
+):
     template = PromptTemplate.no_workspace_objects.create(
         name=name,
         description="Summarize agent execution traces cleanly.",
@@ -138,7 +140,9 @@ def _create_prompt_with_versions(user, workspace, *, name="Summarize Trace", ext
                 {"role": "system", "content": "Adopt a {{ tone }} engineering voice."},
                 {
                     "role": "user",
-                    "content": [{"type": "text", "text": "Analyze {{topic}} for {{audience}}."}],
+                    "content": [
+                        {"type": "text", "text": "Analyze {{topic}} for {{audience}}."}
+                    ],
                 },
                 {"role": "assistant", "content": "Ready to analyze {{topic}}."},
             ],
@@ -211,12 +215,20 @@ async def test_lists_and_renders_prompt_with_safe_substitution(
     assert rendered.description == "Summarize agent execution traces cleanly."
     assert len(rendered.messages) == 3
     assert rendered.messages[0].role == "user"
-    assert rendered.messages[0].content.text == "[system]\nAdopt a crisp engineering voice."
+    assert (
+        rendered.messages[0].content.text
+        == "[system]\nAdopt a crisp engineering voice."
+    )
     assert rendered.messages[1].role == "user"
     # Single-pass substitution does not re-expand {{audience}} inserted from topic.
-    assert rendered.messages[1].content.text == "Analyze {{audience}} failures for {{audience}}."
+    assert (
+        rendered.messages[1].content.text
+        == "Analyze {{audience}} failures for {{audience}}."
+    )
     assert rendered.messages[2].role == "assistant"
-    assert rendered.messages[2].content.text == "Ready to analyze {{audience}} failures."
+    assert (
+        rendered.messages[2].content.text == "Ready to analyze {{audience}} failures."
+    )
 
     usage = await sync_to_async(
         lambda: MCPUsageRecord.objects.filter(
@@ -297,7 +309,10 @@ async def test_cross_org_and_cross_workspace_prompts_remain_isolated(
         listed_uris = {str(r.uri) for r in listed.resources}
         assert f"futureagi://prompts/{hidden_org_tpl.id}" not in listed_uris
         assert f"futureagi://prompts/{hidden_ws_tpl.id}" not in listed_uris
-        assert all(p.name not in {"Hidden Org Prompt", "Hidden WS Prompt"} for p in prompts.prompts)
+        assert all(
+            p.name not in {"Hidden Org Prompt", "Hidden WS Prompt"}
+            for p in prompts.prompts
+        )
 
         with pytest.raises(McpError):
             await session.read_resource(f"futureagi://prompts/{hidden_ws_tpl.id}")

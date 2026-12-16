@@ -83,7 +83,10 @@ def mock_mcp_server(monkeypatch):
                 "messages": [
                     {
                         "role": "user",
-                        "content": {"type": "text", "text": f"Topic: {args.get('topic', '')}"},
+                        "content": {
+                            "type": "text",
+                            "text": f"Topic: {args.get('topic', '')}",
+                        },
                     }
                 ],
             }
@@ -169,7 +172,9 @@ def test_validation_and_error_redaction_for_resources_and_prompts(mock_mcp_serve
 
     assert proxy.read_resource_sync(connector, "")["success"] is False
     assert proxy.get_prompt_sync(connector, "", {})["success"] is False
-    assert proxy.get_prompt_sync(connector, "summarize", "not-a-dict")["success"] is False
+    assert (
+        proxy.get_prompt_sync(connector, "summarize", "not-a-dict")["success"] is False
+    )
     assert mock_mcp_server.requests == []
 
     mock_mcp_server.rpc_error = {"code": -32603, "message": "secret-internal-trace"}
