@@ -73,7 +73,10 @@ def _clear_not_ready_log(bucket: str) -> None:
     try:
         cache.delete(_not_ready_log_key(bucket))
     except Exception:  # noqa: BLE001 - best-effort cooldown reset on recovery
-        pass
+        logger.debug(
+            "omega_hub_storage_not_ready_cache_clear_failed",
+            bucket=bucket,
+        )
 
 
 def remember(result: dict[str, Any]) -> None:

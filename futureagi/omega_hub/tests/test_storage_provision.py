@@ -552,4 +552,3 @@ def test_post_migrate_skips_when_hub_profile_is_disabled(s3, settings, monkeypat
     )
     assert s3.writes == []
     assert out.getvalue() == ""
-
