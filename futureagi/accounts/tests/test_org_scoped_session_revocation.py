@@ -16,7 +16,7 @@ from accounts.models.organization_membership import OrganizationMembership
 from accounts.models.user import User
 from accounts.models.workspace import Workspace, WorkspaceMembership
 from tfc.constants.levels import Level
-from tfc.constants.roles import OrganizationRoles, WorkspaceRoles
+from tfc.constants.roles import OrganizationRoles
 
 
 def _make_org_and_workspaces(name_prefix: str, creator: User, ws_names: list[str]):
@@ -97,7 +97,7 @@ def test_managed_workspace_removal_preserves_other_org_sessions(
         workspace=ws_a1,
         user=ws_admin,
         organization_membership=ws_admin_org_mem,
-        role=WorkspaceRoles.WORKSPACE_ADMIN,
+        role=OrganizationRoles.WORKSPACE_ADMIN,
         level=Level.WORKSPACE_ADMIN,
         is_active=True,
     )
@@ -116,16 +116,16 @@ def test_managed_workspace_removal_preserves_other_org_sessions(
         workspace=ws_a1,
         user=member,
         organization_membership=member_org_a,
-        role=WorkspaceRoles.MEMBER,
-        level=Level.MEMBER,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
         is_active=True,
     )
     member_ws_a2 = WorkspaceMembership.no_workspace_objects.create(
         workspace=ws_a2,
         user=member,
         organization_membership=member_org_a,
-        role=WorkspaceRoles.MEMBER,
-        level=Level.MEMBER,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
         is_active=True,
     )
     member_org_b = OrganizationMembership.no_workspace_objects.create(
@@ -139,8 +139,8 @@ def test_managed_workspace_removal_preserves_other_org_sessions(
         workspace=ws_b1,
         user=member,
         organization_membership=member_org_b,
-        role=WorkspaceRoles.MEMBER,
-        level=Level.MEMBER,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
         is_active=True,
     )
 
@@ -228,8 +228,8 @@ def test_member_reactivation_preserves_other_org_sessions(
         workspace=ws_a1,
         user=member,
         organization_membership=member_org_a,
-        role=WorkspaceRoles.MEMBER,
-        level=Level.MEMBER,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
         is_active=False,
     )
     member_org_b = OrganizationMembership.no_workspace_objects.create(
@@ -243,8 +243,8 @@ def test_member_reactivation_preserves_other_org_sessions(
         workspace=ws_b1,
         user=member,
         organization_membership=member_org_b,
-        role=WorkspaceRoles.MEMBER,
-        level=Level.MEMBER,
+        role=OrganizationRoles.WORKSPACE_MEMBER,
+        level=Level.WORKSPACE_MEMBER,
         is_active=True,
     )
 
