@@ -33,9 +33,10 @@ export const managedModelsReadVersion = (query) =>
   managedReadVersions.get(query) ?? 0;
 
 // Whether this deployment offers managed models, whether the org opted in,
-// and its prepaid credit. The Models pages report a failed read themselves
-// (one error with Try again), so the app-wide toast stays off. `enabled: false`
-// skips the read (the rail reads it on AI Gateway pages only).
+// and its prepaid credit.
+// The Models pages report a failed read themselves (one error with Try again),
+// so the app-wide toast stays off. `enabled: false` skips the read (the rail
+// reads it on AI Gateway pages only).
 export const NOT_OFFERED_MANAGED_STATUS = Object.freeze({
   available: false,
   enabled: false,
@@ -50,7 +51,6 @@ export function isManagedRouteMissing(error) {
 
 export function useManagedModelsStatus({ enabled = true } = {}) {
   return useQuery({
-    enabled,
     queryKey: [MANAGED_MODELS_QUERY_KEY],
     queryFn: async () => {
       try {
@@ -66,6 +66,7 @@ export function useManagedModelsStatus({ enabled = true } = {}) {
         throw err;
       }
     },
+    enabled,
     staleTime: 30000,
     meta: { errorHandled: true },
   });
@@ -90,50 +91,51 @@ export function useManagedCatalog({ enabled = true } = {}) {
   });
 }
 
+function applyManagedEnablementCaches(queryClient, enabled) {
+  const query = queryClient.getQueryCache().find({
+    queryKey: [MANAGED_MODELS_QUERY_KEY],
+    exact: true,
+  });
+  if (query) {
+    managedReadVersions.set(query, managedModelsReadVersion(query) + 1);
+  }
+  // A saved disable must close cached managed offers and wallets even
+  // when inactive or when their refresh fails. Preserve other fields;
+  // do not invent status or enabled credit data when opting in.
+  if (enabled === false) {
+    queryClient.setQueryData([MANAGED_MODELS_QUERY_KEY], (previous) =>
+      previous ? { ...previous, enabled: false } : previous,
+    );
+    queryClient.setQueryData(creditKeys.summary, (previous) =>
+      previous?.data?.result
+        ? {
+            ...previous,
+            data: {
+              ...previous.data,
+              result: { ...previous.data.result, enabled: false },
+            },
+          }
+        : previous,
+    );
+  }
+}
+
 // Opts the org in to (or out of) managed models.
 export function useSetManagedModelsEnabled() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ gatewayId, enabled }) =>
-      postConfigPatch(
+    mutationFn: async ({ gatewayId, enabled }) => {
+      const result = await postConfigPatch(
         gatewayId,
         { managed_models: { enabled } },
         "Saving managed models",
-      ),
-    onSuccess: (_result, { enabled }) => {
-      const query = queryClient.getQueryCache().find({
-        queryKey: [MANAGED_MODELS_QUERY_KEY],
-        exact: true,
-      });
-      if (query) {
-        managedReadVersions.set(query, managedModelsReadVersion(query) + 1);
-      }
-      // A saved disable must close cached managed offers and wallets even
-      // when inactive or when their refresh fails. Preserve other fields;
-      // do not invent status or enabled credit data when opting in.
-      if (enabled === false) {
-        queryClient.setQueryData([MANAGED_MODELS_QUERY_KEY], (previous) =>
-          previous ? { ...previous, enabled: false } : previous,
-        );
-        queryClient.setQueryData(creditKeys.summary, (previous) =>
-          previous?.data?.result
-            ? {
-                ...previous,
-                data: {
-                  ...previous.data,
-                  result: { ...previous.data.result, enabled: false },
-                },
-              }
-            : previous,
-        );
-      }
-      return refreshAfterConfigSave(
-        queryClient,
-        [MANAGED_MODELS_QUERY_KEY],
-        creditKeys.all,
       );
+      applyManagedEnablementCaches(queryClient, enabled);
+      return result;
     },
+    onSuccess: () =>
+      refreshAfterConfigSave(queryClient, [MANAGED_MODELS_QUERY_KEY], creditKeys.all),
     meta: { errorHandled: true },
   });
 }
@@ -144,19 +146,24 @@ export function useSaveAutoRouting() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: ({ gatewayId, auto }) =>
-      postConfigPatch(gatewayId, { routing: { auto } }, "Saving auto routing"),
-    onSuccess: (result, { gatewayId, auto, receiptScope }) => {
+    mutationFn: async ({ gatewayId, auto, receiptScope }) => {
+      const result = await postConfigPatch(
+        gatewayId,
+        { routing: { auto } },
+        "Saving auto routing",
+      );
       const warning = autoApplyWarning(result);
-      // Hook-level callbacks still run if the settings page unmounts while
-      // saving; keep the outcome with the gateway whose patch was submitted.
+      // Keep the outcome with the gateway whose patch was submitted even if
+      // the settings page unmounts while saving.
       const key = autoApplyReceiptKey(gatewayId, receiptScope);
       queryClient.setQueryDefaults(key, { gcTime: Infinity });
-      queryClient.setQueryData(key, warning
-        ? { auto, draft: draftFromAuto(auto), warning }
-        : null);
-      return refreshAfterConfigSave(queryClient);
+      queryClient.setQueryData(
+        key,
+        warning ? { auto, draft: draftFromAuto(auto), warning } : null,
+      );
+      return result;
     },
+    onSuccess: () => refreshAfterConfigSave(queryClient),
     // The browser gives up at 30 s, the server does not: a save that timed
     // out or failed can still have been stored. Re-read the config so the
     // page shows what is stored (a stored change clears "Unsaved changes",

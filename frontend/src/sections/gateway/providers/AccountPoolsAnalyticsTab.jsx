@@ -378,8 +378,8 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                   <TableCell>
                     <Typography typography="s3" color="text.secondary" noWrap>
                       {[
-                        entry.user_label || entry.user_email || (entry.user_id ? "Workspace member" : null),
-                        entry.api_key_name || (entry.api_key_id ? "API key" : null),
+                        entry.user_label || entry.user_email || (entry.user_id === "unattributed" ? "Unattributed" : entry.user_id ? "Workspace member" : null),
+                        entry.api_key_name || (entry.api_key_id === "unattributed" ? "Unattributed" : entry.api_key_id ? "API key" : null),
                       ]
                         .filter(Boolean)
                         .join(" · ") || "—"}
