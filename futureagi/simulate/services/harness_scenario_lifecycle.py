@@ -919,7 +919,7 @@ def scenario_lifecycle(
                     environment, suite_version, environment_version, proofs
                 )
             missing = _uncaptured_check(entry, not_captured)
-            if missing is not None:
+            if missing is not None and entry is not None:
                 view["warning"] = "evidence_not_captured"
                 view["warning_text"] = warning_text(
                     "evidence_not_captured",
