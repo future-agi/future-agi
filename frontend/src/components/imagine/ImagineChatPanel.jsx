@@ -25,6 +25,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
   {
     viewKey,
     requestOwner,
+    conversationKey,
     traceId,
     projectId,
     entityType = "trace",
@@ -42,7 +43,9 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
   const addMessage = panelStore((s) => s.addMessage);
   const updateMessage = panelStore((s) => s.updateMessage);
   const setStreaming = panelStore((s) => s.setStreaming);
-  const imagineConversationId = useImagineStore((s) => s.conversationId);
+  const imagineConversationId = useImagineStore((s) =>
+    s.getConversationId(conversationKey),
+  );
   const setImagineConversationId = useImagineStore((s) => s.setConversationId);
 
   // Set while a send creates this panel's conversation, before its request
@@ -121,15 +124,27 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
   }, [imagineConversationId, currentConversationId, setCurrentConversation]);
 
   // A view with no conversation yet opens on an empty panel chat, without
-  // touching the global Falcon sidebar's thread or streaming flag.
+  // touching the global Falcon sidebar's thread or streaming flag. When the
+  // same view switches projects while a request is still in flight, preserve
+  // streaming so the in-flight lock stays intact.
+  const prevViewKeyRef = useRef(null);
   useEffect(() => {
+    const viewChanged = prevViewKeyRef.current !== viewKey;
+    prevViewKeyRef.current = viewKey;
     if (imagineConversationId) return;
+    if (!viewChanged && panelStore.getState().isStreaming) return;
     const { currentConversationId: shown, messages } = panelStore.getState();
     if (shown || messages.length) {
       setCurrentConversation(null);
       setStreaming(false);
     }
-  }, [imagineConversationId, panelStore, setCurrentConversation, setStreaming]);
+  }, [
+    viewKey,
+    imagineConversationId,
+    panelStore,
+    setCurrentConversation,
+    setStreaming,
+  ]);
 
   const handleSend = useCallback(
     async (text) => {
@@ -159,7 +174,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
         try {
           const resp = await createConversation(text.slice(0, 50), "imagine");
           convId = resp.result?.id || resp.id;
-          setImagineConversationId(convId);
+          setImagineConversationId(convId, conversationKey);
           setCurrentConversation(convId);
         } catch {
           return;
@@ -292,6 +307,7 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
     [
       viewKey,
       requestOwner,
+      conversationKey,
       imagineConversationId,
       traceId,
       projectId,
@@ -314,11 +330,13 @@ const ImagineChatPanel = forwardRef(function ImagineChatPanel(
       getMessages: () => {
         const { currentConversationId: convId, messages } =
           panelStore.getState();
-        const own = useImagineStore.getState().conversationId;
+        const own = useImagineStore
+          .getState()
+          .getConversationId(conversationKey);
         return own && own === convId ? messages : [];
       },
     }),
-    [handleSend, panelStore],
+    [handleSend, panelStore, conversationKey],
   );
 
   return (
@@ -381,6 +399,7 @@ ImagineChatPanel.propTypes = {
   viewKey: PropTypes.string.isRequired,
   // This tab's token for its view's requests; see useImagineStore.viewOwners.
   requestOwner: PropTypes.string,
+  conversationKey: PropTypes.string,
   traceId: PropTypes.string,
   projectId: PropTypes.string,
   entityType: PropTypes.oneOf(["trace", "voice"]),
