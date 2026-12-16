@@ -93,7 +93,7 @@ def _create_audio_segments(
     segments: dict[str, dict[str, Any]] = {}
     try:
         raw = (
-            audio_bytes_from_url_or_base64(audio_input)
+            audio_bytes_from_url_or_base64(audio_input, organization_id=organization_id)
             if not isinstance(audio_input, bytes)
             else audio_input
         )
@@ -684,12 +684,16 @@ class ErrorLocalizer:
             )
             rendered_rule_prompt = self.rule_prompt or ""
 
+        # Set by the task that runs the localizer; media in the platform's own
+        # bucket is read for that organization only.
+        metadata = getattr(self, "gateway_metadata", None) or {}
         try:
             _, media_blocks = AgentEvaluator.build_eval_input_blocks(
                 rule_prompt="",
                 input_dict=self.input,
                 input_types=self.input_type,
                 tag_keys=True,
+                organization_id=metadata.get("organization_id"),
             )
         except Exception as exc:
             logger.warning(

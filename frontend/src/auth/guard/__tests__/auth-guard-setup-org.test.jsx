@@ -52,6 +52,7 @@ vi.mock("src/contexts/OrganizationContext", () => ({
   }),
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isOSS: false }),
   usePostLoginPath: () => "/dashboard/develop",
 }));
 vi.mock("src/components/loading-screen", () => ({
@@ -109,6 +110,24 @@ describe("AuthGuard onboarding org-name reload persistence", () => {
     );
 
     expect(mocks.replace).toHaveBeenCalledWith("/dashboard/develop");
+    expect(localStorage.getItem("initial-render")).toBe("done");
+  });
+
+  it("preserves direct deep links to simulate environments on initial render", () => {
+    window.history.replaceState(
+      {},
+      "",
+      "/dashboard/simulate/environments/env-123?tab=overview",
+    );
+
+    render(
+      <AuthGuard>
+        <div>Environment Workspace</div>
+      </AuthGuard>,
+    );
+
+    expect(screen.getByText("Environment Workspace")).toBeInTheDocument();
+    expect(mocks.replace).not.toHaveBeenCalled();
     expect(localStorage.getItem("initial-render")).toBe("done");
   });
 });

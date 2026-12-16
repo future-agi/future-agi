@@ -245,8 +245,13 @@ def _scoped_eval_metric_queryset(request, dataset, organization=None):
     )
 
 
-def _scoped_eval_template(organization, template_id):
-    """Return the eval template if it is built-in or owned by the organization."""
+def _scoped_eval_template(organization, template_id, *, request=None):
+    """Return the eval template if it is built-in or readable by the caller."""
+    if request is not None:
+        return EvalTemplate.no_workspace_objects.filter(
+            _readable_eval_template_filter(request, organization, field_prefix=""),
+            id=template_id,
+        ).first()
     return EvalTemplate.no_workspace_objects.filter(
         Q(organization=organization)
         | Q(owner=OwnerChoices.SYSTEM.value, organization__isnull=True),
@@ -1641,12 +1646,9 @@ class DatasetExperimentsView(APIView):
 
             if column_config_only:
                 # Determine experiment-level output format (uniform across all prompt configs)
-                try:
-                    experiment_output_format = (experiment.prompt_config or [{}])[
-                        0
-                    ].get("output_format", "text")
-                except Exception:
-                    experiment_output_format = "text"
+                experiment_output_format = _rows_output_format(
+                    experiment, is_v2, deadline
+                )
 
                 response_data = {
                     "column_config": column_config,
@@ -1661,12 +1663,7 @@ class DatasetExperimentsView(APIView):
             table_data = [cells_by_row[rid] for rid in row_ids_list]
 
             # Determine experiment-level output format (uniform across all prompt configs)
-            try:
-                experiment_output_format = (experiment.prompt_config or [{}])[0].get(
-                    "output_format", "text"
-                )
-            except Exception:
-                experiment_output_format = "text"
+            experiment_output_format = _rows_output_format(experiment, is_v2, deadline)
 
             deadline.before_query()
             descriptions = {
@@ -3549,16 +3546,16 @@ class AddExperimentEvalView(APIView):
             save_as_template = validated_data.get("save_as_template", False)
             run = validated_data.get("run", False)
             try:
-                experiment = ExperimentsTable.objects.select_related("dataset").get(
-                    id=experiment_id,
-                    dataset__organization=organization,
-                    deleted=False,
+                experiment = (
+                    _scoped_experiment_queryset(request, organization)
+                    .select_related("dataset")
+                    .get(id=experiment_id)
                 )
             except ExperimentsTable.DoesNotExist:
                 return self._gm.not_found("Experiment not found")
 
             template_id = validated_data.get("template_id")
-            template = _scoped_eval_template(organization, template_id)
+            template = _scoped_eval_template(organization, template_id, request=request)
             if template is None:
                 return self._gm.not_found("Eval template not found")
 
@@ -3580,6 +3577,15 @@ class AddExperimentEvalView(APIView):
             raw_mapping = (
                 raw_config.get("mapping") if isinstance(raw_config, dict) else None
             )
+            # The experiment's Add evaluations drawer maps the source dataset's
+            # columns. As experiment create and update do, point each one the
+            # snapshot copied at its copy; ids with no copy are still refused.
+            if experiment.snapshot_dataset_id and isinstance(raw_mapping, dict):
+                raw_mapping = _translate_eval_mapping(
+                    raw_mapping,
+                    _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
+                )
+                raw_config = {**raw_config, "mapping": raw_mapping}
             try:
                 _validate_experiment_eval_mapping_columns(
                     raw_mapping,
@@ -3640,7 +3646,7 @@ class AddExperimentEvalView(APIView):
             selected_template = template
             try:
                 normalized_config = normalize_eval_runtime_config(
-                    selected_template.config, validated_data.get("config", {})
+                    selected_template.config, raw_config
                 )
                 _validate_eval_metric_mapping(selected_template, normalized_config)
             except ValueError as e:
@@ -4218,7 +4224,9 @@ class ExperimentsTableV2View(APIView):
             # the experiment, its snapshot or its configs are written.
             try:
                 _check_eval_entries_before_write(
-                    data.get("user_eval_metrics", []), organization
+                    data.get("user_eval_metrics", []),
+                    organization,
+                    request=request,
                 )
             except _EvalTemplateOutOfScope:
                 return self._gm.not_found("Eval template not found")
@@ -4505,7 +4513,10 @@ class ExperimentsTableV2View(APIView):
                     for metric in experiment.user_eval_template_ids.all()
                 }
                 _check_eval_entries_before_write(
-                    data["user_eval_metrics"], organization, stored_metrics
+                    data["user_eval_metrics"],
+                    organization,
+                    stored_metrics,
+                    request=request,
                 )
             # New or changed prompt and agent refs are checked here too, before
             # the column change and the config writes below.
@@ -4909,6 +4920,8 @@ def _check_eval_entries_before_write(
     eval_entries: list[dict[str, Any]],
     organization: Any,
     stored_by_id: dict[str, Any] | None = None,
+    *,
+    request: Any = None,
 ) -> dict[str, EvalTemplate]:
     """Check every eval entry before any experiment or eval metric write.
 
@@ -4935,7 +4948,9 @@ def _check_eval_entries_before_write(
         template_key = str(entry["template_id"])
         if template_key in templates:
             continue
-        template = _scoped_eval_template(organization, entry["template_id"])
+        template = _scoped_eval_template(
+            organization, entry["template_id"], request=request
+        )
         if template is None:
             raise _EvalTemplateOutOfScope("Eval template not found")
         templates[template_key] = template
@@ -5875,6 +5890,22 @@ def get_v2_output_format(experiment):
         experiment_dataset__deleted=False,
     ).first()
     return epc.output_format if epc else "string"
+
+
+def _rows_output_format(experiment, is_v2, deadline):
+    """Experiment-level output format reported by the rows view.
+
+    V2 experiments keep their configs in ExperimentPromptConfig and save the
+    deprecated ``prompt_config`` JSON as ``[]``, so reading that JSON reported
+    "text" for every V2 experiment and the Data tab never offered Show Diff.
+    """
+    if is_v2:
+        deadline.before_query()
+        return get_v2_output_format(experiment)
+    try:
+        return (experiment.prompt_config or [{}])[0].get("output_format", "text")
+    except Exception:
+        return "text"
 
 
 def get_working_dataset(experiment):

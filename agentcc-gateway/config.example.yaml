@@ -193,6 +193,21 @@ providers:
   #     - command-r
   #     - command
 
+  # ── TwelveLabs (video understanding + multimodal embeddings) ──
+  # Opt-in video provider. Pegasus answers video questions through the
+  # standard /v1/chat/completions surface — pass the video as a public URL
+  # in an image_url/video_url content part (or a TwelveLabs asset id).
+  # Marengo serves 512-dim embeddings for text input through /v1/embeddings,
+  # in the same space as Marengo's video embeddings.
+  # API keys come from https://twelvelabs.io.
+  # twelvelabs:
+  #   type: "twelvelabs"            # auto-fills base_url + api_format
+  #   api_key: "${TWELVELABS_API_KEY}"
+  #   default_timeout: 120s         # Pegasus analysis can take a while
+  #   models:
+  #     - pegasus1.5                # video understanding (chat completions)
+  #     - marengo3.0                # multimodal embeddings (embeddings)
+
   # ── Self-Hosted / Custom Endpoints ──────────────────────────
   # vLLM, Ollama, LMStudio, TGI, LocalAI — all use OpenAI-compat format.
   # Just set api_format: "openai" and point base_url to your server.
@@ -201,9 +216,12 @@ providers:
   # (120s timeout, 10 max_concurrent, 10 pool size).
 
   # vllm:
-  #   base_url: "http://localhost:8000"
+  #   # Both http://localhost:8000 and http://localhost:8000/v1 are accepted.
+  #   base_url: "http://localhost:8000/v1"
   #   api_format: "openai"
   #   type: "vllm"
+  #   # Required when vLLM is started with --api-key; also used for model discovery.
+  #   api_key: "${VLLM_API_KEY}"
   #   # models: auto-discovered from /v1/models
 
   # ollama:
@@ -699,6 +717,12 @@ routing:
 #   #   x-agentcc-cache-namespace: "prod"    # Isolate cache by namespace
 #   #   x-agentcc-cache-force-refresh: true  # Skip cache read, refresh entry
 #   #   Cache-Control: no-store            # Skip caching entirely
+#   edge:
+#     enabled: false                       # Also requires per-org cache.enabled: true
+#     default_ttl: 300                     # seconds (Cache-Control: public, max-age)
+#     max_size: 65536                      # bytes
+#     cacheable_models: []                 # empty = all eligible models
+#     require_opt_in: false                # require edge_cache_opt_in: "true" metadata
 
 # rate_limiting:
 #   enabled: true
@@ -969,8 +993,11 @@ guardrails:
 # land as agentcc.metadata.<key> on the span and in the request log. The header
 # wins if the same key comes through both, because infrastructure tagging should
 # not be overridable by the payload it forwards. Values are strings; keys under
-# auth_, key_, org_, budget_, ratelimit_, cost, cache_, guardrail_ and credit_
-# are reserved for the gateway's own plugins and are silently dropped. There is
+# auth_, key_, org_, budget_, ratelimit_, cache_, guardrail_, credit_, credits_,
+# rbac_, license_, inspection_, edge_cache, auto_, managed_, agent_, omega_,
+# run_, step, ledger_, route_reason., prompt_cache_, and account_pool_ (as well
+# as exact internal keys such as cost) are reserved for the gateway's own
+# plugins and are silently dropped. There is
 # deliberately no un-prefixed passthrough: a bare key could shadow a gen_ai.*
 # convention the backend reads.
 #
@@ -1109,6 +1136,9 @@ guardrails:
 #   require_durable: false
 
 # Edge / region-aware routing.
+# After upgrading the gateway, regenerate the edge worker script from
+# GET /-/admin/edge/config and redeploy it so requests carry the current
+# x-agentcc-edge-worker-version header for conditional 304 revalidation.
 # edge:
 #   enabled: true
 #   regions:

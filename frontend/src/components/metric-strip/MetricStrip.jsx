@@ -12,21 +12,27 @@ const DELTA = {
   flat: "text.tertiary",
 };
 
-export default function MetricStrip({ items, sx }) {
+// With `wrap` the strip goes two to a row on small screens and keeps each
+// line to one line, ending in an ellipsis.
+export default function MetricStrip({ items, wrap = false, sx }) {
   if (!items.length) return null;
   return (
     <Box
       component="dl"
       sx={{
         display: "grid",
-        gridTemplateColumns: {
-          xs: "1fr",
-          sm: `repeat(${items.length}, minmax(0, 1fr))`,
-        },
+        gridTemplateColumns: wrap
+          ? {
+              xs: "repeat(2, minmax(0, 1fr))",
+              md: `repeat(${items.length}, minmax(0, 1fr))`,
+            }
+          : { xs: "1fr", sm: `repeat(${items.length}, minmax(0, 1fr))` },
         m: 0,
         border: "1px solid",
         borderColor: "divider",
         borderRadius: `${dsRadius.lg}px`,
+        // The 1px gaps show the divider colour, so the lines hold in both layouts.
+        ...(wrap && { gap: "1px", bgcolor: "divider", overflow: "hidden" }),
         ...sx,
       }}
     >
@@ -65,12 +71,17 @@ export default function MetricStrip({ items, sx }) {
             px: 2,
             py: 1.5,
             minWidth: 0,
-            borderColor: "divider",
-            "&:not(:first-of-type)": {
-              borderLeft: { xs: 0, sm: "1px solid" },
-              borderTop: { xs: "1px solid", sm: 0 },
-              borderColor: "divider",
-            },
+            ...(wrap
+              ? { bgcolor: "background.default" }
+              : {
+                  // Widths only: a `1px solid` shorthand inside a breakpoint
+                  // resets the colour to the text colour.
+                  "&:not(:first-of-type)": {
+                    borderStyle: "solid",
+                    borderColor: "divider",
+                    borderWidth: { xs: "1px 0 0", sm: "0 0 0 1px" },
+                  },
+                }),
           }}
         >
           <Tooltip
@@ -81,6 +92,7 @@ export default function MetricStrip({ items, sx }) {
           >
             <Typography
               component="dt"
+              noWrap={wrap}
               sx={{
                 ...dsTypography.caption,
                 fontSize: 12,
@@ -93,6 +105,7 @@ export default function MetricStrip({ items, sx }) {
           </Tooltip>
           <Typography
             component="dd"
+            noWrap={wrap}
             sx={{
               ...dsTypography.metric_lg,
               fontSize: 20,
@@ -122,6 +135,7 @@ export default function MetricStrip({ items, sx }) {
           )}
           {item.hint && (
             <Typography
+              noWrap={wrap}
               sx={{
                 ...dsTypography.caption,
                 fontSize: 12,
@@ -154,5 +168,6 @@ MetricStrip.propTypes = {
       tooltip: PropTypes.node,
     }),
   ).isRequired,
+  wrap: PropTypes.bool,
   sx: PropTypes.object,
 };

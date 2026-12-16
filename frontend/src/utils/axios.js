@@ -111,6 +111,11 @@ const avoidRedirect = [
 // that this user cannot use (futureagi/accounts/services/scope_selection.py).
 const SELECTION_UNAVAILABLE_CODE = "tenant_selection_unavailable";
 
+// The backend's code for a member below organization Admin who has no seat in
+// any workspace of the active organization (futureagi/accounts/no_workspace_access.py).
+const NO_WORKSPACE_ACCESS_CODE = "no_workspace_access";
+export const NO_WORKSPACE_ACCESS_EVENT = "no-workspace-access";
+
 const usesContextCredential = (config) =>
   /^Context(?:\s|$)/i.test(
     String(AxiosHeaders.from(config?.headers).get("Authorization") ?? ""),
@@ -124,6 +129,7 @@ const COOKIE_TOKEN_TRANSPORT_PATHS = [
   "/accounts/token/refresh/",
   "/accounts/logout/",
   "/accounts/signup/",
+  "/accounts/change-password/",
   "/accounts/passkey/authenticate/verify/",
   "/accounts/2fa/verify/totp/",
   "/accounts/2fa/verify/recovery/",
@@ -200,6 +206,18 @@ axiosInstance.interceptors.response.use(
     ) {
       window.dispatchEvent(
         new CustomEvent("2fa-enforcement-block", {
+          detail: error.response.data,
+        }),
+      );
+    }
+
+    // Handle 403 with no_workspace_access code — user has no workspace seat
+    if (
+      status === RESPONSE_CODES.FORBIDDEN &&
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE
+    ) {
+      window.dispatchEvent(
+        new CustomEvent(NO_WORKSPACE_ACCESS_EVENT, {
           detail: error.response.data,
         }),
       );
@@ -357,10 +375,16 @@ axiosInstance.interceptors.response.use(
       url?.includes("/accounts/user-info/") &&
       error?.response?.data?.code === SELECTION_UNAVAILABLE_CODE;
 
+    // A member with no workspace seat stays signed in so the dashboard can
+    // render the workspace-access state instead of looping back to login.
+    const refusesNoWorkspaceAccess =
+      error?.response?.data?.code === NO_WORKSPACE_ACCESS_CODE;
+
     const isAuthError =
       status === RESPONSE_CODES.FORBIDDEN &&
       authEndpoints.some((endpoint) => url?.includes(endpoint)) &&
-      !refusesOnlyTabSelection;
+      !refusesOnlyTabSelection &&
+      !refusesNoWorkspaceAccess;
 
     // Log the error for debugging (but don't log out for non-auth errors)
     if (
@@ -1474,6 +1498,41 @@ export const endpoints = {
     downloadInvoice: apiPath("/usage/download-invoice/"),
   },
   project: {
+    // Per-project run summary (Deployments list and Runs tab).
+    runSummary: (projectId) =>
+      apiPath("/tracer/project/{project_id}/run-summary/", {
+        project_id: projectId,
+      }),
+    runSummaries: () => apiPath("/tracer/project/run-summary/"),
+    // Per-project OTLP trace forwarding (Owner or Admin).
+    otlpForwarding: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/", {
+        project_id: projectId,
+      }),
+    otlpForwardingTest: (projectId) =>
+      apiPath("/tracer/project/{project_id}/otlp-forwarding/test/", {
+        project_id: projectId,
+      }),
+    // Comments and @mentions on traces, spans and sessions.
+    observeComments: {
+      list: () => apiPath("/tracer/observe-comments/"),
+      counts: () => apiPath("/tracer/observe-comments/counts/"),
+      detail: (commentId) =>
+        apiPath("/tracer/observe-comments/{comment_id}/", {
+          comment_id: commentId,
+        }),
+    },
+    embeddingProjection: () => apiPath("/tracer/embedding-projection/"),
+    // Bulk export jobs and scheduled exports to a storage destination.
+    createBulkExport: apiPath("/tracer/bulk-exports/"),
+    bulkExportStatus: (jobId) =>
+      apiPath("/tracer/bulk-exports/{job_id}/", {
+        job_id: jobId,
+      }),
+    createExportSchedule: apiPath("/tracer/export-schedules/"),
+    testExportScheduleConnection: apiPath(
+      "/tracer/export-schedules/test-connection/",
+    ),
     projectExperimentList: apiPath("/tracer/project/"),
     projectObserveList: apiPath("/tracer/project/list_projects/"),
     updateProject: apiPath("/tracer/project/update_project_name/"),

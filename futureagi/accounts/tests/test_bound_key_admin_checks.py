@@ -795,9 +795,20 @@ def test_role_change_reads_the_target_after_locking_it():
             level=Level.WORKSPACE_ADMIN, role=Level.to_ws_role(Level.WORKSPACE_ADMIN)
         )
 
-    with patch(
-        "accounts.views.rbac_views.lock_account_and_membership",
-        side_effect=_after(promote),
+    # The role route takes every row it decides on through the shared member
+    # lock; the promotion lands while this request waits for it.
+    from accounts.services import member_role_service
+
+    real_lock = member_role_service.lock_member_role_rows
+
+    def promoted_then_locked(*args, **kwargs):
+        promote()
+        return real_lock(*args, **kwargs)
+
+    with patch.object(
+        member_role_service,
+        "lock_member_role_rows",
+        side_effect=promoted_then_locked,
     ):
         response = _session_client(actor).post(
             f"/accounts/workspace/{workspace.id}/members/role/",
@@ -822,9 +833,15 @@ def test_removal_counts_the_targets_workspaces_after_locking_it():
             user=member, workspace=other
         ).update(is_active=False)
 
+    from accounts.services.member_role_service import lock_member_role_rows
+
+    def _after_role_lock(*args, **kwargs):
+        removed_elsewhere()
+        return lock_member_role_rows(*args, **kwargs)
+
     with patch(
-        "accounts.views.rbac_views.lock_account_and_membership",
-        side_effect=_after(removed_elsewhere),
+        "accounts.views.rbac_views.lock_member_role_rows",
+        side_effect=_after_role_lock,
     ):
         response = _session_client(key.user).delete(
             f"/accounts/workspace/{key.workspace_id}/members/remove/",
@@ -1064,3 +1081,48 @@ def test_workspace_admin_key_reads_its_workspace_and_changes_nothing():
     _refused(sibling_users)
     assert target.email not in str(sibling_members.data)
     assert target.email not in str(sibling_users.data)
+
+
+def test_bound_key_whose_workspace_is_inactive_is_refused():
+    """A workspace-bound key whose own workspace is deactivated must be refused."""
+    import uuid
+    from types import SimpleNamespace
+
+    own_id = uuid.uuid4()
+    own_workspace = SimpleNamespace(id=own_id, deleted=False, is_active=False)
+    request = SimpleNamespace(
+        org_api_key=SimpleNamespace(
+            workspace_id=own_id,
+            workspace=own_workspace,
+            type="user",
+        ),
+        workspace=own_workspace,
+    )
+    assert bound_key_names_other_workspace(request, str(own_id)) is True
+    assert bound_key_names_other_workspace(request, None) is True
+
+
+def test_member_workspace_authentication_is_always_paired_with_scope():
+    """Every view using MemberWorkspaceAuthentication must pair MemberWorkspaceScope."""
+    import inspect
+
+    from accounts.authentication import MemberWorkspaceAuthentication
+    from accounts.permissions import MemberWorkspaceScope
+    from accounts.views import rbac_views, workspace, workspace_management
+
+    paired = []
+    unpaired = []
+    for mod in (rbac_views, workspace, workspace_management):
+        for name, obj in inspect.getmembers(mod, inspect.isclass):
+            if obj.__module__ != mod.__name__:
+                continue
+            auth = getattr(obj, "authentication_classes", ()) or ()
+            if MemberWorkspaceAuthentication in auth:
+                perms = getattr(obj, "permission_classes", ()) or ()
+                if MemberWorkspaceScope in perms:
+                    paired.append(f"{mod.__name__}.{name}")
+                else:
+                    unpaired.append(f"{mod.__name__}.{name}")
+
+    assert len(paired) >= 5
+    assert unpaired == []

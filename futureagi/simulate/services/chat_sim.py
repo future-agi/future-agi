@@ -20,6 +20,7 @@ from simulate.services.chat_initial_message import get_chat_initial_message
 from simulate.services.chat_service_manager import ChatServiceManager
 from simulate.services.test_executor import (
     TestExecutor,
+    merge_call_metadata_preserving_watermark,
 )
 from simulate.services.types.chat import ChatProviderChoices
 from simulate.utils.test_execution_utils import generate_simulator_agent_prompt
@@ -51,8 +52,21 @@ def _write_call_fields(call_execution: CallExecution, fence, **fields) -> None:
     row this initiate holds: its start, and the status and close the call was
     claimed in), the write lands only while the row still matches it, and
     ChatStartClaimLost is raised otherwise: another initiate took the claim,
-    or the call was cancelled or closed meanwhile. Without one, a plain save
-    of those fields."""
+    or the call was cancelled or closed meanwhile. Without one, updates only
+    those fields while preserving the billing watermark in ``call_metadata``."""
+    metadata_patch = fields.pop("call_metadata", None)
+    if metadata_patch is not None:
+        updated = merge_call_metadata_preserving_watermark(
+            call_execution,
+            metadata_patch,
+            fence=fence,
+            extra_fields=fields,
+        )
+        if fence is not None and not updated:
+            raise ChatStartClaimLost()
+        for name, value in fields.items():
+            setattr(call_execution, name, value)
+        return
     if fence is not None:
         if not CallExecution.objects.filter(id=call_execution.id, **fence).update(
             **fields
@@ -307,7 +321,6 @@ def initiate_chat(
             fence,
             assistant_id=simulation_assistant_id,
             call_metadata={
-                **(call_execution.call_metadata or {}),
                 "chat_session_id": chat_session_id,
                 "simulation_assistant_id": simulation_assistant_id,
                 "chat_provider": chat_service.provider.value,
@@ -693,18 +706,25 @@ def send_message_to_chat(
         if not send_result.success:
             raise Exception(f"Failed to send message: {send_result.error}")
 
-        # Extract usage metrics from send_result if available
-        if metrics is None and send_result.usage:
+        # Always preserve measured simulator usage when available, merging
+        # caller-supplied metrics only for latency so caller latency dicts
+        # never discard provider token counts.
+        if send_result.usage:
             usage = send_result.usage
+            caller_metrics = metrics if isinstance(metrics, dict) else {}
+            caller_latency = caller_metrics.get(
+                "latency_ms", caller_metrics.get("latency")
+            )
             metrics = {
+                **caller_metrics,
                 "input_tokens": usage.input_tokens or 0,
                 "output_tokens": usage.output_tokens or 0,
                 "total_tokens": usage.total_tokens or 0,
-                "latency_ms": None,
+                "latency_ms": caller_latency,
             }
 
         # Lazy import to avoid circular dependency
-        from simulate.tasks.chat_sim import store_chat_messages
+        from simulate.tasks.chat_sim import chat_store_metrics, store_chat_messages
 
         # Serialize Pydantic ChatMessage objects to plain dicts before dispatch.
         # `apply_async` → Temporal round-trips args through
@@ -769,6 +789,10 @@ def send_message_to_chat(
 
         # Store chat messages — synchronously when called from the prompt-based
         # conversation loop so that all messages are in the DB before aggregation.
+        # A chat-ended store carries this send's own start inside ``metrics``
+        # (not as a new argument, so workers of either version run either
+        # payload): it completes, charges and evaluates the call only while
+        # the call is still this attempt's ANALYZING call.
         store_args = (
             str(call_execution.id),
             str(organization.id),
@@ -778,7 +802,7 @@ def send_message_to_chat(
             chat_ended,
             chat_session_id,
             timezone.now(),
-            metrics,
+            chat_store_metrics(metrics, own_start) if chat_ended else metrics,
         )
 
         if store_sync:
@@ -915,16 +939,18 @@ def finalize_chat_execution(
     if not call_execution.call_metadata:
         call_execution.call_metadata = {}
 
+    eval_patch: dict = {}
     if not call_execution.call_metadata.get("eval_started"):
-        call_execution.call_metadata["eval_started"] = True
+        eval_patch["eval_started"] = True
         _run_simulate_evaluations_task.apply_async(args=(str(call_execution.id),))
 
-    call_execution.save(
-        update_fields=[
-            "call_metadata",
-            "conversation_metrics_data",
-            "overall_score",
-        ]
+    merge_call_metadata_preserving_watermark(
+        call_execution,
+        eval_patch,
+        extra_fields={
+            "conversation_metrics_data": call_execution.conversation_metrics_data,
+            "overall_score": call_execution.overall_score,
+        },
     )
     return True
 

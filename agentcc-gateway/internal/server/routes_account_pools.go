@@ -495,6 +495,9 @@ func (h *Handlers) resolveAccountPoolProviderWithErr(ctx context.Context, rc *mo
 }
 
 func (h *Handlers) selectAccountPoolProvider(ctx context.Context, rc *models.RequestContext, caller accountpool.Caller, model string, excludeIDs map[string]bool) (providers.Provider, string, bool, error) {
+	if !h.accountPoolMgr.HasWorkspaceAccounts(caller.WorkspaceID) {
+		return nil, "", false, nil
+	}
 	selReq := accountpool.SelectRequest{
 		Model:      model,
 		ExcludeIDs: excludeIDs,
@@ -722,12 +725,18 @@ func (h *Handlers) recordAccountPoolStatusOutcome(rc *models.RequestContext, exp
 		}
 		if status > 0 {
 			h.accountPoolMgr.Quota().ObserveResponse(accountID, status, hdrs)
+			if status == http.StatusUnauthorized {
+				h.accountPoolMgr.MarkReauthRequired(accountID, true)
+			}
 		}
 		return
 	}
 
 	if explicitStatus >= 400 {
 		h.accountPoolMgr.Quota().ObserveResponse(accountID, explicitStatus, nil)
+		if explicitStatus == http.StatusUnauthorized {
+			h.accountPoolMgr.MarkReauthRequired(accountID, true)
+		}
 		return
 	}
 

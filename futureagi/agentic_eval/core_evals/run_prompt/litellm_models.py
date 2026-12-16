@@ -2,16 +2,23 @@ import os
 from typing import Any
 
 import structlog
-from django.db.models import Q
+from django.db.models import BooleanField, Case, F, Q, Value, When
 
 from accounts.models.organization import Organization
 from accounts.models.workspace import Workspace
 from agentic_eval.core_evals.run_prompt.available_models import AVAILABLE_MODELS
 from model_hub.models.api_key import ApiKey
 from model_hub.models.custom_models import CustomAIModel
-from tfc.middleware.workspace_context import get_current_workspace
+from tfc.middleware.workspace_context import (
+    get_current_workspace,
+    no_workspace_access_bound,
+)
 
 logger = structlog.get_logger(__name__)
+
+_CONFIGURED_API_KEY_Q = Q(key__regex=r"^(?!\s*$).+") | Q(
+    config_json__regex=r"^(?!(\s*|{}|null)$).+"
+)
 
 
 class UnavailableModelError(ValueError):
@@ -110,6 +117,51 @@ _GATEWAY_PREFIX_TO_CATALOG_PREFIX = {
 }
 
 
+def resolve_scoped_custom_model(
+    organization_id, model_name, workspace_id=None
+) -> CustomAIModel | None:
+    """Resolve a CustomAIModel strictly within ``workspace_id`` (+ legacy NULL rows).
+
+    Prefers an explicit workspace-scoped row over a legacy ``workspace=None``
+    row and never returns a model saved in a sibling workspace. When no
+    workspace context is supplied or active in thread-local middleware, falls
+    back to organization-level resolution (preferring ``workspace=None`` first).
+    """
+    if not organization_id or not model_name:
+        return None
+    effective_ws = workspace_id
+    if effective_ws is None:
+        from tfc.middleware.workspace_context import get_current_workspace
+
+        current_ws = get_current_workspace()
+        effective_ws = getattr(current_ws, "id", current_ws)
+    if effective_ws is not None:
+        matches = list(
+            CustomAIModel.no_workspace_objects.filter(
+                Q(workspace_id=effective_ws) | Q(workspace__isnull=True),
+                organization_id=organization_id,
+                user_model_id=model_name,
+                deleted=False,
+            )[:2]
+        )
+        if not matches:
+            return None
+        for row in matches:
+            if row.workspace_id is not None and str(row.workspace_id) == str(
+                effective_ws
+            ):
+                return row
+        return matches[0]
+    matches = list(
+        CustomAIModel.no_workspace_objects.filter(
+            organization_id=organization_id,
+            user_model_id=model_name,
+            deleted=False,
+        ).order_by(F("workspace_id").asc(nulls_first=True))[:2]
+    )
+    return matches[0] if matches else None
+
+
 class LiteLLMModelManager:
     def __init__(
         self,
@@ -135,7 +187,7 @@ class LiteLLMModelManager:
         self.api_key_entry = None
         if organization_id:
             self._merge_discovered_models(organization_id, workspace_id=workspace_id)
-            self._add_custom_models(organization_id)
+            self._add_custom_models(organization_id, workspace_id=workspace_id)
         self._remove_failed_models()
 
     def _excluded_provider_set(self) -> set[str]:
@@ -333,10 +385,20 @@ class LiteLLMModelManager:
 
         return None
 
-    def _add_custom_models(self, organization_id):
-        custom_models = CustomAIModel.objects.filter(
+    def _add_custom_models(self, organization_id, workspace_id=None):
+        effective_ws = workspace_id if workspace_id is not None else self.workspace_id
+        if effective_ws is None:
+            from tfc.middleware.workspace_context import get_current_workspace
+
+            current_ws = get_current_workspace()
+            effective_ws = getattr(current_ws, "id", current_ws)
+        qs = CustomAIModel.no_workspace_objects.filter(
             organization=organization_id,
-        ).values("user_model_id", "provider")
+            deleted=False,
+        )
+        if effective_ws is not None:
+            qs = qs.filter(Q(workspace_id=effective_ws) | Q(workspace__isnull=True))
+        custom_models = qs.values("user_model_id", "provider")
 
         # Convert self.models list into dict keyed by model_name
         models_dict = {m["model_name"]: m for m in self.models}
@@ -457,15 +519,13 @@ class LiteLLMModelManager:
 
     def get_api_key(self, organization_id, workspace_id=None, provider=None):
         self.api_key_entry = None
-        try:
-            custom_models = CustomAIModel.objects.get(
-                organization=organization_id,
-                user_model_id=self.model_name,
-                deleted=False,
-            )
-        except CustomAIModel.DoesNotExist:
-            pass
-        else:
+        effective_ws = workspace_id if workspace_id is not None else self.workspace_id
+        custom_models = resolve_scoped_custom_model(
+            organization_id,
+            self.model_name,
+            workspace_id=effective_ws,
+        )
+        if custom_models is not None:
             from model_hub.utils.custom_model_credentials import (
                 custom_model_credential_error,
             )
@@ -569,7 +629,8 @@ class LiteLLMModelManager:
 
         raise MissingProviderKeyError(provider)
 
-    def _resolve_default_workspace_id(self, organization_id):
+    @staticmethod
+    def _resolve_default_workspace_id(organization_id):
         try:
             org = Organization.objects.get(id=organization_id)
         except Organization.DoesNotExist:
@@ -580,6 +641,78 @@ class LiteLLMModelManager:
             return Workspace.objects.get(organization=org, is_default=True).id
         except Workspace.DoesNotExist:
             return None
+
+    @classmethod
+    def get_available_providers(cls, organization_id, workspace_id=None) -> set[str]:
+        """Return providers with a configured saved key for this scope.
+
+        Uses the same workspace-first, organization-second precedence and
+        active-workspace checks as ``_find_api_key_entry`` without fetching
+        or exposing key material.
+        """
+        if not organization_id:
+            return set()
+
+        has_key_expr = Case(
+            When(_CONFIGURED_API_KEY_Q, then=Value(True)),
+            default=Value(False),
+            output_field=BooleanField(),
+        )
+
+        if not workspace_id:
+            if no_workspace_access_bound():
+                return set()
+            workspace_id = cls._resolve_default_workspace_id(organization_id)
+
+        if workspace_id:
+            workspace = get_current_workspace()
+            if workspace is not None and (
+                str(workspace.pk) != str(workspace_id)
+                or str(workspace.organization_id) != str(organization_id)
+            ):
+                return set()
+
+            workspace_rows = (
+                ApiKey.objects.filter(
+                    organization_id=organization_id,
+                    workspace_id=workspace_id,
+                    workspace__organization_id=organization_id,
+                    workspace__is_active=True,
+                    workspace__deleted=False,
+                )
+                .annotate(has_key=has_key_expr)
+                .values_list("provider", "has_key")
+            )
+            org_rows = (
+                ApiKey.no_workspace_objects.filter(
+                    organization_id=organization_id,
+                    workspace_id__isnull=True,
+                    organization__workspaces__pk=workspace_id,
+                    organization__workspaces__is_active=True,
+                    organization__workspaces__deleted=False,
+                )
+                .annotate(has_key=has_key_expr)
+                .values_list("provider", "has_key")
+            )
+            resolved: dict[str, bool] = {}
+            for provider, has_key in workspace_rows:
+                resolved.setdefault(provider, bool(has_key))
+            for provider, has_key in org_rows:
+                resolved.setdefault(provider, bool(has_key))
+            return {provider for provider, has_key in resolved.items() if has_key}
+
+        org_rows = (
+            ApiKey.objects.filter(
+                organization_id=organization_id,
+                workspace_id__isnull=True,
+            )
+            .annotate(has_key=has_key_expr)
+            .values_list("provider", "has_key")
+        )
+        resolved = {}
+        for provider, has_key in org_rows:
+            resolved.setdefault(provider, bool(has_key))
+        return {provider for provider, has_key in resolved.items() if has_key}
 
     def _find_api_key_entry(self, organization_id, workspace_id, provider):
         """Workspace-scoped key wins if present; falls back to the

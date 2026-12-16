@@ -13,6 +13,7 @@ from typing import Any, Union
 
 import anthropic
 import boto3
+import httpx
 import litellm
 import requests
 import structlog
@@ -21,7 +22,13 @@ from clickhouse_driver import Client
 from google import genai
 from google.genai.types import HttpOptions
 from litellm import completion
-from openai import APIConnectionError, APIStatusError, AsyncOpenAI, OpenAI
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AsyncOpenAI,
+    OpenAI,
+)
 
 from agentic_eval.core.database.ch_vector import get_clickhouse_client_kwargs
 from agentic_eval.core.llm.completion_result import (
@@ -84,7 +91,10 @@ from agentic_eval.core_evals.fi_utils.evals_result import BatchRunResult
 from model_hub.utils import call_websocket
 from tfc.telemetry import wrap_for_thread
 from tfc.utils.storage import (
+    OwnStorageAudioRefused,
     download_audio_from_url,
+    names_own_storage,
+    read_own_storage_audio,
     upload_image_to_s3,
 )
 
@@ -125,6 +135,24 @@ def _is_gateway_transport_error(exc: BaseException) -> bool:
     if isinstance(exc, APIStatusError):
         status_code = getattr(exc, "status_code", None)
         return isinstance(status_code, int) and status_code >= 500
+    return False
+
+
+class GatewayDeadlineExceeded(TimeoutError):
+    """The caller's budget expired or the gateway reported a timeout."""
+
+
+def _is_gateway_timeout(exc: Exception) -> bool:
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException, APITimeoutError)):
+        return True
+    if isinstance(exc, APIStatusError):
+        # The gateway's own timeout is a 504. A provider's timeout can be
+        # forwarded as a 502 with an OpenAI-compatible error code instead.
+        return (
+            exc.status_code in (408, 504)
+            or exc.type == "gateway_timeout"
+            or exc.code in ("gateway_timeout", "upstream_gateway_timeout")
+        )
     return False
 
 
@@ -321,12 +349,33 @@ class LLM:
                 return None
             return raw_base.strip()
 
+        _placeholder_keys = frozenset({"api_key"})
+        self._caller_supplied_api_key: str | None = None
+        platform_key_conflicts: list[tuple[str, str]] = []
+
+        def _real_caller_key(raw: Any) -> str | None:
+            candidate = _dict_api_key(raw) if isinstance(raw, dict) else raw
+            if not isinstance(candidate, str):
+                return None
+            cleaned = candidate.strip()
+            if not cleaned or cleaned in _placeholder_keys:
+                return None
+            return cleaned
+
+        self._caller_supplied_api_key = _real_caller_key(api_key)
+
         def _key_for(name: str, env_var: str) -> str | None:
-            # The platform env var comes first, as before; the caller's key is
-            # the fallback, and only for self.provider's own slot.
+            # Never populate a provider slot with the platform env var when the
+            # caller supplied a distinct real string key for that same provider.
             supplied = api_key if self.provider == name else None
             if isinstance(supplied, dict):
                 supplied = _dict_api_key(supplied)
+            elif isinstance(supplied, str):
+                caller_key = _real_caller_key(supplied)
+                env_value = (os.getenv(env_var) or "").strip()
+                if caller_key is not None and env_value and env_value != caller_key:
+                    platform_key_conflicts.append((name, env_var))
+                    return None
             return optional_provider_key(supplied, env_var)
 
         self.provider_api_keys = {
@@ -380,6 +429,10 @@ class LLM:
             },
         }
 
+        self._platform_key_conflict: tuple[str, str] | None = (
+            platform_key_conflicts[0] if platform_key_conflicts else None
+        )
+
         # Initialize provider-specific client
         if self.provider == "openai":
             if isinstance(api_key, dict):
@@ -397,6 +450,8 @@ class LLM:
                 self.provider_api_keys["openai"] = resolved_key
                 self.llm_client = OpenAI(**client_kwargs)
                 self.llm_client_async = AsyncOpenAI(**client_kwargs)
+            elif self._platform_key_conflict is not None:
+                self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
             else:
                 openai_key = self.provider_api_keys.get("openai")
                 self.llm_client = OpenAI(
@@ -411,17 +466,27 @@ class LLM:
                 if not anthropic_key:
                     raise CustomModelCredentialError(API_KEY_REQUIRED)
                 self.provider_api_keys["anthropic"] = anthropic_key
+            elif self._platform_key_conflict is not None:
+                anthropic_key = None
             else:
                 raw_anthropic_key = self.provider_api_keys.get("anthropic")
                 anthropic_key = (
                     raw_anthropic_key if isinstance(raw_anthropic_key, str) else None
                 )
-            self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
-            self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
+            if self._platform_key_conflict is not None:
+                self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            else:
+                self.llm_client = anthropic.Client(api_key=anthropic_key)  # type: ignore[assignment]  # llm_client holds the configured provider's SDK client
+                self.llm_client_async = AsyncAnthropic(api_key=anthropic_key)
         elif self.provider == "openrouter":
-            openrouter_key = self._endpoint_key(api_key, "OPENROUTER_API_KEY")
-            # Left as None, not an SDK client, when no OpenRouter key is set.
+            # Left as None, not an SDK client, when no OpenRouter key is set or a
+            # caller key conflicts with the platform env variable.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            openrouter_key = (
+                None
+                if self._platform_key_conflict is not None
+                else self._endpoint_key(api_key, "OPENROUTER_API_KEY")
+            )
             if openrouter_key is not None:
                 self.provider_api_keys["openrouter"] = openrouter_key
                 if self.api_key is None:
@@ -435,10 +500,15 @@ class LLM:
                     api_key=openrouter_key,
                 )
         elif self.provider == "xai":
-            xai_key = self._endpoint_key(api_key, "XAI_API_KEY")
-            # Left as None, not an SDK client, when no xAI key is set; direct
+            # Left as None, not an SDK client, when no xAI key is set or a
+            # caller key conflicts with the platform env variable; direct
             # requests check for it with _require_direct_client.
             self.llm_client = self.llm_client_async = None  # type: ignore[assignment]
+            xai_key = (
+                None
+                if self._platform_key_conflict is not None
+                else self._endpoint_key(api_key, "XAI_API_KEY")
+            )
             if xai_key is not None:
                 self.provider_api_keys["xai"] = xai_key
                 if self.api_key is None:
@@ -574,6 +644,13 @@ class LLM:
 
     def _require_direct_client(self, attr: str) -> None:
         """Raise before a direct-client request when no client was built."""
+        conflict = getattr(self, "_platform_key_conflict", None)
+        if conflict is not None:
+            provider_name, env_var = conflict
+            raise ValueError(
+                f"Refusing to use platform {env_var} for provider '{provider_name}' "
+                "when a caller-supplied API key is present."
+            )
         if getattr(self, attr, None) is None:
             raise ValueError(
                 f"No API key configured for provider '{self.provider}'; "
@@ -604,18 +681,28 @@ class LLM:
         in transport (connection, timeout, gateway 5xx) raises
         ``GatewayTransportError`` instead of returning None. Any other
         failure, a missing client and a skipped gateway still return None."""
-        if deadline_monotonic is not None and self._requires_managed_transport(
-            payload.get("model")
-        ):
-            # The managed transport currently owns a separate 300s request
-            # timeout. A bounded caller must get an explicit refusal instead
-            # of entering that path under a wall it cannot enforce.
-            raise TimeoutError(
-                "bounded tool completion is unavailable for managed transport"
+        model = payload.get("model") or self.model_name
+        is_protect = str(model).startswith("protect")
+        if self._requires_managed_transport(model):
+            # Only Protect opts into bounded managed requests here. Preserve
+            # the existing refusal for bounded tool completions.
+            if deadline_monotonic is not None and (tools is not None or not is_protect):
+                raise TimeoutError(
+                    "bounded tool completion is unavailable for managed transport"
+                )
+        if isinstance(payload, dict) and "messages" in payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
             )
-        managed_response = self._try_managed_ai_completion(payload, tools=tools)
-        if managed_response is not None:
-            return managed_response
+
+            payload = {
+                **payload,
+                "messages": sanitize_judge_messages(payload["messages"]),
+            }
+        if self._requires_managed_transport(model):
+            return self._try_managed_ai_completion(
+                payload, tools=tools, deadline_monotonic=deadline_monotonic
+            )
 
         if not getattr(self, "_gateway_client", None):
             return None
@@ -635,23 +722,31 @@ class LLM:
         last_error: BaseException | None = None
         all_transport = True
         for attempt in range(self.GATEWAY_MAX_ATTEMPTS):
+            gateway_client = self._gateway_client
+            if deadline_monotonic is not None:
+                remaining = deadline_monotonic - time.monotonic()
+                if remaining <= 0:
+                    # Chain the previous attempt's error, if any, so the
+                    # cause survives a backoff that used up the budget.
+                    raise GatewayDeadlineExceeded(
+                        "gateway completion deadline exceeded"
+                    ) from last_error
+                # The SDK timeout bounds network inactivity. Give the gateway
+                # the remaining budget too, so it can cancel upstream work.
+                if is_protect:
+                    kwargs["extra_headers"] = {
+                        **extra_headers,
+                        "x-agentcc-request-timeout": str(max(1, int(remaining * 1000))),
+                    }
+                if callable(getattr(gateway_client, "with_options", None)):
+                    gateway_client = gateway_client.with_options(
+                        timeout=remaining,
+                        max_retries=0,
+                    )
+                else:
+                    kwargs["timeout"] = remaining
             try:
-                gateway_client = self._gateway_client
-                if deadline_monotonic is not None:
-                    remaining = deadline_monotonic - time.monotonic()
-                    if remaining <= 0:
-                        raise TimeoutError("tool completion deadline exceeded")
-                    # The shared deadline is more important than the gateway
-                    # client's default retry policy. Keep retries in this loop,
-                    # where every attempt is charged against the same wall.
-                    if callable(getattr(gateway_client, "with_options", None)):
-                        gateway_client = gateway_client.with_options(
-                            timeout=remaining,
-                            max_retries=0,
-                        )
-                    else:
-                        kwargs["timeout"] = remaining
-                return gateway_client.chat.completions.create(**kwargs)
+                response = gateway_client.chat.completions.create(**kwargs)
             except Exception as gw_err:
                 last_error = gw_err
                 if not _is_gateway_transport_error(gw_err):
@@ -663,16 +758,29 @@ class LLM:
                     attempt=attempt + 1,
                     max_attempts=self.GATEWAY_MAX_ATTEMPTS,
                 )
+                if deadline_monotonic is not None:
+                    # Checked on every attempt, the last included: a bounded
+                    # caller whose wall has passed gets a typed timeout, not
+                    # the "gateway unavailable" None that invites a fallback.
+                    remaining = deadline_monotonic - time.monotonic()
+                    if remaining <= 0 or (is_protect and _is_gateway_timeout(gw_err)):
+                        raise GatewayDeadlineExceeded(
+                            "gateway completion timed out"
+                        ) from gw_err
                 if attempt < self.GATEWAY_MAX_ATTEMPTS - 1:
                     delay = self.GATEWAY_RETRY_BACKOFF[attempt]
                     if deadline_monotonic is not None:
-                        remaining = deadline_monotonic - time.monotonic()
-                        if remaining <= 0:
-                            raise TimeoutError(
-                                "tool completion deadline exceeded"
-                            ) from gw_err
                         delay = min(delay, remaining)
                     time.sleep(delay)
+            else:
+                if (
+                    deadline_monotonic is not None
+                    and time.monotonic() >= deadline_monotonic
+                ):
+                    raise GatewayDeadlineExceeded(
+                        "gateway completion deadline exceeded"
+                    )
+                return response
         if raise_on_transport_failure and last_error is not None and all_transport:
             raise GatewayTransportError(
                 f"gateway transport failed after {self.GATEWAY_MAX_ATTEMPTS} attempts"
@@ -680,18 +788,46 @@ class LLM:
         return None
 
     def _try_managed_ai_completion(
-        self, payload: dict, tools: list | None = None
-    ) -> Any | None:
+        self,
+        payload: dict,
+        tools: list | None = None,
+        deadline_monotonic: float | None = None,
+    ) -> Any:
         model = payload.get("model", self.model_name)
         if not self._requires_managed_transport(model):
             return None
-
         from ee.licensing.managed_ai import chat_completion
 
         managed_payload = dict(payload)
         if tools:
             managed_payload["tools"] = tools
-        response = chat_completion(managed_payload)
+        if deadline_monotonic is None:
+            response = chat_completion(managed_payload)
+        else:
+            from ee.licensing.activation_client import ManagedServiceError
+
+            remaining = deadline_monotonic - time.monotonic()
+            if remaining <= 0:
+                raise GatewayDeadlineExceeded("gateway completion deadline exceeded")
+            try:
+                # The remaining budget is the transport timeout too: without it
+                # the managed call's own default would cap a longer deadline.
+                response = chat_completion(
+                    managed_payload,
+                    timeout=remaining,
+                    deadline_monotonic=deadline_monotonic,
+                )
+            except ManagedServiceError as exc:
+                if (
+                    exc.code == "GATEWAY_TIMEOUT"
+                    or time.monotonic() >= deadline_monotonic
+                ):
+                    raise GatewayDeadlineExceeded(
+                        "gateway completion timed out"
+                    ) from exc
+                raise
+            if time.monotonic() >= deadline_monotonic:
+                raise GatewayDeadlineExceeded("gateway completion deadline exceeded")
         return self._to_openai_like_response(response)
 
     def _to_openai_like_response(self, value: Any) -> Any:
@@ -729,6 +865,15 @@ class LLM:
         self, payload: dict, tools: list | None = None
     ) -> Any | None:
         """Async version: attempt completion via Agentcc gateway."""
+        if isinstance(payload, dict) and "messages" in payload:
+            from agentic_eval.core.llm.judge_text_sanitizer import (
+                sanitize_judge_messages,
+            )
+
+            payload = {
+                **payload,
+                "messages": sanitize_judge_messages(payload["messages"]),
+            }
         managed_response = await self._try_managed_ai_completion_async(
             payload, tools=tools
         )
@@ -1626,8 +1771,10 @@ class LLM:
         if threshold and _max_tokens > threshold:
             _max_tokens = threshold
 
+        from agentic_eval.core.llm.judge_text_sanitizer import sanitize_judge_messages
+
         payload = {
-            "messages": messages,
+            "messages": sanitize_judge_messages(messages),
             "temperature": self.temperature,
             "max_tokens": _max_tokens,
             "model": _model,
@@ -1698,6 +1845,7 @@ class LLM:
                 input_type=itype,
                 input_value=inp or "",
                 suffix_style=suffix_style,
+                organization_id=self.org_id,
             )
 
         if self.provider == "protect_flash":
@@ -2320,10 +2468,12 @@ class LLM:
         Raises:
             ValueError: If audio input is invalid or transcription fails.
         """
-        try:
-            logger.info("Starting audio transcription")
-            audio_bytes = self._process_audio_input(audio_input)
+        logger.info("Starting audio transcription")
+        # Audio read / validation / download failures must surface as errors
+        # rather than being masked as stand-in text for the evaluator to grade.
+        audio_bytes = self._process_audio_input(audio_input)
 
+        try:
             # Try Groq transcription first
             try:
                 logger.info("Attempting Groq transcription")
@@ -2344,6 +2494,10 @@ class LLM:
                     logger.error(error_msg)
                     raise ValueError(error_msg)
 
+        except OwnStorageAudioRefused:
+            # Audio in the platform's own bucket that this organization may
+            # not read is an error, never graded as stand-in text.
+            raise
         except Exception as e:
             logger.error(f"Transcription failed: {str(e)}")
             traceback.print_exc()
@@ -2380,7 +2534,18 @@ class LLM:
                     return f.read()
             elif audio_input.startswith(("http://", "https://")):
                 logger.info("Processing audio URL")
-                audio_bytes_from_url = download_audio_from_url(audio_input)
+                # Audio in the platform's own bucket is read by key for this
+                # organization; any other URL is downloaded with checks.
+                if names_own_storage(audio_input):
+                    return read_own_storage_audio(
+                        audio_input,
+                        organization_id=self.org_id,
+                        min_duration_seconds=1.0,
+                        pad_silence=True,
+                    )
+                audio_bytes_from_url = download_audio_from_url(
+                    audio_input, refuse_own_storage=True
+                )
                 return (
                     audio_bytes_from_url
                     if isinstance(audio_bytes_from_url, bytes)
@@ -2432,6 +2597,18 @@ class LLM:
 
     def _try_openai_transcription(self, audio_bytes: bytes) -> str:
         """Attempt transcription using OpenAI."""
+        caller_key = getattr(self, "_caller_supplied_api_key", None)
+        env_openai = (os.getenv("OPENAI_API_KEY") or "").strip()
+        if (
+            getattr(self, "provider", None) == "openai"
+            and caller_key is not None
+            and env_openai
+            and env_openai != caller_key
+        ):
+            raise ValueError(
+                "Refusing to use platform OPENAI_API_KEY for OpenAI transcription "
+                "when a caller-supplied API key is present."
+            )
         # OPENAI_API_KEY comes first, as before; the "openai" slot is the
         # fallback (the caller's key only when this instance is for OpenAI).
         openai_api_key = required_provider_key(
@@ -2557,8 +2734,8 @@ class LLM:
 
             # Handle API key scenarios
             if isinstance(self.api_key, dict):
-                provider_str = provider or ""
-                if not provider_str.strip():
+                provider_str = (provider or "").strip().lower()
+                if not provider_str:
                     # Saved credentials are only sent to the provider they
                     # were saved for, so one that can't be told is refused.
                     raise CustomModelCredentialError(PROVIDER_UNKNOWN)
@@ -2604,7 +2781,11 @@ class LLM:
                     if creds is None:
                         raise CustomModelCredentialError(VERTEX_CREDENTIALS_REQUIRED)
                     payload["vertex_credentials"] = json.dumps(creds)
-                    location = vertex_location(self.api_key)
+                    location = vertex_location(
+                        self.api_key
+                    ) or ModelConfigs.get_vertex_location(
+                        str(payload.get("model") or "")
+                    )
                     if location:
                         payload["vertex_location"] = location
                 else:
@@ -2634,16 +2815,17 @@ class LLM:
                     # under "openai/", and a model name for another provider
                     # is refused. Calls without a saved key (the platform's
                     # own) are left as they were.
-                    if not (provider or "").strip():
+                    provider_str = (provider or "").strip().lower()
+                    if not provider_str:
                         raise CustomModelCredentialError(PROVIDER_UNKNOWN)
-                    if provider == "openai":
+                    if provider_str == "openai":
                         if not str(payload.get("model", "")).startswith("openai/"):
                             payload["model"] = f"openai/{payload.get('model', '')}"
                     else:
-                        payload["custom_llm_provider"] = provider
+                        payload["custom_llm_provider"] = provider_str
                     check_litellm_payload_credentials(
                         {**payload, "api_key": self.api_key},
-                        provider,
+                        provider_str,
                         org_credential=True,
                     )
                 else:

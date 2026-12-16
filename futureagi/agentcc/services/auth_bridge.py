@@ -3,6 +3,7 @@ from typing import TYPE_CHECKING, Any
 
 import structlog
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -238,13 +239,6 @@ class BulkKeyRow:
             setattr(self, field, fields[field])
 
 
-def has_live_hashless_keys(org: "Organization | None" = None) -> bool:
-    """Whether a live key has no stored hash. Such a key is left out of
-    gateway_loadable_keys, so a list of those is not every key the control
-    plane holds while one exists."""
-    return _live_keys(org).filter(key_hash="").order_by().exists()
-
-
 def gateway_key_payload(key):
     """A stored key as the gateway loads it by hash (its ``SyncedKey``).
 
@@ -338,41 +332,54 @@ def provision_key(
     try:
         computed_hash = hashlib.sha256(raw_key.encode()).hexdigest() if raw_key else ""
 
-        # Never store a new key over another key's row. A row for this same key
-        # can exist: a Sync that raced this create stores it without a hash.
-        for existing in AgentccAPIKey.no_workspace_objects.filter(
-            gateway_key_id=result["id"]
-        ):
-            if not _is_same_key(
-                existing,
-                key_hash=computed_hash,
-                key_prefix=result.get("key_prefix", ""),
-            ):
-                raise GatewayKeyIdCollision(
-                    f"The gateway issued key id {result['id']!r}, which already "
-                    "belongs to another API key; the new key was discarded. "
-                    "Upgrade the gateway so it issues unique key ids, then try again."
-                )
+        with transaction.atomic():
+            if user is not None:
+                from accounts.models.user import User
 
-        api_key, created = AgentccAPIKey.no_workspace_objects.update_or_create(
-            gateway_key_id=result["id"],
-            defaults={
-                "project": project,
-                "user": user,
-                "organization": org,
-                "workspace": None,
-                "key_prefix": result.get("key_prefix", ""),
-                "key_hash": computed_hash,
-                "name": name,
-                "owner": owner,
-                "status": AgentccAPIKey.ACTIVE,
-                "allowed_models": result.get("models") or [],
-                "allowed_providers": result.get("providers") or [],
-                "metadata": gw_metadata,
-                "metadata_enforcement": metadata_enforcement,
-                "deleted": False,
-            },
-        )
+                if not (
+                    User.objects.select_for_update(no_key=True)
+                    .filter(pk=user.pk, is_active=True)
+                    .exists()
+                ):
+                    raise ValueError(
+                        "Cannot provision API key for an inactive or deleted user."
+                    )
+
+            # Never store a new key over another key's row. A row for this same key
+            # can exist: a Sync that raced this create stores it without a hash.
+            for existing in AgentccAPIKey.no_workspace_objects.filter(
+                gateway_key_id=result["id"]
+            ):
+                if not _is_same_key(
+                    existing,
+                    key_hash=computed_hash,
+                    key_prefix=result.get("key_prefix", ""),
+                ):
+                    raise GatewayKeyIdCollision(
+                        f"The gateway issued key id {result['id']!r}, which already "
+                        "belongs to another API key; the new key was discarded. "
+                        "Upgrade the gateway so it issues unique key ids, then try again."
+                    )
+
+            api_key, created = AgentccAPIKey.no_workspace_objects.update_or_create(
+                gateway_key_id=result["id"],
+                defaults={
+                    "project": project,
+                    "user": user,
+                    "organization": org,
+                    "workspace": None,
+                    "key_prefix": result.get("key_prefix", ""),
+                    "key_hash": computed_hash,
+                    "name": name,
+                    "owner": owner,
+                    "status": AgentccAPIKey.ACTIVE,
+                    "allowed_models": result.get("models") or [],
+                    "allowed_providers": result.get("providers") or [],
+                    "metadata": gw_metadata,
+                    "metadata_enforcement": metadata_enforcement,
+                    "deleted": False,
+                },
+            )
     except Exception:
         # Compensate: remove orphan key from Go gateway with bounded retries.
         _compensating_disable_gateway_key(client, gateway_key_id)
@@ -446,13 +453,64 @@ def update_key(api_key, **kwargs):
     return api_key
 
 
+KEY_NOT_HELD_TOMBSTONED_CODE = "key_not_held_tombstoned"
+
+
+def _is_tombstoned_revocation(exc: GatewayClientError) -> bool:
+    """Return True when the gateway answered 503 with ``key_not_held_tombstoned``,
+    meaning the replica did not hold the key and wrote a durable tombstone."""
+    return exc.status_code == 503 and exc.error_code == KEY_NOT_HELD_TOMBSTONED_CODE
+
+
+def _revoke_on_gateway(client, gateway_key_id: str) -> bool:
+    """Revoke ``gateway_key_id`` on the gateway.
+
+    Returns True when the gateway confirmed the revoke, answered 404, or
+    recorded a durable tombstone (503 ``key_not_held_tombstoned``). Any other
+    503 or gateway error stays unconfirmed and returns False.
+    """
+    try:
+        client.revoke_key(gateway_key_id)
+    except GatewayClientError as exc:
+        if exc.status_code == 404:
+            return True
+        if _is_tombstoned_revocation(exc):
+            logger.info(
+                "gateway_revoke_tombstoned",
+                key_id=gateway_key_id,
+                gateway_unconfirmed=True,
+                error_class=type(exc).__name__,
+                error_code=exc.error_code,
+            )
+            return True
+        logger.warning(
+            "gateway_revoke_unconfirmed",
+            key_id=gateway_key_id,
+            error_class=type(exc).__name__,
+            error_code=exc.error_code,
+        )
+        return False
+    return True
+
+
+def revoke_gateway_key_best_effort(gateway_key_id: str) -> bool:
+    """Best-effort gateway revocation invoked on transaction commit."""
+    if not gateway_key_id:
+        return True
+    revoked = _revoke_on_gateway(get_gateway_client(), gateway_key_id)
+    if revoked:
+        _clear_orphan_gateway_key(gateway_key_id)
+    return revoked
+
+
 def revoke_key(api_key):
     """
     Revoke an API key on the Go gateway and mark it locally as revoked.
 
     Django is always marked REVOKED (security-first). If the gateway is
     unreachable, ``gateway_failed`` is returned as True so the caller
-    can surface a warning to the user.
+    can surface a warning to the user. A 503 ``key_not_held_tombstoned``
+    answer is treated as recorded (``gateway_failed=False``).
 
     Returns (AgentccAPIKey, gateway_failed: bool).
     """
@@ -460,12 +518,22 @@ def revoke_key(api_key):
     try:
         client = get_gateway_client()
         client.revoke_key(api_key.gateway_key_id)
-    except GatewayClientError:
-        logger.warning(
-            "gateway_unreachable_on_revoke",
-            key_id=api_key.gateway_key_id,
-        )
-        gateway_failed = True
+    except GatewayClientError as exc:
+        if _is_tombstoned_revocation(exc):
+            logger.info(
+                "gateway_revoke_tombstoned",
+                key_id=api_key.gateway_key_id,
+                gateway_unconfirmed=True,
+                error_class=type(exc).__name__,
+                error_code=exc.error_code,
+            )
+            _clear_orphan_gateway_key(api_key.gateway_key_id)
+        else:
+            logger.warning(
+                "gateway_unreachable_on_revoke",
+                key_id=api_key.gateway_key_id,
+            )
+            gateway_failed = True
     else:
         _clear_orphan_gateway_key(api_key.gateway_key_id)
 
@@ -479,14 +547,15 @@ def retire_key(api_key):
     Revoke an API key on the Go gateway, then delete it locally.
 
     The gateway answers first, so a deleted key stops authenticating at once.
-    A gateway that does not hold the key (404) counts as revoked; any other
-    gateway error raises ``GatewayClientError`` and leaves the key as it was.
+    A gateway that does not hold the key (404) or wrote a durable tombstone
+    (503 ``key_not_held_tombstoned``) counts as revoked; any other gateway
+    error raises ``GatewayClientError`` and leaves the key as it was.
     """
     if api_key.gateway_key_id:
         try:
             get_gateway_client().revoke_key(api_key.gateway_key_id)
         except GatewayClientError as e:
-            if e.status_code != 404:
+            if e.status_code != 404 and not _is_tombstoned_revocation(e):
                 raise
     api_key.status = AgentccAPIKey.REVOKED
     api_key.save(update_fields=["status", "updated_at"])
@@ -532,17 +601,11 @@ def sync_keys(org=None):
                 local_row, key_prefix=gw_entry.get("key_prefix", "")
             ):
                 continue
-            try:
-                client.revoke_key(orphan_id)
-            except GatewayClientError as exc:
-                if exc.status_code == 404:
-                    _clear_orphan_gateway_key(orphan_id)
-                    reconciled_orphan_ids.add(orphan_id)
-                else:
-                    logger.warning("sync_keys_orphan_revoke_failed", key_id=orphan_id)
-            else:
+            if _revoke_on_gateway(client, orphan_id):
                 _clear_orphan_gateway_key(orphan_id)
                 reconciled_orphan_ids.add(orphan_id)
+            else:
+                logger.warning("sync_keys_orphan_revoke_failed", key_id=orphan_id)
 
     # Pre-filter to org keys and collect their IDs
     org_gateway_keys = []
@@ -583,6 +646,11 @@ def sync_keys(org=None):
         gateway_key_ids.add(gateway_key_id)
         org_key_count += 1
 
+        if local_key and org and local_key.organization_id != org.id:
+            # A stored key of another organization is left as it is.
+            logger.warning("sync_keys_other_org_key", gateway_key_id=gateway_key_id)
+            continue
+
         if local_key and not _is_same_key(
             local_key, key_prefix=gk.get("key_prefix", "")
         ):
@@ -607,10 +675,7 @@ def sync_keys(org=None):
                 update_fields.append("status")
             elif local_key.status == AgentccAPIKey.REVOKED and gw_status == "active":
                 # A revoke the gateway missed (it was unreachable at the time).
-                client.revoke_key(gateway_key_id)
-            if org and local_key.organization_id != org.id:
-                local_key.organization = org
-                update_fields.append("organization")
+                _revoke_on_gateway(client, gateway_key_id)
             if update_fields:
                 update_fields.append("updated_at")
                 local_key.save(update_fields=update_fields)
@@ -619,7 +684,7 @@ def sync_keys(org=None):
         ):
             # Deleted in Django: revoke it on the gateway if still active.
             if gk.get("status", "active") != "revoked":
-                client.revoke_key(gateway_key_id)
+                _revoke_on_gateway(client, gateway_key_id)
         else:
             gw_org = org
             gk_org_id = (gk.get("metadata") or {}).get("org_id", "")

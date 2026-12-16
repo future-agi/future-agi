@@ -514,10 +514,101 @@ func (f *fakeRedisClient) EvalSha(ctx context.Context, sha1 string, keys []strin
 	return f.Eval(ctx, "", keys, args...)
 }
 
-func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd {
-	// Emulate consumePendingLua atomically.
+func (f *fakeRedisClient) SMembers(ctx context.Context, key string) *redis.StringSliceCmd {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	out := make([]string, 0, len(f.sets[key]))
+	for m := range f.sets[key] {
+		out = append(out, m)
+	}
+	return redis.NewStringSliceResult(out, nil)
+}
+
+func (f *fakeRedisClient) SetNX(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.BoolCmd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	now := time.Now()
+	if e, ok := f.kv[key]; ok && (e.expiry.IsZero() || !now.After(e.expiry)) {
+		return redis.NewBoolResult(false, nil)
+	}
+	var exp time.Time
+	if expiration > 0 {
+		exp = now.Add(expiration)
+	}
+	f.kv[key] = fakeKVEntry{val: stringVal(value), expiry: exp}
+	return redis.NewBoolResult(true, nil)
+}
+
+func (f *fakeRedisClient) Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(keys) == 7 {
+		// Emulate putAccountWithLimitsLua atomically.
+		wsHash, idxHash, wsSet, wsUnv, userUnv, globalUnv, legacyHash := keys[0], keys[1], keys[2], keys[3], keys[4], keys[5], keys[6]
+		acctID := stringVal(args[0])
+		wsID := stringVal(args[1])
+		raw := stringVal(args[2])
+		isVerified := stringVal(args[3]) == "1"
+		hasOwner := stringVal(args[4]) == "1"
+		maxPerWs, _ := strconv.Atoi(stringVal(args[5]))
+		maxGlobal, _ := strconv.Atoi(stringVal(args[6]))
+		maxUnvPerWs, _ := strconv.Atoi(stringVal(args[7]))
+		maxUnvPerUser, _ := strconv.Atoi(stringVal(args[8]))
+		maxUnvGlobal, _ := strconv.Atoi(stringVal(args[9]))
+		_, exists := f.hashes[wsHash][acctID]
+		if !exists {
+			if maxPerWs > 0 && len(f.hashes[wsHash]) >= maxPerWs {
+				return redis.NewCmdResult([]any{"quota", "workspace"}, nil)
+			}
+			if !isVerified {
+				if maxUnvPerWs > 0 && len(f.sets[wsUnv]) >= maxUnvPerWs {
+					return redis.NewCmdResult([]any{"quota", "workspace_unverified"}, nil)
+				}
+				if hasOwner && maxUnvPerUser > 0 && len(f.sets[userUnv]) >= maxUnvPerUser {
+					return redis.NewCmdResult([]any{"quota", "user_unverified"}, nil)
+				}
+				if maxUnvGlobal > 0 && len(f.sets[globalUnv]) >= maxUnvGlobal {
+					return redis.NewCmdResult([]any{"quota", "global_unverified"}, nil)
+				}
+			}
+			if maxGlobal > 0 && len(f.hashes[idxHash]) >= maxGlobal {
+				return redis.NewCmdResult([]any{"quota", "global"}, nil)
+			}
+		}
+		if f.hashes[wsHash] == nil {
+			f.hashes[wsHash] = make(map[string]string)
+		}
+		if f.hashes[idxHash] == nil {
+			f.hashes[idxHash] = make(map[string]string)
+		}
+		f.hashes[wsHash][acctID] = raw
+		f.hashes[idxHash][acctID] = wsID
+		if f.sets[wsSet] == nil {
+			f.sets[wsSet] = make(map[string]struct{})
+		}
+		f.sets[wsSet][wsID] = struct{}{}
+		for _, sk := range []string{wsUnv, userUnv, globalUnv} {
+			if f.sets[sk] == nil {
+				f.sets[sk] = make(map[string]struct{})
+			}
+		}
+		if isVerified {
+			delete(f.sets[wsUnv], acctID)
+			if hasOwner {
+				delete(f.sets[userUnv], acctID)
+			}
+			delete(f.sets[globalUnv], acctID)
+		} else {
+			f.sets[wsUnv][acctID] = struct{}{}
+			if hasOwner {
+				f.sets[userUnv][acctID] = struct{}{}
+			}
+			f.sets[globalUnv][acctID] = struct{}{}
+		}
+		delete(f.hashes[legacyHash], acctID)
+		return redis.NewCmdResult([]any{"ok", ""}, nil)
+	}
+	// Emulate consumePendingLua atomically.
 	pendingKey := keys[0]
 	indexKey := keys[1]
 	wantWS := stringVal(args[0])

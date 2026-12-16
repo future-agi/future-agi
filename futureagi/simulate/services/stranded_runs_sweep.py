@@ -11,6 +11,7 @@ them atomically to FAILED with a truthful reason.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
 
 import structlog
 
@@ -18,6 +19,8 @@ logger = structlog.get_logger(__name__)
 
 # Newly created runs get time for their Temporal workflow to start before sweep.
 START_GRACE = timedelta(minutes=5)
+# Exceeds EVAL_ONLY_CLAIM_TTL_SECONDS (300s) before treating legacy reservations as stale.
+ORPHAN_RESERVATION_GRACE = timedelta(minutes=5)
 # Exceeds the 4h run_optimization_activity timeout plus setup/finalize grace.
 PROMPT_OPTIMISER_MAX_RUNTIME = timedelta(hours=5)
 # Exceeds execute_optimiser_run's 3600s time limit (max_retries=0) plus grace.
@@ -40,6 +43,9 @@ REASON_TEST_EXEC_NOT_SCHEDULED = (
 )
 REASON_TEST_EXEC_WORKER_LOST = "Simulation worker stopped before completing this run."
 REASON_TEST_EXEC_TIMEOUT = "Simulation run exceeded its maximum runtime."
+REASON_ORPHANED_RESERVATION = (
+    "Execution reservation expired before workflow handoff; start the rerun again."
+)
 
 
 def _now(now: datetime | None) -> datetime:
@@ -84,6 +90,15 @@ def test_execution_workflow_running(test_execution_id: str) -> bool:
     if _check is None:
         return False
     return bool(_check(test_execution_id))
+
+
+def workflow_running_by_id(workflow_id: str) -> bool:
+    import simulate.temporal.client as client_module
+
+    _check = getattr(client_module, "workflow_running_by_id", None)
+    if _check is None:
+        return False
+    return bool(_check(workflow_id))
 
 
 def sweep_stranded_prompt_optimiser_runs(
@@ -241,6 +256,161 @@ def sweep_stranded_test_executions(
     return counts
 
 
+def _claim_token_from_metadata(metadata: Any) -> str | None:
+    from simulate.services.call_rerun import EVAL_ONLY_CLAIM_KEY
+
+    if not isinstance(metadata, dict):
+        return None
+    claim = metadata.get(EVAL_ONLY_CLAIM_KEY)
+    if not isinstance(claim, dict):
+        return None
+    token = claim.get("token")
+    return token if isinstance(token, str) and token else None
+
+
+def sweep_orphaned_execution_reservations(
+    now: datetime | None = None,
+    *,
+    organization_id: Any = None,
+    batch_limit: int = _BATCH_LIMIT,
+) -> dict[str, int]:
+    """Terminalize bounded stale execution reservations with no active workflow or lease.
+
+    Never starts workflows or paid work. Unknown scheduler responses fail safe
+    (leave the execution untouched). When ``organization_id`` is provided, only
+    executions belonging to that organization are inspected or mutated.
+    """
+    from django.db import transaction
+
+    from simulate.services.call_rerun import (
+        EVAL_ONLY_CLAIM_KEY,
+        has_active_eval_only_claim,
+    )
+
+    current = _now(now)
+    model = _test_execution_model()
+    reservation_statuses = (
+        model.ExecutionStatus.RUNNING,
+        model.ExecutionStatus.EVALUATING,
+    )
+    qs = model.no_workspace_objects.filter(status__in=reservation_statuses)
+    if organization_id is not None:
+        qs = qs.filter(run_test__organization_id=organization_id)
+    candidates = list(qs.order_by("updated_at", "id")[:batch_limit])
+
+    counts = {
+        "checked": 0,
+        "terminalized": 0,
+        "skipped_leased": 0,
+        "skipped_recent": 0,
+        "skipped_active": 0,
+        "skipped_changed": 0,
+        "errors": 0,
+    }
+    cutoff = current - ORPHAN_RESERVATION_GRACE
+
+    for execution in candidates:
+        counts["checked"] += 1
+        observed_meta = (
+            dict(execution.execution_metadata)
+            if isinstance(execution.execution_metadata, dict)
+            else {}
+        )
+        if has_active_eval_only_claim(observed_meta, now=current):
+            counts["skipped_leased"] += 1
+            continue
+
+        has_claim_entry = EVAL_ONLY_CLAIM_KEY in observed_meta
+        if not has_claim_entry and execution.updated_at > cutoff:
+            counts["skipped_recent"] += 1
+            continue
+
+        observed_claim_token = _claim_token_from_metadata(observed_meta)
+        observed_active_wf = observed_meta.get("active_rerun_workflow_id")
+
+        # Verify scheduler state outside any DB row lock; fail safe on any error.
+        try:
+            if observed_active_wf and workflow_running_by_id(str(observed_active_wf)):
+                counts["skipped_active"] += 1
+                continue
+            if test_execution_workflow_running(str(execution.id)):
+                counts["skipped_active"] += 1
+                continue
+        except Exception:
+            counts["errors"] += 1
+            logger.exception(
+                "orphaned_reservation_workflow_check_failed",
+                test_execution_id=str(execution.id),
+            )
+            continue
+
+        try:
+            with transaction.atomic():
+                lock_qs = model.no_workspace_objects.select_for_update(
+                    skip_locked=True
+                ).filter(id=execution.id)
+                if organization_id is not None:
+                    lock_qs = lock_qs.filter(run_test__organization_id=organization_id)
+                locked = lock_qs.first()
+                if locked is None or locked.status not in reservation_statuses:
+                    counts["skipped_changed"] += 1
+                    continue
+
+                locked_meta = (
+                    dict(locked.execution_metadata)
+                    if isinstance(locked.execution_metadata, dict)
+                    else {}
+                )
+                if has_active_eval_only_claim(locked_meta, now=current):
+                    counts["skipped_leased"] += 1
+                    continue
+
+                locked_claim_token = _claim_token_from_metadata(locked_meta)
+                locked_active_wf = locked_meta.get("active_rerun_workflow_id")
+                if (
+                    locked_claim_token != observed_claim_token
+                    or locked_active_wf != observed_active_wf
+                ):
+                    counts["skipped_changed"] += 1
+                    continue
+
+                previous_status = locked.status
+                locked_meta.pop(EVAL_ONLY_CLAIM_KEY, None)
+                locked_meta.pop("active_rerun_workflow_id", None)
+                locked_meta["rerun_dispatch_failed"] = REASON_ORPHANED_RESERVATION
+                locked.execution_metadata = locked_meta
+                locked.status = model.ExecutionStatus.FAILED
+                locked.picked_up_by_executor = False
+                locked.completed_at = current
+                locked.error_reason = REASON_ORPHANED_RESERVATION
+                locked.updated_at = current
+                locked.save(
+                    update_fields=[
+                        "status",
+                        "picked_up_by_executor",
+                        "completed_at",
+                        "error_reason",
+                        "execution_metadata",
+                        "updated_at",
+                    ]
+                )
+                counts["terminalized"] += 1
+                logger.warning(
+                    "orphaned_execution_reservation_swept",
+                    test_execution_id=str(locked.id),
+                    previous_status=previous_status,
+                    reason=REASON_ORPHANED_RESERVATION,
+                )
+        except Exception:
+            counts["errors"] += 1
+            logger.exception(
+                "orphaned_reservation_sweep_failed",
+                test_execution_id=str(execution.id),
+            )
+
+    return counts
+
+
 def sweep_stranded_runs(now: datetime | None = None) -> dict[str, dict[str, int]]:
     """Run all stranded-run sweeps with per-category failure isolation."""
     current = _now(now)
@@ -249,6 +419,7 @@ def sweep_stranded_runs(now: datetime | None = None) -> dict[str, dict[str, int]
         ("prompt_optimiser", sweep_stranded_prompt_optimiser_runs),
         ("agent_optimiser", sweep_stranded_agent_optimiser_runs),
         ("test_executions", sweep_stranded_test_executions),
+        ("orphaned_reservations", sweep_orphaned_execution_reservations),
     ):
         try:
             results[key] = sweeper(now=current)

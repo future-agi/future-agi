@@ -26,6 +26,7 @@ from accounts.views.signup import (
     _signup_email_domain,
     _signup_ip_bucket,
     _take_signup_slot,
+    record_confirmed_signup_domain,
 )
 
 IP = "203.0.113.10"
@@ -39,6 +40,17 @@ def _ip_key(ip=IP):
 
 def _domain_key(domain=DOMAIN):
     return f"signup_created_domain_{domain}"
+
+
+def _unconfirmed_domain_key(domain=DOMAIN):
+    return f"signup_unconfirmed_domain_{domain}"
+
+
+def _confirm_signup(email: str) -> None:
+    from accounts.models import User
+
+    user = User.objects.get(email=email.lower())
+    record_confirmed_signup_domain(user)
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +68,6 @@ def no_outbound_email():
         patch("accounts.utils.process_post_registration"),
         patch("accounts.utils.track_mixpanel_event"),
         patch("accounts.utils.mixpanel_tracker"),
-        patch("accounts.views.signup.track_mixpanel_event"),
     ):
         yield mail
 
@@ -174,7 +185,8 @@ class TestSignupIpCap:
 
         assert _signup(api_client, "member@example.invalid").status_code == 200
         assert cache.get(_ip_key()) == 20
-        assert cache.get(_domain_key("example.invalid")) == 1
+        assert cache.get(_unconfirmed_domain_key("example.invalid")) == 1
+        assert cache.get(_domain_key("example.invalid")) is None
 
     @override_settings(
         SIGNUP_MAX_PER_IP_PER_DAY=2, SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY=0
@@ -250,7 +262,9 @@ class TestSignupIpCap:
             capture_logs() as logs,
         ):
             first = _signup(api_client, f"a@{DOMAIN}")
+            _confirm_signup(f"a@{DOMAIN}")
             second = _signup(api_client, f"b@{DOMAIN}")
+            _confirm_signup(f"b@{DOMAIN}")
             third = _signup(api_client, f"c@{DOMAIN}")
 
         assert first.status_code == 200
@@ -320,6 +334,7 @@ class TestSignupDomainCap:
             response = _signup(api_client, email, ip=OTHER_IPS[i % 2])
             assert response.status_code == status.HTTP_200_OK
             assert _user_exists(email)
+            _confirm_signup(email)
         assert cache.get(_domain_key("gmail.com")) == 6
 
     @pytest.mark.usefixtures("listed_example_provider")
@@ -333,6 +348,7 @@ class TestSignupDomainCap:
         response = _signup(api_client, f"sixth@{domain}", ip=OTHER_IPS[0])
 
         assert response.status_code == status.HTTP_200_OK
+        _confirm_signup(f"sixth@{domain}")
         assert cache.get(_domain_key(domain)) == 6
 
     @pytest.mark.parametrize(
@@ -384,6 +400,7 @@ class TestSignupDomainCap:
     def test_general_cap_refuses_sixth_signup(self, db, api_client, domain):
         cache.set(_domain_key(domain), 4, 60)
         assert _signup(api_client, f"fifth@{domain}").status_code == status.HTTP_200_OK
+        _confirm_signup(f"fifth@{domain}")
 
         response = _signup(api_client, f"sixth@{domain}")
 
@@ -412,6 +429,7 @@ class TestSignupDomainCap:
     @override_settings(SIGNUP_MAX_PER_FREE_MAIL_DOMAIN_PER_DAY=1)
     def test_free_mail_cap_counts_per_normalized_domain(self, db, api_client, domain):
         assert _signup(api_client, "first@Gmail.COM").status_code == status.HTTP_200_OK
+        _confirm_signup("first@Gmail.COM")
 
         response = _signup(api_client, f"second@{domain}", ip=OTHER_IPS[0])
 
@@ -427,7 +445,9 @@ class TestSignupDomainCap:
     )
     def test_cap_holds_across_addresses(self, db, api_client):
         assert _signup(api_client, f"a@{DOMAIN}", ip=OTHER_IPS[0]).status_code == 200
+        _confirm_signup(f"a@{DOMAIN}")
         assert _signup(api_client, f"b@{DOMAIN}", ip=OTHER_IPS[1]).status_code == 200
+        _confirm_signup(f"b@{DOMAIN}")
 
         with capture_logs() as logs:
             response = _signup(api_client, f"c@{DOMAIN}", ip=OTHER_IPS[2])
@@ -445,6 +465,7 @@ class TestSignupDomainCap:
     @override_settings(SIGNUP_MAX_PER_EMAIL_DOMAIN_PER_DAY=1)
     def test_domain_is_case_insensitive(self, db, api_client):
         assert _signup(api_client, f"a@{DOMAIN.upper()}").status_code == 200
+        _confirm_signup(f"a@{DOMAIN.upper()}")
 
         response = _signup(api_client, f"b@{DOMAIN}", ip=OTHER_IPS[0])
 
@@ -486,7 +507,8 @@ class TestFailedSignupsDoNotCount:
 
         assert response.status_code == status.HTTP_200_OK
         assert cache.get(_ip_key()) == 0
-        assert cache.get(_domain_key()) == 0
+        assert cache.get(_unconfirmed_domain_key()) == 0
+        assert cache.get(_domain_key()) is None
         assert _signup(api_client, f"fresh@{DOMAIN}").status_code == 200
 
     def test_rejected_address(self, db, api_client):
@@ -498,7 +520,8 @@ class TestFailedSignupsDoNotCount:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.json()["result"]["error_code"] == "SIGNUP_VALIDATION_FAILED"
         assert cache.get(_ip_key()) == 0
-        assert cache.get(_domain_key("gmail.com")) == 0
+        assert cache.get(_unconfirmed_domain_key("gmail.com")) == 0
+        assert cache.get(_domain_key("gmail.com")) is None
         assert _signup(api_client, f"fresh@{DOMAIN}").status_code == 200
 
     def test_full_width_free_mail_address_is_rejected(self, db, api_client):
@@ -511,7 +534,8 @@ class TestFailedSignupsDoNotCount:
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert response.json()["result"]["error_code"] == "SIGNUP_VALIDATION_FAILED"
         assert cache.get(_ip_key()) == 0
-        assert cache.get(_domain_key("gmail.com")) == 0
+        assert cache.get(_unconfirmed_domain_key("gmail.com")) == 0
+        assert cache.get(_domain_key("gmail.com")) is None
 
     def test_unexpected_error(self, db, api_client):
         with patch(
@@ -521,7 +545,8 @@ class TestFailedSignupsDoNotCount:
 
         assert response.status_code == status.HTTP_400_BAD_REQUEST
         assert cache.get(_ip_key()) == 0
-        assert cache.get(_domain_key()) == 0
+        assert cache.get(_unconfirmed_domain_key()) == 0
+        assert cache.get(_domain_key()) is None
 
 
 @pytest.mark.integration
@@ -616,7 +641,7 @@ class TestCacheUnavailable:
 
     def test_other_cache_error_gives_the_ip_slot_back(self, db, api_client):
         def take(key):
-            if key.startswith("signup_created_domain_"):
+            if key.startswith(("signup_created_domain_", "signup_unconfirmed_domain_")):
                 raise ConnectionInterrupted(connection=None)
             return _take_signup_slot(key)
 
