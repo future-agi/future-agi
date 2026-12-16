@@ -63,7 +63,7 @@ const RequestRoutesCard = () => {
           </Typography>
           <InfoTip title={READS_RULE} label="What happens on a route" />
         </Box>
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={() => setOpen((v) => !v)}
           endIcon={

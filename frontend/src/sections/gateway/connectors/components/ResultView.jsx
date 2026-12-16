@@ -107,7 +107,7 @@ function ResultDisclosure({
       <Box component={pair ? "dt" : "div"}>
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           title={rawName}
           aria-expanded={open}
           aria-controls={id}

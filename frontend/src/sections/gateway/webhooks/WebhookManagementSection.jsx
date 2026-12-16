@@ -1440,7 +1440,7 @@ export default function WebhookManagementSection() {
               View deliveries
             </Button>
             <Button
-              variant="text"
+              variant="outlined"
               onClick={dismissTestAttempt}
               sx={{ flexShrink: 0 }}
             >

@@ -230,7 +230,7 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
                   <TableCell align="right">
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       component={RouterLink}
                       href={href}
                       onClick={(event) => {
@@ -356,7 +356,7 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                   <TableCell align="right">
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       component={RouterLink}
                       href={href}
                       onClick={(event) => {
@@ -466,7 +466,7 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
                   <TableCell align="right">
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       component={RouterLink}
                       href={href}
                       onClick={(event) => {
@@ -640,7 +640,7 @@ export default function McpAnalyticsDashboard({
           severity="warning"
           data-testid="mcp-analytics-error"
           action={
-            <Button
+            <Button variant="outlined"
               size="small"
               color="inherit"
               onClick={() => refetch()}

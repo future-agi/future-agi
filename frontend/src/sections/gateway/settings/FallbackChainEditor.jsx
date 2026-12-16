@@ -136,7 +136,7 @@ const FallbackChainEditor = ({
             </MenuItem>
           ))}
         </TextField>
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={handleAddFallback}
           disabled={

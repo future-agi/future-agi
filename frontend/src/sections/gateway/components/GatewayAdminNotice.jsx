@@ -66,11 +66,11 @@ function CopyRequestButton() {
   return (
     <>
       <Button
-        variant="text"
+        variant="outlined"
         color="primary"
         size="small"
         onClick={copy}
-        sx={{ alignSelf: "flex-start", px: 0.5, minWidth: 0 }}
+        sx={{ alignSelf: "flex-start", minWidth: 0 }}
       >
         {copied ? "Request copied" : "Copy request for an Owner or Admin"}
       </Button>

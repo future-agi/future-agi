@@ -398,7 +398,7 @@ const ColumnsPickerPopover = ({
               severity={declarationsAvailable ? "warning" : "error"}
               sx={{ mx: 1, my: 0.5 }}
               action={
-                <LoadingButton
+                <LoadingButton variant="outlined"
                   color="inherit"
                   aria-label="Try again loading custom properties"
                   loading={declarationsFetching}
@@ -494,7 +494,7 @@ const ColumnsPickerPopover = ({
 
         <Divider />
         <Box sx={{ p: 1 }}>
-          <Button onClick={onReset}>Reset to default</Button>
+          <Button variant="outlined" onClick={onReset}>Reset to default</Button>
         </Box>
       </Box>
     </Popover>

@@ -324,7 +324,7 @@ export default function RunGuardTab() {
             </Button>
           </GatewayAdminOnly>
           {stored !== null && (
-            <Button
+            <Button variant="outlined"
               color="error"
               onClick={() => setConfirmRemove(true)}
               disabled={save.isPending}

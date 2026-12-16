@@ -679,7 +679,7 @@ const FilterPanel = ({
         borderColor="divider"
         sx={{ position: "sticky", bottom: 0, bgcolor: "background.paper" }}
       >
-        <Button variant="text" onClick={handleClear} sx={{ flex: 1 }}>
+        <Button variant="outlined" onClick={handleClear} sx={{ flex: 1 }}>
           Clear all
         </Button>
         <Button

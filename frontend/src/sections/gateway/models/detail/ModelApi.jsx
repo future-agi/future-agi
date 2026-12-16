@@ -366,7 +366,7 @@ function ModelApiContent({
             severity="info"
             action={
               !deploymentModeConfirmed && retryDeploymentMode ? (
-                <Button
+                <Button variant="outlined"
                   color="inherit"
                   size="small"
                   onClick={() => retryDeploymentMode()}

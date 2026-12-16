@@ -767,7 +767,7 @@ const RequestTable = ({
         <Alert
           severity="warning"
           action={
-            <Button
+            <Button variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => (onRetryRefresh ?? refetch)()}

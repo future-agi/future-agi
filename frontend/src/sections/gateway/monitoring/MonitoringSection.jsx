@@ -379,7 +379,7 @@ export default function MonitoringSection() {
         <Alert
           severity="warning"
           action={
-            <Button color="inherit" onClick={() => overview.refetch?.()}>
+            <Button variant="outlined" color="inherit" onClick={() => overview.refetch?.()}>
               Try again
             </Button>
           }

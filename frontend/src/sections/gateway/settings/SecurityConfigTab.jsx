@@ -331,7 +331,7 @@ const SecurityConfigTab = ({
             severity="info"
             sx={{ mb: 2 }}
             action={
-              <Button
+              <Button variant="outlined"
                 color="inherit"
                 size="small"
                 href={CONTACT_URL}

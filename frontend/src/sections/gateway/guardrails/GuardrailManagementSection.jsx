@@ -101,7 +101,7 @@ const GuardrailConfigurationTab = () => {
           severity="info"
           action={
             <Stack direction="row" spacing={1}>
-              <Button size="small" color="inherit" onClick={handleReset}>
+              <Button variant="outlined" size="small" color="inherit" onClick={handleReset}>
                 Reset
               </Button>
               <Button

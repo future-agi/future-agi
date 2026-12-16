@@ -522,7 +522,7 @@ const RoutingConfigTab = ({ routing, onChange, managedOffered = true }) => {
                 <Typography variant="body2" fontWeight={500}>
                   Tiers
                 </Typography>
-                <Button
+                <Button variant="outlined"
                   size="small"
                   onClick={handleAddComplexityTier}
                   startIcon={<Iconify icon="solar:add-linear" width={16} />}

@@ -54,7 +54,7 @@ function Editor({ link, orgId, gatewayId, onClose }) {
         </DialogContent>
         <DialogActions>
           <Button onClick={onClose}>Close</Button>
-          <Button onClick={() => query.refetch()}>Reload cap</Button>
+          <Button variant="outlined" onClick={() => query.refetch()}>Reload cap</Button>
         </DialogActions>
       </>
     );

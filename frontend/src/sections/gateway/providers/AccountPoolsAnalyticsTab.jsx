@@ -67,7 +67,7 @@ export default function AccountPoolsAnalyticsTab({ onInspectLogs }) {
                 <TableCell align="right">{row.tokens}</TableCell>
                 <TableCell align="right">${Number(row.cost_usd || 0).toFixed(4)}</TableCell>
                 <TableCell align="right">
-                  {onInspectLogs && <Button size="small" onClick={() => onInspectLogs(row.account_pool_id)}>View logs</Button>}
+                  {onInspectLogs && <Button variant="outlined" size="small" onClick={() => onInspectLogs(row.account_pool_id)}>View logs</Button>}
                 </TableCell>
               </TableRow>
             ))}

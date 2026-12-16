@@ -68,7 +68,7 @@ export function SavedOverview({ gatewayId }) {
       {/* ml -1 takes back the text button's 8 px padding, so its label
           lines up with the content edge like the text above it. */}
       <Box sx={{ ml: -1 }}>
-        <Button
+        <Button variant="outlined"
           onClick={() => navigate(`${paths.dashboard.gateway.mcp}?tab=servers`)}
         >
           All servers

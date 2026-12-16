@@ -283,7 +283,7 @@ export default function AnalyticsDashboardSection({
           <Alert
             severity="warning"
             action={
-              <Button color="inherit" onClick={() => overview.refetch()}>
+              <Button variant="outlined" color="inherit" onClick={() => overview.refetch()}>
                 Try again
               </Button>
             }

@@ -584,7 +584,7 @@ export default function AddPoolAccountDialog({
                   <Stack direction="row" spacing={1}>
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       component="a"
                       href={oauthSession.authorization_url}
                       target="_blank"
@@ -594,7 +594,7 @@ export default function AddPoolAccountDialog({
                     </Button>
                     <Button
                       size="small"
-                      variant="text"
+                      variant="outlined"
                       onClick={() => {
                         navigator.clipboard?.writeText(
                           oauthSession.authorization_url,
@@ -690,7 +690,7 @@ export default function AddPoolAccountDialog({
               <Button
                 fullWidth
                 size="small"
-                variant="text"
+                variant="outlined"
                 onClick={() => setShowCliConnect((v) => !v)}
                 data-testid="toggle-cli-connect-btn"
                 sx={{
@@ -815,7 +815,7 @@ export default function AddPoolAccountDialog({
               <Button
                 fullWidth
                 size="small"
-                variant="text"
+                variant="outlined"
                 onClick={() => setShowClientConfig((v) => !v)}
                 data-testid="toggle-oauth-client-config-btn"
                 sx={{

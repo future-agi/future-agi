@@ -1,7 +1,7 @@
 import React from "react";
 import PropTypes from "prop-types";
 import Box from "@mui/material/Box";
-import Link from "@mui/material/Link";
+import Button from "@mui/material/Button";
 import Switch from "@mui/material/Switch";
 
 import { GatewayStatusChip } from "../../components/frame";
@@ -65,19 +65,16 @@ export function ruleColumns({
     if (data.needsSetup) {
       return (
         <GatewayAdminOnly allowed={canEdit}>
-          <Link
-            component="button"
-            type="button"
-            typography="s2"
-            color="primary"
-            underline="hover"
+          <Button
+            variant="outlined"
+            size="small"
             disabled={!canEdit}
             {...{ [ROW_ACTION]: true }}
             onClick={() => onSetUp(data)}
-            sx={{ verticalAlign: "middle" }}
+            sx={{ minWidth: 0, whiteSpace: "nowrap" }}
           >
             Set up
-          </Link>
+          </Button>
         </GatewayAdminOnly>
       );
     }

@@ -189,7 +189,7 @@ export default function RequestVolumeStrip({ filters, now }) {
         <Typography typography="s2" color="warning.dark">
           Request volume could not be loaded.
         </Typography>
-        <Button
+        <Button variant="outlined"
           size="small"
           color="inherit"
           disabled={isFetching}

@@ -66,7 +66,7 @@ export default function ConnectTab({ gatewayId }) {
     return <Typography typography="s2">Loading virtual servers…</Typography>;
   if (isError)
     return (
-      <Alert severity="error" action={<Button onClick={refetch}>Try again</Button>}>
+      <Alert severity="error" action={<Button variant="outlined" onClick={refetch}>Try again</Button>}>
         Could not load this organization&apos;s gateway configuration.
       </Alert>
     );
@@ -230,12 +230,12 @@ export default function ConnectTab({ gatewayId }) {
         <Button
           component={RouterLink}
           to={paths.dashboard.skills}
-          variant="text"
+          variant="outlined"
         >
           Use in Agent Skills
         </Button>
         {row.docs && (
-          <Button
+          <Button variant="outlined"
             component="a"
             href={row.docs}
             target="_blank"

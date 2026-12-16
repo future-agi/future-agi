@@ -79,7 +79,7 @@ function ActionsCell({ data, context }) {
     // The pinned column is narrow: the button reads "Manage", its name says
     // whose account.
     return (
-      <Button
+      <Button variant="outlined"
         component="a"
         size="small"
         aria-label={personal ? "Manage your account" : "Manage shared account"}
@@ -101,7 +101,7 @@ function ActionsCell({ data, context }) {
       {["bearer", "api_key"].includes(data.kind) && (
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           disabled={!context.canEdit || context.writeHeld}
           onClick={(event) => {
             event.stopPropagation();
@@ -113,7 +113,7 @@ function ActionsCell({ data, context }) {
       )}
       <Button
         size="small"
-        variant="text"
+        variant="outlined"
         disabled={!context.canEdit || context.writeHeld}
         color="error"
         onClick={(event) => {

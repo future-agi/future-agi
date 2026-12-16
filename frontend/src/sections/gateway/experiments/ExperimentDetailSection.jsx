@@ -514,7 +514,7 @@ const ResultsTab = ({ experimentId, experiment }) => {
           spacing={2}
           mt={2}
         >
-          <Button
+          <Button variant="outlined"
             size="small"
             disabled={page <= 1}
             onClick={() => setPage((p) => p - 1)}
@@ -524,7 +524,7 @@ const ResultsTab = ({ experimentId, experiment }) => {
           <Typography variant="body2">
             Page {page} of {totalPages}
           </Typography>
-          <Button
+          <Button variant="outlined"
             size="small"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => p + 1)}

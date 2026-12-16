@@ -70,7 +70,7 @@ export default function PendingRevisions({ rows, pins, disabled, onChoose }) {
               row.previous_definition &&
               pins[`${row.server_id}/${row.tool}`] !==
                 row.previous_revision && (
-                <Button
+                <Button variant="outlined"
                   disabled={disabled}
                   onClick={() => onChoose("pin", row)}
                 >

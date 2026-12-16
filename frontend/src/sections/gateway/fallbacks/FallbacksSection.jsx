@@ -160,12 +160,12 @@ const StatusCodeChips = ({ codes, onChange, defaults }) => {
           sx={{ width: 120 }}
           type="number"
         />
-        <Button size="small" onClick={handleAdd} disabled={!input.trim()}>
+        <Button variant="outlined" size="small" onClick={handleAdd} disabled={!input.trim()}>
           Add
         </Button>
         <Button
           size="small"
-          variant="text"
+          variant="outlined"
           color="inherit"
           onClick={handleReset}
         >
@@ -276,7 +276,7 @@ const FallbackChainEditor = ({
           </React.Fragment>
         ))}
 
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={handleAddFallback}
           startIcon={<Iconify icon="solar:add-linear" width={16} />}
@@ -366,7 +366,7 @@ const ModelTimeoutsEditor = ({ timeouts, onChange, models }) => {
           label="Timeout"
           sx={{ width: 140 }}
         />
-        <Button
+        <Button variant="outlined"
           size="small"
           onClick={handleAdd}
           disabled={!newModel || !newTimeout.trim()}

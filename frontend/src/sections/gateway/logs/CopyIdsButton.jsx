@@ -27,7 +27,7 @@ export default function CopyIdsButton({ requestId, generationId, onCopy }) {
         arrow
         describeChild
       >
-        <Button onClick={() => onCopy(requestId, "Reference copied")}>
+        <Button variant="outlined" onClick={() => onCopy(requestId, "Reference copied")}>
           Copy reference
         </Button>
       </Tooltip>
@@ -41,7 +41,7 @@ export default function CopyIdsButton({ requestId, generationId, onCopy }) {
 
   return (
     <>
-      <Button
+      <Button variant="outlined"
         aria-haspopup="menu"
         aria-expanded={popover.open ? "true" : undefined}
         onClick={popover.onOpen}

@@ -612,7 +612,7 @@ const PlaygroundRunner = ({
         <Alert
           severity={mcpTools ? "warning" : "error"}
           action={
-            <Button
+            <Button variant="outlined"
               aria-label="Retry tools"
               disabled={isFetching}
               onClick={() => refetch()}
@@ -752,7 +752,7 @@ const PlaygroundRunner = ({
         )}
         {fields && (
           <Box>
-            <Button size="small" onClick={toggleJson}>
+            <Button variant="outlined" size="small" onClick={toggleJson}>
               {jsonMode ? "Edit as a form" : "Edit as JSON"}
             </Button>
           </Box>
@@ -907,7 +907,7 @@ const PlaygroundRunner = ({
                   component={RouterLink}
                   to={`${paths.dashboard.gateway.mcp}?tab=calls`}
                   size="small"
-                  variant="text"
+                  variant="outlined"
                 >
                   View in Tool calls
                 </Button>

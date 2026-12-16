@@ -121,7 +121,7 @@ function DeveloperDetails({ children }) {
   const panelId = useId();
   return (
     <Box>
-      <Button
+      <Button variant="outlined"
         aria-controls={panelId}
         aria-expanded={expanded}
         size="small"
@@ -382,7 +382,7 @@ function Content({
         <Alert
           severity="warning"
           action={
-            <Button
+            <Button variant="outlined"
               aria-label="Try loading call details again"
               disabled={detailFetching}
               onClick={retryDetail}
@@ -482,7 +482,7 @@ function EnabledToolCallDrawer({
         subtitle="Tool call"
         actions={
           call?.agent_trace_id ? (
-            <Button onClick={() => setTraceId(call.agent_trace_id)}>
+            <Button variant="outlined" onClick={() => setTraceId(call.agent_trace_id)}>
               Open trace
             </Button>
           ) : undefined

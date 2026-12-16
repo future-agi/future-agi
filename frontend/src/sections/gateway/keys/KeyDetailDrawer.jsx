@@ -346,7 +346,7 @@ const KeyDetailDrawer = ({
         <Alert
           severity="error"
           action={
-            <Button
+            <Button variant="outlined"
               color="inherit"
               disabled={isFetching}
               onClick={() => refetch()}
@@ -376,7 +376,7 @@ const KeyDetailDrawer = ({
             title="Details"
             action={
               keyData.gatewayKeyId ? (
-                <Button
+                <Button variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="copy" />}
                   onClick={() =>
@@ -450,7 +450,7 @@ const KeyDetailDrawer = ({
             title="Usage (last 7 days)"
             action={
               <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
-                <Button
+                <Button variant="outlined"
                   size="small"
                   startIcon={<FaIcon name="reload" />}
                   disabled={!resolvedKeyId || usageFetching}
@@ -594,7 +594,7 @@ const KeyDetailDrawer = ({
           <DetailSection
             title="Key self-check (GET /v1/key)"
             action={
-              <Button
+              <Button variant="outlined"
                 size="small"
                 startIcon={<FaIcon name="copy" />}
                 onClick={async () => {

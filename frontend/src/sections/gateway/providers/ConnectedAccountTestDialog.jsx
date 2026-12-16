@@ -172,7 +172,7 @@ export default function ConnectedAccountTestDialog({
       <DialogActions sx={{ px: 3, py: 1.5, justifyContent: "space-between" }}>
         <Stack direction="row" spacing={1}>
           {selected && (
-            <Button
+            <Button variant="outlined"
               size="small"
               component={linkComponent}
               href={connectedPlaygroundUrl(selected, { prompt })}
@@ -183,7 +183,7 @@ export default function ConnectedAccountTestDialog({
             </Button>
           )}
           {showManageLink && (
-            <Button
+            <Button variant="outlined"
               size="small"
               component={linkComponent}
               href={CONNECTED_ACCOUNTS_MANAGE_PATH}

@@ -335,7 +335,7 @@ function DeliveryDrawer({
               },
             })}
           >
-            <Button
+            <Button variant="outlined"
               aria-expanded={showPayload}
               onClick={() => setShowPayload((open) => !open)}
             >
@@ -343,7 +343,7 @@ function DeliveryDrawer({
             </Button>
             <Stack direction="row" alignItems="center" gap={1}>
               {requestId && (
-                <Button
+                <Button variant="outlined"
                   onClick={() =>
                     copyText(String(requestId), "Reference copied")
                   }
@@ -381,7 +381,7 @@ function DeliveryDrawer({
                       <Typography typography="s2" color="text.secondary">
                         {label}
                       </Typography>
-                      <Button
+                      <Button variant="outlined"
                         aria-label={copyName}
                         onClick={() => copyText(value, "Reference copied")}
                       >

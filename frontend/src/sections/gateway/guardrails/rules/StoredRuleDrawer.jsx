@@ -112,7 +112,7 @@ export default function StoredRuleDrawer({
           <Stack direction="row" gap={1} flexWrap="wrap">
             {row?.enabled && (
               <GatewayAdminOnly allowed={canEdit}>
-                <Button
+                <Button variant="outlined"
                   disabled={!canEdit || busy}
                   onClick={() => canEdit && setPending("off")}
                 >
@@ -121,7 +121,7 @@ export default function StoredRuleDrawer({
               </GatewayAdminOnly>
             )}
             <GatewayAdminOnly allowed={canEdit}>
-              <Button
+              <Button variant="outlined"
                 color="error"
                 disabled={!canEdit || busy}
                 onClick={() => canEdit && setPending("remove")}
