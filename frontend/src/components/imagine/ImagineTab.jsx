@@ -89,7 +89,7 @@ export default function ImagineTab({
     if (savedViewId) return savedWidgets ?? [];
     const { viewOwners, getDraft } = useImagineStore.getState();
     if (viewOwners[viewKey]?.mounted) return [];
-    return getDraft(draftId) ?? [];
+    return getDraft(draftId, { projectId, traceId }) ?? [];
   };
   const [widgets, setWidgets] = useState(viewWidgets);
   const [shownViewKey, setShownViewKey] = useState(viewKey);
@@ -129,13 +129,18 @@ export default function ImagineTab({
   // until this tab claims the one it opened.
   const requestOwner = owner.viewKey === viewKey ? owner.token : null;
   const ownsView = owner.viewKey === viewKey && owner.ownsView;
+  // Scope each Falcon conversation to this drawer instance, view, and project.
+  const conversationKey = `${projectId ?? ""}::${viewKey}::${requestOwner ?? "pending"}`;
 
-  // An unsaved draft survives its host remounting this tab.
+  // An unsaved draft survives its host remounting this tab on the same trace
+  // and project, without leaking to another trace or project.
   useEffect(() => {
     if (!savedViewId && ownsView) {
-      useImagineStore.getState().keepDraft(draftId, widgets);
+      useImagineStore
+        .getState()
+        .keepDraft(draftId, widgets, { projectId, traceId });
     }
-  }, [savedViewId, draftId, widgets, ownsView]);
+  }, [savedViewId, draftId, widgets, ownsView, projectId, traceId]);
 
   // What this view shows and saves: one rule for both, so a save never writes
   // a widget the view did not show. See widgetOrigin.showsInView.
@@ -151,14 +156,15 @@ export default function ImagineTab({
     [widgets, traceId, projectId, savedViewId],
   );
 
-  // A saved view brings its own conversation, or none, so chatting on it
-  // never continues another view's thread. A draft's is set by reset() and
-  // its chat.
+  // A saved view brings its own conversation, or none, scoped to this drawer
+  // and project so chatting on it never continues another drawer's or project's thread.
   useEffect(() => {
-    if (savedViewId) {
-      useImagineStore.getState().setConversationId(savedConversationId ?? null);
+    if (savedViewId && requestOwner) {
+      useImagineStore
+        .getState()
+        .setConversationId(savedConversationId ?? null, conversationKey);
     }
-  }, [savedViewId, savedConversationId]);
+  }, [savedViewId, savedConversationId, requestOwner, conversationKey]);
 
   // Falcon's widgets for a request this tab's chat sent, with the trace and
   // project that request was sent for.
@@ -207,9 +213,9 @@ export default function ImagineTab({
   // conversation, so a save never folds another view's chat into its prompts.
   const getOwnMessages = useCallback(() => {
     const { currentConversationId, messages } = panelStore.getState();
-    const own = useImagineStore.getState().conversationId;
+    const own = useImagineStore.getState().getConversationId(conversationKey);
     return own && own === currentConversationId ? messages : [];
-  }, [panelStore]);
+  }, [panelStore, conversationKey]);
 
   // Auto-generate a name from widget titles + first user message
   const suggestedName = useMemo(() => {
@@ -264,7 +270,9 @@ export default function ImagineTab({
         tab_type: "imagine",
         config: {
           widgets: consolidatedWidgets,
-          conversation_id: useImagineStore.getState().conversationId,
+          conversation_id: useImagineStore
+            .getState()
+            .getConversationId(conversationKey),
         },
       },
       {
@@ -489,6 +497,7 @@ export default function ImagineTab({
                 key={viewKey}
                 viewKey={viewKey}
                 requestOwner={requestOwner}
+                conversationKey={conversationKey}
                 ref={chatRef}
                 store={panelStore}
                 traceId={traceId}
