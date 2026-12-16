@@ -159,22 +159,28 @@ const PromptCard = ({
                     fontWeight={"fontWeightSemiBold"}
                   >
                     {(() => {
-                      const primary = data?.[item?.valueKey];
-                      const usingLegacy =
-                        primary == null && Boolean(item?.legacyValueKey);
-                      const raw = usingLegacy
-                        ? data?.[item.legacyValueKey]
-                        : primary;
+                      const raw = data?.[item?.valueKey];
                       const isMissing =
                         raw === null ||
                         raw === undefined ||
                         raw === "" ||
                         (typeof raw === "number" && !Number.isFinite(raw));
-                      if (isMissing) return "unknown";
-                      const unit = usingLegacy
-                        ? item.legacyUnit ?? item.unit
-                        : item.unit;
-                      return unit === "$" ? `$${raw}` : `${raw}${unit || ""}`;
+                      if (raw == null && item?.legacyValueKey) {
+                        const legacyRaw = data?.[item.legacyValueKey];
+                        if (
+                          legacyRaw !== null &&
+                          legacyRaw !== undefined &&
+                          legacyRaw !== "" &&
+                          !(typeof legacyRaw === "number" && !Number.isFinite(legacyRaw))
+                        ) {
+                          const legacyUnit = item.legacyUnit ?? item.unit;
+                          return legacyUnit === "$"
+                            ? `$${legacyRaw}`
+                            : `${legacyRaw}${legacyUnit || ""}`;
+                        }
+                      }
+                      if (!isMissing && item.unit === "$") return `$${raw}`;
+                      return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
                     })()}
                   </Typography>
                 </Box>
