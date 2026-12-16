@@ -91,6 +91,22 @@ EVAL_USAGE_CLICKHOUSE_ENABLED = os.getenv(
     "true",
 ).lower() in ("true", "1", "t", "yes", "y")
 
+# Agent-eval Data Injection: trace and session contexts carry a bounded digest
+# of span inputs/outputs (tool spans first) so the judge sees tool evidence
+# without having to call explore_trace, and the session read behind it is
+# capped (tracer.utils.eval.SESSION_CONTEXT_SPAN_READ_CAP). On by default for
+# Test Evaluation in the eval builder, whose session read is capped either
+# way. Off by default for eval tasks: with it off, task runs read and send
+# exactly the contexts they did before the digest existed.
+_TRUTHY_ENV = ("true", "1", "t", "yes", "y", "on")
+AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND = (
+    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_PLAYGROUND", "true").strip().lower()
+    in _TRUTHY_ENV
+)
+AGENT_EVAL_CONTEXT_DIGEST_TASKS = (
+    os.getenv("AGENT_EVAL_CONTEXT_DIGEST_TASKS", "false").strip().lower() in _TRUTHY_ENV
+)
+
 
 def _split_env(name: str, default: str = "") -> list[str]:
     """Parse a comma-separated env var into a list."""
@@ -864,6 +880,9 @@ ACTIVATION_RUNTIME_STATE_REQUIRED = os.environ.get(
 FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
     "FUTUREAGI_CLOUD_GATEWAY_URL", "https://gateway.futureagi.com"
 )
+# Shared gateway budget for Protect and Protect Flash, in seconds. The
+# evaluator falls back to 20 unless this is a positive, finite number.
+PROTECT_TIMEOUT_SECONDS = os.environ.get("PROTECT_TIMEOUT_SECONDS", "20")
 
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")

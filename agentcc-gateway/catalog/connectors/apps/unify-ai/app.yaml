@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "unify-ai"
-version: "1.0.0"
+version: "1.0.1"
 name: "Unify"
 description: "Live LLM latency/quality router and structured evaluation interface via MCP."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://unify.ai/docs"
 defaultProvider: "vendor-mcp"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://unify.ai/docs"

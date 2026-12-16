@@ -14,6 +14,7 @@ Covers:
 
 import json
 import re
+import socket
 import sys
 import types
 from types import SimpleNamespace
@@ -39,6 +40,24 @@ from model_hub.utils.custom_model_credentials import (
 )
 
 EDIT_URL = "/model-hub/custom_models/edit/"
+
+
+@pytest.fixture(autouse=True)
+def _stub_synthetic_endpoint_dns(monkeypatch):
+    real_getaddrinfo = socket.getaddrinfo
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        if host in {
+            "org-endpoint.example.test",
+            "synthetic.openai.azure.com",
+            "custom-endpoint.example.test",
+        }:
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0))]
+        return real_getaddrinfo(host, port, *args, **kwargs)
+
+    monkeypatch.setattr("tfc.utils.ssrf_guard.socket.getaddrinfo", fake_getaddrinfo)
+
+
 USER_KEY = "synthetic-user-key"
 API_BASE = "https://org-endpoint.example.test/v1"
 CUSTOM_ENDPOINT = "https://custom-endpoint.example.test/v1/chat/completions"
@@ -445,7 +464,9 @@ def test_legacy_transcription_pins_provider_and_refuses_disallowed(monkeypatch):
     monkeypatch.setattr(
         prompt, "_get_input_audio_from_messages", lambda: {"data": "ZmFrZQ=="}
     )
-    monkeypatch.setattr(lr_module, "audio_bytes_from_url_or_base64", lambda _: b"ID3")
+    monkeypatch.setattr(
+        lr_module, "audio_bytes_from_url_or_base64", lambda *_args, **_kwargs: b"ID3"
+    )
     monkeypatch.setattr(lr_module, "detect_audio_format", lambda _: "mp3")
     monkeypatch.setattr(lr_module, "get_audio_duration", lambda _: 1.0)
     monkeypatch.setattr(lr_module, "calculate_total_cost", lambda **_: 0.0)
