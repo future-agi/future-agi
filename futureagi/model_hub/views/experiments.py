@@ -4129,7 +4129,7 @@ class ExperimentsTableV2View(APIView):
 
         serializer = ExperimentDetailV2Serializer(
             experiment,
-            context={"organization_id": str(organization.id)},
+            context={"organization_id": str(organization.id), "request": request},
         )
         return self._gm.success_response(serializer.data)
 
@@ -4634,7 +4634,7 @@ class ExperimentsTableV2View(APIView):
 
             exp_serializer = ExperimentDetailV2Serializer(
                 experiment,
-                context={"organization_id": str(organization.id)},
+                context={"organization_id": str(organization.id), "request": request},
             )
             return self._gm.success_response(exp_serializer.data)
 
