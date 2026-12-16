@@ -144,19 +144,24 @@ leave changed data even when no new Deployment was rolled out.
 The bootstrap Job (`<release>-bootstrap`) and the post-rollout Job
 (`<release>-post-rollout`, running `reconcile_oss_upgrade_data --phase post-rollout`
 as a `post-upgrade` hook to encrypt legacy monitor webhook URLs) share the
-configured `bootstrap` deadline and retry settings. Keep `--wait` when upgrading
-from `v1.67.0` or earlier so Helm waits until old pods stop serving before
-`<release>-post-rollout` encrypts webhook URLs into `enc:v1:` (`v1.68.0`+ reads
-`enc:v1:`). A Helm timeout is not evidence that either Job stopped: inspect their
-terminal state before another upgrade, rollback or restore. Keep failed Job
-diagnostics; do not repeatedly replace a running Job.
+configured `bootstrap` deadline and retry settings. When upgrading from `v1.67.0`
+or earlier (`v1.68.0`+ reads `enc:v1:`), use `--wait`: `--wait` (and Argo CD /
+Flux health gating) starts the Job after the updated pods are ready; old pods
+may still be finishing in-flight work for up to their termination grace period
+(backend 90 s, workers 105 s by default). If that window matters, scale the old
+workers down before upgrading or upgrade in a maintenance window. A Helm timeout
+is not evidence that either Job stopped: inspect their terminal state before
+another upgrade, rollback or restore. Keep failed Job diagnostics; do not
+repeatedly replace a running Job.
 
 If `<release>-post-rollout` fails (for example, on a database error or malformed
-`INTEGRATION_ENCRYPTION_KEY`), every Deployment has already rolled out,
-`helm upgrade` exits with `post-upgrade hooks failed`, and the release is marked
-`failed`. With `--atomic` / `--rollback-on-failure`, images roll back, but rows
-from completed encryption batches remain encrypted; fix the key or database
-issue and re-run `helm upgrade` (or delete and recreate the Job) instead of
+`INTEGRATION_ENCRYPTION_KEY`) after updated Deployments become ready (with
+`--wait`), `helm upgrade` exits with `post-upgrade hooks failed` and the release
+is marked `failed`. With `--atomic` / `--rollback-on-failure`, images roll back,
+but rows from completed encryption batches remain encrypted; fix the key or
+database issue and re-run `helm upgrade` (`before-hook-creation` replaces the
+failed Job and `reconcile_oss_upgrade_data --phase post-rollout` is idempotent)
+instead of
 blindly rolling back to `v1.67.0` or earlier (where `enc:v1:` webhooks are
 unreadable and alerts fail silently). The same `enc:v1:` rollback caveat applies
 to Standalone `bin/update rollback`, which runs full upgrade reconciliation
@@ -263,8 +268,8 @@ source must match the reviewed digest; application readiness must be checked too
 3. Choose recovery for the observed state. A failed image rollout with no
    incompatible data change may permit an image/configuration rollback. If `<release>-post-rollout` failed after Deployments rolled out, inspect
    `logs job/<release>-post-rollout`, fix any database or
-   `INTEGRATION_ENCRYPTION_KEY` error, and re-run the upgrade / recreate the
-   idempotent Job (`reconcile_oss_upgrade_data --phase post-rollout`); do not
+   `INTEGRATION_ENCRYPTION_KEY` error, and re-run `helm upgrade` (`before-hook-creation` replaces the
+   failed Job and `reconcile_oss_upgrade_data --phase post-rollout` is idempotent); do not
    roll back to `v1.67.0` or earlier once legacy monitor webhooks are encrypted
    as `enc:v1:` unless you restore the pre-upgrade database backup. A partial
    or incompatible migration requires the deployment-specific data restore plan;

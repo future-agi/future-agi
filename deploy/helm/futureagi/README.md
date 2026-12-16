@@ -1173,26 +1173,27 @@ After the Deployments roll, the post-rollout job (`<release>-post-rollout`,
 for example `futureagi-post-rollout`) runs as a Helm `post-upgrade` / Argo CD
 `PostSync` hook executing `python manage.py reconcile_oss_upgrade_data --phase post-rollout`
 to encrypt legacy plaintext monitor delivery webhook URLs at rest (`enc:v1:`).
-Pass `--wait` on `helm upgrade` (or rely on Argo CD / Flux health gating before
-`PostSync`) so Helm waits for updated pods to become ready and old pods to drain
-before `<release>-post-rollout` starts; upgrades from `v1.67.0` or earlier
-(supported upgrade floor `v1.51.0`) without `--wait` can leave old pods serving
-that cannot read `enc:v1:` ciphertext while webhooks are being encrypted
-(`v1.68.0`+ reads `enc:v1:`).
+`--wait` (and Argo CD / Flux health gating before `PostSync`) starts the Job
+after the updated pods are ready; old pods may still be finishing in-flight
+work for up to their termination grace period (backend 90 s, workers 105 s by
+default). When upgrading from `v1.67.0` or earlier (supported upgrade floor
+`v1.51.0`; `v1.68.0`+ reads `enc:v1:`), use `--wait`, and if that termination
+window matters, scale the old workers down before upgrading or upgrade in a
+maintenance window.
 
 A failed bootstrap (`<release>-bootstrap`) stops the upgrade before any Deployment is rolled:
 `kubectl -n futureagi logs job/futureagi-bootstrap` says why.
 By contrast, a failed `<release>-post-rollout` Job (for example, from a database
-error or malformed `INTEGRATION_ENCRYPTION_KEY`) fails **after** every
-Deployment has rolled out: `helm upgrade` exits with `post-upgrade hooks failed`
-and marks the release `failed`. Under `--atomic` (Helm 3) or
-`--rollback-on-failure` (Helm 4), images and manifests roll back, **but rows from
-already-completed encryption batches stay encrypted**. To recover safely, check
-`kubectl -n futureagi logs job/futureagi-post-rollout`, fix the key or database
-issue, and re-run `helm upgrade` (`before-hook-creation` replaces the failed Job
-and `reconcile_oss_upgrade_data --phase post-rollout` is idempotent) or delete
-and recreate the failed Job. The chart's
-Secret is written before the job (the job reads it), so a changed password or
+error or malformed `INTEGRATION_ENCRYPTION_KEY`) fails **after** updated
+Deployments become ready (when run with `--wait`): `helm upgrade` exits with
+`post-upgrade hooks failed` and marks the release `failed`. Under `--atomic`
+(Helm 3) or `--rollback-on-failure` (Helm 4), images and manifests roll back,
+**but rows from already-completed encryption batches stay encrypted**. To
+recover safely, check `kubectl -n futureagi logs job/futureagi-post-rollout`,
+fix the key or database issue, and re-run `helm upgrade` (`before-hook-creation`
+replaces the failed Job and `reconcile_oss_upgrade_data --phase post-rollout` is
+idempotent). The chart's
+Secret is written before the bootstrap job (the job reads it), so a changed password or
 key is already in place, and a pod that restarts meanwhile starts with it.
 Inspect the failure before retrying or choosing recovery. Where the schema is
 known to remain compatible, `helm rollback futureagi -n futureagi` puts back the
