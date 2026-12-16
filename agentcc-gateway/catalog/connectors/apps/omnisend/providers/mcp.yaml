@@ -1,0 +1,38 @@
+# Omnisend's hosted MCP server (streamable HTTP) with MCP OAuth. Its
+# authorization server advertises a registration endpoint, so clients
+# register dynamically (DCR). The person must hold the Owner, Admin, Manager
+# or Partner role. The optional brand query parameter is not modelled.
+schema: "connector-manifest/v1#provider"
+app: omnisend
+id: mcp
+version: 1.0.0
+kind: vendor_mcp
+publisher: vendor
+vendorStatus: { label: unknown }
+transport:
+  kind: http
+  url: https://mcp.omnisend.com/mcp
+  era: auto
+hosted: true
+trusted: false
+accountModes: [agent, user]
+auth:
+  kind: mcp_oauth
+tools: { source: upstream_mcp, defaultPosture: ask }
+pricing: { model: vendor_plan }
+quality: { tier: listed, owner: connectors }
+lifecycle: { status: active }
+sources:
+  - fact: transport.url
+    url: https://api-docs.omnisend.com/reference/mcp-server
+    fetchedAt: 2026-11-20
+  - fact: transport.url
+    url: https://mcp.omnisend.com/.well-known/oauth-protected-resource
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://api-docs.omnisend.com/reference/mcp-server
+    fetchedAt: 2026-11-20
+  - fact: auth.kind
+    url: https://mcp.omnisend.com/.well-known/oauth-authorization-server
+    fetchedAt: 2026-11-20
+x-omega: { oss: exclude }

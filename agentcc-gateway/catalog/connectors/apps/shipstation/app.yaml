@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "shipstation"
+version: "1.0.0"
+name: "ShipStation"
+description: "Consolidate e-commerce orders, batch-print carrier labels, and sync tracking in ShipStation."
+vendor:
+  name: "Auctane ShipStation"
+  domains:
+    - "shipstation.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "shipping"
+  - "ecommerce-fulfillment"
+  - "multi-carrier"
+tags:
+  - "shipstation"
+  - "batches"
+  - "labels"
+  - "stores"
+docsUrl: "https://www.shipstation.com/docs/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.shipstation.com/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

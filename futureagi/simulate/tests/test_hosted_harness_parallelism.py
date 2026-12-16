@@ -18,11 +18,20 @@ from datetime import UTC, datetime
 
 import pytest
 from django.test import override_settings
+from django.utils import timezone
+from structlog.testing import capture_logs
 
-from simulate.models import HostedHarnessEvent, HostedHarnessJob, HostedHarnessReceipt
+from simulate.models import (
+    HostedHarnessAttempt,
+    HostedHarnessEvent,
+    HostedHarnessJob,
+    HostedHarnessReceipt,
+)
 from simulate.serializers.harness_job import HarnessJobCreateSerializer
 from simulate.services.harness_provider import serialize_job
 from simulate.services.hosted_harness import (
+    RERUN_EXECUTION_KEYS,
+    HostedHarnessError,
     begin_scenarios,
     canonical_digest,
     clamp_parallelism,
@@ -606,6 +615,151 @@ def test_e2b_create_time_admission_uses_template_build_id():
         assert "parallelism_clamped" not in serializer.validated_data["metadata"]
 
 
+_E2B_REBUDGET: dict[str, object] = {
+    "HOSTED_SANDBOX_PROVIDER": "e2b",
+    "ALK_E2B_TEMPLATE_REFERENCE": "tpl:build-1",
+    "ALK_E2B_TEMPLATE_BUILD_ID": "build-1",
+    "ALK_E2B_TEMPLATE_CPU_UNITS": 4,
+    "ALK_E2B_TEMPLATE_MEMORY_MB": 8192,
+    "ALK_E2B_TEMPLATE_DISK_GB": 10,
+    "HARNESS_RESOURCE_PROFILES": [],
+    "HARNESS_PARALLEL_SNAPSHOT_DIGESTS": ["build-1"],
+    "ALK_HOSTED_AUTHORING_MAX_DURATION_SECONDS": 3600,
+    "ALK_DAYTONA_DOCKERFILE": "",
+}
+
+
+def _run_job(
+    organization,
+    key: str,
+    *,
+    executions: int = 20,
+    stored: int = 1800,
+    metadata: dict[str, object] | None = None,
+):
+    payload = _payload(parallelism=4, scenario_count=executions)
+    payload["runtime"].update(cpu_units=4, memory_mb=8192, max_duration_seconds=stored)
+    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+    job.payload = {
+        **job.payload,
+        "metadata": {
+            **(job.payload.get("metadata") or {}),
+            **(metadata or {"simulation_only": True}),
+        },
+    }
+    job.save(update_fields=["payload", "updated_at"])
+    return job
+
+
+@pytest.mark.django_db
+def test_launch_keeps_the_budget_when_admitted_slots_match_submit(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=True,
+        ALK_E2B_MAX_TTL_SECONDS=7200,
+    ):
+        job = _run_job(organization, "rebudget-match")
+        capability = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert capability.admitted_parallelism == 4
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+
+
+@pytest.mark.django_db
+def test_launch_raises_the_budget_when_fewer_slots_are_admitted(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=7200,
+    ):
+        job = _run_job(organization, "rebudget-raise")
+        now = timezone.now()
+        capability = register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert capability.admitted_parallelism == 1
+    assert job.payload["runtime"]["max_duration_seconds"] == 7200
+    assert abs((job.deadline_at - now).total_seconds() - (3600 + 7200)) < 60
+
+
+@pytest.mark.django_db
+def test_launch_refuses_a_run_that_no_longer_fits_the_sandbox_lifetime(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=3600,
+    ):
+        job = _run_job(organization, "rebudget-refuse")
+        with pytest.raises(HostedHarnessError) as refused:
+            register_attempt(
+                job.id,
+                endpoint_base_url="https://platform.example",
+                snapshot_digest="build-1",
+            )
+
+    assert refused.value.code == "run_too_large"
+    assert refused.value.status_code == 400
+    assert "10 executions" in refused.value.message
+    assert HostedHarnessAttempt.no_workspace_objects.filter(job=job).count() == 0
+    job.refresh_from_db()
+    assert job.current_attempt_number == 0
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+    assert "parallelism_clamped" not in job.payload["metadata"]
+
+
+@pytest.mark.django_db
+def test_launch_rebudget_skips_jobs_that_are_not_simulation_runs(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=3600,
+    ):
+        job = _run_job(organization, "rebudget-non-sim", metadata={"name": "build"})
+        register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+
+
+@pytest.mark.django_db
+def test_in_run_rerun_is_budgeted_on_its_own_calls(organization):
+    with override_settings(
+        **_E2B_REBUDGET,
+        HARNESS_PARALLELISM_ENABLED=False,
+        ALK_E2B_MAX_TTL_SECONDS=1800,
+    ):
+        job = _run_job(
+            organization,
+            "rebudget-in-run-rerun",
+            metadata={
+                "simulation_only": True,
+                "execution_manifest": [{"execution_key": f"e{i}"} for i in range(20)],
+                RERUN_EXECUTION_KEYS: ["e0", "e1"],
+            },
+        )
+        register_attempt(
+            job.id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest="build-1",
+        )
+
+    job.refresh_from_db()
+    assert job.payload["runtime"]["max_duration_seconds"] == 1800
+
+
 # ── Create-time serializer belt + surfacing (C4 §5/§6/§7) ───────────────────
 
 
@@ -750,11 +904,14 @@ def _secret_ref(key="provider/token"):
 def test_serializer_rejects_alias_in_both_env_values_and_secret_refs():
     # An alias present in BOTH the inline plaintext environment_values (Channel 1)
     # and agent.secret_refs is rejected at the top-level create serializer.
-    # VAPI_API_KEY is the alias the vapi connector requires, so the upstream
-    # missing-credentials rule passes and the collision guard is what governs.
+    # VAPI_API_KEY satisfies the vapi connector's missing-credentials check, while
+    # APP_REGION is non-credential so the top-level collision guard governs.
     data = _create_data_with_secret_refs(
-        environment_values={"VAPI_API_KEY": "plaintext-value"},
-        secret_refs={"VAPI_API_KEY": _secret_ref()},
+        environment_values={"APP_REGION": "us-east-1"},
+        secret_refs={
+            "VAPI_API_KEY": _secret_ref(),
+            "APP_REGION": _secret_ref("app/region"),
+        },
     )
     serializer = HarnessJobCreateSerializer(data=data)
     assert not serializer.is_valid()
@@ -1113,3 +1270,262 @@ def test_a_run_s_trials_are_counted_by_their_execution_keys(organization):
         )
 
     assert serialize_job(job)["status"]["active_scenarios"] == 2
+
+
+# ── Alert when a run that asked for W>1 is held to one world (TH-14737) ───────
+
+
+def _attempt_alerts(capture, job_id, snapshot_digest=None):
+    # The alert is sent once the attempt commits, so the on-commit callbacks are run here.
+    with capture_logs() as logs, capture(execute=True):
+        register_attempt(
+            job_id,
+            endpoint_base_url="https://platform.example",
+            snapshot_digest=snapshot_digest,
+        )
+    return [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+
+
+def _clamp_logs(capture, organization, key, payload, snapshot_digest=None):
+    job, _ = create_hosted_job(organization, payload, idempotency_key=key)
+    return job, _attempt_alerts(capture, job.id, snapshot_digest)
+
+
+def _two_cpu_payload():
+    payload = _payload(parallelism=4)
+    payload["runtime"] = {**payload["runtime"], "cpu_units": 2}
+    return payload
+
+
+@pytest.mark.parametrize(
+    ("flag", "digests", "max_slots", "digest", "payload", "reason"),
+    [
+        (False, ["sha256:good"], 8, "sha256:good", None, "flag_off"),
+        (True, ["sha256:good"], 8, "sha256:other", None, "image_not_certified"),
+        (True, ["sha256:good"], 1, "sha256:good", None, "slot_limit"),
+        (True, ["sha256:good"], 8, "sha256:good", "two_cpu", "sandbox_capacity"),
+    ],
+)
+@pytest.mark.django_db
+def test_width_one_clamp_alerts_once_with_its_reason(
+    organization,
+    django_capture_on_commit_callbacks,
+    flag,
+    digests,
+    max_slots,
+    digest,
+    payload,
+    reason,
+):
+    with override_settings(
+        HARNESS_PARALLELISM_ENABLED=flag,
+        HARNESS_PARALLEL_SNAPSHOT_DIGESTS=digests,
+        HARNESS_MAX_WORLD_SLOTS=max_slots,
+        HARNESS_RESOURCE_PROFILES=[],
+        ALK_DAYTONA_DOCKERFILE="",
+    ):
+        body = _two_cpu_payload() if payload == "two_cpu" else _payload(parallelism=4)
+        job, alerts = _clamp_logs(
+            django_capture_on_commit_callbacks,
+            organization,
+            f"alert-{reason}",
+            body,
+            digest,
+        )
+        assert len(alerts) == 1
+        # Error level: the deployed Sentry integration turns ERROR records into
+        # issues and keeps WARNING records as breadcrumbs only.
+        assert alerts[0]["log_level"] == "error"
+        assert alerts[0]["job_id"] == str(job.id)
+        assert alerts[0]["requested"] == 4
+        assert alerts[0]["admitted"] == 1
+        assert alerts[0]["reason"] == reason
+        # A retry that keeps the same clamp does not alert again.
+        assert _attempt_alerts(django_capture_on_commit_callbacks, job.id, digest) == []
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_width_one_request_does_not_alert(
+    organization, django_capture_on_commit_callbacks
+):
+    _, alerts = _clamp_logs(
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-w1",
+        _payload(parallelism=1),
+    )
+    assert alerts == []
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_one_scenario_suite_does_not_alert(
+    organization, django_capture_on_commit_callbacks
+):
+    _, alerts = _clamp_logs(
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-one",
+        _payload(parallelism=4, scenario_count=1),
+    )
+    assert alerts == []
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=True,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=["sha256:good"],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_admitted_above_one_does_not_alert(
+    organization, django_capture_on_commit_callbacks
+):
+    _, alerts = _clamp_logs(
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-admit",
+        _payload(parallelism=4),
+        "sha256:good",
+    )
+    assert alerts == []
+
+
+_UNCERTIFIED_PROFILE = {
+    "name": "p4",
+    "connectors": ["vapi"],
+    "cpu_units": 4,
+    "memory_mb": 8192,
+    "disk_gb": 10,
+    "max_parallelism": 4,
+    "snapshot_name": "snap",
+    "snapshot_digest": "sha256:uncertified",
+}
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=True,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=["sha256:good"],
+    HARNESS_RESOURCE_PROFILES=[_UNCERTIFIED_PROFILE],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_uncertified_profile_alerts_as_image_not_certified(
+    organization, django_capture_on_commit_callbacks
+):
+    # The registered image is certified, but the sandbox profile the run is sized on
+    # is not, so configured_capacity holds it to one world and says why.
+    _, alerts = _clamp_logs(
+        django_capture_on_commit_callbacks,
+        organization,
+        "alert-profile",
+        _payload(parallelism=4),
+        "sha256:good",
+    )
+    assert [a["reason"] for a in alerts] == ["image_not_certified"]
+
+
+@pytest.mark.parametrize(("flag", "alerts_expected"), [(False, 1), (True, 0)])
+@pytest.mark.django_db
+def test_two_scenarios_asking_for_four_alert_only_when_held_to_one(
+    organization, django_capture_on_commit_callbacks, flag, alerts_expected
+):
+    with override_settings(
+        HARNESS_PARALLELISM_ENABLED=flag,
+        HARNESS_PARALLEL_SNAPSHOT_DIGESTS=["sha256:good"],
+        HARNESS_RESOURCE_PROFILES=[],
+        ALK_DAYTONA_DOCKERFILE="",
+    ):
+        job, alerts = _clamp_logs(
+            django_capture_on_commit_callbacks,
+            organization,
+            f"alert-two-{flag}",
+            _payload(parallelism=4, scenario_count=2),
+            "sha256:good",
+        )
+    job.refresh_from_db()
+    assert job.payload["metadata"]["parallelism_clamped"]["admitted"] == (
+        2 if flag else 1
+    )
+    assert len(alerts) == alerts_expected
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    HARNESS_RESOURCE_PROFILES=[],
+    ALK_DAYTONA_SNAPSHOT_DIGEST="",
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_a_clamp_recorded_at_submit_still_alerts_on_the_first_attempt(
+    organization, django_capture_on_commit_callbacks
+):
+    # The serializer's belt stores the same marker admission writes, so the marker is
+    # not new at the first attempt; the first attempt alerts anyway.
+    serializer = HarnessJobCreateSerializer(data=_create_data(parallelism=4))
+    assert serializer.is_valid(), serializer.errors
+    payload = serializer.validated_data
+    assert payload["metadata"]["parallelism_clamped"] == {"requested": 4, "admitted": 1}
+    job, _ = create_hosted_job(organization, payload, idempotency_key="alert-belt")
+
+    alerts = _attempt_alerts(django_capture_on_commit_callbacks, job.id)
+
+    assert [(a["reason"], a["requested"], a["admitted"]) for a in alerts] == [
+        ("flag_off", 4, 1)
+    ]
+    assert _attempt_alerts(django_capture_on_commit_callbacks, job.id) == []
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    HARNESS_RESOURCE_PROFILES=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_a_run_that_inherits_its_environment_s_clamp_marker_alerts(
+    organization, django_capture_on_commit_callbacks
+):
+    # A run copies its environment's metadata, marker included, before its first attempt.
+    payload = _payload(parallelism=4)
+    payload["metadata"] = {"parallelism_clamped": {"requested": 4, "admitted": 1}}
+    _, alerts = _clamp_logs(
+        django_capture_on_commit_callbacks, organization, "alert-inherited", payload
+    )
+    assert [a["reason"] for a in alerts] == ["flag_off"]
+
+
+@override_settings(
+    HARNESS_PARALLELISM_ENABLED=False,
+    HARNESS_PARALLEL_SNAPSHOT_DIGESTS=[],
+    HARNESS_RESOURCE_PROFILES=[],
+    ALK_DAYTONA_DOCKERFILE="",
+)
+@pytest.mark.django_db
+def test_an_attempt_refused_after_the_clamp_does_not_alert(
+    organization, django_capture_on_commit_callbacks, monkeypatch
+):
+    from simulate.services import hosted_harness
+
+    def refuse(job, admitted):
+        raise HostedHarnessError("run_too_large", "the run no longer fits")
+
+    monkeypatch.setattr(hosted_harness, "_rebudget_for_admitted", refuse)
+    job, _ = create_hosted_job(
+        organization, _payload(parallelism=4), idempotency_key="alert-refused"
+    )
+    with capture_logs() as logs, django_capture_on_commit_callbacks(execute=True):
+        with pytest.raises(HostedHarnessError):
+            register_attempt(job.id, endpoint_base_url="https://platform.example")
+    assert not [e for e in logs if e["event"] == "harness_parallelism_clamped"]
+    job.refresh_from_db()
+    assert "parallelism_clamped" not in (job.payload.get("metadata") or {})

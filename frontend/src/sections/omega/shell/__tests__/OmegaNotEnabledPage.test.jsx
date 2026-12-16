@@ -1,0 +1,177 @@
+import React from "react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import { ShellTestProviders } from "./test-providers";
+import OmegaNotEnabledPage from "../OmegaNotEnabledPage";
+
+// The admin steps show to workspace owners and admins only (roles test).
+vi.mock("src/auth/hooks", () => ({
+  useAuthContext: () => ({
+    authenticated: true,
+    user: { organization_role: "Owner" },
+  }),
+}));
+
+const SETUP_DOCS = "https://docs.futureagi.com/docs/self-hosting";
+
+function renderPage(props) {
+  return render(
+    <ShellTestProviders>
+      <OmegaNotEnabledPage {...props} />
+    </ShellTestProviders>,
+  );
+}
+
+describe("console off page", () => {
+  it("has a page header with the sidebar's name for it and one line on what it does", () => {
+    renderPage();
+    // The heading is the label the sidebar keeps lit on these pages.
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Sandboxes" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Run AI agents and give them isolated sandboxes for running code.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        level: 2,
+        name: "Agents and sandboxes aren't turned on",
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it("says who can turn it on once", () => {
+    const { container } = renderPage();
+    const mentions = container.textContent.match(/administrator/gi) ?? [];
+    expect(mentions).toHaveLength(1);
+    expect(container.textContent).toContain(
+      "An administrator can turn them on for this deployment.",
+    );
+    expect(container.textContent).not.toContain("Ask an administrator");
+    expect(container.textContent).not.toContain("Only an administrator");
+  });
+
+  it("shows no console glyph", () => {
+    const { container } = renderPage();
+    expect(container.querySelector('[data-omega-icon="console"]')).toBeNull();
+  });
+
+  it("keeps the status title at the size of every other empty-state title", () => {
+    renderPage();
+    const status = screen.getByRole("heading", { level: 2 });
+    expect(getComputedStyle(status).fontSize).not.toBe("1.25rem");
+  });
+
+  it("balances the status title lines so no word is left alone on a line", () => {
+    renderPage();
+    const status = screen.getByRole("heading", { level: 2 });
+    expect(status).toHaveStyle({ textWrap: "balance" });
+  });
+
+  it("offers the setup guide and a link to copy for the admin", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const before = window.location.href;
+    window.history.pushState({}, "", "/dashboard/agents?invite=abc#token");
+    renderPage();
+    const guide = screen.getByRole("link", { name: /Read setup guide/ });
+    expect(guide).toHaveAttribute("href", SETUP_DOCS);
+    expect(guide).toHaveAttribute("target", "_blank");
+    const copy = screen.getByRole("button", {
+      name: "Copy link for your admin",
+    });
+    fireEvent.click(copy);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    // Origin and path only: the query and hash are left out.
+    expect(writeText.mock.calls[0][0]).toBe(
+      `${window.location.origin}/dashboard/agents`,
+    );
+    window.history.pushState({}, "", before);
+    // The button itself says Link copied, then goes back to its label.
+    await waitFor(() => expect(copy).toHaveTextContent("Link copied"));
+    expect(screen.queryByText("Copy a request for your admin")).toBeNull();
+  });
+
+  it("returns the copy button to its label after a moment", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      Object.assign(navigator, {
+        clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+      });
+      renderPage();
+      const button = screen.getByRole("button", {
+        name: "Copy link for your admin",
+      });
+      fireEvent.click(button);
+      await waitFor(() => expect(button).toHaveTextContent("Link copied"));
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(button).toHaveTextContent("Copy link for your admin");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the switch and the restart inside a collapsed For admins section", () => {
+    const { container } = renderPage({ standalone: true });
+    expect(container.textContent).not.toMatch(/VITE_|omega|gateway|restart/i);
+    const toggle = screen.getByRole("button", { name: "For admins" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("feature-off-admin-details")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    const details = screen.getByTestId("feature-off-admin-details");
+    expect(toggle).toHaveAttribute("aria-controls", details.id);
+    expect(within(details).getByText("VITE_OMEGA_CONSOLE=1")).toBeVisible();
+    expect(within(details).getByText("omega.enabled: true")).toBeVisible();
+    expect(details).toHaveTextContent(/restart the frontend/i);
+  });
+
+  it("tells admins the automatic path needs only a page reload, not a restart", () => {
+    renderPage({ standalone: true });
+    fireEvent.click(screen.getByRole("button", { name: "For admins" }));
+    const details = screen.getByTestId("feature-off-admin-details");
+    const [, automatic, explicit] = details.querySelectorAll("p");
+    expect(automatic).toHaveTextContent(
+      "Left empty, the frontend turns them on by itself when the agent gateway answers its health check. It asks once per page load, so reload the page after the gateway answers. No restart is needed.",
+    );
+    expect(explicit).toHaveTextContent(
+      "To turn them on without asking, set VITE_OMEGA_CONSOLE=1 in the frontend's runtime config. Then restart the frontend.",
+    );
+  });
+
+  // Walk gdfa52b step 6: on a self-hosted install the switch alone led admin
+  // and member to "Page not found". The steps name what the switch needs: the
+  // gateway first (with a guide that exists), then the organization's
+  // admission, which the Sandboxes page names when it is missing.
+  it("tells admins every step the switch needs: the gateway, then the organization's admission", () => {
+    renderPage({ standalone: true });
+    fireEvent.click(screen.getByRole("button", { name: "For admins" }));
+    const details = screen.getByTestId("feature-off-admin-details");
+    const [gateway, , , admission] = details.querySelectorAll("p");
+    expect(gateway).toHaveTextContent(
+      "Agents and sandboxes need the Sandboxes gateway on this site at /omega/api. With Helm, set omega.enabled: true. Docker Compose doesn't start it: start it and route /omega/api to it as the gateway setup guide shows.",
+    );
+    expect(
+      within(gateway).getByRole("link", { name: "gateway setup guide" }),
+    ).toHaveAttribute(
+      "href",
+      "https://github.com/future-agi/future-agi/blob/main/INSTALLATION.md#omega-gateway-optional",
+    );
+    expect(admission).toHaveTextContent(
+      'Then admit your organization to each product. In the API container, staff holding omega_rollout.operate_rollout runs python manage.py omega_rollout allow sandboxes --org <organization id> --cohort staff --actor <their email> --reason "...". Until then, Sandboxes says the organization isn\'t admitted.',
+    );
+  });
+});

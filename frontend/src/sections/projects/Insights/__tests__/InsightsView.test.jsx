@@ -99,6 +99,8 @@ vi.mock("src/sections/projects/observePopulation", async (importOriginal) => ({
 }));
 
 import InsightsView from "../InsightsView";
+import { CATEGORY_PALETTE } from "../insightsDistribution";
+import { InsightsHubContext } from "src/sections/insights-hub/hubContext";
 import {
   presetWindow,
   viewSeed,
@@ -138,11 +140,21 @@ function UserPageProbe() {
   );
 }
 
-function renderAt(search) {
+// `hub`: mounted inside the Insights hub, as its Reports tab.
+function renderAt(search, { hub = false } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   const theme = createTheme({ palette: palette("light"), typography });
+  const view = hub ? (
+    <InsightsHubContext.Provider
+      value={{ inHub: true, projectId: PROJECT, setProject: () => {} }}
+    >
+      <InsightsView />
+    </InsightsHubContext.Provider>
+  ) : (
+    <InsightsView />
+  );
   return render(
     <QueryClientProvider client={client}>
       <ThemeProvider theme={theme}>
@@ -154,7 +166,7 @@ function renderAt(search) {
               path="/dashboard/observe/:observeId/insights"
               element={
                 <>
-                  <InsightsView />
+                  {view}
                   <LocationProbe />
                 </>
               }
@@ -1127,6 +1139,28 @@ describe("InsightsView", () => {
     ).toBeInTheDocument();
   });
 
+  it("renders the page and its citation preview as blocked boxes for Session Replay", async () => {
+    mocks.enriched = true;
+    renderAt(`?report=${CONFIG_ID}`);
+    const [chip] = await screen.findAllByRole("button", {
+      name: "Open example 11",
+    });
+    const root = chip.closest("[data-sentry-block]");
+    expect(root).toContainElement(document.getElementById("insights-pane"));
+    fireEvent.mouseEnter(chip);
+    const card = await waitFor(() => {
+      const found = screen
+        .getAllByRole("tooltip")
+        .find((el) => el.textContent.includes("Click to open the example"));
+      expect(found).toBeTruthy();
+      return found;
+    });
+    // The preview is portalled out of the page root and blocked on its own.
+    const portal = card.closest("[data-sentry-block]");
+    expect(root.contains(portal)).toBe(false);
+    expect(portal.parentElement).toBe(document.body);
+  });
+
   it("expands a category into its subcategories", async () => {
     renderAt(`?report=${CONFIG_ID}`);
     const toggle = await screen.findByRole("button", {
@@ -1390,6 +1424,361 @@ describe("InsightsView", () => {
         "category=3ffe0720fc9b",
       ),
     );
+  });
+
+  describe("the category share card", () => {
+    const NAME = "Unresponsive Support and No Escalation";
+    const original = Element.prototype.scrollIntoView;
+    let scrolled;
+
+    beforeEach(() => {
+      scrolled = [];
+      Element.prototype.scrollIntoView = function scrollIntoView() {
+        scrolled.push(this);
+      };
+    });
+
+    afterEach(() => {
+      if (original) Element.prototype.scrollIntoView = original;
+      else delete Element.prototype.scrollIntoView;
+    });
+
+    const findCard = () =>
+      screen.findByRole("region", { name: "Category share across runs" });
+    // The card's two ways to pick a category: its legend entry and its
+    // segment of the bar.
+    const picks = {
+      legend: async () => {
+        const card = await findCard();
+        fireEvent.click(within(card).getByRole("button", { name: NAME }));
+      },
+      segment: async () => {
+        const card = await findCard();
+        const bar = within(card).getByRole("img");
+        // Each segment is named by its tooltip.
+        const segment = [...bar.children].find((child) =>
+          (
+            child.getAttribute("title") ||
+            child.getAttribute("aria-label") ||
+            ""
+          ).startsWith(`${NAME} ·`),
+        );
+        expect(segment).toBeTruthy();
+        fireEvent.click(segment);
+      },
+    };
+
+    it.each(Object.keys(picks))(
+      "scrolls to, expands and flashes the row in the hub from the %s",
+      async (way) => {
+        renderAt(`?report=${CONFIG_ID}`, { hub: true });
+        await picks[way]();
+        const table = screen.getByRole("table");
+        const row = within(table).getByRole("row", {
+          name: new RegExp(`^${NAME}:`),
+        });
+        await waitFor(() => expect(row).toHaveAttribute("data-flash", "true"));
+        expect(scrolled).toContain(row);
+        expect(row).toHaveFocus();
+        expect(
+          within(table).getByText("Ignored Explicit Requests for Human Agent"),
+        ).toBeInTheDocument();
+        expect(screen.getByTestId("location").textContent).not.toContain(
+          "category=",
+        );
+        // A flash, not a lasting highlight.
+        await waitFor(() => expect(row).not.toHaveAttribute("data-flash"), {
+          timeout: 3000,
+        });
+      },
+    );
+
+    it("still opens the explorer from a row in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      const table = await screen.findByRole("table");
+      fireEvent.click(within(table).getByText(NAME));
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          "category=3ffe0720fc9b",
+        ),
+      );
+    });
+
+    it.each(Object.keys(picks))(
+      "opens the explorer on Observe from the %s",
+      async (way) => {
+        renderAt(`?report=${CONFIG_ID}`);
+        await picks[way]();
+        await waitFor(() =>
+          expect(screen.getByTestId("location").textContent).toContain(
+            "category=3ffe0720fc9b",
+          ),
+        );
+      },
+    );
+
+    // Two runs with categories, then a completed run that found none: the
+    // chart stays, with no category to pick and the run pager still there.
+    it("offers no category picks on a run without categories in the hub", async () => {
+      const EMPTY_ID = "7d1f3a52-2c0e-4b8a-9f44-0c6b1e2d9a71";
+      const latest = sessionsConfig.latest_run;
+      const older = {
+        ...latest,
+        id: "2b6e9c14-5f3a-4d71-8e02-9a4c7b1d3e58",
+        created_at: "2026-10-08T09:44:09.871575Z",
+        finished_at: "2026-10-08T09:46:54.284132Z",
+      };
+      const empty = {
+        ...latest,
+        id: EMPTY_ID,
+        created_at: "2026-10-18T09:44:09.871575Z",
+        finished_at: "2026-10-18T09:46:54.284132Z",
+        analysed_count: 0,
+        taxonomy_mode: "classify",
+        distribution: [],
+      };
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) => {
+        if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+          return ok({
+            ...configDetail,
+            latest_run: empty,
+            runs: [empty, latest, older],
+          });
+        if (url === `/tracer/insights/runs/${EMPTY_ID}/`)
+          return ok({
+            ...runFixture.result,
+            id: EMPTY_ID,
+            analysed_count: 0,
+            taxonomy_mode: "classify",
+            created_at: empty.created_at,
+            finished_at: empty.finished_at,
+            result: { ...runFixture.result.result, categories: [] },
+          });
+        return base(url, options);
+      });
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      expect(
+        await screen.findByText("No categories in this run"),
+      ).toBeInTheDocument();
+      const card = await findCard();
+      expect(
+        within(card).getByRole("img", {
+          name: "Share of each category in 2 runs",
+        }),
+      ).toBeInTheDocument();
+      expect(within(card).getByText(NAME)).toBeInTheDocument();
+      expect(within(card).queryByRole("button", { name: NAME })).toBeNull();
+      const olderRun = within(card).getByRole("button", { name: "Older" });
+      expect(olderRun).toBeEnabled();
+      fireEvent.click(olderRun);
+      await waitFor(() =>
+        expect(screen.getByTestId("location").textContent).toContain(
+          `run=${RUN_ID}`,
+        ),
+      );
+    });
+  });
+
+  describe("a report's colours on its rail card and its page", () => {
+    // Seven topics as common as each other, listed Z to A: more than the
+    // card shows on its own.
+    const TIED = [
+      ["t-zip", "Zip code rejected"],
+      ["t-wrong", "Wrong size sent"],
+      ["t-tracking", "Tracking stuck"],
+      ["t-refund", "Refund delayed"],
+      ["t-login", "Login loops"],
+      ["t-coupon", "Coupon refused"],
+      ["t-address", "Address change"],
+    ];
+    // Six saved categories, listed Z to A by the run, saved in another order.
+    const SAVED = [
+      ["s-returns", "Returns refused"],
+      ["s-sizing", "Sizing unclear"],
+      ["s-delivery", "Delivery late"],
+      ["s-payment", "Payment failed"],
+      ["s-account", "Account locked"],
+      ["s-stock", "Stock wrong"],
+    ];
+    const SAVED_LISTED = [...SAVED].sort((a, b) => b[1].localeCompare(a[1]));
+    // An earlier run that found categories of its own.
+    const EARLIER = [
+      ["o-gift", "Gift card refused"],
+      ["o-chat", "Chat dropped"],
+      ["o-price", "Price match denied"],
+      ["o-email", "Email bounced"],
+    ];
+    const [fixtureTop] = runFixture.result.result.categories;
+    const distribution = (topics) =>
+      topics.map(([category_id, name]) => ({
+        category_id,
+        name,
+        count: 10,
+        share: 1 / topics.length,
+        status: "active",
+      }));
+
+    // The report on the rail and on its page: the latest run with `topics`,
+    // the run before it with `earlier`, and `saved` categories if any.
+    function serveReport({ topics, earlier, saved }) {
+      const latest = {
+        ...sessionsConfig.latest_run,
+        distribution: distribution(topics),
+      };
+      const older = {
+        ...latest,
+        id: "2b6e9c14-5f3a-4d71-8e02-9a4c7b1d3e58",
+        created_at: "2026-10-08T09:44:09.871575Z",
+        finished_at: "2026-10-08T09:46:54.284132Z",
+        distribution: distribution(earlier),
+      };
+      const report = {
+        ...sessionsConfig,
+        has_taxonomy: Boolean(saved),
+        taxonomy: saved
+          ? {
+              ...sessionsConfig.taxonomy,
+              tops: saved.map(([id, name]) => ({
+                id,
+                name,
+                level: 1,
+                status: "active",
+                parent_id: null,
+              })),
+            }
+          : {},
+        latest_run: latest,
+      };
+      const opened = {
+        ...runFixture.result,
+        result: {
+          ...runFixture.result.result,
+          categories: topics.map(([id, name]) => ({
+            ...fixtureTop,
+            id,
+            name,
+            children: [],
+            has_children: false,
+            notable: [],
+            stats: {
+              ...fixtureTop.stats,
+              count: 10,
+              share: 1 / topics.length,
+            },
+          })),
+        },
+      };
+      const base = mocks.readQuery.getMockImplementation();
+      mocks.readQuery.mockImplementation((url, options) => {
+        if (url === "/tracer/insights/configs/")
+          return ok({ configs: [report] });
+        if (url === `/tracer/insights/configs/${CONFIG_ID}/`)
+          return ok({ ...report, runs: [latest, older] });
+        if (url === `/tracer/insights/runs/${RUN_ID}/`) return ok(opened);
+        return base(url, options);
+      });
+    }
+
+    // Each legend entry's swatch, by the name beside it.
+    const swatches = (container) =>
+      Object.fromEntries(
+        within(container)
+          .getAllByRole("listitem")
+          .map((item) => [item.children[1].textContent, item.children[0]]),
+      );
+    const colourOf = (swatch) =>
+      window.getComputedStyle(swatch).backgroundColor;
+
+    it.each([
+      [
+        "no saved categories",
+        { topics: TIED, earlier: TIED },
+        [
+          "Address change",
+          "Coupon refused",
+          "Login loops",
+          "Refund delayed",
+          "Tracking stuck",
+          "Other",
+        ],
+      ],
+      [
+        "saved categories",
+        { topics: SAVED_LISTED, earlier: EARLIER, saved: SAVED },
+        SAVED.map(([, name]) => name),
+      ],
+    ])(
+      "gives each topic the same swatch on the card and in the trend, with %s",
+      async (_, served, onCard) => {
+        serveReport(served);
+        renderAt(`?report=${CONFIG_ID}`);
+        // The list, the report, then its run: slow on a loaded runner.
+        const card = await screen.findByRole(
+          "link",
+          { name: `Open report ${sessionsConfig.name}` },
+          { timeout: 5000 },
+        );
+        const trend = await screen.findByRole(
+          "region",
+          { name: "Category share across runs" },
+          { timeout: 5000 },
+        );
+        await within(card).findByText(onCard[0]);
+        await within(trend).findByText(onCard[0]);
+        const cardSwatches = swatches(card);
+        const trendSwatches = swatches(trend);
+        // The card shows the topics the report colours first, in its hues.
+        expect(Object.keys(cardSwatches)).toEqual(onCard);
+        onCard.slice(0, 4).forEach((name, slot) => {
+          expect(cardSwatches[name]).toHaveStyle({
+            backgroundColor: CATEGORY_PALETTE.light[slot],
+          });
+          expect(trendSwatches[name]).toHaveStyle({
+            backgroundColor: CATEGORY_PALETTE.light[slot],
+          });
+        });
+        // Every topic the card names is named in the trend, in its colour.
+        onCard
+          .filter((name) => name !== "Other")
+          .forEach((name) => {
+            expect(trendSwatches[name]).toBeDefined();
+            expect(colourOf(trendSwatches[name])).toBe(
+              colourOf(cardSwatches[name]),
+            );
+          });
+      },
+    );
+  });
+
+  describe("the Change column on a report's only run", () => {
+    it("is listed as needing a second run in the hub", async () => {
+      renderAt(`?report=${CONFIG_ID}`, { hub: true });
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      const change = screen.getByRole("menuitemcheckbox", { name: /Change/ });
+      expect(change).toHaveAttribute("aria-disabled", "true");
+      expect(change).toHaveAttribute("aria-checked", "false");
+      expect(
+        within(change).getByText("Needs a second run"),
+      ).toBeInTheDocument();
+      fireEvent.click(change);
+      const table = screen.getByRole("table", { hidden: true });
+      expect(
+        within(table).queryByRole("columnheader", {
+          name: "Change",
+          hidden: true,
+        }),
+      ).toBeNull();
+      expect(localStorage.getItem(`insights-columns:${CONFIG_ID}`)).toBeNull();
+    });
+
+    it("is left out on Observe", async () => {
+      renderAt(`?report=${CONFIG_ID}`);
+      fireEvent.click(await screen.findByRole("button", { name: "Columns" }));
+      expect(
+        screen.queryByRole("menuitemcheckbox", { name: /Change/ }),
+      ).toBeNull();
+    });
   });
 
   it("keeps measured categories visible while labelling a failed summary partial", async () => {

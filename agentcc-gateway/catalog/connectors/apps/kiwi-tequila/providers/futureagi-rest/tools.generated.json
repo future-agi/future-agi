@@ -1,0 +1,559 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://tequila.kiwi.com/portal/docs/tequila_api",
+    "sha256": "a316b72006294a828d76ac2394fb173d5e4954b9364472fbbb6052b940b8d0f7"
+  },
+  "tools": [
+    {
+      "name": "list_kiwi_flights",
+      "title": "List Kiwi.com Tequila kiwi flights",
+      "description": "Retrieve a paginated list of kiwi flights from Kiwi.com Tequila.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kiwi flights per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kiwi_flight",
+      "title": "Get Kiwi.com Tequila kiwi flight",
+      "description": "Fetch full details for one Kiwi.com Tequila kiwi flight by booking_token.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/search/{booking_token}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_token": {
+            "type": "string",
+            "description": "Kiwi.com Tequila kiwi flight identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "booking_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kiwi_flights",
+      "title": "Search Kiwi.com Tequila kiwi flights",
+      "description": "Search and filter Kiwi.com Tequila kiwi flights by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/search/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for kiwi flights"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_nomad_trips",
+      "title": "List Kiwi.com Tequila nomad trips",
+      "description": "Retrieve a paginated list of nomad trips from Kiwi.com Tequila.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/nomad"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum nomad trips per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_nomad_trip",
+      "title": "Get Kiwi.com Tequila nomad trip",
+      "description": "Fetch full details for one Kiwi.com Tequila nomad trip by nomad_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/nomad/{nomad_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "nomad_id": {
+            "type": "string",
+            "description": "Kiwi.com Tequila nomad trip identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "nomad_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_nomad_trip",
+      "title": "Create Kiwi.com Tequila nomad trip",
+      "description": "Create a new nomad trip record in Kiwi.com Tequila.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/nomad"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "fly_from": {
+            "type": "string",
+            "description": "Home airport IATA"
+          },
+          "via": {
+            "type": "array",
+            "description": "Must-visit cities and night counts",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "fly_from",
+          "via"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kiwi_bookings",
+      "title": "List Kiwi.com Tequila kiwi bookings",
+      "description": "Retrieve a paginated list of kiwi bookings from Kiwi.com Tequila.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/booking/save_booking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kiwi bookings per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kiwi_booking",
+      "title": "Get Kiwi.com Tequila kiwi booking",
+      "description": "Fetch full details for one Kiwi.com Tequila kiwi booking by booking_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/booking/save_booking/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Kiwi.com Tequila kiwi booking identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_kiwi_booking",
+      "title": "Create Kiwi.com Tequila kiwi booking",
+      "description": "Create a new kiwi booking record in Kiwi.com Tequila.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/booking/save_booking"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_token": {
+            "type": "string",
+            "description": "Checked flight booking token"
+          },
+          "passengers": {
+            "type": "array",
+            "description": "Traveler details",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "booking_token",
+          "passengers"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_kiwi_booking",
+      "title": "Delete Kiwi.com Tequila kiwi booking",
+      "description": "Permanently delete a kiwi booking from Kiwi.com Tequila.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/booking/save_booking/{booking_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "string",
+            "description": "Kiwi.com Tequila kiwi booking identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "booking_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_kiwi_locations",
+      "title": "List Kiwi.com Tequila kiwi locations",
+      "description": "Retrieve a paginated list of kiwi locations from Kiwi.com Tequila.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/query"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum kiwi locations per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_kiwi_location",
+      "title": "Get Kiwi.com Tequila kiwi location",
+      "description": "Fetch full details for one Kiwi.com Tequila kiwi location by location_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/query/{location_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "location_id": {
+            "type": "string",
+            "description": "Kiwi.com Tequila kiwi location identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "location_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_kiwi_locations",
+      "title": "Search Kiwi.com Tequila kiwi locations",
+      "description": "Search and filter Kiwi.com Tequila kiwi locations by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/locations/query/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "Search query for kiwi locations"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "check_kiwi_availability",
+      "title": "Verify Kiwi flight price & bags",
+      "description": "Check real-time airline fare validity and checked-bag fees before booking.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/booking/check_flights"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_token": {
+            "type": "string",
+            "description": "Kiwi flight booking token"
+          },
+          "bnum": {
+            "type": "integer",
+            "description": "Number of checked bags"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "booking_token",
+          "bnum"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "confirm_kiwi_payment",
+      "title": "Confirm Kiwi booking payment",
+      "description": "Finalize payment and trigger automated e-ticket issuance for a saved booking.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/booking/confirm_payment"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_id": {
+            "type": "integer",
+            "description": "Saved Kiwi booking ID"
+          },
+          "transaction_id": {
+            "type": "string",
+            "description": "Payment transaction reference"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "booking_id",
+          "transaction_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_baggage_options",
+      "title": "Fetch Kiwi ancillary bag options",
+      "description": "Retrieve carry-on and hold luggage weight allowances and pricing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/booking/baggage"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "booking_token": {
+            "type": "string",
+            "description": "Booking token"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.tequila.kiwi.com",
+        "required": [
+          "booking_token"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

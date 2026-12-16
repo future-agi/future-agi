@@ -49,6 +49,7 @@ from simulate.models import (
     HostedHarnessScenario,
 )
 from simulate.models.chat_message import ChatMessageModel
+from simulate.selectors.agent_fix import candidate_display_numbers
 from simulate.services.hosted_harness_diagnostics import (
     load_sandbox_diagnostics,
     redact_log_text,
@@ -171,6 +172,7 @@ _WARN_LINE_RE = re.compile(
 
 _STAGE_TITLES: dict[str, str] = {
     "received": "Receive job",
+    "waiting_for_agent_check": "Wait for the agent version's check",
     "queued": "Queue job",
     "admitted": "Admit job",
     "provisioning": "Start sandbox",
@@ -193,6 +195,7 @@ _ACTIVE_JOB_STATES = frozenset(
     {
         HostedHarnessJob.State.RECEIVED,
         HostedHarnessJob.State.QUEUED,
+        HostedHarnessJob.State.WAITING_FOR_CAPACITY,
         HostedHarnessJob.State.ADMITTED,
         HostedHarnessJob.State.PROVISIONING,
         HostedHarnessJob.State.RUNNING,
@@ -963,6 +966,7 @@ def _parse_process_log_sections(
                 "start_ms": entries[0]["ts_ms"] if entries else None,
                 "duration_ms": _entries_duration_ms(entries),
                 "entries": entries,
+                "_source_path": path,
             }
         )
     return steps
@@ -1418,6 +1422,97 @@ def _job_title(job: HostedHarnessJob, scope: str) -> str:
     return f"{scope.title()} {str(job.id)[:8]}"
 
 
+@dataclass(frozen=True)
+class _EventLine:
+    """One hosted harness event as the log reader shows it."""
+
+    message: str
+    level: str
+    source: str
+    detail: str | None
+    world: str | None
+    trial_key: str | None
+    turn_index: int | None
+
+
+def _event_line(
+    event: HostedHarnessEvent, *, stage_key: str, job_failed: bool
+) -> _EventLine | None:
+    """The log line one event becomes, or None for a ``log`` event with no text (the reader skips it)."""
+    payload = event.payload if isinstance(event.payload, Mapping) else {}
+    ev_type = str(event.event_type or "log")
+    world = payload.get("world") or payload.get("world_id")
+    trial_key = (
+        payload.get("execution_key")
+        or payload.get("trial_key")
+        or payload.get("scenario_key")
+    )
+    raw_turn = payload.get("turn_index")
+    turn_index = (
+        int(raw_turn)
+        if isinstance(raw_turn, int)
+        and not isinstance(raw_turn, bool)
+        and raw_turn >= 0
+        else None
+    )
+    detail: str | None = None
+    if ev_type == "log":
+        msg = str(payload.get("message") or payload.get("text") or "").strip()
+        if not msg:
+            return None
+        level = _normalize_level(payload.get("level"), msg)
+        source = _normalize_source(payload.get("source"), "system")
+        detail = str(payload.get("detail") or "") or None
+    elif ev_type == "stage_changed":
+        msg = str(
+            payload.get("message")
+            or f"Entered stage {_STAGE_TITLES.get(stage_key, stage_key)}"
+        )
+        level, source = "info", "system"
+    elif ev_type == "world_unhealthy":
+        msg = str(
+            payload.get("message")
+            or payload.get("reason")
+            or f"World {world or ''} became unhealthy".strip()
+        )
+        level, source = "error", "world"
+    elif ev_type == "parallelism_degraded":
+        reason = payload.get("reason") or "resource_limited"
+        eff = payload.get("effective_parallelism")
+        msg = f"Parallelism degraded ({reason})" + (
+            f" -> {eff}" if eff is not None else ""
+        )
+        level, source = "warn", "system"
+    elif ev_type == "scenario_started":
+        msg = f"Started trial {trial_key or ''}".strip()
+        level, source = "info", "world"
+    elif ev_type == "scenario_retried":
+        msg = f"Retried trial {trial_key or ''}".strip()
+        level, source = "warn", "world"
+    elif ev_type == "terminal":
+        reason = str(payload.get("reason") or payload.get("status") or stage_key)
+        msg = str(payload.get("message") or f"Terminal: {reason}")
+        level = "error" if stage_key == "failed" or job_failed else "info"
+        source = "system"
+    else:
+        msg = str(payload.get("message") or f"{ev_type}")
+        level = _normalize_level(payload.get("level"), msg)
+        source = _normalize_source(payload.get("source"), "system")
+    return _EventLine(
+        message=msg,
+        level=level,
+        source=source,
+        detail=detail,
+        world=str(world) if world else None,
+        trial_key=str(trial_key) if trial_key else None,
+        turn_index=turn_index,
+    )
+
+
+def _event_stage_key(event: HostedHarnessEvent) -> str:
+    return str(event.stage or "running").strip().lower() or "running"
+
+
 def _events_to_steps(
     events: Sequence[HostedHarnessEvent],
     *,
@@ -1432,7 +1527,7 @@ def _events_to_steps(
     stage_buckets: dict[str, dict[str, Any]] = {}
 
     for idx, event in enumerate(events):
-        stage_key = str(event.stage or "running").strip().lower() or "running"
+        stage_key = _event_stage_key(event)
         if stage_key not in stage_buckets:
             stage_order.append(stage_key)
             stage_buckets[stage_key] = {
@@ -1448,91 +1543,22 @@ def _events_to_steps(
             if bucket["last_dt"] is None or event.emitted_at > bucket["last_dt"]:
                 bucket["last_dt"] = event.emitted_at
 
-        payload = event.payload if isinstance(event.payload, Mapping) else {}
+        line = _event_line(event, stage_key=stage_key, job_failed=job_failed)
+        if line is None:
+            continue
         ts, ts_ms = _format_ts(event.emitted_at, origin)
-        ev_type = str(event.event_type or "log")
-        world = payload.get("world") or payload.get("world_id")
-        trial_key = (
-            payload.get("execution_key")
-            or payload.get("trial_key")
-            or payload.get("scenario_key")
-        )
-        raw_turn = payload.get("turn_index")
-        turn_index = (
-            int(raw_turn)
-            if isinstance(raw_turn, int)
-            and not isinstance(raw_turn, bool)
-            and raw_turn >= 0
-            else None
-        )
-
-        if ev_type == "log":
-            msg = str(payload.get("message") or payload.get("text") or "").strip()
-            if not msg:
-                continue
-            level = _normalize_level(payload.get("level"), msg)
-            source = _normalize_source(payload.get("source"), "system")
-            detail = str(payload.get("detail") or "") or None
-        elif ev_type == "stage_changed":
-            msg = str(
-                payload.get("message")
-                or f"Entered stage {_STAGE_TITLES.get(stage_key, stage_key)}"
-            )
-            level = "info"
-            source = "system"
-            detail = None
-        elif ev_type == "world_unhealthy":
-            msg = str(
-                payload.get("message")
-                or payload.get("reason")
-                or f"World {world or ''} became unhealthy".strip()
-            )
-            level = "error"
-            source = "world"
-            detail = None
-        elif ev_type == "parallelism_degraded":
-            reason = payload.get("reason") or "resource_limited"
-            eff = payload.get("effective_parallelism")
-            msg = f"Parallelism degraded ({reason})" + (
-                f" -> {eff}" if eff is not None else ""
-            )
-            level = "warn"
-            source = "system"
-            detail = None
-        elif ev_type == "scenario_started":
-            msg = f"Started trial {trial_key or ''}".strip()
-            level = "info"
-            source = "world"
-            detail = None
-        elif ev_type == "scenario_retried":
-            msg = f"Retried trial {trial_key or ''}".strip()
-            level = "warn"
-            source = "world"
-            detail = None
-        elif ev_type == "terminal":
-            reason = str(payload.get("reason") or payload.get("status") or stage_key)
-            msg = str(payload.get("message") or f"Terminal: {reason}")
-            level = "error" if stage_key == "failed" or job_failed else "info"
-            source = "system"
-            detail = None
-        else:
-            msg = str(payload.get("message") or f"{ev_type}")
-            level = _normalize_level(payload.get("level"), msg)
-            source = _normalize_source(payload.get("source"), "system")
-            detail = None
-
         bucket["entries"].append(
             _make_entry(
                 entry_id=f"ev-{event.sequence or idx + 1}",
-                message=msg,
-                level=level,
-                source=source,
+                message=line.message,
+                level=line.level,
+                source=line.source,
                 ts=ts,
                 ts_ms=ts_ms,
-                world=str(world) if world else None,
-                trial_key=str(trial_key) if trial_key else None,
-                turn_index=turn_index,
-                detail=detail,
+                world=line.world,
+                trial_key=line.trial_key,
+                turn_index=line.turn_index,
+                detail=line.detail,
                 abs_dt=event.emitted_at,
             )
         )
@@ -1681,6 +1707,75 @@ def _collect_trial_spans(
     return spans
 
 
+_CUSTOMER_USER_PROCESS_BASENAME_RE = re.compile(
+    r"^(?:agent(?:[-_](?:server|worker|app|stdout|stderr|main|runtime))?|"
+    r"user[-_]?agent|app|server)\.log(?:\.\d+)?$",
+    re.IGNORECASE,
+)
+_PLATFORM_PROCESS_BASENAME_PREFIXES = (
+    "world-db",
+    "tool-proxy",
+    "mcp-toolbox",
+    "agent-learning",
+    "agent-report",
+    "alk",
+    "harness",
+    "authoring",
+    "entrypoint",
+    "postgres",
+    "redis",
+    "mock",
+    "seed",
+    "sidecar",
+)
+
+
+def _is_customer_user_process_step(step: Mapping[str, Any]) -> bool:
+    """D2 strict allowlist: keep only known user-agent process streams for non-staff viewers.
+
+    Harness authoring paths, ALK logs (``agent-learning-*``, ``agent-report-*``),
+    unknown world logs (e.g. ``/work/worlds/w1/logs/runner.log``), and platform-owned
+    processes (``world-db``, ``tool-proxy``, ``mcp-toolbox``, etc.) are all dropped.
+    """
+    source_path = str(step.get("_source_path") or "").strip()
+    if not source_path:
+        return False
+    if source_path.startswith("/work/authoring/"):
+        return False
+    basename = source_path.rsplit("/", 1)[-1].lower()
+    if any(
+        basename.startswith(prefix) for prefix in _PLATFORM_PROCESS_BASENAME_PREFIXES
+    ):
+        return False
+    return bool(_CUSTOMER_USER_PROCESS_BASENAME_RE.match(basename))
+
+
+def _strip_internal_step_fields(step: Mapping[str, Any]) -> dict[str, Any]:
+    if "_source_path" not in step:
+        return dict(step)
+    return {k: v for k, v in step.items() if k != "_source_path"}
+
+
+def _sanitize_customer_log_step(
+    step: Mapping[str, Any], *, attempt_id: Any = None
+) -> dict[str, Any]:
+    from simulate.services.harness_failure_attribution import sanitize_public_text
+
+    cleaned_entries = []
+    for entry in step.get("entries") or []:
+        if not isinstance(entry, Mapping):
+            continue
+        item = dict(entry)
+        if isinstance(item.get("message"), str):
+            item["message"] = sanitize_public_text(
+                item["message"], attempt_id=attempt_id
+            )
+        if isinstance(item.get("detail"), str):
+            item["detail"] = sanitize_public_text(item["detail"], attempt_id=attempt_id)
+        cleaned_entries.append(item)
+    return {**_strip_internal_step_fields(step), "entries": cleaned_entries}
+
+
 def _build_raw_job_steps(
     job: HostedHarnessJob,
     diagnostics: Mapping[str, Any] | None,
@@ -1690,8 +1785,17 @@ def _build_raw_job_steps(
     finished_at: datetime | None,
     diagnostics_object_key: str | None = None,
     diagnostics_sha256: str | None = None,
+    audience: str = "customer",
+    attempt: HostedHarnessAttempt | None = None,
 ) -> list[dict[str, Any]]:
     """Build honest steps for a ``HostedHarnessJob`` without fabricating boundaries."""
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        public_failure,
+    )
+
+    customer_view = attribution_enabled() and audience != "staff"
+    attempt_id = attempt.id if attempt is not None else None
     job_live = job.state in _ACTIVE_JOB_STATES
     job_failed = job.state == HostedHarnessJob.State.FAILED
     default_step_status = (
@@ -1701,6 +1805,10 @@ def _build_raw_job_steps(
     steps = _events_to_steps(
         events, origin=origin, job_live=job_live, job_failed=job_failed
     )
+    if customer_view:
+        steps = [
+            _sanitize_customer_log_step(step, attempt_id=attempt_id) for step in steps
+        ]
 
     entry_steps, has_explicit_markers, proc_steps = _parsed_diagnostics_steps(
         diagnostics,
@@ -1709,6 +1817,18 @@ def _build_raw_job_steps(
         origin=origin,
         default_status=default_step_status,
     )
+    if customer_view:
+        # D2: customers see only allowlisted user-agent process streams; harness
+        # entrypoint logs, ALK logs, and platform-owned process logs are dropped.
+        entry_steps = []
+        has_explicit_markers = False
+        proc_steps = [
+            _sanitize_customer_log_step(step, attempt_id=attempt_id)
+            for step in proc_steps
+            if _is_customer_user_process_step(step)
+        ]
+    else:
+        proc_steps = [_strip_internal_step_fields(step) for step in proc_steps]
 
     if steps:
         # Merge S3 log steps onto real event-backed stage steps.
@@ -1767,13 +1887,19 @@ def _build_raw_job_steps(
             )
 
     if isinstance(job.failure, Mapping) and job.failure.get("message"):
-        fail_msg = str(job.failure.get("message"))
-        already_present = any(
+        if customer_view:
+            pub = public_failure(job, attempt=attempt)
+            fail_msg = str((pub or {}).get("message") or "")
+            fail_detail = str((pub or {}).get("code") or "") or None
+        else:
+            fail_msg = str(job.failure.get("message"))
+            fail_detail = str(job.failure.get("code") or "") or None
+        already_present = bool(fail_msg) and any(
             fail_msg in e.get("message", "")
             for s in steps
             for e in s.get("entries") or []
         )
-        if not already_present:
+        if fail_msg and not already_present:
             fail_stage = str(job.failure.get("stage") or "failed").strip().lower()
             ts, ts_ms = _format_ts(finished_at, origin)
             fail_entry = _make_entry(
@@ -1783,7 +1909,7 @@ def _build_raw_job_steps(
                 source="system",
                 ts=ts,
                 ts_ms=ts_ms,
-                detail=str(job.failure.get("code") or "") or None,
+                detail=fail_detail,
                 abs_dt=finished_at,
             )
             if steps and steps[-1]["id"] == "raw":
@@ -1811,8 +1937,12 @@ def build_job_sandbox_logs(
     *,
     scope: str | None = None,
     filters: SandboxLogFilters | None = None,
+    audience: str = "customer",
 ) -> dict[str, Any]:
     """Build normalized sandbox logs for a ``HostedHarnessJob`` (build or run)."""
+    from simulate.services.harness_failure_attribution import attribution_enabled
+
+    customer_view = attribution_enabled() and audience != "staff"
     resolved_scope = scope or ("run" if job.environment_id is not None else "build")
     active_filters = filters or SandboxLogFilters()
     title = _job_title(job, resolved_scope)
@@ -1830,7 +1960,12 @@ def build_job_sandbox_logs(
         and not job.stage_outputs
         and not job.failure
         and job.state
-        in {HostedHarnessJob.State.RECEIVED, HostedHarnessJob.State.QUEUED}
+        in {
+            HostedHarnessJob.State.RECEIVED,
+            HostedHarnessJob.State.QUEUED,
+            HostedHarnessJob.State.WAITING_FOR_CAPACITY,
+            HostedHarnessJob.State.ADMITTED,
+        }
     ):
         return build_unavailable_sandbox_logs(
             scope=resolved_scope,
@@ -1857,7 +1992,9 @@ def build_job_sandbox_logs(
             scope=resolved_scope,
             title=title,
             reason="expired",
-            sandbox_id=str(getattr(attempt, "provider_ref", "") or ""),
+            sandbox_id=(
+                "" if customer_view else str(getattr(attempt, "provider_ref", "") or "")
+            ),
             live=False,
             host=host,
             kept_days=DEFAULT_KEPT_DAYS,
@@ -1900,6 +2037,8 @@ def build_job_sandbox_logs(
         finished_at=finished_at,
         diagnostics_object_key=diag_key,
         diagnostics_sha256=diag_sha,
+        audience=audience,
+        attempt=attempt,
     )
 
     if not raw_steps:
@@ -1908,7 +2047,9 @@ def build_job_sandbox_logs(
             scope=resolved_scope,
             title=title,
             reason=reason,
-            sandbox_id=str(getattr(attempt, "provider_ref", "") or ""),
+            sandbox_id=(
+                "" if customer_view else str(getattr(attempt, "provider_ref", "") or "")
+            ),
             live=live,
             host=host,
         )
@@ -1942,10 +2083,14 @@ def build_job_sandbox_logs(
         exit_code=exit_code,
     )
     cpu, memory_gb, disk_gb = _runtime_resources(job)
-    sandbox_id = str(
-        (diagnostics or {}).get("sandbox_id")
-        or (attempt.provider_ref if attempt is not None else "")
-        or ""
+    sandbox_id = (
+        ""
+        if customer_view
+        else str(
+            (diagnostics or {}).get("sandbox_id")
+            or (attempt.provider_ref if attempt is not None else "")
+            or ""
+        )
     )
 
     return _envelope(
@@ -1992,11 +2137,15 @@ def resolve_call_job(call: CallExecution) -> HostedHarnessJob | None:
     return None
 
 
-def _trial_identity(call: CallExecution) -> tuple[str | None, str | None, str]:
+def _trial_identity(
+    call: CallExecution, hh_exec: HostedHarnessExecution | None = None
+) -> tuple[str | None, str | None, str]:
+    """``(execution_key, scenario_key, title)`` for a trial; pass ``hh_exec`` when it is already loaded."""
     execution_key: str | None = None
     scenario_key: str | None = None
     try:
-        hh_exec = call.hosted_harness_execution
+        if hh_exec is None:
+            hh_exec = call.hosted_harness_execution
         if hh_exec is not None:
             execution_key = hh_exec.execution_key
             if hh_exec.source_scenario is not None:
@@ -2149,6 +2298,73 @@ def _call_log_level(entry: CallLogEntry) -> str:
     return "info"
 
 
+_LIVE_CALL_STATUSES = frozenset(
+    {
+        CallExecution.CallStatus.PENDING,
+        CallExecution.CallStatus.REGISTERED,
+        CallExecution.CallStatus.ONGOING,
+        CallExecution.CallStatus.ANALYZING,
+    }
+)
+
+
+def _trial_match_keys(
+    execution_key: str | None,
+    scenario_key: str | None,
+    call_id: Any,
+    *,
+    scenario_is_unique: bool,
+) -> set[str]:
+    """Keys that tie a log line to one trial.
+
+    A bare ``scenario_key`` counts only when the job has one trial of that scenario, so sibling
+    trials never take each other's lines.
+    """
+    return {
+        k
+        for k in (
+            execution_key,
+            scenario_key if scenario_is_unique else None,
+            str(call_id),
+        )
+        if k
+    }
+
+
+def _trial_retention_ref(
+    call: CallExecution,
+    attempt: HostedHarnessAttempt | None,
+    job: HostedHarnessJob | None,
+) -> datetime | None:
+    """The time a trial's logs age from: the diagnostics capture, else the call's end, else earlier marks."""
+    sandbox_runtime = (
+        attempt.sandbox_runtime
+        if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping)
+        else {}
+    )
+    return (
+        (attempt.diagnostics_captured_at if attempt is not None else None)
+        or _parse_dt(call.ended_at)
+        or _parse_dt(call.completed_at)
+        or _parse_dt(sandbox_runtime.get("ended_at"))
+        or (job.terminal_at if job is not None else None)
+        or _parse_dt(call.started_at)
+        or _parse_dt(getattr(call, "created_at", None))
+        or (job.created_at if job is not None else None)
+    )
+
+
+def _trial_logs_expired(
+    call: CallExecution,
+    attempt: HostedHarnessAttempt | None,
+    job: HostedHarnessJob | None,
+) -> bool:
+    """Whether the reader would answer ``expired`` for this trial; a live trial never expires."""
+    if call.status in _LIVE_CALL_STATUSES:
+        return False
+    return _is_expired(_trial_retention_ref(call, attempt, job))
+
+
 def _trial_key_regex(match_keys: Iterable[str]) -> re.Pattern[str] | None:
     escaped = sorted((re.escape(k) for k in match_keys if k), key=len, reverse=True)
     if not escaped:
@@ -2173,12 +2389,7 @@ def build_trial_sandbox_logs(
 
     call_start = _parse_dt(call.started_at)
     call_end = _parse_dt(call.ended_at) or _parse_dt(call.completed_at)
-    live = call.status in {
-        CallExecution.CallStatus.PENDING,
-        CallExecution.CallStatus.REGISTERED,
-        CallExecution.CallStatus.ONGOING,
-        CallExecution.CallStatus.ANALYZING,
-    }
+    live = call.status in _LIVE_CALL_STATUSES
     attempt: HostedHarnessAttempt | None = None
     sandbox_runtime: Mapping[str, Any] = {}
     if job is not None:
@@ -2191,16 +2402,7 @@ def build_trial_sandbox_logs(
         if attempt is not None and isinstance(attempt.sandbox_runtime, Mapping):
             sandbox_runtime = attempt.sandbox_runtime
 
-    retention_ref = (
-        (attempt.diagnostics_captured_at if attempt is not None else None)
-        or call_end
-        or _parse_dt(sandbox_runtime.get("ended_at"))
-        or (job.terminal_at if job is not None else None)
-        or call_start
-        or _parse_dt(getattr(call, "created_at", None))
-        or (job.created_at if job is not None else None)
-    )
-    if not live and _is_expired(retention_ref):
+    if _trial_logs_expired(call, attempt, job):
         return build_unavailable_sandbox_logs(
             scope="trial",
             title=title,
@@ -2220,15 +2422,9 @@ def build_trial_sandbox_logs(
             job=job, source_scenario__scenario_key=scenario_key
         ).count()
         scenario_is_unique = sibling_count <= 1
-    match_keys = {
-        k
-        for k in (
-            execution_key,
-            scenario_key if scenario_is_unique else None,
-            str(call.id),
-        )
-        if k
-    }
+    match_keys = _trial_match_keys(
+        execution_key, scenario_key, call.id, scenario_is_unique=scenario_is_unique
+    )
     key_pattern = _trial_key_regex(match_keys)
 
     raw_steps: list[dict[str, Any]] = []
@@ -2458,12 +2654,329 @@ def build_trial_sandbox_logs(
     )
 
 
+@dataclass(frozen=True)
+class TrialEventCounts:
+    """How many harness-event lines ``build_trial_sandbox_logs`` shows for a trial, and how many are errors."""
+
+    lines: int
+    errors: int
+
+
+def count_trial_event_lines(
+    executions: Sequence[HostedHarnessExecution],
+) -> dict[Any, TrialEventCounts]:
+    """Count each trial's harness-event log lines the way ``build_trial_sandbox_logs`` builds them.
+
+    For list pages: a fixed number of queries for any number of trials, and no diagnostics read. It uses
+    the reader's own rules (latest attempt, ``_event_line``, ``_trial_match_keys``, the key regex for lines
+    without a trial key, ``_trial_logs_expired``, and the call's error line), so the counts agree with the
+    reader for event-backed lines. Lines that come only from the diagnostics bundle, ``job.failure`` or
+    ``stage_outputs`` are not counted, so a count can only be lower than the reader's, never higher.
+    Keyed by ``call_execution_id``; a trial with no lines, or with expired logs, is left out.
+    """
+    from simulate.services.harness_failure_attribution import (
+        attribution_enabled,
+        sanitize_public_text,
+    )
+
+    if not executions:
+        return {}
+    job_ids = {ex.job_id for ex in executions}
+    jobs = {
+        job.id: job
+        for job in HostedHarnessJob.no_workspace_objects.filter(id__in=job_ids)
+    }
+    latest: dict[Any, HostedHarnessAttempt] = {}
+    for attempt in HostedHarnessAttempt.no_workspace_objects.filter(
+        job_id__in=job_ids
+    ).order_by("job_id", "-attempt_number"):
+        latest.setdefault(attempt.job_id, attempt)
+    scenario_counts: dict[tuple[Any, str], int] = {}
+    for row in HostedHarnessExecution.no_workspace_objects.filter(
+        job_id__in=job_ids, source_scenario__isnull=False
+    ).values("job_id", "source_scenario__scenario_key"):
+        key = (row["job_id"], row["source_scenario__scenario_key"])
+        scenario_counts[key] = scenario_counts.get(key, 0) + 1
+
+    customer_view = attribution_enabled()
+    attempt_job = {attempt.id: attempt.job_id for attempt in latest.values()}
+    lines_by_job: dict[Any, list[_EventLine]] = {}
+    seen_per_attempt: dict[Any, int] = {}
+    for event in HostedHarnessEvent.no_workspace_objects.filter(
+        attempt_id__in=list(attempt_job), accepted=True
+    ).order_by("attempt_id", "sequence"):
+        seen = seen_per_attempt.get(event.attempt_id, 0)
+        if seen >= MAX_HOSTED_EVENTS:
+            continue
+        seen_per_attempt[event.attempt_id] = seen + 1
+        job_id = attempt_job[event.attempt_id]
+        job = jobs.get(job_id)
+        line = _event_line(
+            event,
+            stage_key=_event_stage_key(event),
+            job_failed=job is not None and job.state == HostedHarnessJob.State.FAILED,
+        )
+        if line is None:
+            continue
+        message = redact_log_text(line.message).strip()
+        if customer_view:
+            message = sanitize_public_text(message, attempt_id=None)
+        lines_by_job.setdefault(job_id, []).append(
+            _EventLine(
+                message=message,
+                level=line.level,
+                source=line.source,
+                detail=None,
+                world=line.world,
+                trial_key=line.trial_key,
+                turn_index=line.turn_index,
+            )
+        )
+
+    counts: dict[Any, TrialEventCounts] = {}
+    for ex in executions:
+        call = ex.call_execution
+        job = jobs.get(ex.job_id)
+        latest_attempt = latest.get(ex.job_id)
+        if _trial_logs_expired(call, latest_attempt, job):
+            continue
+        execution_key, scenario_key, _title = _trial_identity(call, ex)
+        match_keys = _trial_match_keys(
+            execution_key,
+            scenario_key,
+            call.id,
+            scenario_is_unique=scenario_counts.get((ex.job_id, scenario_key or ""), 0)
+            <= 1,
+        )
+        key_pattern = _trial_key_regex(match_keys)
+        matched = [
+            line
+            for line in lines_by_job.get(ex.job_id, [])
+            if (
+                line.trial_key in match_keys
+                if line.trial_key
+                else (
+                    key_pattern is not None
+                    and key_pattern.search(line.message) is not None
+                )
+            )
+        ]
+        total = len(matched)
+        errors = sum(1 for line in matched if line.level == "error")
+        err_text = str(call.error_message or "").strip()
+        if err_text and not any(err_text in line.message for line in matched):
+            total += 1
+            errors += 1
+        if total:
+            counts[ex.call_execution_id] = TrialEventCounts(lines=total, errors=errors)
+    return counts
+
+
 def _ephemeral_meta(container: Any) -> dict[str, Any]:
     if isinstance(container, Mapping):
         meta = container.get("_diagnostics")
         if isinstance(meta, Mapping):
             return dict(meta)
     return {}
+
+
+def _strip_reading_sdk_noise(
+    entries: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop internal Claude Agent SDK warning chatter that leaks into raw reading logs."""
+    cleaned: list[dict[str, Any]] = []
+    skip_warning_source = False
+    for entry in entries:
+        msg = str(entry.get("message") or "")
+        stripped = msg.strip()
+        if "CanUseToolShadowedWarning" in msg:
+            skip_warning_source = True
+            continue
+        if skip_warning_source:
+            skip_warning_source = False
+            if stripped.startswith(("warnings.warn(", "warn(")):
+                continue
+        if stripped.startswith("[claude-code:unrecognized_model]"):
+            continue
+        cleaned.append(entry)
+    return cleaned
+
+
+def _display_reading_tool_name(raw_name: str) -> str:
+    name = str(raw_name or "").strip()
+    if name.startswith("loop:"):
+        name = name[len("loop:") :]
+    if ":mcp__" in name:
+        prefix, _, rest = name.partition(":mcp__")
+        rest = rest.rsplit("__", 1)[-1]
+        return f"{prefix}:{rest}"
+    if name.startswith("mcp__"):
+        return name.rsplit("__", 1)[-1]
+    return name
+
+
+def _format_tool_counts(counts: Mapping[str, Any], *, max_items: int = 10) -> str:
+    aggregated: dict[str, int] = {}
+    for raw_name, raw_count in counts.items():
+        if (
+            isinstance(raw_count, bool)
+            or not isinstance(raw_count, int)
+            or raw_count <= 0
+        ):
+            continue
+        label = _display_reading_tool_name(str(raw_name))
+        if label:
+            aggregated[label] = aggregated.get(label, 0) + raw_count
+    if not aggregated:
+        return ""
+    ordered = sorted(aggregated.items(), key=lambda item: (-item[1], item[0]))
+    shown = [f"{name} ×{count}" for name, count in ordered[:max_items]]
+    if len(ordered) > max_items:
+        shown.append(f"+{len(ordered) - max_items} more")
+    return ", ".join(shown)
+
+
+def _readiness_check_line(
+    check: Mapping[str, Any], report: Mapping[str, Any]
+) -> tuple[str, str]:
+    """One log line (message, level) for a stored readiness check.
+
+    Stored checks carry ``id``/``label``/``status`` (passed, failed or skipped)
+    and closed-set reason codes, never free-text details. A failed check gets
+    the same secret-safe reason the version check shows, so the row says what
+    failed and what to do; a skipped check is not an error.
+    """
+    from simulate.services.agent_version_steps import preflight_failure_message
+
+    legacy_message = str(check.get("message") or "").strip()
+    status = str(check.get("status") or "")
+    passed = check.get("ok") is True or status == "passed"
+    if legacy_message:
+        return legacy_message, "info" if passed or status == "skipped" else "error"
+    label = (
+        str(check.get("label") or check.get("name") or "").strip()
+        or str(check.get("id") or "").replace("_", " ").strip().capitalize()
+        or "Readiness check"
+    )
+    if passed:
+        return f"Check passed: {label}", "info"
+    if status == "skipped":
+        return f"Check skipped: {label}", "info"
+    # Report-wide ``error``/``missing`` describe the whole run, not this check:
+    # drop them so the reason names this check's own problem.
+    scoped = {k: v for k, v in report.items() if k not in ("error", "missing")}
+    reason = preflight_failure_message(scoped, failed_check=check)
+    return f"Check failed: {label}. {reason}", "error"
+
+
+def _reading_diagnostic_entries(
+    reading: Mapping[str, Any],
+    *,
+    ts: str,
+    ts_ms: int | None,
+    abs_dt: datetime | None,
+) -> list[dict[str, Any]]:
+    """Concise, secret-free call budget, token/spend, and tool summaries for reading logs."""
+    from simulate.services.agent_version_steps import reading_call_counts
+
+    counts = reading_call_counts(reading)
+    calls = counts.get("calls")
+    limit = counts.get("limit")
+
+    raw_spend = reading.get("spend")
+    spend: Mapping[str, Any] = raw_spend if isinstance(raw_spend, Mapping) else {}
+    raw_stages = spend.get("stages")
+    stages: list[Any] = raw_stages if isinstance(raw_stages, list) else []
+    turns = 0
+    tokens_in = 0
+    tokens_cached = 0
+    tokens_out = 0
+    tools: dict[str, int] = {}
+    refusals: dict[str, int] = {}
+    for stage in stages:
+        if not isinstance(stage, Mapping):
+            continue
+        for key, target in (
+            ("turns", "turns"),
+            ("tokens_in", "tokens_in"),
+            ("tokens_cached", "tokens_cached"),
+            ("tokens_out", "tokens_out"),
+        ):
+            val = stage.get(key)
+            if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                if target == "turns":
+                    turns += val
+                elif target == "tokens_in":
+                    tokens_in += val
+                elif target == "tokens_cached":
+                    tokens_cached += val
+                elif target == "tokens_out":
+                    tokens_out += val
+        for src_key, bucket in (("tools", tools), ("refusals", refusals)):
+            raw_map = stage.get(src_key)
+            if isinstance(raw_map, Mapping):
+                for t_name, t_count in raw_map.items():
+                    if (
+                        isinstance(t_count, int)
+                        and not isinstance(t_count, bool)
+                        and t_count > 0
+                    ):
+                        k = str(t_name)
+                        bucket[k] = bucket.get(k, 0) + t_count
+
+    metric_parts: list[str] = []
+    if calls is not None and limit is not None:
+        metric_parts.append(f"Model calls: {calls} / {limit}")
+    elif calls is not None:
+        metric_parts.append(f"Model calls: {calls}")
+    if turns > 0:
+        metric_parts.append(f"{turns} turn{'s' if turns != 1 else ''}")
+    if tokens_in > 0 or tokens_out > 0:
+        metric_parts.append(
+            f"{tokens_in:,} in ({tokens_cached:,} cached) / {tokens_out:,} out tokens"
+        )
+    raw_usd = spend.get("total_usd")
+    if (
+        isinstance(raw_usd, (int, float))
+        and not isinstance(raw_usd, bool)
+        and raw_usd > 0
+    ):
+        metric_parts.append(f"${float(raw_usd):.2f}")
+
+    entries: list[dict[str, Any]] = []
+    if metric_parts:
+        entries.append(
+            _make_entry(
+                entry_id="pf-reading-metrics",
+                message=" · ".join(metric_parts),
+                level="info",
+                source="system",
+                ts=ts,
+                ts_ms=ts_ms,
+                abs_dt=abs_dt,
+            )
+        )
+
+    tools_summary = _format_tool_counts(tools)
+    refusals_summary = _format_tool_counts(refusals)
+    if tools_summary or refusals_summary:
+        parts = []
+        if tools_summary:
+            parts.append(f"Tools: {tools_summary}")
+        if refusals_summary:
+            parts.append(f"Refusals: {refusals_summary}")
+        entries.append(
+            _make_entry(
+                entry_id="pf-reading-tools",
+                message=" · ".join(parts),
+                level="warn" if refusals_summary else "info",
+                source="system",
+                ts=ts,
+                ts_ms=ts_ms,
+                abs_dt=abs_dt,
+            )
+        )
+    return entries
 
 
 def build_scan_sandbox_logs(
@@ -2605,7 +3118,9 @@ def build_scan_sandbox_logs(
                 )
             )
 
-        read_entries = list(entry_steps[0]["entries"]) if entry_steps else []
+        read_entries = (
+            _strip_reading_sdk_noise(entry_steps[0]["entries"]) if entry_steps else []
+        )
         report = scan.report if isinstance(scan.report, Mapping) else {}
         failure = scan.failure if isinstance(scan.failure, Mapping) else {}
         if failure.get("message"):
@@ -2899,6 +3414,8 @@ def build_version_preflight_sandbox_logs(
                     or runtime.source_kind
                     or "source"
                 )
+                subfolder = str((runtime.source or {}).get("subfolder") or "").strip()
+                src_desc = f"{src_label} ({subfolder})" if subfolder else src_label
                 ts, ts_ms = _format_ts(started_at, started_at)
                 raw_steps.append(
                     _phase_step(
@@ -2909,7 +3426,7 @@ def build_version_preflight_sandbox_logs(
                         entries=[
                             _make_entry(
                                 entry_id="pf-source",
-                                message=f"Prepared {src_label}",
+                                message=f"Prepared {src_desc}",
                                 level="info",
                                 source="system",
                                 ts=ts,
@@ -2919,8 +3436,14 @@ def build_version_preflight_sandbox_logs(
                         ],
                     )
                 )
-            read_entries = list(entry_steps[0]["entries"]) if entry_steps else []
+            read_entries = (
+                _strip_reading_sdk_noise(entry_steps[0]["entries"])
+                if entry_steps
+                else []
+            )
             if reading:
+                from simulate.services.agent_version_steps import reading_call_counts
+
                 r_status = str(reading.get("status") or "")
                 r_msg = str(reading.get("message") or f"Reading {r_status}".strip())
                 r_level = (
@@ -2929,6 +3452,23 @@ def build_version_preflight_sandbox_logs(
                     else ("warn" if r_status == "superseded" else "info")
                 )
                 ts, ts_ms = _format_ts(finished_at, started_at)
+                read_entries.extend(
+                    _reading_diagnostic_entries(
+                        reading, ts=ts, ts_ms=ts_ms, abs_dt=finished_at
+                    )
+                )
+                code_str = str(reading.get("code") or "")
+                counts = reading_call_counts(reading)
+                if (
+                    code_str == "agent_reading_call_limit"
+                    and "calls" in counts
+                    and "limit" in counts
+                ):
+                    r_detail: str | None = (
+                        f"{code_str} ({counts['calls']}/{counts['limit']} calls)"
+                    )
+                else:
+                    r_detail = code_str or None
                 read_entries.append(
                     _make_entry(
                         entry_id="pf-reading",
@@ -2937,7 +3477,7 @@ def build_version_preflight_sandbox_logs(
                         source="system",
                         ts=ts,
                         ts_ms=ts_ms,
-                        detail=str(reading.get("code") or "") or None,
+                        detail=r_detail,
                         abs_dt=finished_at,
                     )
                 )
@@ -2946,13 +3486,12 @@ def build_version_preflight_sandbox_logs(
                 for c_idx, chk in enumerate(checks):
                     if not isinstance(chk, Mapping):
                         continue
-                    c_ok = chk.get("ok") is True or chk.get("status") == "passed"
-                    c_msg = str(chk.get("message") or chk.get("name") or "Check")
+                    c_msg, c_level = _readiness_check_line(chk, report)
                     read_entries.append(
                         _make_entry(
                             entry_id=f"pf-check-{c_idx + 1}",
                             message=c_msg,
-                            level="info" if c_ok else "error",
+                            level=c_level,
                             source="system",
                             ts=ts,
                             ts_ms=ts_ms,
@@ -3077,6 +3616,45 @@ def _epoch_attempt_meta(
     return _ephemeral_meta(notes)
 
 
+_EPOCH_ENGINE_NOISE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"^\s*record:\s+/"),
+    re.compile(r"^\s*Reported the ending:\s*", re.IGNORECASE),
+    re.compile(r"^\s*spend\s+\$[0-9.]+\s+of\s+\$[0-9.]+", re.IGNORECASE),
+    re.compile(r"^\s*receipts:\s+\d+\s+sealed\b", re.IGNORECASE),
+    re.compile(r"^\s*improve\.mjs\s+exited\b", re.IGNORECASE),
+    re.compile(
+        r"^\s*A platform call failed; trying again on the next turn:",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\s*The final report did not reach the platform;",
+        re.IGNORECASE,
+    ),
+)
+_EPOCH_SANDBOX_PATH_RE = re.compile(r"/home/svc-control/[^\s\"'<>]+")
+
+
+def _strip_epoch_engine_noise(
+    entries: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Drop internal Epoch engine/sandbox plumbing lines and scrub container home paths."""
+    cleaned: list[dict[str, Any]] = []
+    for entry in entries:
+        msg = str(entry.get("message") or "")
+        if any(pattern.search(msg) for pattern in _EPOCH_ENGINE_NOISE_PATTERNS):
+            continue
+        if _EPOCH_SANDBOX_PATH_RE.search(msg):
+            entry = {**entry, "message": _EPOCH_SANDBOX_PATH_RE.sub("[sandbox]", msg)}
+        detail = entry.get("detail")
+        if isinstance(detail, str) and _EPOCH_SANDBOX_PATH_RE.search(detail):
+            entry = {
+                **entry,
+                "detail": _EPOCH_SANDBOX_PATH_RE.sub("[sandbox]", detail),
+            }
+        cleaned.append(entry)
+    return cleaned
+
+
 def build_epoch_sandbox_logs(
     fix_run: AgentFixRun,
     *,
@@ -3182,11 +3760,25 @@ def build_epoch_sandbox_logs(
         origin=started_at,
         default_status=default_status,
     )
+    sanitized_entry_steps: list[dict[str, Any]] = []
+    for step in entry_steps:
+        kept = _strip_epoch_engine_noise(step.get("entries") or ())
+        if kept:
+            sanitized_entry_steps.append(
+                {
+                    **step,
+                    "entries": kept,
+                    "start_ms": kept[0].get("ts_ms"),
+                    "duration_ms": _entries_duration_ms(kept),
+                }
+            )
+    entry_steps = sanitized_entry_steps
     candidates = list(
         AgentFixCandidate.no_workspace_objects.filter(fix_run=fix_run).order_by(
             "attempt"
         )
     )
+    display_numbers = candidate_display_numbers(candidates)
 
     raw_steps: list[dict[str, Any]] = []
     has_structured_epoch_data = bool(
@@ -3318,10 +3910,11 @@ def build_epoch_sandbox_logs(
             else:
                 base_status = "running" if live else "done"
 
+            display_num = display_numbers.get(cand.id, cand.attempt)
             raw_steps.append(
                 _phase_step(
                     step_id=f"try-candidate-{cand.attempt}",
-                    name=f"Try candidate {cand.attempt}",
+                    name=f"Try candidate {display_num}",
                     status=base_status,
                     start_ms=start_ms if cand_start else None,
                     duration_ms=None,
@@ -3400,6 +3993,7 @@ def build_epoch_sandbox_logs(
         AgentFixRun.State.NO_IMPROVEMENT,
         AgentFixRun.State.NOT_REPRODUCED,
         AgentFixRun.State.OUT_OF_BUDGET,
+        AgentFixRun.State.OUT_OF_TIME,
         AgentFixRun.State.TOO_FEW_CASES,
     }
     outcome, status_line = _outcome_and_status_line(

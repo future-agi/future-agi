@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "navan-travel"
+version: "1.0.0"
+name: "Navan"
+description: "Sync corporate travel bookings, virtual travel cards, expense receipts, and policies from Navan."
+vendor:
+  name: "Navan"
+  domains:
+    - "navan.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "corporate-travel"
+  - "expenses"
+  - "tmc"
+tags:
+  - "navan"
+  - "tripactions"
+  - "bookings"
+  - "transactions"
+docsUrl: "https://developers.navan.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.navan.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

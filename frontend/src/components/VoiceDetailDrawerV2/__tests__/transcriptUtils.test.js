@@ -62,4 +62,46 @@ describe("enrichTurns", () => {
     expect(user.silenceBefore).toBe(1);
     expect(computeCallMetrics(turns).interruptionCount).toBe(0);
   });
+
+  it("counts the words of a chat turn whose parts carry their text as content", () => {
+    const turns = enrichTurns([
+      {
+        role: "user",
+        messages: ["Where is my order"],
+        content: [{ role: "user", content: "Where is my order" }],
+      },
+    ]);
+    expect(computeCallMetrics(turns).wordCount).toBe(4);
+  });
+
+  it("prefers server ttfwMs and otherwise measures the first assistant turn from mediaConnectedOffsetMs", () => {
+    const turns = enrichTurns([
+      { role: "user", content: "Hello?", start: 2, end: 3 },
+      { role: "assistant", content: "Hi!", start: 13.5, end: 15 },
+    ]);
+
+    expect(
+      computeCallMetrics(turns, {
+        ttfwMs: 1200,
+        mediaConnectedOffsetMs: 12_000,
+      }).timeToFirstWord,
+    ).toBe(1.2);
+    expect(
+      computeCallMetrics(turns, { ttfwMs: 0 }).timeToFirstWord,
+    ).toBe(0);
+    expect(
+      computeCallMetrics(turns, { mediaConnectedOffsetMs: 12_000 })
+        .timeToFirstWord,
+    ).toBe(1.5);
+    expect(
+      computeCallMetrics(turns, { mediaConnectedOffsetMs: 15_000 })
+        .timeToFirstWord,
+    ).toBeNull();
+    expect(computeCallMetrics(turns).timeToFirstWord).toBe(13.5);
+    expect(
+      computeCallMetrics(
+        enrichTurns([{ role: "user", content: "Anyone?", start: 2, end: 3 }]),
+      ).timeToFirstWord,
+    ).toBeNull();
+  });
 });

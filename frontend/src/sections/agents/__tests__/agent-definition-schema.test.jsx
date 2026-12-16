@@ -213,4 +213,194 @@ describe("createAgentDefinitionSchema — voice transport", () => {
   });
 });
 
+describe("createAgentDefinitionSchema — name and description whitespace (#1389)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    axiosMocks.post.mockResolvedValue({ data: {} });
+  });
+
+  // Same shape as the voice transport cases: inbound with a non-LiveKit
+  // provider, so no key or number rules apply.
+  const agent = {
+    ...baseAgent,
+    inbound: true,
+    provider: "vapi",
+  };
+
+  function messagesFor(result, field) {
+    return result.error.issues
+      .filter((issue) => issue.path.join(".") === field)
+      .map((issue) => issue.message);
+  }
+
+  it("trims surrounding spaces from the agent name", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...agent,
+      agentName: " support bot ",
+    });
+
+    expect(result.success ? [] : errorPaths(result)).toEqual([]);
+    expect(result.data.agentName).toBe("support bot");
+  });
+
+  it("keeps spaces inside the agent name", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...agent,
+      agentName: "hello   world",
+    });
+
+    expect(result.success ? [] : errorPaths(result)).toEqual([]);
+    expect(result.data.agentName).toBe("hello   world");
+  });
+
+  it("rejects an agent name that is only spaces", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...agent,
+      agentName: "   ",
+    });
+
+    expect(result.success).toBe(false);
+    expect(messagesFor(result, "agentName")).toContain(
+      "Agent name is required",
+    );
+  });
+
+  it("trims surrounding spaces from the description", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...agent,
+      description: "  hello  ",
+    });
+
+    expect(result.success ? [] : errorPaths(result)).toEqual([]);
+    expect(result.data.description).toBe("hello");
+  });
+
+  it("rejects a description that is only spaces", async () => {
+    const result = await createAgentDefinitionSchema().safeParseAsync({
+      ...agent,
+      description: "   ",
+    });
+
+    expect(result.success).toBe(false);
+    expect(messagesFor(result, "description")).toContain(
+      "Description is required",
+    );
+  });
+});
+
+describe("createAgentDefinitionSchema — LiveKit and phone prompt", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    axiosMocks.post.mockResolvedValue({ data: {} });
+  });
+
+  const liveKitAgent = { ...baseAgent, inbound: true, ...liveKitFields };
+  const phoneAgent = {
+    ...baseAgent,
+    inbound: true,
+    provider: "others",
+    voiceTransport: "telephony",
+    countryCode: "1",
+    contactNumber: "4155551234",
+  };
+
+  it.each([
+    ["LiveKit", liveKitAgent],
+    ["phone", phoneAgent],
+  ])("asks a %s agent for a prompt that is not only spaces", async (_, agent) => {
+    const schema = createAgentDefinitionSchema();
+
+    const result = await schema.safeParseAsync({ ...agent, description: "   " });
+
+    expect(result.success).toBe(false);
+    expect(errorPaths(result)).toEqual(["description"]);
+  });
+
+  it.each([
+    ["LiveKit", liveKitAgent],
+    ["phone", phoneAgent],
+  ])("refuses a %s prompt past 65,536 characters", async (_, agent) => {
+    const schema = createAgentDefinitionSchema();
+
+    const tooLong = await schema.safeParseAsync({
+      ...agent,
+      description: "p".repeat(65537),
+    });
+    const atLimit = await schema.safeParseAsync({
+      ...agent,
+      description: "p".repeat(65536),
+    });
+
+    expect(tooLong.success).toBe(false);
+    expect(tooLong.error.issues.map((issue) => issue.message)).toEqual([
+      "The prompt can be at most 65,536 characters",
+    ]);
+    expect(atLimit.success ? [] : errorPaths(atLimit)).toEqual([]);
+  });
+
+  it("counts a prompt in characters, as the server does", async () => {
+    // Each emoji is one character but two UTF-16 units.
+    const schema = createAgentDefinitionSchema();
+
+    const atLimit = await schema.safeParseAsync({
+      ...liveKitAgent,
+      description: "😀".repeat(65536),
+    });
+    const tooLong = await schema.safeParseAsync({
+      ...liveKitAgent,
+      description: "😀".repeat(65537),
+    });
+
+    expect(atLimit.success ? [] : errorPaths(atLimit)).toEqual([]);
+    expect(tooLong.success).toBe(false);
+    expect(errorPaths(tooLong)).toEqual(["description"]);
+  });
+
+  it("leaves the prompt of an existing agent's save as it was", async () => {
+    // Only a new agent is checked; saving one that exists is unchanged.
+    const schema = createAgentDefinitionSchema({ agentDefinitionId: "agent-1" });
+
+    const result = await schema.safeParseAsync({
+      ...liveKitAgent,
+      description: "p".repeat(65537),
+    });
+
+    expect(result.success ? [] : errorPaths(result)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "reached over the web, as a websocket agent is",
+      { voiceTransport: "webrtc", countryCode: "", contactNumber: "" },
+    ],
+    ["reached by its assistant ID", { assistantId: "asst-1" }],
+  ])(
+    "leaves the long description of an 'others' agent %s alone",
+    async (_, target) => {
+      const schema = createAgentDefinitionSchema();
+
+      const result = await schema.safeParseAsync({
+        ...phoneAgent,
+        ...target,
+        description: "p".repeat(65537),
+      });
+
+      expect(result.success ? [] : errorPaths(result)).toEqual([]);
+    },
+  );
+
+  it("leaves a Vapi agent's long description alone", async () => {
+    const schema = createAgentDefinitionSchema();
+
+    const result = await schema.safeParseAsync({
+      ...baseAgent,
+      inbound: true,
+      provider: "vapi",
+      description: "p".repeat(65537),
+    });
+
+    expect(result.success ? [] : errorPaths(result)).toEqual([]);
+  });
+});
+
 import { createAgentDefinitionSchema } from "../helper";

@@ -17,9 +17,8 @@ from accounts.serializers.contracts import (
     OrganizationSwitchRequestSerializer,
     OrganizationSwitchResponseSerializer,
 )
-from accounts.services.default_workspace import get_or_create_default_workspace
+from accounts.services.scope_selection import credential_organization_id
 from accounts.services.workspace_membership import resolve_org_membership
-from tfc.constants.roles import RoleMapping
 from tfc.utils.api_contracts import validated_api_request, validated_request
 from tfc.utils.general_methods import GeneralMethods
 
@@ -35,11 +34,18 @@ def _validate_uuid(value):
         return False
 
 
-def _saml_scope_allows(request, organization_id):
-    """Keep SAML sessions inside their signing organization before any write."""
+def _selection_write_refusal(request, organization_id):
+    """Refuse API-key, read-only session, and cross-organization switches before any lookup."""
+    from accounts.authentication import is_support_session
 
-    auth_scope = getattr(request, "auth_scope", None)
-    return auth_scope is None or str(auth_scope.org_id) == str(organization_id)
+    if getattr(request, "org_api_key", None) is not None:
+        return "Organization API keys cannot change the saved organization selection."
+    if is_support_session(request):
+        return "Read-only sessions cannot change the saved organization selection."
+    bound_id = credential_organization_id(request)
+    if bound_id is not None and str(bound_id) != str(organization_id):
+        return "You don't have access to this organization"
+    return None
 
 
 class OrganizationSelectionView(APIView):
@@ -59,10 +65,9 @@ class OrganizationSelectionView(APIView):
         try:
             organization_id = request.validated_data["organization_id"]
 
-            if not _saml_scope_allows(request, organization_id):
-                return self._gm.forbidden_response(
-                    "You don't have access to this organization"
-                )
+            refusal = _selection_write_refusal(request, organization_id)
+            if refusal is not None:
+                return self._gm.forbidden_response(refusal)
 
             try:
                 selected_org = Organization.objects.get(id=organization_id)
@@ -102,15 +107,20 @@ class OrganizationSelectionView(APIView):
         }
     )
     def get(self, request, *args, **kwargs):
-        """Get all organizations the user has access to."""
+        """List organizations available to this session or key."""
+        bound_id = credential_organization_id(request)
         try:
             user = request.user
-            auth_scope = getattr(request, "auth_scope", None)
-            if auth_scope is not None:
-                org = getattr(
-                    request, "organization", None
-                ) or Organization.objects.get(id=auth_scope.org_id)
+            if bound_id is not None:
+                org = Organization.objects.get(pk=bound_id)
                 membership = resolve_org_membership(user, org)
+                role = (
+                    membership.role if membership else user.get_organization_role(org)
+                )
+                if role is None:
+                    return self._gm.forbidden_response(
+                        "You don't have access to this organization"
+                    )
                 return self._gm.success_response(
                     {
                         "organizations": [
@@ -118,9 +128,7 @@ class OrganizationSelectionView(APIView):
                                 "id": str(org.id),
                                 "name": org.name,
                                 "display_name": org.display_name,
-                                "role": membership.role
-                                if membership
-                                else user.organization_role,
+                                "role": role,
                                 "level": membership.level_or_legacy
                                 if membership
                                 else None,
@@ -148,11 +156,15 @@ class OrganizationSelectionView(APIView):
             # Loading the org list is the request that session already makes,
             # so a pending invite is accepted here before the list is built.
             # Only the person's own signed-in session accepts: an API key or
-            # another automated caller is not the user saying yes.
-            from accounts.authentication import is_browser_session
+            # another automated caller is not the user saying yes, and neither
+            # is a session support started for the user.
+            from accounts.authentication import (
+                is_browser_session,
+                is_support_session,
+            )
             from accounts.services.token_service import accept_pending_invites
 
-            if is_browser_session(request):
+            if is_browser_session(request) and not is_support_session(request):
                 accept_pending_invites(user)
 
             # Get all active memberships (primary source of truth)
@@ -232,10 +244,9 @@ class SwitchOrganizationView(APIView):
         try:
             organization_id = request.validated_data["organization_id"]
 
-            if not _saml_scope_allows(request, organization_id):
-                return self._gm.forbidden_response(
-                    "You don't have access to this organization"
-                )
+            refusal = _selection_write_refusal(request, organization_id)
+            if refusal is not None:
+                return self._gm.forbidden_response(refusal)
 
             try:
                 selected_org = Organization.objects.get(id=organization_id)
@@ -254,7 +265,9 @@ class SwitchOrganizationView(APIView):
             org_role = membership.role if membership else user.organization_role
             org_level = membership.level_or_legacy if membership else None
 
-            # Resolve workspace for this org
+            # Resolve workspace for this org: the last-used or default workspace
+            # when the user can access it, else the user's own seat there. With
+            # no seat none is named and no workspace selection is stored.
             workspace = self._resolve_workspace_for_org(user, selected_org)
 
             # Get workspace role
@@ -299,7 +312,18 @@ class SwitchOrganizationView(APIView):
             return self._gm.bad_request("Failed to switch organization")
 
     def _resolve_workspace_for_org(self, user, organization):
-        """Resolve the best workspace for the given org."""
+        """Resolve a workspace of the given org that the user can use, or None.
+
+        The last-used workspace, else the organization's default workspace,
+        each only when the user can access it. When the organization has no
+        default workspace, an organization Admin or Owner gets one, with a
+        seat, by the bootstrap rule authentication applies. Otherwise the
+        user's own active seat in the organization: the active, undeleted
+        workspace created first, then lowest id. None only when the user has
+        no such seat in the organization, and then nothing is created.
+        """
+        from accounts.authentication import APIKeyAuthentication
+
         # 1. Check orgWorkspaceMap
         org_workspace_map = user.config.get("orgWorkspaceMap", {})
         last_ws_id = org_workspace_map.get(str(organization.id))
@@ -314,31 +338,39 @@ class SwitchOrganizationView(APIView):
             except (Workspace.DoesNotExist, ValueError):
                 pass
 
-        # 2. Org's default workspace, created if missing. A concurrent first
-        # login may create it first; the helper then returns that workspace.
-        try:
-            ws, created = get_or_create_default_workspace(organization, created_by=user)
-            if not created:
-                return ws
-            # Ensure workspace membership
-            org_role = user.get_organization_role(organization)
-            ws_role = RoleMapping.get_workspace_role(org_role or "Member")
-            WorkspaceMembership.no_workspace_objects.get_or_create(
-                workspace=ws,
-                user=user,
-                defaults={
-                    "role": ws_role,
-                    "invited_by": user,
-                    "is_active": True,
-                    "organization_membership": resolve_org_membership(
-                        user, organization
-                    ),
-                },
+        # 2. The org's default workspace, when the user can access it.
+        default = Workspace.objects.filter(
+            organization=organization, is_default=True, is_active=True
+        ).first()
+        if default is not None and user.can_access_workspace(default):
+            return default
+
+        # 3. No default workspace yet: only an organization Admin or Owner
+        # bootstraps it, with a seat. A concurrent first login may create it
+        # first; the bootstrap then returns that workspace.
+        if default is None:
+            bootstrapped = APIKeyAuthentication()._get_or_create_default_workspace(
+                user, organization
             )
-            return ws
-        except Exception as e:
-            logger.error(f"Failed to create default workspace: {e}")
-            return None
+            if bootstrapped is not None:
+                return bootstrapped
+
+        # 4. The user's own active seat in an active, undeleted workspace of
+        # the org, in a fixed order: the workspace created first, then the
+        # lowest id. No such seat means no workspace.
+        seat = (
+            WorkspaceMembership.no_workspace_objects.filter(
+                user=user,
+                workspace__organization=organization,
+                workspace__is_active=True,
+                workspace__deleted=False,
+                is_active=True,
+            )
+            .select_related("workspace")
+            .order_by("workspace__created_at", "workspace__id")
+            .first()
+        )
+        return seat.workspace if seat is not None else None
 
 
 @swagger_auto_schema(
@@ -357,8 +389,11 @@ def get_current_organization(request):
 
     try:
         user = request.user
-        # Use the org resolved by authentication (already handles priority)
-        if hasattr(request, "organization") and request.organization:
+        bound_id = credential_organization_id(request)
+        if bound_id is not None:
+            selected_org = Organization.objects.filter(pk=bound_id).first()
+            source = "resolved"
+        elif hasattr(request, "organization"):
             selected_org = request.organization
             source = "resolved"
         else:
@@ -384,8 +419,8 @@ def get_current_organization(request):
                 selected_org = user.organization
                 source = "primary"
 
-        if selected_org:
-            membership = user.get_membership(selected_org)
+        membership = user.get_membership(selected_org) if selected_org else None
+        if selected_org is not None and membership is not None:
             return _gm.success_response(
                 {
                     "organization": {
@@ -394,8 +429,8 @@ def get_current_organization(request):
                         "display_name": selected_org.display_name,
                         "ws_enabled": selected_org.ws_enabled,
                     },
-                    "role": membership.role if membership else user.organization_role,
-                    "level": membership.level_or_legacy if membership else None,
+                    "role": membership.role,
+                    "level": membership.level_or_legacy,
                     "source": source,
                 }
             )

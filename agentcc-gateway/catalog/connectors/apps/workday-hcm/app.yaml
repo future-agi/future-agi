@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "workday-hcm"
+version: "1.0.0"
+name: "Workday HCM"
+description: "Enterprise HCM managing workers, supervisory orgs, compensation, and staffing."
+vendor:
+  name: "Workday"
+  domains:
+    - "workday.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "hcm"
+  - "hris"
+  - "enterprise-hr"
+tags:
+  - "workday"
+  - "hcm"
+  - "workers"
+  - "staffing"
+docsUrl: "https://community.workday.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://community.workday.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

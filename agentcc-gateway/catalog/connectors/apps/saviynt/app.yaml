@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "saviynt"
+version: "1.0.0"
+name: "Saviynt Identity Cloud"
+description: "Converged cloud IGA, application access governance, and separation-of-duties control platform."
+vendor:
+  name: "Saviynt"
+  domains:
+    - "saviynt.com"
+    - "saviyntcloud.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "iga"
+  - "pam"
+  - "governance"
+tags:
+  - "saviynt"
+  - "sod"
+  - "cloud-pam"
+  - "access-governance"
+docsUrl: "https://docs.saviyntcloud.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.saviyntcloud.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

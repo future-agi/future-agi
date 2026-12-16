@@ -707,3 +707,60 @@ def test_nothing_to_validate_says_the_cases_not_proved_are_held_and_why(
     assert not HostedHarnessJob.no_workspace_objects.filter(
         environment_id=certified.id, payload__metadata__scenario_proving="only"
     ).exists()
+
+
+def test_validate_scenarios_refuses_worker_only_and_accepts_task_plus_worker(
+    auth_client, certified
+):
+    from simulate.models import HarnessEnvironmentVersion, HarnessSuiteMember
+    from simulate.tests.test_harness_affected_scenarios import LOOKUP_KEYS
+
+    HarnessEnvironmentVersion._base_manager.filter(
+        id=certified.environment_version_id
+    ).update(
+        documents={
+            "sub_goals": [
+                {"name": "refunded", "subject": "task"},
+                {"name": "w_check", "subject": "worker:refund"},
+            ]
+        }
+    )
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=certified.suite_version, scenario_key=LOOKUP_KEYS[0]
+    ).update(
+        content={
+            "name": LOOKUP_KEYS[0],
+            "sub_goals": [{"name": "w_check", "subject": "worker:refund"}],
+        }
+    )
+    HarnessSuiteMember.no_workspace_objects.filter(
+        suite_version=certified.suite_version, scenario_key=LOOKUP_KEYS[1]
+    ).update(
+        content={
+            "name": LOOKUP_KEYS[1],
+            "sub_goals": [
+                {"name": "refunded", "subject": "task"},
+                {"name": "w_check", "subject": "worker:refund"},
+            ],
+        }
+    )
+
+    refused = _post(auth_client, certified, {"keys": [LOOKUP_KEYS[0]]})
+    assert refused.status_code == 422, refused.content
+    body = refused.json()
+    assert body["error"] == "scenario_ungradable"
+    assert LOOKUP_KEYS[0] in body["message"]
+    assert "worker sub-goals" in body["message"]
+
+    accepted = _post(auth_client, certified, {"keys": [LOOKUP_KEYS[1]]})
+    assert accepted.status_code == 202, accepted.content
+
+    # When the environment itself has only worker:<id> goals, validating any worker-only case is refused.
+    HarnessEnvironmentVersion._base_manager.filter(
+        id=certified.environment_version_id
+    ).update(documents={"sub_goals": [{"name": "w_check", "subject": "worker:refund"}]})
+    refused_env = _post(auth_client, certified, {"keys": [LOOKUP_KEYS[0]]})
+    assert refused_env.status_code == 422, refused_env.content
+    assert refused_env.json()["error"] == "scenario_ungradable"
+    assert LOOKUP_KEYS[0] in refused_env.json()["message"]
+    assert "worker sub-goals" in refused_env.json()["message"]

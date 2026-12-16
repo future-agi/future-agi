@@ -96,7 +96,14 @@ func api(status int, code string) *models.APIError {
 	if status == 429 {
 		typ = models.ErrTypeRateLimit
 	}
-	return &models.APIError{Status: status, Type: typ, Code: code, Message: strings.ReplaceAll(code, "_", " ")}
+	msg := strings.ReplaceAll(code, "_", " ")
+	if code == "budget_exceeded" {
+		// A budget block, as the chat route's: type insufficient_quota, no
+		// Retry-After, and a message that says what to do.
+		typ = models.ErrTypeInsufficientQuota
+		msg = "Budget exceeded for this video request. Raise the limit in Gateway > Budgets or wait for the period to reset."
+	}
+	return &models.APIError{Status: status, Type: typ, Code: code, Message: msg}
 }
 
 // APIError exposes safe fixed messages, never provider bodies, URLs or credentials.
@@ -185,7 +192,7 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 	fail := func(e error) (video.AcceptResult, error) { return video.AcceptResult{}, e }
 	org := rc.Metadata["org_id"]
 	// This metadata is produced by the budget pre-plugin, never request JSON.
-	if raw := rc.Metadata["video_global_scopes"]; raw != "" {
+	if raw := rc.Metadata[models.MetadataVideoGlobalScopes]; raw != "" {
 		var global []video.BudgetReservation
 		if err := json.Unmarshal([]byte(raw), &global); err != nil {
 			return fail(video.ErrStoreUnavailable)
@@ -289,7 +296,7 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 	j.Status = video.StatusSubmitting
 	j.Duration = r.DurationSeconds
 	j.Size = capability.SizeFor(r.Resolution, r.AspectRatio)
-	if rc.Metadata["video_wire"] == capability.WireOpenAI {
+	if rc.Metadata[models.MetadataVideoWire] == capability.WireOpenAI {
 		j.Wire = capability.WireOpenAI
 	}
 	defer s.span("video.submit", j)()
@@ -324,7 +331,7 @@ func (s *Service) Accept(ctx context.Context, rc *models.RequestContext, req pro
 	if !result.Replay {
 		s.event("video_jobs_total", result.Job, "")
 	}
-	rc.Metadata["video_id"] = result.Job.ID
+	rc.Metadata[models.MetadataVideoID] = result.Job.ID
 	rc.TraceID = result.Job.TraceID
 	return result, nil
 }

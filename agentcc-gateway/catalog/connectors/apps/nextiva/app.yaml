@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "nextiva"
+version: "1.0.0"
+name: "Nextiva"
+description: "Unified business VoIP phone, SMS, video, and call flow platform for distributed organizations."
+vendor:
+  name: "Nextiva"
+  domains:
+    - "nextiva.com"
+eeCategory: "communication"
+group: "other"
+categories:
+  - "ucaas"
+  - "business-voip"
+  - "communications"
+tags:
+  - "voip"
+  - "business-phone"
+  - "auto-attendant"
+  - "sms"
+docsUrl: "https://developer.nextiva.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.nextiva.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

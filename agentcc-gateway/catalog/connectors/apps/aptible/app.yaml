@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "aptible"
+version: "1.0.0"
+name: "Aptible"
+description: "Operate Aptible HIPAA-compliant container apps, managed databases, endpoints, and log drains."
+vendor:
+  name: "Aptible"
+  domains:
+    - "aptible.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "paas"
+  - "compliance-cloud"
+  - "containers"
+tags:
+  - "aptible"
+  - "hipaa"
+  - "soc2"
+  - "containers"
+docsUrl: "https://www.aptible.com/docs/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.aptible.com/docs/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

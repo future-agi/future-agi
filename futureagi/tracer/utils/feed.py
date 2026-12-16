@@ -6,6 +6,8 @@ Views call services here — never queries directly.
 Returns typed dataclasses from tracer.types.feed_types.
 """
 
+from typing import TYPE_CHECKING, Any
+
 import structlog
 
 from tracer.queries import feed as feed_queries
@@ -21,6 +23,9 @@ from tracer.types.feed_types import (
     TracesTabResponse,
     TrendsTabResponse,
 )
+
+if TYPE_CHECKING:
+    from tfc.logging.feed_stages import FeedStages
 
 logger = structlog.get_logger(__name__)
 
@@ -39,22 +44,30 @@ def list_feed_issues(
     sort_dir: str = "desc",
     limit: int = 25,
     offset: int = 0,
+    stages: "FeedStages | None" = None,
 ) -> FeedListResponse:
     """Paginated Error Feed list across the given projects."""
-    return feed_queries.list_clusters(
-        project_ids,
-        search=search,
-        status=status,
-        severity=severity,
-        fix_layer=fix_layer,
-        source=source,
-        issue_group=issue_group,
-        time_range_days=time_range_days,
-        sort_by=sort_by,
-        sort_dir=sort_dir,
-        limit=limit,
-        offset=offset,
-    )
+    if stages is not None:
+        stages.move("pg_select")
+    try:
+        return feed_queries.list_clusters(
+            project_ids,
+            stages=stages,
+            search=search,
+            status=status,
+            severity=severity,
+            fix_layer=fix_layer,
+            source=source,
+            issue_group=issue_group,
+            time_range_days=time_range_days,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+            limit=limit,
+            offset=offset,
+        )
+    finally:
+        if stages is not None:
+            stages.move()
 
 
 def get_feed_stats(
@@ -65,26 +78,37 @@ def get_feed_stats(
 
 
 def get_feed_detail(
-    cluster_id: str, project_ids: list[str] | None = None
+    cluster_id: str, project_ids: list[str] | None = None, *, organization: Any = None
 ) -> FeedDetailCore | None:
-    """Detail core (list row fields + success/representative trace previews)."""
-    return feed_queries.get_cluster_detail(cluster_id, project_ids)
+    """Detail core (list row fields + success/representative trace previews).
+
+    The previews are served under the recording gate of their traces in
+    ``organization``; where it is ``None``, with no URL at all. The RCA is
+    always served in strict mode, with no URL at all.
+    """
+    return feed_queries.get_cluster_detail(cluster_id, project_ids, organization)
 
 
 def update_feed_issue(
     cluster_id: str,
     project_ids: list[str] | None,
     payload: FeedUpdatePayload,
+    *,
+    organization: Any = None,
 ) -> FeedDetailCore | None:
-    """Update status/severity/assignee on a cluster. Returns fresh detail."""
-    logger.info(
-        "feed_issue_updated",
-        cluster_id=cluster_id,
-        status=payload.status,
-        severity=payload.severity,
-        assignee=payload.assignee,
-    )
-    return feed_queries.update_cluster(cluster_id, project_ids, payload)
+    """Update status/severity/assignee on a cluster. Returns fresh detail,
+    read as ``get_feed_detail`` reads it in ``organization``; where the
+    recording gate of its traces reaches no verdict, with every preview and
+    the RCA in strict mode, as the update is already saved."""
+    detail = feed_queries.update_cluster(cluster_id, project_ids, payload, organization)
+    if detail is not None:
+        logger.info(
+            "feed_issue_updated",
+            cluster_id=cluster_id,
+            status=payload.status,
+            severity=payload.severity,
+        )
+    return detail
 
 
 def get_overview_tab(
@@ -92,9 +116,16 @@ def get_overview_tab(
     project_ids: list[str] | None = None,
     *,
     rep_limit: int = 20,
+    organization: Any = None,
 ) -> OverviewResponse | None:
-    """Overview tab: events over time, pattern summary, representative traces."""
-    return feed_queries.get_overview(cluster_id, project_ids, rep_limit=rep_limit)
+    """Overview tab: events over time, pattern summary, representative traces.
+
+    What it serves of a trace is served under the recording gate of its
+    traces in ``organization``; where it is ``None``, with no URL at all.
+    """
+    return feed_queries.get_overview(
+        cluster_id, project_ids, rep_limit=rep_limit, organization=organization
+    )
 
 
 def get_traces_tab(
@@ -103,10 +134,15 @@ def get_traces_tab(
     *,
     limit: int = 50,
     offset: int = 0,
+    organization: Any = None,
 ) -> TracesTabResponse | None:
-    """Traces tab: aggregates + paginated trace list."""
+    """Traces tab: aggregates + paginated trace list.
+
+    Each row's input is served under the recording gate of its trace in
+    ``organization``; where it is ``None``, with no URL at all.
+    """
     return feed_queries.get_traces_tab(
-        cluster_id, project_ids, limit=limit, offset=offset
+        cluster_id, project_ids, limit=limit, offset=offset, organization=organization
     )
 
 
@@ -122,20 +158,39 @@ def get_sidebar(
     project_ids: list[str] | None = None,
     *,
     trace_id: str | None = None,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
 ) -> FeedSidebar | None:
     """Right panel: timeline, AI metadata, evaluations, co-occurring issues.
 
     ``trace_id`` scopes AI Metadata + Evaluations to that specific trace
     so the sidebar stays in sync with the Overview tab's selection.
     """
-    return feed_queries.get_sidebar(cluster_id, project_ids, trace_id=trace_id)
+    return feed_queries.get_sidebar(
+        cluster_id,
+        project_ids,
+        trace_id=trace_id,
+        organization=organization,
+        memo=memo,
+    )
 
 
 def get_deep_analysis(
-    cluster_id: str, project_ids: list[str] | None = None, *, trace_id: str
+    cluster_id: str,
+    project_ids: list[str] | None = None,
+    *,
+    trace_id: str,
+    organization: Any = None,
+    memo: dict[Any, Any] | None = None,
 ) -> DeepAnalysisResponse | None:
     """Read the cached deep analysis for a cluster's trace."""
-    return feed_queries.get_deep_analysis(cluster_id, trace_id, project_ids)
+    return feed_queries.get_deep_analysis(
+        cluster_id,
+        trace_id,
+        project_ids,
+        organization=organization,
+        memo=memo,
+    )
 
 
 def dispatch_deep_analysis(
@@ -163,21 +218,25 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     Called after an RCA run persists its synthesis: a ticket filed before the
     analysis ran would otherwise stay bare forever (Linear issues are
     user-owned after creation, so we comment rather than rewrite the
-    description). Best-effort — returns False when there's no linked issue,
-    no connection, or the API call fails; never raises.
+    description). The comment goes through the Linear connection of the
+    workspace that owns the cluster's project, the same one issue creation
+    uses, whatever workspace this thread has bound. Best-effort — returns
+    False when there's no linked issue, the project has no workspace in its
+    organization, that workspace has no connection, or the API call fails;
+    never raises.
     """
     # Lazy imports: views.feed imports this module, so a module-level import
     # of linear_issue_view would be circular; integrations stays off the
     # feed-query hot path.
-    from integrations.models.integration_connection import (
-        ConnectionStatus,
-        IntegrationConnection,
-        IntegrationPlatform,
-    )
     from integrations.services.credentials import CredentialManager
     from integrations.services.linear_service import LinearService
+    from tfc.middleware.workspace_context import restored_workspace_context
     from tracer.models.trace_error_analysis import TraceErrorGroup
-    from tracer.views.feed.linear_issue_view import _cluster_url
+    from tracer.services.feed_recording_gate import strict_text
+    from tracer.views.feed.linear_issue_view import (
+        _cluster_url,
+        _linear_connection_in_scope,
+    )
 
     cluster = (
         TraceErrorGroup.objects.filter(id=cluster_pk).select_related("project").first()
@@ -185,26 +244,33 @@ def post_rca_comment_to_linked_issue(cluster_pk: str) -> bool:
     if cluster is None or not cluster.external_issue_id or not cluster.rca_synthesis:
         return False
 
-    connection = (
-        IntegrationConnection.objects.filter(
-            organization_id=cluster.project.organization_id,
-            platform=IntegrationPlatform.LINEAR,
-            deleted=False,
-        )
-        .exclude(status=ConnectionStatus.ERROR)
-        .order_by("-created_at")
-        .first()
-    )
+    project = cluster.project
+    workspace = project.workspace
+    organization_id = str(project.organization_id)
+    if workspace is None or str(workspace.organization_id) != organization_id:
+        return False
+    # Bind the cluster's own workspace for the lookup so a context left on
+    # this thread cannot widen or move the scope.
+    with restored_workspace_context(
+        workspace=workspace, organization=project.organization
+    ):
+        connection = _linear_connection_in_scope(project.organization, workspace)
     if connection is None:
+        return False
+
+    synthesis = (strict_text(cluster.rca_synthesis) or "").strip()
+    fix = (strict_text(cluster.rca_fix) or "").strip() if cluster.rca_fix else None
+    if not synthesis and not fix:
         return False
 
     parts = [f"**RCA completed** (confidence: {cluster.rca_confidence or '—'})"]
     url = _cluster_url(cluster.cluster_id)
     if url:
         parts[0] += f" — [view cluster]({url})"
-    parts.append(cluster.rca_synthesis)
-    if cluster.rca_fix:
-        parts.append(f"**Recommended fix**\n\n{cluster.rca_fix}")
+    if synthesis:
+        parts.append(synthesis)
+    if fix:
+        parts.append(f"**Recommended fix**\n\n{fix}")
 
     try:
         credentials = CredentialManager.decrypt(connection.encrypted_credentials)

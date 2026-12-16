@@ -96,6 +96,73 @@ def test_library_code_bleu_follows_the_same_keyword_rule():
     bleu = (2 / 5 * 1 / 4 * 1 / 3 * 1 / 2) ** 0.25
     assert code["result"] == pytest.approx(0.7 * bleu + 0.3)
 
+    # Six tokens still average orders 1-4 only, with add-one for the unmatched 4-grams.
+    longer = calculate_code_bleu(
+        "return the cat sleeps over there", "return the cat sat near here"
+    )
+    bleu = (4 / 7 * 1 / 2 * 2 / 5 * 1 / 4) ** 0.25
+    assert longer["result"] == pytest.approx(0.7 * bleu + 0.3)
+
+
+@pytest.mark.parametrize("text", ["Paris", "return x", "the cat sat"])
+def test_library_code_bleu_scores_short_exact_matches_as_one(text):
+    from agentic_eval.core_evals.fi_evals.function.functions import (
+        calculate_code_bleu,
+    )
+
+    # One, two and three tokens; "return x" also takes the keyword branch.
+    assert calculate_code_bleu(text, text)["result"] == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    "hypothesis,reference,bleu",
+    [
+        ("London", "Paris", 0.1),
+        ("London Berlin", "Paris Rome", math.sqrt(0.1 / 2 * 0.1)),
+        (
+            "London Berlin Madrid",
+            "Paris Rome Tokyo",
+            (0.1 / 3 * 0.1 / 2 * 0.1) ** (1 / 3),
+        ),
+    ],
+)
+def test_library_code_bleu_keeps_short_disjoint_pairs_low(hypothesis, reference, bleu):
+    from agentic_eval.core_evals.fi_evals.function.functions import (
+        calculate_code_bleu,
+    )
+
+    # Unmatched orders of a short hypothesis use 0.1 / count, as the template does.
+    score = calculate_code_bleu(reference, hypothesis)["result"]
+    assert score == pytest.approx(bleu)
+    assert score < 0.5
+
+
+@pytest.mark.parametrize(
+    "hypothesis,reference",
+    [
+        ("return x", "return y"),
+        ("Paris extra tokens", "Paris"),
+        ("Paris", "Paris is beautiful"),
+        ("Paris Paris", "Paris"),
+    ],
+)
+def test_library_code_bleu_matches_the_template_on_short_hypotheses(
+    hypothesis, reference
+):
+    from agentic_eval.core_evals.fi_evals.function.functions import (
+        calculate_code_bleu,
+    )
+
+    definition = yaml.safe_load((YAML_DIR / "code_bleu.yaml").read_text())
+    ns: dict = {}
+    vars(builtins)["exec"](
+        compile(definition["config"]["code"], "code_bleu", "exec"), ns
+    )
+    # Keyword, longer-hypothesis, brevity-penalty and clipped-count cases.
+    expected = ns["evaluate"](None, hypothesis, reference, None)["score"]
+    score = calculate_code_bleu(reference, hypothesis)["result"]
+    assert score == pytest.approx(expected)
+
 
 def test_shorter_hypothesis_keeps_brevity_penalty(metric):
     name, evaluate, _ = metric
