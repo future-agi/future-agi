@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import struct
 import subprocess
 import sys
 import tempfile
@@ -197,6 +198,110 @@ class ReleaseManifestTests(unittest.TestCase):
             self.assertNotEqual(
                 _cli("--verify", str(b / "m_full_bad.json")).returncode, 0
             )
+
+    def test_incomplete_incremental_bundle_rejected_with_repo_dir(
+        self,
+    ) -> None:
+        import zlib
+
+        with tempfile.TemporaryDirectory() as tmp:
+            b = Path(tmp)
+            repo = b / "r"
+            _init(repo, "a.py", "a = 1\n", tag="base")
+            (repo / "a.py").write_text("a = 2\n", encoding="utf-8")
+            _git(repo, "commit", "-am", "second")
+            head = _git(repo, "rev-parse", "HEAD")
+            tree = _git(repo, "rev-parse", "HEAD^{tree}")
+
+            real_inc = b / "real_inc.bundle"
+            _git(repo, "bundle", "create", str(real_inc), "base..refs/heads/main")
+            raw = real_inc.read_bytes()
+            hdr = raw[: raw.index(b"\n\n") + 2]
+
+            def _pack_bytes(objects: list[tuple[int, bytes]]) -> bytes:
+                body = bytearray(b"PACK" + struct.pack(">II", 2, len(objects)))
+                for obj_type, payload in objects:
+                    sz = len(payload)
+                    b0 = (obj_type << 4) | (sz & 0x0F)
+                    rem = sz >> 4
+                    if rem:
+                        b0 |= 0x80
+                        body.append(b0)
+                        while rem > 0x7F:
+                            body.append((rem & 0x7F) | 0x80)
+                            rem >>= 7
+                        body.append(rem)
+                    else:
+                        body.append(b0)
+                    body.extend(zlib.compress(payload))
+                return bytes(body) + hashlib.sha1(body).digest()
+
+            # 1) Empty-pack incremental bundle (0 objects)
+            empty_inc = b / "empty_inc.bundle"
+            empty_inc.write_bytes(hdr + _pack_bytes([]))
+
+            # 2) Commit-only incremental bundle (missing tree & blob)
+            commit_raw = subprocess.run(
+                ["git", "-C", str(repo), "cat-file", "commit", head],
+                capture_output=True,
+                check=True,
+            ).stdout
+            commit_only_inc = b / "commit_only_inc.bundle"
+            commit_only_inc.write_bytes(hdr + _pack_bytes([(1, commit_raw)]))
+
+            # 3) Unrelated-blob incremental bundle
+            blob_only_inc = b / "blob_only_inc.bundle"
+            blob_only_inc.write_bytes(hdr + _pack_bytes([(3, b"unrelated\n")]))
+
+            # Valid incremental bundle passes both generate and --verify
+            valid_m = b / "valid.json"
+            self.assertEqual(
+                _cli(
+                    "--entry",
+                    f"repo=r,repo_dir={repo},ref=refs/heads/main,bundle={real_inc}",
+                    "-o",
+                    str(valid_m),
+                ).returncode,
+                0,
+            )
+            self.assertEqual(_cli("--verify", str(valid_m)).returncode, 0)
+
+            for idx, bad_bnd in enumerate((empty_inc, commit_only_inc, blob_only_inc)):
+                gen = _cli(
+                    "--entry",
+                    f"repo=r,repo_dir={repo},ref=refs/heads/main,bundle={bad_bnd}",
+                )
+                self.assertNotEqual(
+                    gen.returncode, 0, f"generate accepted {bad_bnd.name}"
+                )
+
+                m_bad = {
+                    "schema_version": 1,
+                    "release": None,
+                    "generated_at": "2026-01-01T00:00:00Z",
+                    "repos": [
+                        {
+                            "repo": "r",
+                            "ref": "refs/heads/main",
+                            "repo_dir": str(repo),
+                            "commit": head,
+                            "tree": tree,
+                            "bundle": str(bad_bnd),
+                            "bundle_sha256": hashlib.sha256(
+                                bad_bnd.read_bytes()
+                            ).hexdigest(),
+                            "public_tag": None,
+                            "public_tag_tree": None,
+                            "public_tag_status": "pending",
+                        }
+                    ],
+                }
+                mp_bad = b / f"bad_{idx}.json"
+                mp_bad.write_text(json.dumps(m_bad), encoding="utf-8")
+                ver = _cli("--verify", str(mp_bad))
+                self.assertNotEqual(
+                    ver.returncode, 0, f"verify accepted {bad_bnd.name}"
+                )
 
 
 if __name__ == "__main__":

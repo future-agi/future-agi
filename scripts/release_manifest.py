@@ -11,6 +11,7 @@ import argparse
 import hashlib
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -30,7 +31,8 @@ class ManifestError(Exception):
 
 def _git(args: list[str], cwd: Path | None = None) -> str:
     cmd = ["git", *(["-C", str(cwd)] if cwd else []), *args]
-    r = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    env = {**os.environ, "LC_ALL": "C"}
+    r = subprocess.run(cmd, capture_output=True, text=True, check=False, env=env)
     if r.returncode:
         raise ManifestError(f"git {args[0]}: {(r.stderr or r.stdout).strip()}")
     return r.stdout.strip()
@@ -58,6 +60,22 @@ def _rev_tree(rdir: Path, rev: str) -> tuple[str, str]:
     return _hex(c, _H40, rev), _hex(t, _H40, rev)
 
 
+def _bundle_prereqs(bnd: Path) -> list[str]:
+    prereqs: list[str] = []
+    with bnd.open("rb") as fh:
+        for raw_line in fh:
+            line = raw_line.rstrip(b"\r\n")
+            if not line:
+                break
+            if line.startswith(b"-"):
+                parts = line[1:].split(None, 1)
+                if not parts:
+                    raise ManifestError(f"invalid prerequisite in {bnd}")
+                oid = parts[0].decode("ascii", errors="replace")
+                prereqs.append(_hex(oid, _H40, "prerequisite"))
+    return prereqs
+
+
 def _bundle_state(bnd: Path, ref: str, rdir: Path | None) -> tuple[str, str, str]:
     sha = _sha256(bnd)
     lines = _git(["bundle", "list-heads", str(bnd)]).splitlines()
@@ -71,23 +89,44 @@ def _bundle_state(bnd: Path, ref: str, rdir: Path | None) -> tuple[str, str, str
         try:
             _git(["bundle", "verify", str(abs_b)], bare)
         except ManifestError as exc:
-            # Incremental bundles lack prerequisite commits in an empty repo; only
-            # fall back when repo_dir is provided, and still unpack via alternates
-            # so index-pack checks every pack byte instead of header-only verify.
+            # Incremental bundles lack prerequisite commits in an empty repo; seed
+            # ONLY the declared prerequisites from repo_dir (never alternates) so
+            # missing release objects cannot resolve from repo_dir.
             if not rdir or "prerequisite" not in str(exc).lower():
                 raise
-            _git(["bundle", "verify", str(abs_b)], rdir)
-            obj_dir = Path(
-                _git(
-                    ["rev-parse", "--path-format=absolute", "--git-path", "objects"],
-                    rdir,
-                )
+            prereqs = _bundle_prereqs(abs_b)
+            if not prereqs:
+                raise
+            seed_specs = [
+                f"{oid}:refs/prereqs/p{idx}" for idx, oid in enumerate(prereqs)
+            ]
+            _git(
+                [
+                    "fetch",
+                    "--no-tags",
+                    "--upload-pack=git -c uploadpack.allowAnySHA1InWant=true upload-pack",
+                    str(rdir.resolve()),
+                    *seed_specs,
+                ],
+                bare,
             )
-            alt = bare / "objects" / "info" / "alternates"
-            alt.parent.mkdir(parents=True, exist_ok=True)
-            alt.write_text(f"{obj_dir}\n", encoding="utf-8")
+            _git(["bundle", "verify", str(abs_b)], bare)
         _git(["bundle", "unbundle", str(abs_b)], bare)
-        tree = _git(["rev-parse", "--verify", f"{commit}^{{tree}}"], bare)
+        _git(
+            [
+                "-c",
+                "fetch.fsckObjects=true",
+                "fetch",
+                "--no-tags",
+                str(abs_b),
+                f"{ref}:refs/verify/head",
+            ],
+            bare,
+        )
+        fetched = _git(["rev-parse", "--verify", "refs/verify/head"], bare)
+        if fetched != commit:
+            raise ManifestError(f"bundle head {fetched} != {commit}")
+        tree = _git(["rev-parse", "--verify", "refs/verify/head^{tree}"], bare)
     return sha, commit, _hex(tree, _H40, ref)
 
 
