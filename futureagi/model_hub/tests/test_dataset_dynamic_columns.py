@@ -145,10 +145,12 @@ class DynamicColumnsBaseTestCase(APITestCase):
 
         self.original_initial = APIView.initial
         workspace = self.workspace
+        organization = self.organization
 
         def initial_with_workspace(view_self, request, *args, **view_kwargs):
-            # Inject workspace before view processing
+            # Inject workspace and organization before view processing
             request.workspace = workspace
+            request.organization = organization
             return self.original_initial(view_self, request, *args, **view_kwargs)
 
         self.workspace_patcher = patch.object(

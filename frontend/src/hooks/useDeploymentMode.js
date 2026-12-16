@@ -36,6 +36,10 @@ export function useDeploymentMode() {
     budgetNoticesDelivered: data?.budget_notices_delivered === true,
     accountExists: data?.account_exists === true,
     publicSignupOpen: data?.public_signup_open === true,
+    oauthProviders: {
+      google: data?.oauth_providers?.google !== false,
+      github: data?.oauth_providers?.github !== false,
+    },
     isCloud: mode === "cloud",
     isOSS: mode === "oss",
     isEE: mode === "ee",

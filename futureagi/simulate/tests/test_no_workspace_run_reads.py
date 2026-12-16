@@ -1,3 +1,4 @@
+import json
 from unittest.mock import patch
 
 import pytest
@@ -351,7 +352,7 @@ def test_scenario_reads_scoped_when_no_workspace(no_workspace_layout):
         user=no_workspace_layout.member_a,
         organization=no_workspace_layout.org_a,
         workspace=None,
-        query={"scenarios": [str(rows["scenario_w1"].id)]},
+        query={"scenarios": json.dumps([str(rows["scenario_w1"].id)])},
         action="multi-dataset",
     )
     assert member_multi.status_code == 200

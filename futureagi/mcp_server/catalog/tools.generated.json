@@ -4409,7 +4409,7 @@
     {
       "name": "create_eval_task",
       "description": "Create an online evaluation task.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5089,7 +5089,7 @@
     {
       "name": "update_eval_task",
       "description": "Update and rerun an online evaluation task using eval_task_id and edit_type. Pause a running task first. edit_rerun preserves existing results; fresh_run DELETES previous results and starts again. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -5771,7 +5771,7 @@
     {
       "name": "create_eval_config",
       "description": "Create a custom evaluation configuration from an eval template so it can be attached to an online evaluation task. Use when list_eval_configs has no entry for the template you want to run over spans.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6232,7 +6232,7 @@
     {
       "name": "pause_eval_task",
       "description": "Pause a running online evaluation task by eval_task_id. Already-launched evaluations may finish before the worker stops.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6273,7 +6273,7 @@
     {
       "name": "resume_eval_task",
       "description": "Resume a paused online evaluation task by eval_task_id, scheduling remaining evaluations. May incur evaluation charges.",
-      "group": "observability",
+      "group": "observability_eval_writes",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -6427,7 +6427,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster",
@@ -6476,7 +6477,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_read"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "get_error_cluster_overview",
@@ -6524,7 +6526,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_overview_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_error_cluster_traces",
@@ -6578,7 +6581,8 @@
       },
       "source": {
         "operationId": "tracer_feed_issues_traces_list"
-      }
+      },
+      "entitlement": "error_feed"
     },
     {
       "name": "list_annotation_queues",
@@ -7606,7 +7610,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_list"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "get_optimization_run",
@@ -7648,7 +7653,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_read"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "create_optimization_run",
@@ -7740,7 +7746,8 @@
       },
       "source": {
         "operationId": "model-hub_dataset-optimization_create"
-      }
+      },
+      "entitlement": "optimization"
     },
     {
       "name": "list_agents",

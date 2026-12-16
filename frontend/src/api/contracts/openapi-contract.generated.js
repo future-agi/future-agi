@@ -42848,6 +42848,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
           404: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
+          409: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
           500: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
@@ -42874,6 +42877,9 @@ export const OPENAPI_CONTRACT = Object.freeze({
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           404: {
+            $ref: "#/definitions/ApiTextErrorResponse",
+          },
+          409: {
             $ref: "#/definitions/ApiTextErrorResponse",
           },
           500: {
@@ -80289,6 +80295,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -80443,6 +80455,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         },
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
+        },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
         },
         source: {
           $ref: "#/definitions/AgentVersionSource",
@@ -126226,6 +126244,17 @@ export const OPENAPI_CONTRACT = Object.freeze({
           },
           default: [],
         },
+        example_trajectories: {
+          type: "array",
+          items: {
+            type: "object",
+            additionalProperties: {
+              type: "string",
+              "x-nullable": true,
+            },
+          },
+          default: [],
+        },
         trigger_phrases: {
           type: "array",
           items: {
@@ -143688,6 +143717,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
         reading_environment: {
           $ref: "#/definitions/AgentVersionReadingEnvironment",
         },
+        no_code_changes_from: {
+          title: "No code changes from",
+          type: "integer",
+          readOnly: true,
+          "x-nullable": true,
+        },
         created_at: {
           title: "Created at",
           type: "string",
@@ -143801,6 +143836,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         limit: {
           title: "Limit",
           type: "integer",
+        },
+        provider_failure: {
+          title: "Provider failure",
+          type: "string",
+          enum: ["provider_busy", "provider_refused"],
         },
       },
       "x-nullable": true,
@@ -168841,6 +168881,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           title: "Error rate",
           type: "number",
         },
+        rate_limited_count: {
+          title: "Rate limited count",
+          type: "integer",
+          default: 0,
+        },
         active_sessions: {
           title: "Active sessions",
           type: "integer",
@@ -168871,6 +168916,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "integer",
           default: 0,
         },
+        rate_limited_count: {
+          title: "Rate limited count",
+          type: "integer",
+          default: 0,
+        },
         avg_latency_ms: {
           title: "Avg latency ms",
           type: "number",
@@ -168898,6 +168948,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         error_rate: {
           title: "Error rate",
           type: "number",
+        },
+        rate_limited_count: {
+          title: "Rate limited count",
+          type: "integer",
+          default: 0,
         },
       },
     },
