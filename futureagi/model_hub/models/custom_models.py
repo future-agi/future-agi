@@ -1,10 +1,15 @@
+import copy
 import uuid
 
 from django.db import models
 
 from accounts.models import Organization, User
 from accounts.models.workspace import Workspace
-from model_hub.models.api_key import ApiKey, validate_model_provider_choice
+from model_hub.models.api_key import validate_model_provider_choice
+from model_hub.utils.credential_encryption import (
+    decrypt_credential_json,
+    seal_credential_json,
+)
 from tfc.utils.base_model import BaseModel
 
 
@@ -58,23 +63,55 @@ class CustomAIModel(BaseModel):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._actual_json = {}
-        if self.key_config:
-            self._actual_json = ApiKey().decrypt_json(self.key_config)
+        self._loaded_key_config = None
+        if "key_config" not in self.get_deferred_fields() and self.key_config:
+            self._actual_json = decrypt_credential_json(
+                self.key_config, model_label="CustomAIModel"
+            )
+
+    @classmethod
+    def from_db(cls, db, field_names, values):
+        instance = super().from_db(db, field_names, values)
+        if "key_config" in instance.__dict__ and instance.key_config:
+            instance._loaded_key_config = copy.deepcopy(instance.key_config)
+        return instance
 
     def save(self, *args, **kwargs):
-        # if self.key_config and not all(
-        #     [v.startswith(b"gAAAAA".decode()) for v in self.key_config.values()]
-        # ):
+        loaded_cfg = self._loaded_key_config if not self._state.adding else None
         if self.key_config:
-            self._actual_json = self.key_config
-            self.key_config = ApiKey().encrypt_json(self.key_config)
+            self.key_config, self._actual_json = seal_credential_json(
+                self.key_config, loaded_raw=loaded_cfg, model_label="CustomAIModel"
+            )
         else:
             self._actual_json = {}
         self.full_clean()
         super().save(*args, **kwargs)
+        self._loaded_key_config = (
+            copy.deepcopy(self.key_config) if self.key_config else None
+        )
+
+    def refresh_from_db(self, using=None, fields=None, from_queryset=None):
+        super().refresh_from_db(using=using, fields=fields, from_queryset=from_queryset)
+        if "key_config" in self.__dict__:
+            self._loaded_key_config = (
+                copy.deepcopy(self.key_config) if self.key_config else None
+            )
+            self._actual_json = (
+                decrypt_credential_json(self.key_config, model_label="CustomAIModel")
+                if self.key_config
+                else {}
+            )
 
     @property
     def actual_json(self):
+        if "key_config" in self.get_deferred_fields():
+            raw_cfg = self.key_config
+            self._loaded_key_config = copy.deepcopy(raw_cfg) if raw_cfg else None
+            self._actual_json = (
+                decrypt_credential_json(raw_cfg, model_label="CustomAIModel")
+                if raw_cfg
+                else {}
+            )
         return self._actual_json
 
     class Meta:

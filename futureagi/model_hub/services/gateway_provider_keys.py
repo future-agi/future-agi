@@ -631,7 +631,7 @@ def _active_model_hub_native_keys(
 
 
 def _extract_models_list_from_api_key(row: Any) -> tuple[list[Any], bool]:
-    raw_cfg = getattr(row, "config_json", None)
+    raw_cfg = getattr(row, "actual_json", None) or getattr(row, "config_json", None)
     cfg = None
     if isinstance(raw_cfg, dict):
         cfg = raw_cfg

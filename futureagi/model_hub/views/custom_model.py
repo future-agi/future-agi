@@ -115,11 +115,6 @@ def _vertex_sdk_missing(provider, model_name) -> bool:
     )
 
 
-def _restore_plain_key_config_for_save(ai_model):
-    if ai_model.key_config:
-        ai_model.key_config = ai_model.actual_json
-
-
 def _rename_credential_error(ai_model, new_model_name):
     """The message when a custom model may not take ``new_model_name``.
 
@@ -565,7 +560,6 @@ class CustomAIModelDetailsView(APIView):
                 if rename_error:
                     return self._gm.bad_request(rename_error)
                 ai_model.user_model_id = new_model_name
-            _restore_plain_key_config_for_save(ai_model)
             try:
                 with transaction.atomic():
                     ai_model.save()
@@ -621,7 +615,6 @@ class UpdateMetricCustomAIModelView(APIView):
                 .get()
             )
             ai_model.default_metric = new_metrics
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -660,7 +653,6 @@ class UpdateBaselineDatasetCustomAIModelView(APIView):
                 return _org_model_read_only_response()
             ai_model.baseline_model_environment = environment
             ai_model.baseline_model_version = version
-            _restore_plain_key_config_for_save(ai_model)
             ai_model.save()
 
             return Response(
@@ -902,8 +894,6 @@ class EditCustomModel(APIView):
                 model.key_config = config_json
             elif key:
                 model.key_config = {"key": key}
-            else:
-                _restore_plain_key_config_for_save(model)
             try:
                 with transaction.atomic():
                     model.save()
