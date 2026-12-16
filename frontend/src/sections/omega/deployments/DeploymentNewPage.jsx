@@ -129,8 +129,9 @@ function Wizard({ base, initialBundle = null }) {
     (list.data || []).find((d) => d.name === settings.name) || null;
 
   const create = useDeploymentMutation(
-    (api) =>
-      api.create(
+    async (api) => {
+      const normalizedTracing = normalizeTracing(settings.tracing);
+      const created = await api.create(
         {
           name: settings.name,
           bundle,
@@ -138,10 +139,32 @@ function Wizard({ base, initialBundle = null }) {
           secretRefs: settings.secretRefs,
           studio: settings.studio,
           scaling: normalizeScaling(settings.scaling),
-          tracing: normalizeTracing(settings.tracing),
+          tracing: normalizedTracing,
         },
         { idempotencyKey: key },
-      ),
+      );
+      if (created?.id && typeof api.updateTracing === "function") {
+        const observePayload = normalizedTracing.enabled
+          ? {
+              enabled: true,
+              captureContent: true,
+              ...(normalizedTracing.projectId
+                ? { projectId: normalizedTracing.projectId }
+                : {}),
+              ...(normalizedTracing.projectName
+                ? { projectName: normalizedTracing.projectName }
+                : {}),
+              sampleRate: normalizedTracing.sampleRate,
+            }
+          : { enabled: false, captureContent: false };
+        try {
+          await api.updateTracing(created.id, observePayload);
+        } catch {
+          // Non-fatal: deployment creation already succeeded.
+        }
+      }
+      return created;
+    },
     {
       retry: retryIdempotent,
       onSuccess: (detail) => {

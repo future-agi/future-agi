@@ -869,7 +869,7 @@ const ResultCompareTab = ({
           anchorEl={queueAnchor}
           onClose={() => setQueueAnchor(null)}
           sourceType="dataset_row"
-          sourceIds={[row.example_id]}
+          sourceIds={[row.row_id || row.legacy_row_id || row.id || row.example_id].filter(Boolean)}
           itemName="row"
           onSuccess={() => setQueueAnchor(null)}
         />
