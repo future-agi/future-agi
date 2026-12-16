@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Iterable
 
 import structlog
 from django.db import connection, transaction
@@ -281,7 +282,7 @@ def create_dataset_snapshot(
     if native:
         # Keep the source's exact tenant (including a legacy NULL workspace)
         # against ambient save signals; native identity requires them to match.
-        snapshot_dataset.disable_auto_workspace_assignment = True
+        snapshot_dataset.disable_auto_workspace_assignment = True  # type: ignore[attr-defined]
     snapshot_dataset.save()
 
     # 2. Copy Columns — preserve source/data_type, track provenance via source_id
@@ -353,16 +354,17 @@ def create_dataset_snapshot(
     # 4. Copy Rows — preserve order and metadata. Native capture copies the
     # locked, scoped rows and keeps the exact mapping (never an ordinal
     # reconstruction).
-    if source_rows is None:
-        source_rows = (
-            Row.objects.filter(dataset=source_dataset, deleted=False)
-            .order_by("order")
-            .iterator(chunk_size=batch_size)
-        )
+    rows_to_copy: Iterable[Row] = (
+        source_rows
+        if source_rows is not None
+        else Row.objects.filter(dataset=source_dataset, deleted=False)
+        .order_by("order")
+        .iterator(chunk_size=batch_size)
+    )
     row_mapping = {}  # old_row_id -> new_row
 
     new_rows = []
-    for row in source_rows:
+    for row in rows_to_copy:
         new_row = Row(
             id=uuid.uuid4(),
             dataset=snapshot_dataset,
