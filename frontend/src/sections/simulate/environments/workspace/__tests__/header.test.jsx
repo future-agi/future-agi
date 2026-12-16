@@ -81,6 +81,10 @@ vi.mock("src/api/simulate-environments/versions", async () => {
   };
 });
 
+vi.mock("src/api/rl-training/rlAccess", () => ({
+  useRlAccess: () => ({ data: undefined }),
+}));
+
 const ENV = {
   id: "env-1",
   name: "Refund Copilot",
@@ -735,6 +739,19 @@ describe("WorkspaceHeader", () => {
     expect(screen.queryByRole("button", { name: "Run simulation" })).toBeNull();
     // The Repeats button's accessible name is its tooltip, so match its text.
     expect(screen.queryByText(/^Repeats:/)).toBeNull();
+  });
+
+  it("shows RL training behind the RL gate, yielding to the selection bar", () => {
+    const rlButton = () =>
+      screen.queryByRole("button", { name: "RL training" });
+    const { rerender } = render(withRouter(<WorkspaceHeader {...baseProps} />));
+    expect(rlButton()).toBeNull();
+    rerender(withRouter(<WorkspaceHeader {...baseProps} rlTraining />));
+    expect(rlButton()).toBeInTheDocument();
+    rerender(
+      withRouter(<WorkspaceHeader {...baseProps} rlTraining selectionActive />),
+    );
+    expect(rlButton()).toBeNull();
   });
 
   it("disables Run simulation with a reason tooltip when the env cannot run", async () => {
