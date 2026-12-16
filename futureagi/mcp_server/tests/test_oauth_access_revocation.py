@@ -22,6 +22,7 @@ def oauth_grant(user, workspace, monkeypatch):
     """Issue real encrypted grants through the SDK provider, with isolated cache."""
     cache = LocMemCache(f"oauth-revocation-{uuid4().hex}", {})
     monkeypatch.setattr(oauth_provider, "cache", cache)
+    monkeypatch.setattr(oauth_provider, "_resolve_locmem_backend", lambda: cache)
     monkeypatch.setattr(oauth_provider, "close_old_connections", lambda: None)
     provider = oauth_provider.FutureAGIOAuthProvider(frontend_url="http://localhost")
     client = OAuthClientInformationFull(
