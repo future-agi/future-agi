@@ -39,6 +39,7 @@ from simulate.services.harness_agent_versions import (
     generated_value_names,
     lock_agent_production,
     make_production,
+    missing_required_choices,
     missing_required_names,
     next_version_number,
     promote_to_production,
@@ -46,7 +47,9 @@ from simulate.services.harness_agent_versions import (
     rejected_value_names,
     retry_preflight,
     stamp_requested_at,
+    stored_choices,
     stored_version_values,
+    trigger_label,
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
@@ -99,7 +102,7 @@ def connected_payload(
     prompt: str = "",
     livekit_url: str = "",
 ) -> dict[str, Any]:
-    chat = connector == "retell_chat"
+    chat = connector in ("retell_chat", "http", "chat_endpoint")
     config: dict[str, Any] = {}
     if connector in _TARGET_KEYS:
         config[_TARGET_KEYS[connector]] = target
@@ -107,10 +110,12 @@ def connected_payload(
         config.update(agent_name=target, livekit_url=livekit_url)
     elif connector == "phone":
         config["phone_number"] = target
+    elif connector in ("http", "chat_endpoint"):
+        config["url"] = target
     if not chat:
         config["inbound"] = inbound
         config["target_speaks_first"] = speaks_first
-    if connector in _CONFIGURED_KINDS:
+    if connector in _CONFIGURED_KINDS or connector in ("http", "chat_endpoint"):
         config["target_system_prompt"] = prompt
     payload: dict[str, Any] = {
         "connector": connector,
@@ -423,7 +428,15 @@ def version_at_head(
     runtime = _runtime(parent)
     source = _github_source(runtime)
     assert runtime is not None
-    if head_sha.lower() == str(source.get("commit_sha") or "").lower():
+    parent_stands = trigger == Trigger.PUSH or runtime.preflight_status not in (
+        Status.FAILED,
+        Status.DISCARDED,
+    )
+    if (
+        head_sha.lower() == str(source.get("commit_sha") or "").lower()
+        and parent_stands
+    ):
+        _restart_stalled_check(parent)
         return parent, False
     at_head = {
         key: value for key, value in {**source, "commit_sha": head_sha}.items() if value
@@ -439,6 +452,10 @@ def version_at_head(
         _restart_stalled_check(existing)
         return existing, False
     first_new = next_version_number(definition.id)
+    new_digest = _code_digest(definition, at_head, head_sha)
+    unchanged = new_digest is not None and new_digest == _parent_code_digest(
+        definition, parent, runtime
+    )
     version = create_agent_version(
         definition,
         parent=parent,
@@ -446,8 +463,69 @@ def version_at_head(
         source=at_head,
         trigger=trigger,
         user=user,
+        commit_message_override=(
+            f"{trigger_label(trigger)}: No code changes from v{parent.version_number}"
+            if unchanged
+            else None
+        ),
     )
-    return version, version.version_number >= first_new
+    created = version.version_number >= first_new
+    if created:
+        _record_code_digest(
+            version, new_digest, parent.version_number if unchanged else None
+        )
+    return version, created
+
+
+def _code_digest(
+    definition: AgentDefinition, source: Mapping[str, Any], commit_sha: str
+) -> str | None:
+    from simulate.services.github_code_digest import code_digest
+
+    return code_digest(
+        organization_id=definition.organization_id,
+        workspace_id=definition.workspace_id,
+        source=source,
+        commit_sha=commit_sha,
+    )
+
+
+def _parent_code_digest(
+    definition: AgentDefinition,
+    parent: AgentVersion,
+    runtime: HarnessAgentVersionRuntime,
+) -> str | None:
+    stored = (runtime.agent_payload or {}).get("code_digest")
+    if stored:
+        return str(stored)
+    source = _github_source(runtime)
+    found = _code_digest(definition, source, str(source.get("commit_sha") or ""))
+    if found:
+        _record_code_digest(parent, found, None, keep_mark=True)
+    return found
+
+
+def _record_code_digest(
+    version: AgentVersion,
+    digest: str | None,
+    unchanged_from: int | None,
+    *,
+    keep_mark: bool = False,
+) -> None:
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=version.id
+    ).first()
+    if runtime is None:
+        return
+    payload = dict(runtime.agent_payload or {})
+    if digest:
+        payload["code_digest"] = digest
+    if not keep_mark:
+        payload.pop("no_code_changes_from", None)
+        if unchanged_from is not None:
+            payload["no_code_changes_from"] = unchanged_from
+    runtime.agent_payload = payload
+    runtime.save(update_fields=["agent_payload", "updated_at"])
 
 
 def provider_sync(
@@ -1236,6 +1314,7 @@ def move_version(
                         def_update_fields.append("observability_provider")
                 elif target_id != current_target:
                     obs_row.poll_state = {}
+                    obs_row.mark_poll_start()
                     obs_row.last_fetched_at = None
                     obs_row.save(
                         update_fields=["poll_state", "last_fetched_at", "updated_at"]
@@ -1344,7 +1423,13 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
     it is a voice provider's key, and the required names it has no value for."""
     runtime = _runtime(version)
     if runtime is None:
-        return {"names": [], "missing_required_names": [], "made_by_environment": []}
+        return {
+            "names": [],
+            "missing_required_names": [],
+            "required_choices": [],
+            "missing_required_choices": [],
+            "made_by_environment": [],
+        }
     provider_keys = version_provider_keys(runtime)
     required = {str(name) for name in runtime.required_variable_names or []}
     generated = generated_value_names(version.id)
@@ -1360,6 +1445,8 @@ def version_values(version: AgentVersion) -> dict[str, Any]:
             for name in names
         ],
         "missing_required_names": missing_required_names(runtime),
+        "required_choices": stored_choices(runtime),
+        "missing_required_choices": missing_required_choices(runtime),
         "made_by_environment": sorted(generated),
     }
 
@@ -1398,6 +1485,10 @@ def followers_to_rebuild(version: AgentVersion) -> int:
 def missing_required(version: AgentVersion) -> list[str]:
     """Names the reading lists as required that ``version`` has no value for."""
     return missing_required_names(_runtime(version))
+
+
+def missing_choices(version: AgentVersion) -> list[list[str]]:
+    return missing_required_choices(_runtime(version))
 
 
 def set_production(version: AgentVersion) -> list[Any]:
@@ -1533,6 +1624,23 @@ def set_environment_policy(
         return locked
 
 
+def unchecked_version_message(definition: AgentDefinition | None, label: str) -> str:
+    """Why the agent's version ``label``, which has no checked settings, can't be
+    built, and what makes one that can for this agent. The build preflight and the
+    creation's ``version_not_buildable`` refusal both say this. With no agent, only
+    why."""
+    unchecked = (
+        f"{label} can't be built from here: it has no checked settings to build from"
+    )
+    if definition is None:
+        return unchecked
+    if _configured_connector(definition) in _CONFIGURED_KINDS:
+        return f"{unchecked}. Add a version of the agent to make a version that can be built"
+    if _syncs_from_provider(definition):
+        return f"{unchecked}. Sync the agent to make a version that can be built"
+    return f"{unchecked}, and this agent's source can't be synced"
+
+
 def build_preflight(
     definition: AgentDefinition, version: AgentVersion | None
 ) -> dict[str, Any]:
@@ -1556,10 +1664,11 @@ def build_preflight(
     version = version or production_version(definition) or latest_version(definition)
     checks: list[dict[str, Any]] = []
 
-    def check(name: str, ok: bool, message: str) -> None:
-        checks.append(
-            {"name": name, "status": "ok" if ok else "blocked", "message": message}
+    def check(name: str, status: bool | str, message: str) -> None:
+        resolved = (
+            ("ok" if status else "blocked") if isinstance(status, bool) else status
         )
+        checks.append({"name": name, "status": resolved, "message": message})
 
     if version is None:
         check("version", False, "This agent has no version to build from yet")
@@ -1568,17 +1677,7 @@ def build_preflight(
     label = f"v{version.version_number}"
     refusal = version_build_refusal(definition.id, runtime)
     if runtime is None:
-        unchecked = (
-            f"{label} can't be built from here: it was made before agent versions"
-            " were checked"
-        )
-        if _configured_connector(definition) in _CONFIGURED_KINDS:
-            message = f"{unchecked}. Add a version of the agent to make a version that can be built"
-        elif _syncs_from_provider(definition):
-            message = f"{unchecked}. Sync the agent to make a version that can be built"
-        else:
-            message = f"{unchecked}, and this agent's source can't be synced"
-        check("version", False, message)
+        check("version", False, unchecked_version_message(definition, label))
     elif refusal == VERSION_UNOWNED:
         check(
             "version",
@@ -1587,24 +1686,50 @@ def build_preflight(
             " Agents page. Connect the agent to make a version that can be built",
         )
     else:
+        from simulate.services.harness_design_review import reading_environment
+
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
-        if ready:
+        reader = (
+            reading_environment(
+                version.id,
+                organization_id=version.organization_id,
+                workspace_id=version.workspace_id,
+            )
+            if ready
+            else None
+        )
+        if reader is not None:
+            version_status = "in_progress"
+            where = (
+                f'the environment "{reader["name"]}"'
+                if reader["name"]
+                else "another environment in your organization"
+            )
+            version_message = (
+                f"{label} is still being read for {where}."
+                " Wait for the read to finish before building."
+            )
+        elif ready:
+            version_status = "ok"
             version_message = f"{label} is ready"
         elif runtime.preflight_status == Status.PENDING:
+            version_status = "in_progress"
             version_message = f"{label} is still checking. Wait for the check to pass before building."
         elif runtime.preflight_status == Status.FAILED:
             from simulate.services.agent_version_steps import check_failure
 
             failure = check_failure(runtime)
             detail = str((failure or {}).get("message") or "").strip()
+            version_status = "blocked"
             version_message = (
                 f"{label} check failed: {detail}"
                 if detail
                 else f"{label} check failed. Fix the issue and retry the check."
             )
         else:
+            version_status = "blocked"
             version_message = f"{label} was {runtime.preflight_status}"
-        check("version", ready, version_message)
+        check("version", version_status, version_message)
     if runtime is not None:
         try:
             runtime_connection(runtime, runtime.agent_payload or {})
@@ -1690,12 +1815,12 @@ def build_preflight(
     if found_check_required(definition):
         check(
             "found_check",
-            False,
+            "pending",
             "check what we found about this agent first",
         )
     files = credential_file_names(runtime.preflight_report if runtime else None)
     return {
-        "ok": not any(one["status"] == "blocked" for one in checks),
+        "ok": all(one["status"] in ("ok", "warning") for one in checks),
         "version_id": str(version.id),
         "checks": checks,
         "invalid": rejected,

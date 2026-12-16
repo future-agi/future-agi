@@ -693,6 +693,9 @@ func (h *otlpHandler) exportDecoded(ctx context.Context, decode exportDecoder, h
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
 		return h.s.acceptedExportResponse(&prepared), false, nil
 	}
+	if check, ok := h.s.checkIngestBytes(ctx, req.Traces()); !ok {
+		return ptraceotlp.NewExportResponse(), false, h.s.rejectGRPC(usageRejection(check))
+	}
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), h.s.pricer, h.s.convertOptions())
 	if err != nil {
 		return ptraceotlp.NewExportResponse(), false, status.Error(status.Code(err), "could not convert OTLP request")
@@ -765,7 +768,7 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 
 	// Refusals that need none of the body come before any of it is read.
 	if check, ok := s.checkUsage(r.Context()); !ok {
-		s.rejectHTTP(w, ct, quotaRejection(check.Reason))
+		s.rejectHTTP(w, ct, usageRejection(check))
 		return
 	}
 	if s.heap.overLimit(time.Now()) {
@@ -825,6 +828,10 @@ func (s *Server) handleHTTPTraces(w http.ResponseWriter, r *http.Request) {
 	}
 	if prepared.routed.DroppedSpans() > 0 && req.Traces().ResourceSpans().Len() == 0 {
 		writeExportResponse(w, ct, s.acceptedExportResponse(&prepared))
+		return
+	}
+	if check, ok := s.checkIngestBytes(ctx, req.Traces()); !ok {
+		s.rejectHTTP(w, ct, usageRejection(check))
 		return
 	}
 	res, err := chexp.ConvertWithOptions(ctx, req.Traces(), s.pricer, s.convertOptions())

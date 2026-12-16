@@ -4,14 +4,17 @@ import { Box, CircularProgress, Typography } from "@mui/material";
 import PropTypes from "prop-types";
 import { useQueryClient } from "@tanstack/react-query";
 import { AgentGraph } from "src/components/AgentGraph";
-import { START_ID, END_ID } from "src/components/AgentGraph/layoutUtils";
+import { isSelectableExecutionNode } from "src/components/AgentGraph/nodeUtils";
 import NodeOutputDetail from "../AgentBuilder/RunAgentPanel/NodeOutputDetail";
 import NodeOutputListView from "../AgentBuilder/RunAgentPanel/NodeOutputListView";
 import ResizablePanels from "src/components/resizablePanels/ResizablePanels";
 import { useGetExecutionDetail } from "src/api/agent-playground/agent-playground";
 import useResolvedExecution from "../hooks/useResolvedExecution";
 import { latestStepId } from "../hooks/useResolvedExecution";
-import { EXECUTION_STATUS } from "../utils/workflowExecution";
+import {
+  EXECUTION_STATUS,
+  isNotRefusedQuery,
+} from "../utils/workflowExecution";
 
 export default function ExecutionDetailView({ graphId, executionId }) {
   const queryClient = useQueryClient();
@@ -26,6 +29,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
   const {
     nodeExecutionId: selectedNodeExecutionId,
     resolvedExecutionId,
+    resolvedRunStatus,
     listNodes,
   } = useResolvedExecution({ selectedNodeId, executionData, executionId });
 
@@ -53,7 +57,8 @@ export default function ExecutionDetailView({ graphId, executionId }) {
     }
   }, [executionData, graphId, queryClient]);
 
-  // Invalidate node-execution-detail when individual nodes reach terminal status
+  // Invalidate node-execution-detail when individual nodes reach terminal
+  // status, unless its read was refused
   useEffect(() => {
     if (!executionId || !executionData?.nodes) return;
 
@@ -78,6 +83,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
               executionId,
               nodeExecId,
             ],
+            predicate: isNotRefusedQuery,
           });
         }
       }
@@ -93,7 +99,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
   }, [listNodes, selectedNodeId, selectedNodeExecutionId]);
 
   const handleGraphNodeClick = useCallback((_event, node) => {
-    if (node.id === START_ID || node.id === END_ID) return;
+    if (!isSelectableExecutionNode(node)) return;
     pickedRef.current = true;
     setSelectedNodeId(node.id);
   }, []);
@@ -187,6 +193,7 @@ export default function ExecutionDetailView({ graphId, executionId }) {
               <NodeOutputDetail
                 executionId={resolvedExecutionId}
                 nodeExecutionId={selectedNodeExecutionId}
+                runStatus={resolvedRunStatus}
               />
             </Box>
           </Box>

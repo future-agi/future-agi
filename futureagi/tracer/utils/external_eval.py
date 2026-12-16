@@ -4,6 +4,7 @@ import structlog
 
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
+from model_hub.utils.eval_usage_log_config import merge_under_server_fields
 from model_hub.views.eval_runner import EvaluationRunner
 from sdk.utils.helpers import (
     _emit_jev_usage,
@@ -60,8 +61,19 @@ def _log_and_deduct_cost_for_external_eval(
     emit_usage: bool = True,
     eval_template=None,
 ):
-    log_config = dict(config.config or {})
-    log_config["is_futureagi_eval"] = is_futureagi_eval
+    # The row's settings come from the SDK caller. They are copied without the
+    # run location keys (trace_id, project_id), which are written by the
+    # server; the keys built here are written over them, so a setting with the
+    # same name does not replace the value built here. Settings named like
+    # keys the usage log reads (dataset_id for the eval dataset column,
+    # reference_id for the row's reference, input_tokens for its token count
+    # and cost, mappings for its audio check) are not recorded: this run
+    # builds none of them. Every other setting is kept.
+    log_config = merge_under_server_fields(
+        {"is_futureagi_eval": is_futureagi_eval, "source": "tracer"},
+        config.config,
+        server_only_keys=("dataset_id", "reference_id", "input_tokens", "mappings"),
+    )
 
     template_for_billing = (
         eval_template if eval_template is not None else config.eval_template
@@ -399,7 +411,8 @@ def run_external_eval_config(config_id):
         _execute_evaluation_on_external_platform(config)
 
         config.status = StatusChoices.COMPLETED
-        config.save(update_fields=["status", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(update_fields=["status", "credentials", "updated_at"])
         logger.info(f"Successfully processed external eval config: {config.id}")
 
     except Exception as e:
@@ -408,7 +421,10 @@ def run_external_eval_config(config_id):
         logger.exception(f"Failed to process external eval config {config.id}: {e}")
         config.status = StatusChoices.FAILED
         config.error_message = jev_error_message(e) or str(e)
-        config.save(update_fields=["status", "error_message", "updated_at"])
+        config.credentials = ExternalEvalConfig.scrub_credentials(config.credentials)
+        config.save(
+            update_fields=["status", "error_message", "credentials", "updated_at"]
+        )
 
 
 def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
@@ -423,15 +439,16 @@ def _send_eval_result(config: ExternalEvalConfig, value: str, reason: str):
 def _send_langfuse_eval_result(config: ExternalEvalConfig, value, reason: str):
     from langfuse import Langfuse  # lazy
 
+    creds = config.get_decrypted_credentials()
     langfuse = Langfuse(
-        secret_key=config.credentials.get("langfuse_secret_key"),
-        public_key=config.credentials.get("langfuse_public_key"),
-        host=config.credentials.get("langfuse_host"),
+        secret_key=creds.get("langfuse_secret_key"),
+        public_key=creds.get("langfuse_public_key"),
+        host=creds.get("langfuse_host"),
     )
 
     langfuse.create_score(
-        trace_id=str(config.credentials.get("trace_id")),
-        observation_id=str(config.credentials.get("span_id")),
+        trace_id=str(creds.get("trace_id")),
+        observation_id=str(creds.get("span_id")),
         name=config.name,
         value=_process_results_langfuse(value),
         comment=reason,

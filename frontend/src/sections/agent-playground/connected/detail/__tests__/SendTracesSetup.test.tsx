@@ -2,7 +2,7 @@ import PropTypes from "prop-types";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "src/utils/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "src/utils/test-utils";
 import axios from "src/utils/axios";
 import {
   AUTO_TRACER_LANGUAGES,
@@ -11,6 +11,7 @@ import {
   mapObserveProjectOptions,
   nextAvailableSlug,
   observeSlugOf,
+  shellQuote,
   simulationTracesCopy,
 } from "../autoTracerCatalog";
 import LinkTracingProjectPanel from "../LinkTracingProjectPanel";
@@ -18,6 +19,34 @@ import SendTracesSetup from "../SendTracesSetup";
 
 const mockDraftPrAvailable = vi.hoisted(() => ({ value: false }));
 const mockDraftPrMutate = vi.fn();
+const mockSdkUrls = vi.hoisted(() => ({
+  value: null as { apiUrl: string; tracesUrl?: string | null } | null,
+}));
+const mockInstallWindow = vi.hoisted(() => ({
+  open: vi.fn(),
+  focus: vi.fn(),
+  dismiss: vi.fn(),
+  status: "idle" as
+    | "idle"
+    | "waiting"
+    | "checking"
+    | "blocked"
+    | "closed"
+    | "error",
+  error: null as string | null,
+  onFinished: undefined as ((outcome?: string) => void) | undefined,
+}));
+
+vi.mock("src/hooks/useSdkUrls", () => ({
+  useSdkUrls: () => mockSdkUrls.value,
+}));
+
+vi.mock("src/sections/settings/integrations/useGitHubInstallWindow", () => ({
+  default: (opts: { onFinished?: (outcome?: string) => void } = {}) => {
+    mockInstallWindow.onFinished = opts.onFinished;
+    return mockInstallWindow;
+  },
+}));
 
 vi.mock("src/api/agents/agentDetail", async (importOriginal) => {
   const actual =
@@ -87,7 +116,14 @@ const renderSetup = (props = {}) => {
 
 beforeEach(() => {
   mockDraftPrAvailable.value = false;
+  mockSdkUrls.value = null;
   mockDraftPrMutate.mockReset();
+  mockInstallWindow.open.mockReset();
+  mockInstallWindow.focus.mockReset();
+  mockInstallWindow.dismiss.mockReset();
+  mockInstallWindow.status = "idle";
+  mockInstallWindow.error = null;
+  mockInstallWindow.onFinished = undefined;
   enqueueSnackbar.mockReset();
   vi.mocked(axios.get).mockReset();
   vi.mocked(axios.get).mockResolvedValue({ data: { result: SDK_PAYLOAD } });
@@ -167,7 +203,7 @@ describe("autoTracerCatalog helpers", () => {
     );
     expect(snippets.keys).not.toContain("\ninjected");
     expect(snippets.install).toBe(
-      "pip install fi-instrumentation-otel 'pkg;evil'",
+      `pip install -U "fi-instrumentation-otel>=1.5.0" 'pkg;evil'`,
     );
     expect(snippets.start).toBe("fi-instrument python 'run$(id).py'");
 
@@ -176,6 +212,70 @@ describe("autoTracerCatalog helpers", () => {
       JSON.stringify("bot\"$(whoami)`id`;rm -rf /'xinjected"),
     );
     expect(prompt).not.toContain("\ninjected");
+  });
+
+  it("names a self-hosted install's API and collector in every language's keys and in the prompt", () => {
+    const sdkUrls = {
+      apiUrl: "https://fi.acme.test",
+      tracesUrl: "https://otlp.acme.test",
+    };
+    for (const { value } of AUTO_TRACER_LANGUAGES) {
+      const { keys } = autoTracerSnippets({ language: value, sdkUrls });
+      expect(keys).toContain("export FI_BASE_URL='https://fi.acme.test'");
+      expect(keys).toContain("export FI_TRACES_URL='https://otlp.acme.test'");
+    }
+    const snippets = autoTracerSnippets({ sdkUrls });
+    expect(codingAgentPrompt({ project: "bot", snippets, sdkUrls })).toContain(
+      'Set FI_BASE_URL to "https://fi.acme.test" and FI_TRACES_URL to "https://otlp.acme.test"',
+    );
+  });
+
+  it("leaves the URLs out on Cloud, where traceAI's default is right", () => {
+    const snippets = autoTracerSnippets({ language: "node" });
+    expect(snippets.keys).not.toMatch(/FI_BASE_URL|FI_TRACES_URL/);
+    expect(codingAgentPrompt({ project: "bot", snippets })).not.toMatch(
+      /FI_BASE_URL|FI_TRACES_URL/,
+    );
+  });
+
+  it("emits FI_BASE_URL without FI_TRACES_URL on non-prod cloud when collector is absent", () => {
+    const sdkUrls = { apiUrl: "https://dev.api.futureagi.com", tracesUrl: "" };
+    const snippets = autoTracerSnippets({
+      language: "python",
+      project: "bot",
+      instrumentorPackages: [
+        "traceAI-langchain",
+        "traceAI-anthropic",
+        "traceAI-langchain",
+      ],
+      entry: "src/agent.py",
+      sdkUrls,
+    });
+    expect(snippets.install).toBe(
+      'pip install -U "fi-instrumentation-otel>=1.5.0" traceAI-langchain traceAI-anthropic',
+    );
+    expect(snippets.start).toBe("fi-instrument python src/agent.py");
+    expect(snippets.keys).toContain(
+      "export FI_BASE_URL='https://dev.api.futureagi.com'",
+    );
+    expect(snippets.keys).not.toContain("FI_TRACES_URL");
+
+    const prompt = codingAgentPrompt({ project: "bot", snippets, sdkUrls });
+    expect(prompt).toContain(
+      'Set FI_BASE_URL to "https://dev.api.futureagi.com", this Future AGI install\'s API URL.',
+    );
+    expect(prompt).not.toContain("FI_TRACES_URL");
+
+    const nodeSnippets = autoTracerSnippets({
+      language: "node",
+      entry: "src/server.ts",
+    });
+    expect(nodeSnippets.startNote).toContain(
+      "node --import @traceai/auto/register src/server.ts",
+    );
+    expect(shellQuote("-evil")).toBe("'-evil'");
+    expect(shellQuote("--index-url")).toBe("'--index-url'");
+    expect(shellQuote("traceAI-langchain")).toBe("traceAI-langchain");
   });
 });
 
@@ -196,9 +296,12 @@ describe("SendTracesSetup", () => {
 
     const setup = screen.getByTestId("send-traces-setup");
     // Python (default)
-    expect(setup).toHaveTextContent("pip install fi-instrumentation-otel");
+    expect(setup).toHaveTextContent(
+      'pip install -U "fi-instrumentation-otel>=1.5.0"',
+    );
     expect(setup).toHaveTextContent("export FI_PROJECT_NAME='refund-bot'");
     expect(setup).toHaveTextContent("fi-instrument python app.py");
+    expect(setup).not.toHaveTextContent("FI_BASE_URL");
 
     // Node.js
     fireEvent.click(screen.getByRole("button", { name: "Node.js" }));
@@ -228,6 +331,22 @@ describe("SendTracesSetup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ruby" }));
     expect(setup).toHaveTextContent("gem 'traceai-auto'");
     expect(setup).toHaveTextContent("-rtraceai/auto");
+  });
+
+  it("shows a self-hosted install's API and collector in the keys step", () => {
+    mockSdkUrls.value = {
+      apiUrl: "https://fi.acme.test",
+      tracesUrl: "https://otlp.acme.test",
+    };
+    renderSetup();
+
+    const setup = screen.getByTestId("send-traces-setup");
+    expect(setup).toHaveTextContent(
+      "export FI_BASE_URL='https://fi.acme.test'",
+    );
+    expect(setup).toHaveTextContent(
+      "export FI_TRACES_URL='https://otlp.acme.test'",
+    );
   });
 
   it("copies a coding-agent prompt and toggles its preview", async () => {
@@ -337,5 +456,242 @@ describe("SendTracesSetup", () => {
     expect(
       screen.queryByRole("button", { name: /Open a draft pull request/i }),
     ).toBeNull();
+  });
+
+  it("uses detected entry, instrumentor packages, and FI_BASE_URL-only dev URLs", () => {
+    mockSdkUrls.value = {
+      apiUrl: "https://dev.api.futureagi.com",
+      tracesUrl: "",
+    };
+    renderSetup({
+      entry: "bot/main.py",
+      instrumentorPackages: ["traceAI-langchain", "traceAI-openai"],
+    });
+
+    const setup = screen.getByTestId("send-traces-setup");
+    expect(setup).toHaveTextContent(
+      'pip install -U "fi-instrumentation-otel>=1.5.0" traceAI-langchain traceAI-openai',
+    );
+    expect(setup).toHaveTextContent("fi-instrument python bot/main.py");
+    expect(setup).toHaveTextContent(
+      "export FI_BASE_URL='https://dev.api.futureagi.com'",
+    );
+    expect(setup).not.toHaveTextContent("FI_TRACES_URL");
+  });
+
+  it("opens stated GitHub install flow on read-only repos, respects canEdit, and refreshes agent detail", async () => {
+    mockDraftPrAvailable.value = true;
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    const renderWithClient = (props = {}) =>
+      render(
+        <QueryClientProvider client={client}>
+          <SendTracesSetup
+            projectName="refund-bot"
+            agentId="a-1"
+            agentKind="source"
+            source="github"
+            canEdit
+            hasLinkedProject
+            {...props}
+          />
+        </QueryClientProvider>,
+      );
+
+    const configuredView = renderWithClient({
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+    expect(
+      screen.queryByRole("button", { name: /Open a draft pull request/i }),
+    ).toBeNull();
+    expect(screen.getByTestId("tracing-draft-pr-row")).toHaveTextContent(
+      "read-only here",
+    );
+    const installButton = screen.getByRole("button", {
+      name: "Install GitHub App",
+    });
+    expect(installButton).toBeEnabled();
+    fireEvent.click(installButton);
+    expect(mockInstallWindow.open).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      mockInstallWindow.onFinished?.("connected");
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["agents", "detail", "a-1"],
+    });
+    configuredView.unmount();
+
+    const viewerConfigured = renderWithClient({
+      canEdit: false,
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+    expect(
+      screen.getByRole("button", { name: "Install GitHub App" }),
+    ).toBeDisabled();
+    viewerConfigured.unmount();
+
+    const unconfiguredEditable = renderWithClient({
+      githubWriteAccess: false,
+      githubAppConfigured: false,
+    });
+    expect(
+      screen.getByRole("link", { name: "Open Integrations" }),
+    ).toHaveAttribute("href", "/dashboard/settings/integrations");
+    unconfiguredEditable.unmount();
+
+    renderWithClient({
+      canEdit: false,
+      githubWriteAccess: false,
+      githubAppConfigured: false,
+    });
+    expect(
+      screen.getByRole("button", { name: "Open Integrations" }),
+    ).toBeDisabled();
+    invalidateSpy.mockRestore();
+  });
+
+  it("shows popup-blocked fallback and install action only on missing-access PR errors", async () => {
+    mockDraftPrAvailable.value = true;
+    mockInstallWindow.status = "blocked";
+    const blockedView = renderSetup({
+      githubWriteAccess: false,
+      githubAppConfigured: true,
+    });
+    expect(
+      screen.getByText(/browser blocked the GitHub window/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Open Integrations" }),
+    ).toHaveAttribute(
+      "href",
+      "/dashboard/settings/integrations?platform=github",
+    );
+    blockedView.unmount();
+
+    mockInstallWindow.status = "idle";
+    renderSetup({
+      githubWriteAccess: true,
+      githubAppConfigured: true,
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open a draft pull request" }),
+    );
+    await act(async () => {
+      mockDraftPrMutate.mock.calls[0][1].onError({
+        statusCode: 403,
+        code: "tracing_pr_github_no_write_access",
+        message: "The Future AGI GitHub App does not have write permission.",
+      });
+    });
+    expect(
+      await screen.findByText(
+        "The Future AGI GitHub App does not have write permission.",
+      ),
+    ).toBeInTheDocument();
+    const updateBtn = screen.getByRole("button", {
+      name: "Install / update GitHub App",
+    });
+    fireEvent.click(updateBtn);
+    expect(mockInstallWindow.open).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open a draft pull request" }),
+    );
+    await act(async () => {
+      mockDraftPrMutate.mock.calls[1][1].onError({
+        statusCode: 429,
+        code: "tracing_pr_github_rate_limited",
+        message: "GitHub is rate-limiting the Future AGI GitHub App.",
+      });
+    });
+    expect(
+      await screen.findByText(
+        "GitHub is rate-limiting the Future AGI GitHub App.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Install \/ update GitHub App/i }),
+    ).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open a draft pull request" }),
+    );
+    await act(async () => {
+      mockDraftPrMutate.mock.calls[2][1].onError({
+        statusCode: 409,
+        code: "tracing_pr_already_configured",
+        message: "Repository already contains tracing config.",
+      });
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("Repository already contains tracing config."),
+      ).toBeInTheDocument(),
+    );
+    expect(
+      screen.queryByRole("button", { name: /Install \/ update GitHub App/i }),
+    ).toBeNull();
+  });
+
+  it("resets language selection and expandable panels when agentId changes", async () => {
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const view = render(
+      <QueryClientProvider client={client}>
+        <SendTracesSetup
+          projectName="refund-bot"
+          agentId="a-1"
+          agentKind="source"
+          source="github"
+          entry="bot.py"
+          canEdit
+          hasLinkedProject
+        />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    expect(screen.getByTestId("send-traces-setup")).toHaveTextContent("go get");
+
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    expect(
+      screen.getByTestId("coding-agent-prompt-preview"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Set it up in code instead/i }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("setup-in-code-instead")).toBeInTheDocument(),
+    );
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <SendTracesSetup
+          projectName="node-bot"
+          agentId="a-2"
+          agentKind="source"
+          source="github"
+          entry="server.ts"
+          canEdit
+          hasLinkedProject
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("send-traces-setup")).toHaveTextContent(
+        "npm install @traceai/auto",
+      );
+      expect(screen.queryByTestId("coding-agent-prompt-preview")).toBeNull();
+      expect(screen.queryByTestId("setup-in-code-instead")).toBeNull();
+    });
   });
 });

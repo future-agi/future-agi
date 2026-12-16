@@ -219,9 +219,10 @@ func TestProbeRawStreamTerminalMatrix(t *testing.T) {
 					// One prior recovery success makes accidental neutral-as-success observable.
 					prior, _ := cb.Acquire()
 					prior.Complete(context.Background(), nil)
+					okText := "ok"
 					chunks := make(chan models.StreamChunk, 1)
 					errs := make(chan error, 1)
-					chunks <- models.StreamChunk{ID: "synthetic", Model: "m", Choices: []models.StreamChoice{{}}}
+					chunks <- models.StreamChunk{ID: "synthetic", Model: "m", Choices: []models.StreamChoice{{Delta: models.Delta{Content: &okText}}}}
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
 					var deadlineCancel context.CancelFunc
@@ -316,6 +317,7 @@ func TestProbeModelFallbackCancellationAndProvenance(t *testing.T) {
 				cancel()
 			}
 			calls := 0
+			fixFallbackRoute(rc)
 			err := h.callModelFallbacks(ctx, rc, nil, rc.Request.Model, first, true, func(providers.Provider) error {
 				calls++
 				if mode == "between" {
@@ -425,7 +427,8 @@ func TestDirectBreakerAdmissionCompatibility(t *testing.T) {
 					openReconciliationBreaker(t, cb)
 					p.stream = func(context.Context) (<-chan models.StreamChunk, <-chan error) {
 						chunks := make(chan models.StreamChunk, 1)
-						chunks <- models.StreamChunk{Model: "m", Choices: []models.StreamChoice{{}}}
+						okText := "ok"
+						chunks <- models.StreamChunk{Model: "m", Choices: []models.StreamChoice{{Delta: models.Delta{Content: &okText}}}}
 						close(chunks)
 						return chunks, nil
 					}
@@ -464,6 +467,7 @@ func TestDirectBreakerAdmissionCompatibility(t *testing.T) {
 func TestProbeModelFallbackStopsAtInspectionRejection(t *testing.T) {
 	h, _ := reconciliationHandler(t)
 	rc := reconciliationRC(t)
+	fixFallbackRoute(rc)
 	h.modelFallbacks.Store(routing.NewModelFallbacks(map[string][]string{"m": {"fallback", "m"}}))
 	rejected := models.ErrServiceUnavailable("synthetic inspection refusal")
 	calls := 0

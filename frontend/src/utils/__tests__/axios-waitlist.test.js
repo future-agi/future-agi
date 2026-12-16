@@ -14,6 +14,7 @@ vi.mock("src/auth/context/jwt/utils", () => ({
   getIsRefreshing: () => false,
   getRefreshToken: () => "synthetic-refresh",
   getRememberMe: () => false,
+  hasRefreshCredential: () => true,
   processQueue: vi.fn(),
   refreshTokenRequest: vi.fn(),
   setIsRefreshing: vi.fn(),

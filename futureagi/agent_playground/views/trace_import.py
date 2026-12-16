@@ -15,7 +15,6 @@ from agent_playground.serializers.trace_import import (
 from agent_playground.services.trace_to_graph import convert_trace_to_graph
 from tfc.utils.api_contracts import validated_request
 from tfc.utils.general_methods import GeneralMethods
-from tracer.models.project import Project
 from tracer.models.trace import Trace
 from tracer.services.clickhouse.v2.trace_detail_reads import TraceDetailReadUnavailable
 
@@ -26,8 +25,9 @@ def _resolve_trace(request, trace_id: str, project_id) -> Trace | None:
     """The trace as trace detail resolves it, or ``None`` outside the caller's scope.
 
     Collector traces live only in ClickHouse. The caller's projects come from
-    Postgres (org plus workspace scope, optionally pinned to ``project_id``);
-    among them the newest live copy of the trace wins
+    Postgres: the projects of the request's workspace, read again with the
+    caller's current access to it (``request_authority``), optionally pinned
+    to ``project_id``. Among them the newest live copy of the trace wins
     (``query_builders/trace_detail.py`` and ``read_trace_detail``). A scope
     larger than trace detail's cap is refused, as trace detail refuses it,
     rather than searched in part.
@@ -37,12 +37,9 @@ def _resolve_trace(request, trace_id: str, project_id) -> Trace | None:
     from tracer.services.clickhouse.v2.trace_detail_reads import (
         _MAX_ACCESSIBLE_PROJECTS,
     )
-    from tracer.views.trace import _project_workspace_scope_q
+    from tracer.utils.request_authority import project_queryset_for_request
 
-    project_manager = getattr(Project, "no_workspace_objects", Project.objects)
-    project_scope = project_manager.filter(
-        _project_workspace_scope_q(request, project_prefix="")
-    )
+    project_scope = project_queryset_for_request(request)
     if project_id:
         project_scope = project_scope.filter(id=project_id)
     project_ids = project_scope.values_list("id", flat=True)

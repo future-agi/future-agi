@@ -128,10 +128,12 @@ def test_api_key_cannot_list_passkeys(api_client, user, organization, workspace)
 
 @pytest.mark.integration
 @pytest.mark.django_db
-def test_a_signed_in_person_still_reaches_passkey_registration(api_client, user):
-    api_client.force_authenticate(user=user)
-
-    response = api_client.post("/accounts/passkey/register/options/", {}, format="json")
+def test_a_signed_in_person_still_reaches_passkey_registration(signed_in_client):
+    # The person's own sign-in: a forced login is how a connected app's call
+    # arrives, and passkey registration refuses that too.
+    response = signed_in_client.post(
+        "/accounts/passkey/register/options/", {}, format="json"
+    )
 
     assert REFUSAL_CODE not in response.content.decode()
     assert response.status_code != status.HTTP_403_FORBIDDEN

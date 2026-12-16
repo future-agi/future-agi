@@ -26,7 +26,7 @@ PACKAGE_JSON = "typescript/futureagi/package.json"
 # release-please uses this head in every repository, so the SDK has its own,
 # unrelated pending release branch of the same name.
 RELEASE_HEAD = re.compile(r"release-please--\S+")
-POINTER = re.compile(r"release/dev-[0-9a-f]{9}")
+POINTER = re.compile(r"release/dev-[0-9a-f]{9}|release/v[0-9]+\.[0-9]+")
 Mode = Literal["named", "explicit", "pinned"]
 Probe = Callable[[str, Mode], tuple[str, list[str]] | None]
 
@@ -74,7 +74,8 @@ def automatic_candidates(head: str, base: str, pointer: str) -> list[tuple[str, 
         return [(pointer, "explicit")]
     if pointer:
         raise ResolutionError("A release pointer applies only to a release-please pull request into main")
-    named = [ref for ref in (head, base, "dev", "main") if ref and not RELEASE_HEAD.fullmatch(ref)]
+    order = (head, "dev", base, "main") if (head == "pre-prod" and base == "main") else (head, base, "dev", "main")
+    named = [ref for ref in order if ref and not RELEASE_HEAD.fullmatch(ref)]
     return [(ref, "named") for ref in named] + [(BOOTSTRAP_REF, "pinned")]
 
 

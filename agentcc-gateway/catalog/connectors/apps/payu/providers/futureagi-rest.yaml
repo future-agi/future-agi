@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "payu"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/payu/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "PayU API key"
+      help: "API credential from your PayU developer settings."
+      helpUrl: "https://developers.payu.com/europe/docs/get-started/integration-overview/"
+  verify:
+    tool: "list_payu_orders"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.payu.com/europe/docs/get-started/integration-overview/"
+    format: "openapi-3"
+    sha256: "a05f54df6b6bafc2290dc61b606075fe10f7cc07193691e4fd667a48b45db5ef"
+    licence: "Vendor API specification at payu.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.payu.com/europe/docs/get-started/integration-overview/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

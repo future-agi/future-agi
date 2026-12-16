@@ -104,6 +104,30 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
   fi
 }
 
+# Whether a running container of compose project $2 publishes host port $1.
+# Docker prints each mapping as [ADDR:]HOST->CONTAINER/proto, and folds
+# adjacent ports into one range, so the collector's pair shows as
+# 127.0.0.1:4317-4318->4317-4318/tcp. Match the port inside a range too, or a
+# re-run takes its own collector for a foreign process and moves it.
+held_by_project() { # port, project
+  docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null \
+    | awk -F'\t' -v port="$1" -v proj="$2" '
+        index($1, proj "-") == 1 {
+          n = split($2, maps, /, */)
+          for (k = 1; k <= n; k++) {
+            arrow = index(maps[k], "->")
+            if (!arrow) continue
+            host = substr(maps[k], 1, arrow - 1)
+            sub(/.*:/, "", host)
+            lo = host; hi = host
+            if (split(host, r, "-") == 2) { lo = r[1]; hi = r[2] }
+            if (lo ~ /^[0-9]+$/ && hi ~ /^[0-9]+$/ &&
+                port + 0 >= lo + 0 && port + 0 <= hi + 0) found = 1
+          }
+        }
+        END { exit !found }'
+}
+
 # Catch host-port collisions BEFORE the slow docker compose up. Without this,
 # compose retries 3× on what's actually a structural conflict. A taken port
 # gets a free one in .env, asked for unless non-interactive; the run stops
@@ -111,7 +135,7 @@ stack_ports() { # distributed (0|1), COMPOSE_PROFILES
 check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
   local distributed="$1" project="$2" non_interactive="$3"
   local entry i j var port holder suggestion apply answer host_api c
-  local -a port_vars=() port_values=() unresolved=()
+  local -a port_vars=() port_values=() unresolved=() moved=()
 
   # Every var's port, as configured and then as switched below.
   while IFS= read -r entry; do
@@ -147,10 +171,7 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
       # of bin/install on the same project are fine. Anything else collides.
       # Ask Docker rather than trusting the holder's process name: Colima
       # forwards published ports through `ssh`, not docker-proxy.
-      if docker ps --format '{{.Names}}\t{{.Ports}}' 2>/dev/null \
-           | awk -v p=":$port->" -v proj="^${project}-" \
-                '$0 ~ p && $1 ~ proj' \
-           | grep -q .; then
+      if held_by_project "$port" "$project"; then
         ok "  $var=$port  (held by this project's container — fine)"
         continue
       fi
@@ -185,6 +206,7 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
     if (( apply == 1 )); then
       set_env_var "$var" "$suggestion"
       port_values[i]="$suggestion"
+      moved+=("$var: $port → $suggestion")
       ok "  $var=$suggestion  written to .env"
       # Keep VITE_HOST_API in sync when BACKEND_PORT moves: the UI calls the
       # API there, http://localhost:8000 when it is unset. A URL naming another
@@ -200,6 +222,22 @@ check_host_ports() { # distributed (0|1), project, non_interactive (0|1)
       unresolved+=("$var=$port  ←  $holder")
     fi
   done
+
+  # A moved port is one clients may have been pointed at (the OTLP ports in
+  # particular), so name each new port where it cannot be missed.
+  if (( ${#moved[@]} > 0 )); then
+    say ""
+    warn "  ${BOLD}Host ports moved${RESET} (saved in .env). Anything that connects to the old port must use the new one:"
+    for c in "${moved[@]}"; do say "    • $c"; done
+    case " ${moved[*]}" in
+      *" FI_COLLECTOR_OTLP_"*)
+        say "    Apps sending traces over OTLP (traceAI, OpenTelemetry exporters) to"
+        say "    the old collector port lose them until they use the new port."
+        ;;
+    esac
+    say "  To keep the documented ports, free them, remove these vars from .env"
+    say "  and re-run ${BOLD}./bin/install${RESET}."
+  fi
 
   if (( ${#unresolved[@]} > 0 )); then
     say ""

@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "ch-robinson"
+version: "1.0.0"
+name: "C.H. Robinson Navisphere"
+description: "Rate, book, and track multimodal freight and customs documents on C.H. Robinson Navisphere."
+vendor:
+  name: "C.H. Robinson"
+  domains:
+    - "chrobinson.com"
+    - "navisphere.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "freight"
+  - "third-party-logistics"
+  - "multimodal"
+tags:
+  - "navisphere"
+  - "ltl"
+  - "truckload"
+  - "customs"
+docsUrl: "https://developer.chrobinson.com/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.chrobinson.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

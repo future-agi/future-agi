@@ -130,7 +130,19 @@ class MemoryClient:
                 " ".join(cdc._key(clauses.get("PRIMARY", clauses["ORDER"]))),
                 ddl,
             )
-            cols = {n: (" ".join(t), k, " ".join(e)) for n, (t, k, e) in parsed.items()}
+
+            def _fmt(tokens):
+                return " ".join(
+                    f"`{token}`"
+                    if "." in token
+                    and len(token) > 1
+                    and not token.startswith("'")
+                    and not token.replace(".", "", 1).isdigit()
+                    else token
+                    for token in tokens
+                )
+
+            cols = {n: (_fmt(t), k, _fmt(e)) for n, (t, k, e) in parsed.items()}
         self.tables[name], self.columns[name] = row, cols
         self.data[name] = False
 
@@ -202,6 +214,15 @@ class MemoryClient:
 
     def command(self, sql):
         self.events.append(("command", sql))
+        upgrade_stmts = native.native_spans_upgrade_statements(DATABASE)
+        if sql in upgrade_stmts:
+            assert "spans" in self.tables
+            if sql == upgrade_stmts[1]:
+                full_cols, _, _ = cdc._table(self.definitions["spans"])
+                for col in ("environment", "release"):
+                    t, k, e = full_cols[col]
+                    self.columns["spans"][col] = (" ".join(t), k, " ".join(e))
+            return
         name = next(n for n, ddl in self.definitions.items() if ddl == sql)
         assert sql.startswith(
             (
@@ -225,6 +246,14 @@ def test_default_manifest_final_fields_and_order():
     assert "attributes_extra String DEFAULT '{}' CODEC(ZSTD(3))" in definitions["spans"]
     assert columns["max_tokens"][0] == ("Nullable", "(", "Int32", ")")
     assert columns["_peerdb_is_deleted"] == (("UInt8",), "ALIAS", ("is_deleted",))
+    assert columns["environment"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
+    assert columns["release"][:2] == (
+        ("LowCardinality", "(", "String", ")"),
+        "DEFAULT",
+    )
     assert f"'{DATABASE}.trace_dict'" in definitions["spans"]
     assert set(indexes) >= {
         "idx_trace_name",
@@ -232,6 +261,8 @@ def test_default_manifest_final_fields_and_order():
         "idx_attrs_num_values",
         "idx_attrs_str_ngram",
         "auto_minmax_index_created_at",
+        "idx_environment",
+        "idx_release",
     }
     assert "storage_policy" in clauses["SETTINGS"]
     for name in (
@@ -309,6 +340,60 @@ def test_each_existing_object_is_inspect_only(name):
     before = copy.deepcopy(client.tables[name])
     assert native.inspect_native(client, database=DATABASE) == ()
     assert client.tables[name] == before and not client.writes
+
+
+def test_retained_pre_039_spans_with_028_defaults_is_inspect_only():
+    # A spans table bootstrapped before 039 keeps the 028 constant defaults:
+    # nothing on the native path ALTERs it, so the upgrade Job must accept it.
+    client = MemoryClient(complete=True)
+    client.columns["spans"]["environment"] = (
+        "LowCardinality(String)",
+        "DEFAULT",
+        "'default'",
+    )
+    client.columns["spans"]["release"] = ("LowCardinality(String)", "DEFAULT", "''")
+    client.data["spans"] = True
+    assert native.inspect_native(client, database=DATABASE) == ()
+    assert native.bootstrap_native(client, database=DATABASE) == ()
+    assert not client.writes
+
+
+def test_retained_pre_028_spans_upgrades_environment_and_release_with_039():
+    client = MemoryClient(complete=True)
+    del client.columns["spans"]["environment"]
+    del client.columns["spans"]["release"]
+    client.data["spans"] = True
+
+    assert native.inspect_native(client, database=DATABASE) == (
+        "spans.environment",
+        "spans.release",
+    )
+    assert not client.writes
+
+    created = native.bootstrap_native(client, database=DATABASE)
+    assert created == ("spans.environment", "spans.release")
+    assert client.writes == list(native.native_spans_upgrade_statements(DATABASE))
+    assert native.inspect_native(client, database=DATABASE) == ()
+    assert native.bootstrap_native(client, database=DATABASE) == ()
+    assert len(client.writes) == 4
+
+
+@pytest.mark.parametrize(
+    "column,shape",
+    [
+        ("environment", ("LowCardinality(String)", "DEFAULT", "'prod'")),
+        ("environment", ("String", "DEFAULT", "'default'")),
+        ("environment", ("LowCardinality(String)", "MATERIALIZED", "'default'")),
+        ("release", ("LowCardinality(String)", "DEFAULT", "'default'")),
+        ("release", ("LowCardinality(String)", "", "")),
+    ],
+)
+def test_other_environment_release_shapes_still_fail_inspection(column, shape):
+    client = MemoryClient(complete=True)
+    client.columns["spans"][column] = shape
+    with pytest.raises(native.NativeBootstrapError):
+        native.bootstrap_native(client, database=DATABASE)
+    assert not client.writes
 
 
 @pytest.mark.parametrize(

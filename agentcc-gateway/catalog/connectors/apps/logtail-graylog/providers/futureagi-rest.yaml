@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "logtail-graylog"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/logtail-graylog/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Basic "
+      secret: true
+      label: "Graylog API key"
+      help: "API credential from your Graylog developer settings."
+      helpUrl: "https://go2docs.graylog.org/current/setting_up_graylog/rest_api.html"
+  verify:
+    tool: "list_gl_streams"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://go2docs.graylog.org/current/setting_up_graylog/rest_api.html"
+    format: "openapi-3"
+    sha256: "45922c7b0a6a041f51ebafd52a354fe645bff6c6cd267db6a219e356185b801c"
+    licence: "Vendor API specification at graylog.org"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://go2docs.graylog.org/current/setting_up_graylog/rest_api.html"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

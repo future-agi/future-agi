@@ -286,6 +286,20 @@ INTERACTIVE_READ_SETTING_SPECS = {
             ),
             ("EXACT_GRAPH_TRACE_CLASSIFIER_MAX_THREADS", 8, 1, 32),
             ("EXACT_GRAPH_SESSION_READ_MAX_THREADS", 4, 1, 32),
+            # Row cap of the one Sessions graph statement that sums every live
+            # member span's usage (cost/token charts). The largest valid window
+            # on record is 207,479,677 physical rows over twelve months: one
+            # full read of it fits, repeated or wider reads fail the refresh.
+            (
+                "EXACT_GRAPH_SESSION_MEMBER_MAX_ROWS_TO_READ",
+                250_000_000,
+                1_000_000,
+                2_000_000_000,
+            ),
+            # Server execution cap of that statement, kept strictly below
+            # GRAPH_BACKGROUND_WALL_MS; it also sizes the statement's
+            # single-flight slot.
+            ("EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS", 60_000, 1_000, 120_000),
             (
                 "INTERACTIVE_READ_DEFAULT_MAX_RESPONSE_UNITS",
                 2 * 1024**2,
@@ -777,7 +791,8 @@ INTERACTIVE_READ_SETTING_SPECS = {
                 8 * 1024**2,
             ),
             ("EVAL_TASK_ROOT_JSON_PREFLIGHT_UNITS", 1024**2, 64 * 1024, 16 * 1024**2),
-            ("EVAL_TASK_USAGE_MAX_CHART_POINTS", 367, 1, 3_660),
+            # The longest custom range, 366 days and 1 hour, can touch 368 UTC days.
+            ("EVAL_TASK_USAGE_MAX_CHART_POINTS", 368, 1, 3_660),
             ("EVAL_TASK_USAGE_AGGREGATION_ROW_LIMIT", 5_000, 1, 100_000),
             ("EVAL_TASK_ERROR_GROUPS_LIMIT", 50, 1, 1_000),
             ("EVAL_TASK_WARNING_GROUPS_LIMIT", 20, 1, 1_000),
@@ -1144,6 +1159,13 @@ def validate_interactive_read_settings(values: Mapping[str, Numeric]) -> None:
         values["CLICKHOUSE_REVIEWED_READ_TIMEOUT_CEILING_MS"],
         "background graph wall cannot exceed the reviewed ClickHouse ceiling",
     )
+    if (
+        values["EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS"]
+        >= values["GRAPH_BACKGROUND_WALL_MS"]
+    ):
+        raise ValueError(
+            "EXACT_GRAPH_SESSION_MEMBER_MAX_EXECUTION_MS must be less than GRAPH_BACKGROUND_WALL_MS"
+        )
     _require_at_most(
         values["DASHBOARD_FILTER_VALUE_SEARCH_PAGE_SIZE"],
         values["DASHBOARD_FILTER_VALUE_MAX_PAGE_SIZE"],

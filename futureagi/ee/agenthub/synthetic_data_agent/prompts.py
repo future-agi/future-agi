@@ -1193,3 +1193,20 @@ Output Should be in JSON RFC 8259 compatible format.
 RETURN ONLY THE JSON OBJECT
 OUPTUT SHOULD START WITH {{ AND END WITH }}
 """
+
+PROMPT_VARIABLE_GENERATION_PROMPT = """Generate {batch_size} diverse, realistic test input sets for the prompt variables below.
+
+Prompt name: {prompt_name}
+Prompt context:
+{prompt_instructions}
+
+Required variable names (exact JSON keys):
+{variable_names}
+
+Rules:
+- Return a JSON object with a single key "rows" containing a JSON array of exactly {batch_size} objects.
+- Each object in "rows" MUST include every key in Required variable names with a non-empty, contextually realistic string value directly usable inside prompt placeholders.
+- Make each row meaningfully distinct in domain details, scenario, and phrasing.
+- Use concrete, authentic details instead of generic placeholders (such as "example@email.com", "user123", "Lorem ipsum", "TBD", or "N/A").
+- Return valid RFC 8259 JSON only, with no markdown fences or extra text.
+"""

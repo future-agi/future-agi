@@ -61,9 +61,9 @@ export const buildStepSchema = z.object({
       message: `Keep it to ${BUILDING_MAX_CHARS} characters or fewer`,
     }),
   stage: z.enum(optionValues(STAGE_OPTIONS), {
-    errorMap: () => ({ message: "Choose where it is today" }),
+    error: "Choose where it is today",
   }),
   needed_by: z.enum(optionValues(NEEDED_BY_OPTIONS), {
-    errorMap: () => ({ message: "Choose when you need it" }),
+    error: "Choose when you need it",
   }),
 });

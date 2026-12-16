@@ -14,6 +14,15 @@ filesystem beyond what the server's own (unprivileged) user can reach.
 Concurrent runs share that user, and a process that starts a session of its
 own outlives its run (RLIMIT_NPROC caps how many can).
 
+Every POST /execute must carry `Authorization: Bearer <CODE_EXECUTOR_API_TOKEN>`
+(the backend and the workers send it). A missing or wrong token gets 401
+executor_token_invalid. With no token configured the server runs nothing: every
+call gets 503 executor_token_unconfigured. The token is read once at start,
+from CODE_EXECUTOR_API_TOKEN or else from the file CODE_EXECUTOR_API_TOKEN_FILE
+names, and both are removed from the environment, so runs never inherit them.
+GET /health, /healthz and /readyz need no token; /readyz answers 503 while no
+token is configured.
+
 POST /execute
 {
     "code": "def evaluate(...):\n    ...",
@@ -31,6 +40,7 @@ Returns:
 
 import contextlib
 import ctypes
+import hmac
 import json
 import os
 import shutil
@@ -94,6 +104,60 @@ FALLBACK_ENV = {
     "NUMEXPR_NUM_THREADS": "1",
     "MALLOC_ARENA_MAX": "2",
 }
+
+
+def _load_api_token() -> str:
+    """The bearer token /execute requires, or "" when none is configured.
+
+    Taken out of the environment, so neither nsjail nor a fallback run (which
+    get an environment of their own anyway) can inherit it. The file form is
+    for a server started with a scrubbed environment (the Standalone image's
+    sandbox, deploy/standalone/supervisord.conf).
+    """
+    token = os.environ.pop("CODE_EXECUTOR_API_TOKEN", "") or ""
+    path = os.environ.pop("CODE_EXECUTOR_API_TOKEN_FILE", "") or ""
+    if not token.strip() and path:
+        try:
+            with open(path, encoding="utf-8") as f:
+                token = f.read()
+        except OSError:
+            token = ""
+    return token.strip()
+
+
+API_TOKEN = _load_api_token()
+
+TOKEN_INVALID = "executor_token_invalid"
+TOKEN_UNCONFIGURED = "executor_token_unconfigured"
+_REFUSALS = {
+    TOKEN_INVALID: (
+        "401 Unauthorized",
+        "Missing or wrong bearer token: send Authorization: Bearer "
+        "<CODE_EXECUTOR_API_TOKEN>.",
+    ),
+    TOKEN_UNCONFIGURED: (
+        "503 Service Unavailable",
+        "CODE_EXECUTOR_API_TOKEN is not set on the code executor, so it runs nothing.",
+    ),
+}
+
+
+def _refusal(authorization) -> str | None:
+    """Why a request with this Authorization header may not run, or None.
+
+    The token is compared as bytes in constant time; a header that is not a
+    Bearer token, or whose bytes differ, is refused the same way.
+    """
+    if not API_TOKEN:
+        return TOKEN_UNCONFIGURED
+    scheme, _, presented = (authorization or "").strip().partition(" ")
+    if scheme.lower() != "bearer":
+        return TOKEN_INVALID
+    if not hmac.compare_digest(
+        presented.strip().encode("utf-8", "replace"), API_TOKEN.encode("utf-8")
+    ):
+        return TOKEN_INVALID
+    return None
 
 
 def _egress_ports_setting() -> tuple:
@@ -210,15 +274,43 @@ def _write_script(run_dir: str, name: str, script: str) -> str:
     return f"{JAIL_SANDBOX_DIR}/{name}"
 
 
+def _allow_network_setting() -> bool:
+    """Whether nsjail runs may share the pod network (-N).
+
+    Disabled by default so user eval code runs inside an isolated network
+    namespace (CLONE_NEWNET, loopback only) and has no network path to
+    internal datastores, DB proxies, or cloud metadata endpoints.
+    """
+    raw = (os.environ.get("CODE_EXECUTOR_ALLOW_NETWORK") or "").strip().lower()
+    return raw in {"1", "true", "yes", "on"}
+
+
+# Seccomp policy (kafel) passed to nsjail on every run so evaluated code cannot
+# create a new user or network namespace via unshare/setns/clone/clone3.
+# Returning ENOSYS (38) for clone3 (SYSCALL[435] on amd64 & aarch64) lets glibc
+# fall back to clone, where CLONE_NEWUSER | CLONE_NEWNET (0x50000000) is denied
+# with EPERM (1) while regular thread and child-process creation continues to work.
+_NSJAIL_SECCOMP_POLICY = (
+    "POLICY eval_sandbox { "
+    "ERRNO(1) { unshare, setns, clone { (clone_flags & 0x50000000) != 0 } }, "
+    "ERRNO(38) { SYSCALL[435] } "
+    "} "
+    "USE eval_sandbox DEFAULT ALLOW"
+)
+
+
 def _nsjail_command(run_dir: str, limits: list, argv: list) -> list:
     """nsjail's command line for one run: `limits` are its rlimit and time
     flags, `argv` the interpreter command run inside the jail."""
+    network_flags = ["-N"] if _allow_network_setting() else []
     return [
         NSJAIL_PATH,
         "-Mo",  # Standalone once mode
         "-Q",  # Really quiet (only fatal logs)
         *limits,
-        "-N",  # Allow network access — code can fetch URLs
+        *network_flags,
+        "--seccomp_string",
+        _NSJAIL_SECCOMP_POLICY,
         "-R",
         "/",  # Bind-mount root read-only
         "-T",
@@ -250,6 +342,8 @@ def _execute_python_nsjail(code: str, input_data: dict, timeout: int) -> dict:
                     "1",  # 1 MB file writes
                     "--rlimit_nofile",
                     "64",  # Max open files (needs more for network)
+                    "--rlimit_nproc",
+                    str(FALLBACK_MAX_PROCESSES),  # Process/thread budget
                     "--time_limit",
                     str(timeout),  # Wall clock limit
                 ],
@@ -413,6 +507,8 @@ def _execute_javascript(code: str, input_data: dict, timeout: int) -> dict:
                     str(timeout),
                     "--rlimit_nofile",
                     "64",
+                    "--rlimit_nproc",
+                    str(FALLBACK_MAX_PROCESSES),
                     "--time_limit",
                     str(timeout),
                 ],
@@ -524,13 +620,6 @@ if __name__ == "__main__":
 def _build_js_script(code: str, input_data: dict) -> str:
     """Build JS eval script."""
     input_json = json.dumps(input_data, default=str)
-    escaped = (
-        code.replace("\\", "\\\\")
-        .replace("'", "\\'")
-        .replace("\n", "\\n")
-        .replace("\r", "\\r")
-    )
-
     return f"""'use strict';
 const inputData = {input_json};
 
@@ -559,6 +648,14 @@ try {{
 
 class ExecuteResource:
     def on_post(self, req, resp):
+        refusal = _refusal(req.get_header("Authorization"))
+        if refusal:
+            status, message = _REFUSALS[refusal]
+            resp.status = status
+            if refusal == TOKEN_INVALID:
+                resp.set_header("WWW-Authenticate", "Bearer")
+            resp.media = {"status": "error", "error": refusal, "data": message}
+            return
         try:
             body = req.bounded_stream.read()
             data = json.loads(body)
@@ -608,9 +705,26 @@ class HealthResource:
             "node": NODE_PATH,
             # null: runs can connect to every port.
             "egress_ports": _egress_ports(),
+            "network_isolated": NSJAIL_AVAILABLE and not _allow_network_setting(),
+            # false: every /execute call is refused (503).
+            "token_configured": bool(API_TOKEN),
+        }
+
+
+class ReadyResource:
+    """Ready to run code: a token is configured. Says nothing about it."""
+
+    def on_get(self, req, resp):
+        if not API_TOKEN:
+            resp.status = "503 Service Unavailable"
+        resp.media = {
+            "status": "ok" if API_TOKEN else TOKEN_UNCONFIGURED,
+            "token_configured": bool(API_TOKEN),
         }
 
 
 app = falcon.App()
 app.add_route("/execute", ExecuteResource())
 app.add_route("/health", HealthResource())
+app.add_route("/healthz", HealthResource())
+app.add_route("/readyz", ReadyResource())

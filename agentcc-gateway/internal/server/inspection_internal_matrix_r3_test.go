@@ -28,7 +28,7 @@ func TestInspectionR3InstalledInternalContractMatrix(t *testing.T) {
 				}
 				up := httptest.NewServer(&dialectUpstream{reply: "unused"})
 				defer up.Close()
-				base, _ := runtimePolicyServer(t, up.URL, &tenant.GuardrailConfig{FailOpen: true, KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, nil)
+				base, _ := runtimePolicyServer(t, up.URL, &tenant.GuardrailConfig{FailOpen: boolPtr(true), KeyPolicies: []*tenant.KeyGuardrailPolicy{policy}}, nil)
 				base.asyncWorker.Stop()
 				base.cfg.MCP.Enabled, base.cfg.A2A.Enabled, base.cfg.Routing.Scheduled.Enabled = true, true, true
 				srv := New(base.cfg, "", base.registry, base.engine, base.keyStore, nil, nil, nil, testModelDBPtr(), base.TenantStore, nil)

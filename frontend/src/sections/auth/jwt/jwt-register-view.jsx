@@ -21,6 +21,7 @@ import { Events, trackEvent, PropertyName } from "src/utils/Mixpanel";
 // import { trackTwitterSignup } from "src/utils/twitterAds";
 import FormProvider from "src/components/hook-form";
 import { getRecaptchaToken } from "src/utils/recaptchaService";
+import { GOOGLE_SITE_KEY } from "src/config-global";
 import PasswordSentView from "./password-sent-view";
 import logger from "src/utils/logger";
 import RegionSelect from "src/components/RegionSelect";
@@ -28,6 +29,7 @@ import AuthSignalLayout from "src/sections/auth/signal/AuthSignalLayout";
 import {
   Alert,
   Button,
+  Head,
   Ic,
   LinkBtn,
   Or,
@@ -39,20 +41,96 @@ import { isValidUtm } from "src/utils/utmUtils";
 import { safeInAppPath } from "src/utils/safeInAppPath";
 import { getSignupFieldErrors } from "src/utils/errorUtils";
 import { isWorkEmail } from "src/utils/workEmail";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import {
   useDeploymentMode,
   usePostLoginPath,
 } from "src/hooks/useDeploymentMode";
+import {
+  CONTACT_US_URL,
+  MARKETPLACE_OTHER_ACCOUNT_NOTICE,
+  MARKETPLACE_RESUME_NOTICE,
+  MARKETPLACE_SIGN_IN_NOTICE,
+  MARKETPLACE_UNVERIFIED_NOTICE,
+  OAUTH_DENIAL,
+  WORK_ACCOUNT_SOCIAL_NOTICE,
+  getOAuthDenial,
+  rememberMarketplaceSignup,
+  rememberSocialProvider,
+  signInSearch,
+} from "./social-signup";
+import RecaptchaAlert, {
+  RECAPTCHA_UNAVAILABLE_MESSAGE,
+} from "./recaptcha-alert";
+
+// Why a sign-up submit did not go through. Sent with no email, name or
+// server text.
+const SIGNUP_FAILURE = {
+  recaptchaFailed: "recaptcha_failed",
+  workEmailRequired: "work_email_required",
+  serverError: "server_error",
+};
+
+// Fixed texts of the sign-up endpoint (futureagi/accounts/views/signup.py and
+// accounts/utils.py), used only to tell these refusals apart.
+const RECAPTCHA_REJECTED_MESSAGE = "reCAPTCHA verification failed";
+const WORK_EMAIL_SERVER_MESSAGE =
+  "Please sign up with your work email address.";
+
+const trackSignupFailed = (reason, statusCode) => {
+  trackEvent(Events.signupSubmitFailed, {
+    reason,
+    ...(reason === SIGNUP_FAILURE.serverError && Number.isFinite(statusCode)
+      ? { [PropertyName.status]: statusCode }
+      : {}),
+  });
+};
+
+const isRecaptchaRejection = (error) =>
+  error?.statusCode === 400 &&
+  [error?.error, error?.result].includes(RECAPTCHA_REJECTED_MESSAGE);
+
+// Refusals tied to the account that was used, so finishing the Marketplace
+// sign-up needs a different one.
+const OTHER_ACCOUNT_DENIALS = new Set([
+  OAUTH_DENIAL.accountExists,
+  OAUTH_DENIAL.accountInactive,
+  OAUTH_DENIAL.accountAmbiguous,
+]);
+
+// The next step for a refused Marketplace sign-up. An unverified address must
+// be verified before the same account can finish it; any other refusal can be
+// tried again as it was.
+const marketplaceNextStep = (kind) => {
+  if (OTHER_ACCOUNT_DENIALS.has(kind)) return MARKETPLACE_OTHER_ACCOUNT_NOTICE;
+  if (kind === OAUTH_DENIAL.emailUnverified) {
+    return MARKETPLACE_UNVERIFIED_NOTICE;
+  }
+  return MARKETPLACE_RESUME_NOTICE;
+};
+
+// A refused Google Marketplace sign-up comes back to this page with its
+// onboarding token while the sign-up can still finish here. No other refusal
+// is shown on this page.
+const readMarketplaceDenial = () => {
+  const params = new URLSearchParams(window.location.search);
+  return params.get("onboarding_gcp_token") ? getOAuthDenial(params) : null;
+};
 
 export default function JwtRegisterView() {
   const { register, login, marketplaceRegister } = useAuthContext();
-  const [errorMsg, setErrorMsg] = useState("");
+  const [marketplaceDenial] = useState(readMarketplaceDenial);
+  const [errorMsg, setErrorMsg] = useState(marketplaceDenial?.message || "");
   const [registerSuccess, setRegisterSuccess] = useState(false);
+  // reCAPTCHA failed to load or the server rejected its token.
+  const [recaptchaFailed, setRecaptchaFailed] = useState(false);
   // Confirmed read only: the hook falls back to "oss" when deployment-info
   // errors, and a cloud user must never be shown the password fields.
   const {
     isOSS: ossMode,
     isCloud: cloudMode,
+    accountExists,
+    publicSignupOpen,
     isSuccess: modeConfirmed,
   } = useDeploymentMode();
   const isOSS = modeConfirmed && ossMode;
@@ -77,6 +155,18 @@ export default function JwtRegisterView() {
   const queryParams = new URLSearchParams(location.search);
   const onboarding_token = queryParams.get("onboarding_token");
   const onboarding_gcp_token = queryParams.get("onboarding_gcp_token");
+  const selfHostedSignupClosed =
+    isOSS &&
+    accountExists &&
+    !publicSignupOpen &&
+    !onboarding_token &&
+    !onboarding_gcp_token;
+  // The banner offers the Marketplace next step only while it shows the
+  // refusal itself.
+  const shownMarketplaceDenial =
+    marketplaceDenial && errorMsg === marketplaceDenial.message
+      ? marketplaceDenial.kind
+      : null;
 
   const RegisterSchema = Yup.object().shape({
     fullName: Yup.string().required("Full name required"),
@@ -168,28 +258,38 @@ export default function JwtRegisterView() {
     context: { registerSuccess },
   });
 
-  const { handleSubmit, watch, setError } = methods;
+  const {
+    handleSubmit,
+    watch,
+    setError,
+    formState: { errors },
+  } = methods;
   const email = watch("email");
+  // Client rule or server refusal: either way the next step is the same.
+  const workEmailRejected =
+    errors.email?.type === "work-email" ||
+    errors.email?.message === WORK_EMAIL_SERVER_MESSAGE;
 
   const handleSignup = async (data) => {
     persistReturnTo();
-    // No site key on self-hosted, and the backend skips verification there.
+    setErrorMsg("");
+    setRecaptchaFailed(false);
+    // Progress shows at once: reCAPTCHA can take seconds to load.
+    setLoading(true);
+    // Cloud sign-up always sends a proof. A self-hosted install sends one when
+    // it has a site key configured, and signs up without one otherwise.
     let token = "";
-    if (!isOSS) {
+    if (!isOSS || GOOGLE_SITE_KEY) {
       try {
         token = await getRecaptchaToken("signup");
       } catch (err) {
-        clearPendingAuthMethod();
-        enqueueSnackbar({
-          message: "reCAPTCHA not ready. Please try again",
-          variant: "error",
-        });
+        setLoading(false);
+        setRecaptchaFailed(true);
+        trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
         return;
       }
     }
-    setErrorMsg("");
     try {
-      setLoading(true);
       const payload = {
         email: data?.email,
         full_name: data?.fullName,
@@ -299,8 +399,23 @@ export default function JwtRegisterView() {
       } else {
         logger.error("Registration Error:", error);
       }
+      if (isRecaptchaRejection(error)) {
+        setRecaptchaFailed(true);
+        trackSignupFailed(SIGNUP_FAILURE.recaptchaFailed);
+        return;
+      }
       const signupErrors = getSignupFieldErrors(error);
       if (signupErrors) {
+        const workEmail = signupErrors.fields.some(
+          ({ name, message }) =>
+            name === "email" && message === WORK_EMAIL_SERVER_MESSAGE,
+        );
+        trackSignupFailed(
+          workEmail
+            ? SIGNUP_FAILURE.workEmailRequired
+            : SIGNUP_FAILURE.serverError,
+          error?.statusCode,
+        );
         signupErrors.fields.forEach(({ name, message }) =>
           setError(name, { type: "server", message }, { shouldFocus: true }),
         );
@@ -308,6 +423,7 @@ export default function JwtRegisterView() {
         return;
       }
 
+      trackSignupFailed(SIGNUP_FAILURE.serverError, error?.statusCode);
       setErrorMsg(
         typeof error === "string"
           ? error
@@ -325,13 +441,16 @@ export default function JwtRegisterView() {
 
   const handleLogin = async (data) => {
     persistReturnTo();
+    // Progress shows at once: reCAPTCHA can take seconds to load.
+    setLoading(true);
     let token;
     try {
       token = await getRecaptchaToken("login");
     } catch (err) {
-      clearPendingAuthMethod();
+      setLoading(false);
+      // This step's form has no place for an inline message.
       enqueueSnackbar({
-        message: "reCAPTCHA not ready. Please try again",
+        message: RECAPTCHA_UNAVAILABLE_MESSAGE,
         variant: "error",
       });
       return;
@@ -387,16 +506,27 @@ export default function JwtRegisterView() {
     }
   };
 
-  const onSubmit = handleSubmit(async (data) => {
-    markAuthMethodPending("email");
-    (await registerSuccess) ? handleLogin(data) : handleSignup(data);
-  });
+  const onSubmit = handleSubmit(
+    async (data) => {
+      markAuthMethodPending("email");
+      (await registerSuccess) ? handleLogin(data) : handleSignup(data);
+    },
+    (formErrors) => {
+      // The work-email rule runs in the browser, before handleSignup.
+      if (!registerSuccess && formErrors?.email?.type === "work-email") {
+        trackSignupFailed(SIGNUP_FAILURE.workEmailRequired);
+      }
+    },
+  );
 
   const handleServiceProvider = async (provider) => {
     if (socialLoading) return;
     setSocialLoading(provider);
     persistReturnTo();
     markAuthMethodPending(provider);
+    trackEvent(Events.ssoSignupClicked, {
+      [PropertyName.mode]: provider,
+    });
     try {
       // withCredentials keeps the cookie that ties the provider's callback to
       // this browser.
@@ -412,6 +542,14 @@ export default function JwtRegisterView() {
       localStorage.setItem("signupProvider", provider);
 
       if (response.data?.result?.url) {
+        // A retry from the login page cannot send the Marketplace token, so a
+        // Marketplace sign-up leaves no provider to retry; it leaves only the
+        // fact that a Marketplace sign-up started, never the token.
+        if (onboarding_gcp_token) {
+          rememberMarketplaceSignup();
+        } else {
+          rememberSocialProvider(provider);
+        }
         window.location.href = response.data.result.url;
       } else {
         clearPendingAuthMethod();
@@ -457,6 +595,11 @@ export default function JwtRegisterView() {
           are hidden entirely — only local email/password auth works. */}
       {!isOSS && (
         <>
+          {/* A Google Marketplace sign-up joins the purchasing organization
+              and has no work-email rule, so the notice would be wrong. */}
+          {requireWorkEmail && !onboarding_gcp_token && (
+            <p className="sg-foot">{WORK_ACCOUNT_SOCIAL_NOTICE}</p>
+          )}
           <div className={onboarding_gcp_token ? "sg-grid2" : "sg-grid3"}>
             <Provider
               icon={Ic.google(16)}
@@ -501,6 +644,26 @@ export default function JwtRegisterView() {
         help={
           isOSS ? undefined : "We’ll email you a password to finish signing up."
         }
+        error={
+          workEmailRejected ? (
+            <>
+              <span className="sg-help-line">{errors.email?.message}</span>
+              <span className="sg-help-line">
+                Personal addresses such as Gmail or Outlook can&apos;t be used
+                to create an account. No work email?{" "}
+                <a
+                  className="sg-link"
+                  href={CONTACT_US_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  Contact us
+                </a>
+                .
+              </span>
+            </>
+          ) : undefined
+        }
       />
       {isOSS && (
         <>
@@ -523,16 +686,26 @@ export default function JwtRegisterView() {
       )}
       {!!errorMsg && (
         <Alert>
+          {/* Own element, so the refusal text stays a whole match apart from
+              the next-step line below it. */}
           <span className="sg-alert-line">{errorMsg}</span>
+          {shownMarketplaceDenial && (
+            <span className="sg-alert-line">
+              {marketplaceNextStep(shownMarketplaceDenial)}
+            </span>
+          )}
           {/already exists/i.test(errorMsg) && (
             <>
               {" "}
-              <LinkBtn to={paths.auth.jwt.login + search}>
+              <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
                 Log in instead
               </LinkBtn>
             </>
           )}
         </Alert>
+      )}
+      {recaptchaFailed && (
+        <RecaptchaAlert onRetry={onSubmit} disabled={loading} />
       )}
       <Button
         type="submit"
@@ -542,35 +715,58 @@ export default function JwtRegisterView() {
       >
         Create account
       </Button>
+      {/* The sign-in link leaves a Google Marketplace onboarding token
+          behind, so leaving this page for it is never silent. */}
+      {onboarding_gcp_token && (
+        <p className="sg-foot">{MARKETPLACE_SIGN_IN_NOTICE}</p>
+      )}
       <p className="sg-foot">
         Already have an account?{" "}
-        <LinkBtn to={paths.auth.jwt.login + search}>Log in</LinkBtn>
+        <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+          Log in
+        </LinkBtn>
       </p>
     </>
   );
 
   return (
-    <AuthSignalLayout
-      mode="signup"
-      // Self-hosted sign-up follows the wide setup cards; same width, no jump.
-      wide={isOSS}
-      legal={!registerSuccess}
-      stepKey={registerSuccess ? "sent" : "form"}
-    >
-      <FormProvider methods={methods} onSubmit={onSubmit}>
-        <div className="sg-body" style={{ animation: "none" }}>
-          {registerSuccess ? (
-            <PasswordSentView
-              email={email}
-              isSubmitting={loading}
-              errorMsg={errorMsg}
-              setRegisterSuccess={setRegisterSuccess}
-            />
-          ) : (
-            renderForm
-          )}
-        </div>
-      </FormProvider>
-    </AuthSignalLayout>
+    // Session replay masks text and input values inside this root.
+    <div className={AUTH_REPLAY_MASK_CLASS} style={{ display: "contents" }}>
+      <AuthSignalLayout
+        mode="signup"
+        // Self-hosted sign-up follows the wide setup cards; same width, no jump.
+        wide={isOSS}
+        legal={!registerSuccess}
+        stepKey={registerSuccess ? "sent" : "form"}
+      >
+        <FormProvider methods={methods} onSubmit={onSubmit}>
+          <div className="sg-body" style={{ animation: "none" }}>
+            {registerSuccess ? (
+              <PasswordSentView
+                email={email}
+                isSubmitting={loading}
+                errorMsg={errorMsg}
+                setRegisterSuccess={setRegisterSuccess}
+              />
+            ) : selfHostedSignupClosed ? (
+              <>
+                <Head
+                  title="Sign-up is closed"
+                  sub="This self-hosted workspace already has an administrator. Ask your workspace admin for an invite or sign in with an existing account."
+                />
+                <p className="sg-foot">
+                  Already have an account?{" "}
+                  <LinkBtn to={paths.auth.jwt.login + signInSearch(search)}>
+                    Log in
+                  </LinkBtn>
+                </p>
+              </>
+            ) : (
+              renderForm
+            )}
+          </div>
+        </FormProvider>
+      </AuthSignalLayout>
+    </div>
   );
 }

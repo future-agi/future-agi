@@ -49,7 +49,9 @@ logger = structlog.get_logger(__name__)
 #     GLEU pools n-gram matches across orders instead of a geometric mean.
 # 42: mean_average_precision takes an optional k (AP@k); non_llm_context_precision
 #     takes an optional noise_score with response/reference_answer inputs.
-SYSTEM_EVALS_VERSION = 42
+# 43: is_refusal matches whole refusal phrases and normalizes curly quotes.
+# 44: add secret_key_detection and prompt_injection_detection to the catalogue.
+SYSTEM_EVALS_VERSION = 45
 
 # Postgres advisory-lock key. Serialises concurrent seed_evals() calls
 # across pods so the bulk_create path can't race on new eval_ids. Any
@@ -261,6 +263,9 @@ def _yaml_to_template_fields(eval_def):
             config["eval_type_id"] = "CustomPromptEvaluator"
         else:
             config.setdefault("eval_type_id", "AgentEvaluator")
+
+    if eval_def.get("display_name"):
+        config["display_name"] = eval_def["display_name"]
 
     # Permissions
     permissions = eval_def.get("permissions", {})

@@ -24,9 +24,18 @@ vi.mock("src/utils/logger", () => ({
   },
 }));
 
+import { SS_KEY_USER_ID } from "src/utils/sessionKeys";
 import { WebSocketProvider } from "../use-socket";
 
 const sockets = [];
+const ticketMeta = new Map();
+const orgOf = (socket) =>
+  ticketMeta.get(new URL(socket.url).searchParams.get("ticket"))?.query
+    ?.organization_id ?? null;
+const flushSocket = () =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+  });
 class Socket {
   static OPEN = 1;
   static CONNECTING = 0;
@@ -62,13 +71,26 @@ const tree = () => (
   </WebSocketProvider>
 );
 const waitLongerThanEveryBackoff = () =>
-  act(() => {
-    vi.advanceTimersByTime(10 * 60 * 1000);
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
   });
 
 beforeEach(() => {
   sockets.length = 0;
+  ticketMeta.clear();
+  let ticketSeq = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url, options) => {
+      ticketSeq += 1;
+      const ticket = `t${String(ticketSeq).padStart(42, "0")}`;
+      const body = JSON.parse(options?.body || "{}");
+      ticketMeta.set(ticket, { query: body.query || {} });
+      return { ok: true, status: 200, json: async () => ({ ticket }) };
+    }),
+  );
   state.authenticated = true;
+  sessionStorage.setItem(SS_KEY_USER_ID, "synthetic-user");
   vi.useFakeTimers();
   vi.stubGlobal("WebSocket", Socket);
 });
@@ -77,59 +99,64 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   vi.clearAllMocks();
+  sessionStorage.clear();
 });
 
 describe("WebSocketProvider while the organization is waitlisted", () => {
   it.each(["waitlisted", "priority_review"])(
     "opens no socket for waitlist_status %s, even after heartbeats and going online",
-    (status) => {
+    async (status) => {
       state.user = userWith({ waitlist_status: status });
       render(tree());
+      await flushSocket();
       act(() => {
         window.dispatchEvent(new Event("online"));
       });
-      waitLongerThanEveryBackoff();
+      await waitLongerThanEveryBackoff();
       expect(sockets).toHaveLength(0);
     },
   );
 
-  it("opens the socket once access is granted", () => {
+  it("opens the socket once access is granted", async () => {
     state.user = userWith({ waitlist_status: "waitlisted" });
     const { rerender } = render(tree());
+    await flushSocket();
     expect(sockets).toHaveLength(0);
 
     act(() => {
       state.user = userWith({ waitlist_status: "granted" });
       rerender(tree());
     });
+    await flushSocket();
     expect(sockets).toHaveLength(1);
     expect(new URL(sockets[0].url).pathname).toBe("/ws/connect/");
-    expect(new URL(sockets[0].url).searchParams.get("organization_id")).toBe(
-      ORG_ID,
-    );
+    expect(orgOf(sockets[0])).toBe(ORG_ID);
   });
 
-  it("closes an open socket when the organization becomes gated", () => {
+  it("closes an open socket when the organization becomes gated", async () => {
     state.user = userWith({ waitlist_status: "granted" });
     const { rerender } = render(tree());
+    await flushSocket();
     expect(sockets).toHaveLength(1);
 
     act(() => {
       state.user = userWith({ waitlist_status: "waitlisted" });
       rerender(tree());
     });
+    await flushSocket();
     expect(sockets[0].close).toHaveBeenCalled();
-    waitLongerThanEveryBackoff();
+    await waitLongerThanEveryBackoff();
     expect(sockets).toHaveLength(1);
   });
 
   it.each([undefined, null, "granted", "unknown"])(
     "opens the socket as before for waitlist_status %s",
-    (status) => {
+    async (status) => {
       state.user = userWith(
         status === undefined ? {} : { waitlist_status: status },
       );
       render(tree());
+      await flushSocket();
       expect(sockets).toHaveLength(1);
     },
   );

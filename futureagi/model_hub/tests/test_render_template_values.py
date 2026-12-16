@@ -1,56 +1,14 @@
-"""render_template places context values as text in every template format."""
+"""render_template places context values as text in Mustache and Jinja2 templates."""
 
 import pytest
 
+from agentic_eval.core.utils.jinja_utils import SpacedPlaceholderPositionError
+from model_hub.views import run_prompt
 from model_hub.views.run_prompt import JsonStr, render_template
 
 
 def json_cell(data, raw):
     return JsonStr(data, raw)
-
-
-class TestFStringTemplates:
-    def test_plain_names_are_replaced(self):
-        context = {"name": "Ana", "Field Name": "x"}
-        out = render_template("Hi {name}, {Field Name}", context, "f-string")
-        assert out == "Hi Ana, x"
-
-    def test_json_cell_renders_as_its_json_text(self):
-        context = {"row": json_cell({"a": 1}, '{"a": 1}')}
-        out = render_template("Row: {row}", context, "f-string")
-        assert out == 'Row: {"a": 1}'
-
-    def test_doubled_braces_stay_literal(self):
-        out = render_template("{{name}} {name}", {"name": "Ana"}, "f-string")
-        assert out == "{name} Ana"
-
-    def test_a_key_containing_a_dot_is_read_as_one_name(self):
-        assert render_template("{a.b}", {"a.b": "v"}, "f-string") == "v"
-
-    @pytest.mark.parametrize(
-        "template", ["{row.keys}", "{row[a]}", "{name.upper}", "{}", "{0}"]
-    )
-    def test_fields_other_than_context_names_are_missing_names(self, template):
-        context = {"row": json_cell({"a": 1}, '{"a": 1}'), "name": "Ana"}
-        with pytest.raises(KeyError):
-            render_template(template, context, "f-string")
-
-    def test_fields_inside_a_format_spec_follow_the_same_rule(self):
-        context = {"name": "Ana", "row": json_cell({}, "{}")}
-        with pytest.raises(KeyError):
-            render_template("{name:{row.keys}}", context, "f-string")
-
-    def test_unknown_name_is_a_missing_key(self):
-        with pytest.raises(KeyError):
-            render_template("{missing}", {}, "f-string")
-
-    def test_small_format_spec_still_works(self):
-        out = render_template("[{name:>5}]", {"name": "Ana"}, "f-string")
-        assert out == "[  Ana]"
-
-    def test_large_format_spec_is_refused(self):
-        with pytest.raises(ValueError, match="too large"):
-            render_template("{name:>100000}", {"name": "Ana"}, "f-string")
 
 
 class TestMustacheTemplates:
@@ -121,3 +79,55 @@ class TestJinjaSpacedNames:
         template = "{% if {{Field Name}} | int > 3 %}high{% endif %}"
         with pytest.raises(ValueError, match="on its own"):
             render_template(template, {"Field Name": "5"}, "jinja2")
+
+    def test_spaced_name_inside_an_expression_is_refused(self):
+        template = "{{ {{Some Name}} | upper }}"
+        with pytest.raises(ValueError, match="can only be used on its own") as raised:
+            render_template(template, {"Some Name": "v"}, "jinja2")
+        assert isinstance(raised.value.__cause__, SpacedPlaceholderPositionError)
+
+    def test_unclassifiable_template_is_sent_as_text(self, monkeypatch):
+        def refuse_compile(*args, **kwargs):
+            raise AssertionError("the template was compiled")
+
+        monkeypatch.setattr(run_prompt._jinja2_env, "compile", refuse_compile)
+        # An unclosed raw block: Jinja cannot tokenize the template.
+        template = "{% raw %}{{Field Name}} {{other}}"
+        context = {"Field Name": "{{ other }}", "other": "O"}
+        out = render_template(template, context, "jinja2")
+        assert out == "{% raw %}{{ other }} O"
+
+    def test_template_sent_as_text_is_held_to_the_render_limit(self, monkeypatch):
+        monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_CHARS", 12)
+        # An unclosed raw block: Jinja cannot tokenize the template.
+        template = "{% raw %}{{Field Name}}"
+        out = render_template(template, {"Field Name": "abc"}, "jinja2")
+        assert out == "{% raw %}abc"
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {"Field Name": "abcd"}, "jinja2")
+
+    def test_nested_large_range_loop_stops_cleanly(self):
+        template = (
+            "{% for i in range(100000) %}"
+            "{% for j in range(100000) %}{% endfor %}"
+            "{% endfor %}"
+        )
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {}, "jinja2")
+
+    def test_nested_empty_loops_within_max_range_hit_iteration_budget(self):
+        template = (
+            "{% for i in range(500) %}{% for j in range(500) %}{% endfor %}{% endfor %}"
+        )
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {}, "jinja2")
+
+    def test_render_wall_clock_budget_aborts_long_loop(self, monkeypatch):
+        monkeypatch.setattr(run_prompt, "_MAX_JINJA_RENDER_SECONDS", 0.0)
+        template = "{% for i in range(10) %}{{ i }}{% endfor %}"
+        with pytest.raises(run_prompt.PromptRenderLimitError):
+            render_template(template, {}, "jinja2")
+
+    def test_small_range_loop_renders_normally(self):
+        template = "{% for i in range(4) %}{{ i }}{% endfor %}"
+        assert render_template(template, {}, "jinja2") == "0123"

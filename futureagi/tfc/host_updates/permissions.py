@@ -67,13 +67,14 @@ class HostUpdateAuthentication(APIKeyAuthentication):
             GET=request.GET if scope is not None else {},
             auth_scope=scope,
         )
-        request.organization = self._resolve_organization(selection, user)
+        organization = self._resolve_organization(selection, user)
+        # Do not publish analytics attribution scope until active organization
+        # membership is verified in CanReadHostUpdateStatus.
+        request.organization = organization
         # This override skips the parent's hook; the real request carries the route.
-        enforce_waitlist_gate(request, request.organization)
+        enforce_waitlist_gate(request, organization)
         request.workspace = None
-        set_workspace_context(
-            workspace=None, organization=request.organization, user=user
-        )
+        set_workspace_context(workspace=None, organization=organization, user=user)
 
 
 class CanReadHostUpdateStatus(BasePermission):
@@ -138,7 +139,12 @@ class CanReadHostUpdateStatus(BasePermission):
             return False
         # Read as every organization-scope check reads it, so a legacy
         # ("workspace_admin", 8) row is not Admin here either.
-        return membership.level_or_legacy in (Level.ADMIN, Level.OWNER)
+        if membership.level_or_legacy not in (Level.ADMIN, Level.OWNER):
+            return False
+        APIKeyAuthentication._bind_request_scope(
+            request, organization=organization, workspace=None
+        )
+        return True
 
 
 def supported_installation():

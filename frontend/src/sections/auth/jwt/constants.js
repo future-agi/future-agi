@@ -72,6 +72,18 @@ export const GOALS_LIST = [
     label: "Analyze System Health",
     description: "Understand latency, traces, and cost trends.",
   },
+  {
+    id: "route_ai_gateway",
+    label: "Route and Govern AI Gateway Traffic",
+    description:
+      "Connect model providers, manage keys, budgets, guardrails, and logs from one gateway.",
+  },
+  {
+    id: "build_deploy_agents",
+    label: "Build and Deploy Hosted Agents & Sandboxes",
+    description:
+      "Design, test, and run agent workflows with isolated sandboxes and deployments.",
+  },
 ];
 export const DEFAULT_ROLES = [
   "Data Scientist / ML Engineer",

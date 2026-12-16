@@ -29,6 +29,7 @@ from mcp_server.models.oauth_client import MCPOAuthClient
 from mcp_server.models.oauth_code import MCPOAuthCode
 from mcp_server.oauth_provider import (
     APPROVE_PREFIX,
+    CLIENT_PREFIX,
     CODE_PREFIX,
     REFRESH_PREFIX,
     FutureAGIAuthorizationCode,
@@ -40,6 +41,7 @@ from mcp_server.oauth_utils import (
     generate_refresh_token,
     hash_client_secret,
 )
+from mcp_server.views.oauth import LEGACY_CODE_SESSION_PREFIX
 from tfc.middleware.workspace_context import clear_workspace_context
 from tfc.utils.error_codes import get_error_message
 
@@ -92,6 +94,7 @@ def _bearer(gated_org, workspace) -> str:
         workspace_id=workspace.id,
         client_id=CLIENT.client_id,
         scope=["evaluations"],
+        session_hash=gated_org.user.get_session_auth_hash(),
     )
     return token
 
@@ -230,9 +233,13 @@ class TestConsent:
 class TestProviderGrants:
     @pytest.fixture
     def provider(self):
+        # A grant is only stored for a registered client.
+        cache.set(
+            f"{CLIENT_PREFIX}{CLIENT.client_id}", CLIENT.model_dump(mode="json"), 600
+        )
         return FutureAGIOAuthProvider(frontend_url="https://app.example.com")
 
-    def _code(self, gated_org) -> FutureAGIAuthorizationCode:
+    def _code(self, gated_org, workspace=None) -> FutureAGIAuthorizationCode:
         code = FutureAGIAuthorizationCode(
             code="waitlist-code",
             scopes=["evaluations"],
@@ -243,32 +250,40 @@ class TestProviderGrants:
             redirect_uri_provided_explicitly=True,
             user_id=str(gated_org.user.id),
             organization_id=str(gated_org.organization.id),
+            workspace_id=str(workspace.id) if workspace is not None else None,
+            session_hash=gated_org.user.get_session_auth_hash(),
         )
         cache.set(f"{CODE_PREFIX}{code.code}", code.model_dump(mode="json"), 600)
         return code
 
-    def _refresh(self, gated_org) -> FutureAGIRefreshToken:
+    def _refresh(self, gated_org, workspace=None) -> FutureAGIRefreshToken:
         refresh = FutureAGIRefreshToken(
             token="waitlist-refresh",
             client_id=CLIENT.client_id,
             scopes=["evaluations"],
             user_id=str(gated_org.user.id),
             organization_id=str(gated_org.organization.id),
+            workspace_id=str(workspace.id) if workspace is not None else None,
+            session_hash=gated_org.user.get_session_auth_hash(),
         )
         cache.set(
             f"{REFRESH_PREFIX}{refresh.token}", refresh.model_dump(mode="json"), 600
         )
         return refresh
 
-    def test_authorization_code_is_refused_and_not_consumed(self, provider, gated_org):
-        code = self._code(gated_org)
+    def test_authorization_code_is_refused_and_not_consumed(
+        self, provider, gated_org, gated_workspace
+    ):
+        code = self._code(gated_org, gated_workspace)
         with pytest.raises(TokenError) as refused:
             async_to_sync(provider.exchange_authorization_code)(CLIENT, code)
         assert refused.value.error == "invalid_grant"
         assert cache.get(f"{CODE_PREFIX}{code.code}") is not None
 
-    def test_refresh_is_refused_and_not_rotated(self, provider, gated_org):
-        refresh = self._refresh(gated_org)
+    def test_refresh_is_refused_and_not_rotated(
+        self, provider, gated_org, gated_workspace
+    ):
+        refresh = self._refresh(gated_org, gated_workspace)
         with pytest.raises(TokenError) as refused:
             async_to_sync(provider.exchange_refresh_token)(
                 CLIENT, refresh, ["evaluations"]
@@ -276,14 +291,21 @@ class TestProviderGrants:
         assert refused.value.error == "invalid_grant"
         assert cache.get(f"{REFRESH_PREFIX}{refresh.token}") is not None
 
-    def test_env_off_grants_as_today(self, provider, gated_org, settings):
+    def test_env_off_grants_as_today(
+        self, provider, gated_org, gated_workspace, settings
+    ):
         settings.LAUNCH_WAITLIST_ENABLED = False
         issued = async_to_sync(provider.exchange_authorization_code)(
-            CLIENT, self._code(gated_org)
+            CLIENT, self._code(gated_org, gated_workspace)
         )
         assert issued.access_token
+        # A refresh is honoured only for the connection the grant created, so
+        # refresh the token the exchange issued rather than a hand-made one.
+        refresh = async_to_sync(provider.load_refresh_token)(
+            CLIENT, issued.refresh_token
+        )
         refreshed = async_to_sync(provider.exchange_refresh_token)(
-            CLIENT, self._refresh(gated_org), ["evaluations"]
+            CLIENT, refresh, ["evaluations"]
         )
         assert refreshed.access_token
 
@@ -298,7 +320,7 @@ class TestLegacyTokenView:
         )
 
     def _code(self, gated_org, workspace) -> MCPOAuthCode:
-        return MCPOAuthCode.objects.create(
+        code = MCPOAuthCode.objects.create(
             code="waitlist-legacy-code",
             client=self._client(),
             user=gated_org.user,
@@ -307,6 +329,12 @@ class TestLegacyTokenView:
             redirect_uri=REDIRECT,
             scope=["evaluations"],
         )
+        cache.set(
+            f"{LEGACY_CODE_SESSION_PREFIX}{code.code}",
+            gated_org.user.get_session_auth_hash(),
+            600,
+        )
+        return code
 
     def _refresh_token(self, gated_org, workspace) -> str:
         self._client()
@@ -314,6 +342,8 @@ class TestLegacyTokenView:
             user_id=gated_org.user.id,
             org_id=gated_org.organization.id,
             client_id="waitlist-legacy",
+            scope=["evaluations"],
+            session_hash=gated_org.user.get_session_auth_hash(),
         )
         MCPConnection.no_workspace_objects.create(
             user=gated_org.user,
@@ -352,17 +382,24 @@ class TestLegacyTokenView:
         assert response.status_code == 400
         assert response.data["error"] == "invalid_grant"
 
-    def test_env_off_refresh_for_a_deactivated_user_is_today(
-        self, gated_org, gated_workspace, settings
-    ):
-        """Parity: no principal check is added with the switch off."""
+    def test_env_off_refresh_is_today(self, gated_org, gated_workspace, settings):
+        """With the switch off, active users refresh and deactivated users stay refused."""
         settings.LAUNCH_WAITLIST_ENABLED = False
         token = self._refresh_token(gated_org, gated_workspace)
-        gated_org.user.is_active = False
-        gated_org.user.save(update_fields=["is_active"])
         response = self._post({"grant_type": "refresh_token", "refresh_token": token})
         assert response.status_code == 200
         assert response.data["access_token"]
+
+        gated_org.user.is_active = False
+        gated_org.user.save(update_fields=["is_active"])
+        refused = self._post(
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": response.data["refresh_token"],
+            }
+        )
+        assert refused.status_code == 400
+        assert refused.data["error"] == "invalid_grant"
 
     def test_env_off_code_grant_is_today(self, gated_org, gated_workspace, settings):
         settings.LAUNCH_WAITLIST_ENABLED = False

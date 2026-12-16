@@ -391,28 +391,32 @@ def test_google_and_microsoft_signups(waitlist_on, providers, provider, listed, 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize(
-    ("reply", "gated"),
+    "reply",
     [
-        (
-            lambda email: _Reply(200, [{"email": email.upper(), "verified": True}]),
-            False,
+        lambda email: _Reply(
+            200, [{"email": email, "primary": True, "verified": False}]
         ),
-        (lambda email: _Reply(200, [{"email": email, "verified": False}]), True),
-        (lambda email: _Reply(200, [{"email": "other@x.io", "verified": True}]), True),
-        (lambda email: _Reply(200, {"email": email, "verified": True}), True),
-        (lambda email: _Reply(500, []), True),
-        (lambda email: RuntimeError("github down"), True),
+        lambda email: _Reply(200, [{"email": email.upper(), "verified": True}]),
+        lambda email: _Reply(200, [{"email": "other@x.io", "verified": True}]),
+        lambda email: _Reply(200, {"email": email, "verified": True}),
+        lambda email: _Reply(500, []),
+        lambda email: RuntimeError("github down"),
     ],
-    ids=["verified", "unverified", "missing", "not-a-list", "non-200", "raises"],
+    ids=["unverified", "not-primary", "missing", "not-a-list", "non-200", "raises"],
 )
-def test_github_profile_email_needs_the_verified_flag(
-    waitlist_on, providers, reply, gated
-):
+def test_github_profile_email_needs_the_verified_flag(waitlist_on, providers, reply):
     _allow(DOMAIN)
     email = _email()
     _github_emails(providers, reply(email))
-    user = _sso_signup(providers, "github", email)
-    (_assert_gated if gated else _assert_open)(user)
+    providers.email = email
+    client = APIClient()
+    query = _start(client, "github", providers)
+    response = client.get(
+        reverse("github-callback"),
+        {"code": "synthetic-state-test-code", "state": query["state"]},
+    )
+    assert response.status_code == 302
+    assert not User.objects.filter(email=email.lower()).exists()
 
 
 @pytest.mark.django_db
@@ -442,7 +446,7 @@ def test_github_login_with_the_waitlist_off_makes_no_extra_call(providers, setti
     with patch.object(sso_views, "_github_email_verified") as lookup:
         _assert_open(_sso_signup(providers, "github", email))
     lookup.assert_not_called()
-    assert ("GET", f"{GITHUB_API}/user/emails") not in providers.calls
+    assert providers.calls.count(("GET", f"{GITHUB_API}/user/emails")) == 1
 
 
 @pytest.mark.django_db

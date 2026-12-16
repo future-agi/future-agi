@@ -42,6 +42,8 @@ vi.mock("src/routes/hooks", async (importOriginal) => {
 });
 vi.mock("src/routes/paths", () => ({
   paths: {
+    // config-global reads this when the guard's imports pull in the logger.
+    dashboard: { falconAI: "/dashboard/falcon-ai" },
     auth: {
       jwt: {
         login: "/auth/jwt/login",

@@ -18,6 +18,13 @@ def user_executions() -> QuerySet[TestExecution]:
     return TestExecution.objects.filter(user_runs("hosted_harness_job__"))
 
 
+def comparable_executions() -> QuerySet[TestExecution]:
+    """A user's runs plus "Fix my agent" check runs: Compare may read both."""
+    return TestExecution.objects.filter(
+        user_runs("hosted_harness_job__") | Q(hosted_harness_job__fix_run__isnull=False)
+    )
+
+
 def user_environment_runs(environment: HostedHarnessJob) -> QuerySet[HostedHarnessJob]:
     """The environment's Runs a user may see. Tenancy is the caller's: it resolved
     ``environment`` already."""
@@ -56,6 +63,9 @@ def user_runs(path: str = "") -> Q:
         ordinary_simulation_jobs,
     )
 
+    # A bare/SDK TestExecution has no HostedHarnessJob (LEFT OUTER JOIN -> NULL
+    # payload), so SQL ``NOT (NULL @> ...)`` evaluates to NULL (falsy) and drops it.
+    no_payload = Q(**{f"{path}payload__isnull": True})
     return (
         Q(
             **{
@@ -63,11 +73,12 @@ def user_runs(path: str = "") -> Q:
                 f"{path}verify_of__isnull": True,
                 # An evidence import's drafting job holds a chat turn only, never a run.
                 f"{path}evidence_drafting__isnull": True,
+                # Private reproduce check runs are read only by their evidence import.
+                f"{path}evidence_reproducing__isnull": True,
             }
         )
         & ordinary_simulation_jobs(path)
-        & ~validation_jobs(path)
-        & ~benchmark_worker_jobs(path)
+        & (no_payload | (~validation_jobs(path) & ~benchmark_worker_jobs(path)))
     )
 
 

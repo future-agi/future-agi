@@ -105,6 +105,13 @@ SOURCE_FIELDS = {
         'rca_synthesis rca_fix rca_confidence rca_evidence_trace_ids rca_at rca_failures_at_run rca_trace trace_impact',
     'Member': 'id created_at updated_at deleted deleted_at trace span trace_session cluster scan_issue finding eval_logger',
 }
+# Fields added atomically by tracer.0117 (absent on v1.56.1-v1.59.1, present on
+# v1.67.0+ sources after 0117/0118 shipped).
+POST_0117_FIELDS = {
+    'Group': 'status_origin status_changed_at status_changed_by status_revision '
+        'escalation_state escalation_next_evaluation_at',
+    'Member': 'occurred_at occurrence_time_source',
+}
 # Named model constraints and their physical kind, from tracer 0099/0109.
 SOURCE_CONSTRAINTS = {
     'Job': {'unique_trace_investigation_job': 'unique', 'unique_simulation_call_investigation_job': 'unique',
@@ -214,7 +221,7 @@ def project_payload(context):
             'requested_rows':a['rows']},
         config=[],session_config=[],tags=['qualification-reference'],simulation_agent_id=None,
         created_at=when,updated_at=when,deleted=False,deleted_at=None)
-def payloads(context,start,stop):
+def payloads(context,start,stop,*,include_0117=False):
     when=datetime.fromisoformat(context['historical_at'])
     organization,workspace=uuid.UUID(a['organization_id']),uuid.UUID(a['workspace_id'])
     project=identity('project',0)
@@ -228,6 +235,9 @@ def payloads(context,start,stop):
         if ordinal%GROUP_SIZE==0:
             label=code(ordinal//GROUP_SIZE)
             counters=recount(when,ordinal//GROUP_SIZE)
+            # Manual: the source's running escalation sweep rewrites open system-owned issues.
+            group_extra=(dict(status_origin='manual',status_changed_at=None,status_changed_by_id=None,
+                status_revision=0,escalation_state={},escalation_next_evaluation_at=None) if include_0117 else {})
             rows['Group'].append(dict(live,id=group,redirect_to_id=None,project_id=project,source='scanner',
                 eval_target_type=None,target_type='error_feed',test_execution_id=None,
                 issue_group='Tool Failures',issue_category='Language-only',fix_layer='Tools',
@@ -239,7 +249,7 @@ def payloads(context,start,stop):
                 severity_assessment_status='unassessed',severity_source='legacy',severity_reason='',
                 external_issue_url=None,external_issue_id=None,rca_synthesis=None,rca_fix=None,
                 rca_confidence=None,rca_evidence_trace_ids=[],rca_at=None,rca_failures_at_run=None,rca_trace=None,
-                **counters))
+                **counters,**group_extra))
         trace=identity('trace',ordinal)
         job,attempt,report,finding=(identity(kind,ordinal) for kind in ('job','attempt','report','finding'))
         rows['Job'].append(dict(history,id=job,organization_id=organization,workspace_id=workspace,
@@ -273,8 +283,11 @@ def payloads(context,start,stop):
             recovery='none',source_finding_id=None,category='Tool Failures',group_label='Order lookup failures',
             fix_layer='Tools',confidence='H',requirement_id=None,cluster_id=group if member else None))
         if member:
+            member_extra=(dict(occurred_at=None if name=='no_root_end' else ended,
+                occurrence_time_source='' if name=='no_root_end' else 'omega_root_end') if include_0117 else {})
             rows['Member'].append(dict(history,id=identity('member',ordinal),trace_id=trace,span_id=None,
-                trace_session_id=None,cluster_id=group,scan_issue_id=None,finding_id=finding,eval_logger_id=None))
+                trace_session_id=None,cluster_id=group,scan_issue_id=None,finding_id=finding,eval_logger_id=None,
+                **member_extra))
         if ordinal%LEGACY_EVERY==0:
             # Legacy scanner results have no job, so 0118 cannot date them.
             legacy_report,legacy_finding,legacy_trace=(identity(kind,ordinal)
@@ -292,9 +305,10 @@ def payloads(context,start,stop):
                 kind='tool_failure',statement='Legacy scan: order lookup tool failed for order '+str(10000+ordinal)+'.',
                 recovery=None,source_finding_id=None,category='Tool Failures',group_label='Order lookup failures',
                 fix_layer='Tools',confidence='M',requirement_id=None,cluster_id=group))
+            legacy_member_extra=dict(occurred_at=None,occurrence_time_source='') if include_0117 else {}
             rows['Member'].append(dict(live,id=identity('legacy-member',ordinal),trace_id=legacy_trace,span_id=None,
                 trace_session_id=None,cluster_id=group,scan_issue_id=None,finding_id=legacy_finding,
-                eval_logger_id=None))
+                eval_logger_id=None,**legacy_member_extra))
     return rows
 """
 
@@ -312,6 +326,8 @@ Project=apps.get_model('tracer','Project')
 User=apps.get_model('accounts','User')
 Workspace=apps.get_model('accounts','Workspace')
 """ + ROWS + """
+def has_0117_columns():
+    return {'occurred_at','occurrence_time_source'}<={f.attname for f in Member._meta.concrete_fields}
 def models_in_order():
     # Insertion order follows the foreign keys.
     return (('Group',Group),('Job',Job),('Attempt',Attempt),('Report',Report),('Finding',Finding),('Member',Member))
@@ -366,7 +382,8 @@ def verify_slice(start,stop):
     return range(start,stop,2500)
 """
 
-SCHEMA_CHECK = ('\nSOURCE_FIELDS = ' + repr(SOURCE_FIELDS) + '\nSOURCE_CONSTRAINTS = ' + repr(SOURCE_CONSTRAINTS)
+SCHEMA_CHECK = ('\nSOURCE_FIELDS = ' + repr(SOURCE_FIELDS) + '\nPOST_0117_FIELDS = ' + repr(POST_0117_FIELDS)
+    + '\nSOURCE_CONSTRAINTS = ' + repr(SOURCE_CONSTRAINTS)
     + '\nTARGET_ONLY_MEMBER_COLUMNS = ' + repr(TARGET_ONLY_MEMBER_COLUMNS) + '\n') + """
 def single_column_unique(table,column):
     # Physical, valid, unconditional and on exactly this one key column. Django
@@ -385,9 +402,13 @@ assert connection.vendor=='postgresql', 'investigation_reference: PostgreSQL req
 expected_tables=dict(Job='tracer_trace_investigation_job',Attempt='tracer_trace_investigation_attempt',
     Report='tracer_trace_investigation_report',Finding='tracer_trace_investigation_finding',
     Group='tracer_trace_error_group',Member='tracer_error_cluster_traces')
+post_0117=set(TARGET_ONLY_MEMBER_COLUMNS)<={f.name for f in Member._meta.concrete_fields}
 for name,model in models_in_order():
     assert model._meta.managed and model._meta.db_table==expected_tables[name], 'investigation_reference: table/managed drift'
-    assert {f.name for f in model._meta.concrete_fields}==set(SOURCE_FIELDS[name].split()), 'investigation_reference: field inventory drift '+name
+    expected_fields=set(SOURCE_FIELDS[name].split())
+    if post_0117 and name in POST_0117_FIELDS:
+        expected_fields|=set(POST_0117_FIELDS[name].split())
+    assert {f.name for f in model._meta.concrete_fields}==expected_fields, 'investigation_reference: field inventory drift '+name
     assert model._meta.pk.name=='id' and model._meta.pk.get_internal_type()=='UUIDField', 'investigation_reference: UUID pk required'
     assert {c.name for c in model._meta.constraints}==set(SOURCE_CONSTRAINTS[name]), 'investigation_reference: constraint drift '+name
     for field,kind in [('deleted','BooleanField'),('deleted_at','DateTimeField'),('created_at','DateTimeField'),('updated_at','DateTimeField')]:
@@ -396,8 +417,9 @@ for name,model in models_in_order():
         columns={column.name for column in connection.introspection.get_table_description(cursor,model._meta.db_table)}
         actual=connection.introspection.get_constraints(cursor,model._meta.db_table)
     assert {f.column for f in model._meta.concrete_fields}<=columns, 'investigation_reference: missing physical column '+name
-    # 0117 adds these; a source table that already has them is not the source schema.
-    assert name!='Member' or not columns&set(TARGET_ONLY_MEMBER_COLUMNS), 'investigation_reference: target-only physical column '+name
+    # On pre-0117 sources, a physical table that already has 0117 columns is drifted.
+    if not post_0117:
+        assert name!='Member' or not columns&set(TARGET_ONLY_MEMBER_COLUMNS), 'investigation_reference: target-only physical column '+name
     for constraint,kind in SOURCE_CONSTRAINTS[name].items():
         assert actual.get(constraint,{}).get(kind), 'investigation_reference: missing physical constraint '+constraint
 assert {tuple(fields) for fields in Member._meta.unique_together}=={('cluster','trace','span'),('cluster','trace_session')}, 'investigation_reference: membership uniqueness drift'
@@ -438,7 +460,7 @@ with connection.cursor() as cursor:
     nullable={model:{c.name:c.null_ok for c in connection.introspection.get_table_description(cursor,model._meta.db_table)}
         for name,model in models_in_order()}
 for start in (0,69000,70000,95000):
-    sample=payloads(context,start,start+GROUP_SIZE)
+    sample=payloads(context,start,start+GROUP_SIZE,include_0117=has_0117_columns())
     for name,model in models_in_order():
         fields={f.attname:f for f in model._meta.concrete_fields}
         for row in sample[name]:
@@ -466,7 +488,7 @@ assert type(scale) is int and scale>0 and 0<=start<stop<=100000*scale, 'investig
 assert start%2500==0 and stop==start+2500, 'investigation_reference: unbounded/misaligned slice'
 check_context(context)
 when=datetime.fromisoformat(context['historical_at'])
-rows=payloads(context,start,stop)
+rows=payloads(context,start,stop,include_0117=has_0117_columns())
 with transaction.atomic():
     counts=[model.all_objects.filter(pk__in=[row['id'] for row in rows[name]]).count() for name,model in models_in_order()]
     fresh=all(count==0 for count in counts)
@@ -494,7 +516,7 @@ check_context(context)
 # Re-read every expected value, 2,500 jobs at a time. Counts alone cannot
 # detect replay with edited payloads, substituted IDs or a broken chain.
 for start in verify_slice(a['start'],a['stop']):
-    rows=payloads(context,start,start+2500)
+    rows=payloads(context,start,start+2500,include_0117=has_0117_columns())
     for name,model in models_in_order():
         matching(model,rows[name])
 print(json.dumps(dict(verified=a['stop']-a['start'])))

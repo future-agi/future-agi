@@ -41,6 +41,7 @@ import {
   AGGREGATION_PREPARING_MESSAGE,
   getExactAggregationReadState,
 } from "src/utils/queryReadState";
+import { useEnvironmentScopedFilters } from "../observeEnvironment";
 
 const DateRangeButtonOptions = [
   { title: "Hour", value: "hour" },
@@ -70,11 +71,13 @@ const ChartsView = () => {
     isMoreThan7Days,
     extraFilters,
     setExtraFilters,
-    filters,
+    filters: unscopedFilters,
     handleZoomChange,
     zoomRange,
     isLessThan90Days,
   } = useChartsViewContext();
+  // Narrowed to the Observe header's environment pick (observeEnvironment.js).
+  const filters = useEnvironmentScopedFilters(unscopedFilters);
 
   const [, setIsData] = useState(false);
   const customDatePickerAnc = useRef(null);

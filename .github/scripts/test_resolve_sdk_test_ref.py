@@ -72,6 +72,14 @@ class ResolverTests(unittest.TestCase):
         self.assertEqual(resolver.choose_ref("", "fix/tracing", "dev", probe), (SHA, "fix/tracing"))
         self.assertEqual(seen, ["fix/tracing"])
 
+    def test_pre_prod_into_main_prefers_pre_prod_then_dev_over_main(self):
+        probe, seen = self.probe({"dev": (SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", "pre-prod", "main", probe), (SHA, "dev"))
+        self.assertEqual(seen, ["pre-prod", "dev"])
+        probe2, seen2 = self.probe({"pre-prod": (SHA, []), "dev": (OTHER_SHA, []), "main": (OTHER_SHA, [])})
+        self.assertEqual(resolver.choose_ref("", "pre-prod", "main", probe2), (SHA, "pre-prod"))
+        self.assertEqual(seen2, ["pre-prod"])
+
     def test_main_bound_queue_prefers_main_to_dev_and_ignores_synthetic_ref(self):
         queue = "gh-readonly-queue/main/pr-42"
         probe, seen = self.probe({queue: (SHA, []), "dev": (SHA, []), "main": (OTHER_SHA, [])})
@@ -230,6 +238,21 @@ class ResolverTests(unittest.TestCase):
         probe, seen = self.probe({self.POINTER: (SHA, []), self.RELEASE_HEAD: (OTHER_SHA, []), "main": (OTHER_SHA, [])})
         self.assertEqual(resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, self.POINTER), (SHA, self.POINTER))
         self.assertEqual(seen, [self.POINTER])
+
+    def test_release_line_into_main_uses_only_the_release_line(self):
+        for line in ("release/v1.67", "release/v10.0"):
+            probe, seen = self.probe({line: (SHA, []), self.RELEASE_HEAD: (OTHER_SHA, []), "main": (OTHER_SHA, [])})
+            with self.subTest(pointer=line):
+                self.assertEqual(resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, line), (SHA, line))
+                self.assertEqual(seen, [line])
+
+    def test_forms_that_are_not_a_release_line_are_refused(self):
+        probe, seen = self.probe({})
+        for value in ("release/v1.67.0", "release/v0.0.0", "release/v1", "release/v1.67-rc",
+                      "release/v1.6" + chr(0x667), "release/vx.y"):  # Arabic-Indic digit seven
+            with self.subTest(pointer=value), self.assertRaisesRegex(resolver.ResolutionError, "Invalid release pointer"):
+                resolver.choose_ref("", self.RELEASE_HEAD, "main", probe, value)
+        self.assertEqual(seen, [])
 
     def test_pointer_is_held_to_explicit_rules(self):
         cases = (({}, "does not exist"), ({self.POINTER: (SHA, ["sdkgen/local_api_key.py"])}, "lacks required"))

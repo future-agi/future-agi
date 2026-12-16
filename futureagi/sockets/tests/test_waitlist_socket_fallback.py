@@ -45,19 +45,27 @@ def process_channel_layer(settings):
     }
 
 
-def _path(route: str, token: str, organization_id=None) -> str:
-    query = f"token={token}"
+def _path(route: str, organization_id=None) -> str:
+    params = []
     if route == "/ws/simulation-updates/":
-        query += f"&test_id={uuid4()}"
+        params.append(f"test_id={uuid4()}")
     if organization_id is not None:
-        query += f"&organization_id={organization_id}"
-    return f"{route}?{query}"
+        params.append(f"organization_id={organization_id}")
+    return f"{route}?{'&'.join(params)}" if params else route
 
 
 def _connect(path: str, user: User, subprotocols=None) -> tuple[bool, int | str]:
+    if subprotocols is None:
+        subprotocols = [AUTH_PROTOCOL, f"bearer.{_token(user)}"]
+
     async def run():
         socket = WebsocketCommunicator(APPLICATION, path, subprotocols=subprotocols)
         connected, code = await socket.connect(timeout=10)
+        # A route may accept only to deliver its refusal code.
+        if connected and not await socket.receive_nothing(timeout=0.3):
+            frame = await socket.receive_output(timeout=1)
+            if frame["type"] == "websocket.close":
+                connected, code = False, frame["code"]
         await socket.disconnect()
         return connected, code
 
@@ -85,7 +93,7 @@ def _legacy_gated_user() -> User:
 @pytest.mark.parametrize("route", ORG_ROUTES)
 def test_no_organization_id_gated_is_refused(gated_org, route):
     user = gated_org.user
-    assert _connect(_path(route, _token(user)), user) == (
+    assert _connect(_path(route), user) == (
         False,
         NO_ORGANIZATION_CLOSE_CODE,
     )
@@ -94,13 +102,13 @@ def test_no_organization_id_gated_is_refused(gated_org, route):
 @pytest.mark.parametrize("route", ORG_ROUTES)
 def test_gated_organization_id_is_refused(gated_org, route):
     user = gated_org.user
-    path = _path(route, _token(user), gated_org.organization.id)
+    path = _path(route, gated_org.organization.id)
     assert _connect(path, user) == (False, NO_ORGANIZATION_CLOSE_CODE)
 
 
 def test_no_organization_id_legacy_fk_gated_is_refused(waitlist_on):
     user = _legacy_gated_user()
-    assert _connect(_path("/ws/connect/", _token(user)), user) == (
+    assert _connect(_path("/ws/connect/"), user) == (
         False,
         NO_ORGANIZATION_CLOSE_CODE,
     )
@@ -123,7 +131,6 @@ def test_ungated_org_connects_as_today(gated_org, with_organization_id):
     user = gated_org.user
     path = _path(
         "/ws/connect/",
-        _token(user),
         organization.id if with_organization_id else None,
     )
     assert _connect(path, user)[0] is True
@@ -135,7 +142,6 @@ def test_switch_off_connects_as_today(gated_org, settings, with_organization_id)
     user = gated_org.user
     path = _path(
         "/ws/connect/",
-        _token(user),
         gated_org.organization.id if with_organization_id else None,
     )
     assert _connect(path, user)[0] is True

@@ -16,16 +16,17 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from evaluations.engine.instance import resolve_pass_threshold
 from model_hub.models.evals_metric import CompositeEvalChild, EvalTemplate
 from model_hub.types import CompositeChildResult
-from tfc.utils.evaluation_denials import EvaluationDenied
 from model_hub.utils.composite_aggregation import (
     aggregate_error_localizers,
     aggregate_scores,
     aggregate_summaries,
 )
-from evaluations.engine.instance import resolve_pass_threshold
+from model_hub.utils.eval_call_context_cleaning import without_call_context_urls
 from model_hub.utils.scoring import determine_pass_fail, score_eval_output
+from tfc.utils.evaluation_denials import EvaluationDenied
 
 logger = logging.getLogger(__name__)
 
@@ -54,9 +55,11 @@ def prepare_composite_child(
     """Return ``(effective_child_template, resolved_version)`` for one child.
 
     When building from saved versions is disabled, makes no version lookup of
-    its own and returns ``(link.child, live_pin)``. When enabled, resolves the
-    version once (a live pin wins; otherwise the child's default version) and
-    returns a read-only ``template_as_of_version`` copy alongside that version.
+    its own and returns ``(link.child, link.pinned_version)`` (keeping any
+    soft-deleted pin as before). When enabled, soft-deleted pins are ignored
+    and the version is resolved once (a live pin wins; otherwise the child's
+    default version), returning a read-only ``template_as_of_version`` copy
+    alongside that version.
     """
     from evaluations.engine import instance as eval_instance_module
     from evaluations.engine.version_switch import build_from_version_enabled
@@ -125,30 +128,34 @@ def resolve_child_binding(
 ) -> tuple[dict[str, Any], str | None]:
     """The runtime config and model a composite child runs with.
 
-    The child's live pinned version snapshot, then its link config, go over the
-    composite's runtime `config`. Its model is the link's `run_config` → link
-    config → live pinned version → child template → `model`.
+    The child's pinned version snapshot (ignoring soft-deleted pins when
+    building from saved versions is enabled), then its link config, go over
+    the composite's runtime `config`. Its model is the link's `run_config` →
+    link config → pinned version → child template → `model`.
     """
-    from model_hub.services.eval_template_as_of import is_template_version_copy
+    from model_hub.services.eval_template_as_of import template_model
 
     runtime_config = dict(config) if config else {}
 
-    # Version pinning: if this child has a live pin, its snapshot overrides the
-    # template's live config/criteria/model for this run only. A soft-deleted
-    # pin counts as no pin anywhere in the loop.
+    # Version pinning: apply the child's pinned version snapshot over the
+    # template's live config/criteria/model for this run only. Soft-deleted
+    # pins are ignored only when building from saved versions is enabled.
     live_pin = _live_pinned_version(link)
     if live_pin is not None:
-        if live_pin.config_snapshot:
-            runtime_config.update(live_pin.config_snapshot)
+        if isinstance(live_pin.config_snapshot, dict) and live_pin.config_snapshot:
+            runtime_config.update(without_call_context_urls(live_pin.config_snapshot))
         if live_pin.criteria:
             runtime_config["criteria"] = live_pin.criteria
         if live_pin.model:
             runtime_config["model"] = live_pin.model
 
     link_config = link.config or {}
-    if link_config:
-        link_params = link_config.get("params")
-        runtime_config.update({k: v for k, v in link_config.items() if k != "params"})
+    if isinstance(link_config, dict) and link_config:
+        cleaned_link_config = without_call_context_urls(link_config)
+        link_params = cleaned_link_config.get("params")
+        runtime_config.update(
+            {k: v for k, v in cleaned_link_config.items() if k != "params"}
+        )
         if isinstance(link_params, dict):
             existing_params = runtime_config.get("params")
             runtime_config["params"] = {
@@ -157,12 +164,7 @@ def resolve_child_binding(
             }
 
     target_child = child_template if child_template is not None else link.child
-    if is_template_version_copy(target_child):
-        child_model = (getattr(target_child, "config", None) or {}).get(
-            "model"
-        ) or getattr(target_child, "model", None)
-    else:
-        child_model = getattr(target_child, "model", None)
+    child_model = template_model(target_child)
 
     pinned_model = live_pin.model if live_pin is not None else None
     effective_model = (
@@ -269,15 +271,23 @@ def _execute_child(
         )
 
     except Exception as e:  # noqa: BLE001
-        from tfc.ee_gates import jev_error_message
+        from evaluations.engine.refusals import input_too_large_refusal
+        from model_hub.views.utils.evals import failed_evaluation_reason
 
-        logger.warning("Child eval %s failed: %s", child_template.name, str(e))
+        # The judge's text can quote a provider's reply: record the fixed
+        # reason and log only the error class.
+        logger.warning(
+            "Child eval %s failed: %s", child_template.name, type(e).__name__
+        )
+        refusal = input_too_large_refusal(e)
         return CompositeChildResult(
             child_id=str(child_template.id),
             child_name=child_template.name,
             order=link.order,
             status="failed",
-            error=jev_error_message(e) or str(e),
+            error=(
+                str(refusal) if refusal is not None else failed_evaluation_reason(e)
+            ),
             weight=weight,
         )
 

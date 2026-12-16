@@ -1,6 +1,6 @@
 import logging
 import re
-from typing import List, Optional
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel as PydanticBaseModel
@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 
 class InviteUsersInput(PydanticBaseModel):
-    emails: List[str] = Field(description="List of email addresses to invite")
+    emails: list[str] = Field(description="List of email addresses to invite")
     role: str = Field(
         default="workspace_member",
         description=(
@@ -23,7 +23,7 @@ class InviteUsersInput(PydanticBaseModel):
             "Workspace-level: workspace_admin, workspace_member, workspace_viewer."
         ),
     )
-    workspace_ids: Optional[List[UUID]] = Field(
+    workspace_ids: list[UUID] | None = Field(
         default=None,
         description=(
             "List of workspace UUIDs to add users to. "
@@ -86,14 +86,28 @@ def _sqlstate(error):
     return None
 
 
-def _locked_account_for_address(address, organization):
-    """Resolve only an unambiguous account in this organization, under lock."""
+def _locked_account_for_address(address, organization, *, inviter_id=None):
+    """Resolve only an unambiguous account in this organization, under lock.
+
+    When ``inviter_id`` is provided, lock the inviter account together with
+    matching target accounts in one pk-ordered query so account locking always
+    precedes OrganizationInvite and OrganizationMembership locks.
+    """
+    from django.db.models import Q
+
     from accounts.models.user import User
+    from ai_tools.tools.users._membership import org_member_user_ids
     from tfc.utils.error_codes import get_error_message
 
     matches = User.objects.filter(email__iexact=address)
-    locking = matches.select_for_update(no_key=True).order_by("pk")
-    candidates = list(locking)
+    lock_q = Q(email__iexact=address)
+    if inviter_id is not None:
+        lock_q |= Q(pk=inviter_id)
+    locking = User.objects.filter(lock_q).select_for_update(no_key=True).order_by("pk")
+    locked_rows = list(locking)
+    candidates = [
+        user for user in locked_rows if (user.email or "").lower() == address.lower()
+    ]
     # Row locks do not cover a new spelling committed during the locking
     # query, so read the matches again from the database that took the locks.
     locked_ids = {user.pk for user in candidates}
@@ -108,7 +122,11 @@ def _locked_account_for_address(address, organization):
     if not candidates:
         return None
     account = candidates[0]
-    if account.organization_id != organization.pk:
+    # An account homed elsewhere is still a member here when it holds an active
+    # membership of this organization; one with none is refused.
+    if account.organization_id != organization.pk and not (
+        org_member_user_ids(organization).filter(id=account.pk).exists()
+    ):
         logger.info("invite_users: account not homed here (user_id=%s)", account.pk)
         raise _AddressRefused(get_error_message("CANNOT_INVITE_ADDRESS"))
     return account
@@ -157,6 +175,19 @@ def _merged_workspace_access(pending_access, requested_access):
     return [{"workspace_id": ws_id, "level": level} for ws_id, level in merged.items()]
 
 
+def _seat_level(level):
+    """The level a workspace seat is written at for ``level``: that of the
+    workspace role the level reads as (``Level.to_ws_role``), from
+    ``workspace_role_and_level``. accept() writes the seat's role from its
+    level the same way, so the two match, and a seat never holds an
+    organization level, such as the Owner level an older seat with an Owner
+    role and no level reads as."""
+    from accounts.services.workspace_membership import workspace_role_and_level
+    from tfc.constants.levels import Level
+
+    return workspace_role_and_level(Level.to_ws_role(level))[1]
+
+
 @register_tool
 class InviteUsersTool(BaseTool):
     name = "invite_users"
@@ -186,15 +217,23 @@ class InviteUsersTool(BaseTool):
             is_organization_admin,
             membership_level,
         )
+        from accounts.services.workspace_membership import (
+            UnknownWorkspaceRole,
+            workspace_role_and_level,
+        )
         from accounts.utils import (
             generate_password,
             persist_pending_org_invite,
             send_invite_email,
         )
+        from ai_tools.tools.users._membership import refuse_support_session
         from tfc.constants.levels import Level
-        from tfc.constants.roles import RoleMapping
         from tfc.permissions.utils import can_invite_at_level
         from tfc.utils.error_codes import get_error_message
+
+        refused = refuse_support_session(context)
+        if refused is not None:
+            return refused
 
         org = context.organization
         inviter = context.user
@@ -249,6 +288,16 @@ class InviteUsersTool(BaseTool):
 
         inviter_level = membership_level(inviter, org)
         role = params.role
+        # A seat holds the workspace role and its level together, so the
+        # level read by access checks always matches the role shown. An
+        # organization role is held as the workspace role it maps to (Owner
+        # and Admin as workspace_admin, Member as workspace_member, Viewer as
+        # workspace_viewer), at that role's level. An unknown role is refused
+        # here, before any account, invite or membership is written.
+        try:
+            workspace_role, workspace_level = workspace_role_and_level(role)
+        except UnknownWorkspaceRole as error:
+            return ToolResult.error(str(error), error_code="VALIDATION_ERROR")
         is_org_role = role in [r.value for r in organization_level_roles]
         if is_org_role:
             org_level = Level.STRING_TO_LEVEL[role]
@@ -258,11 +307,9 @@ class InviteUsersTool(BaseTool):
                     "You can't invite someone with a role above your own.",
                     error_code="PERMISSION_DENIED",
                 )
-            workspace_role = RoleMapping.get_workspace_role(role)
         else:
             # The organization level used when the account has none yet.
             org_level = Level.MEMBER
-            workspace_role = role
 
         results = []
         errors = []
@@ -306,7 +353,22 @@ class InviteUsersTool(BaseTool):
                     # and takes it first. After a deadlock it may not have
                     # yet, and some conflicts last, so that retry can fail in
                     # turn; then the address is reported as conflicting.
-                    found_user = _locked_account_for_address(address, org)
+                    # Re-check the inviter's account status inside the transaction.
+                    if not User.objects.filter(pk=inviter.pk, is_active=True).exists():
+                        raise _AddressRefused(
+                            "You do not have permission to invite users. "
+                            "Only Owner or Admin roles can invite."
+                        )
+                    found_user = _locked_account_for_address(
+                        address, org, inviter_id=inviter.pk
+                    )
+                    # As on the Members page, a deactivated account gets no
+                    # invite: it is refused under its account lock, before
+                    # anything is written for the address.
+                    if found_user is not None and found_user.is_deactivated:
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;
@@ -387,17 +449,37 @@ class InviteUsersTool(BaseTool):
                         )
                         status = "created"
 
-                    # After the account and the pending invite, its
-                    # membership rows here and then its workspace seats
-                    # here are read locked, so a role change, removal or
-                    # seat change running at the same time waits, or is
-                    # seen, before the levels below are worked out from
-                    # them.
-                    membership_rows = list(
+                    # After the account and the pending invite, the inviter and
+                    # target's membership rows here and then the target's
+                    # workspace seats here are read locked in pk order, so a
+                    # role change, removal or seat change running at the same
+                    # time waits, or is seen, before the levels below are
+                    # worked out from them.
+                    from accounts.services.member_role_service import locked_org_level
+
+                    all_locked_memberships = list(
                         OrganizationMembership._base_manager.select_for_update()
-                        .filter(user=target_user, organization=org)
+                        .filter(
+                            user_id__in=[inviter.pk, target_user.pk],
+                            organization=org,
+                        )
                         .order_by("id")
                     )
+                    inviter_level = locked_org_level(
+                        inviter, org, all_locked_memberships
+                    )
+                    if inviter_level < Level.ADMIN or (
+                        is_org_role
+                        and not can_invite_at_level(inviter_level, org_level)
+                    ):
+                        raise _AddressRefused(
+                            "You do not have permission to invite users at this role."
+                        )
+                    membership_rows = [
+                        row
+                        for row in all_locked_memberships
+                        if row.user_id == target_user.pk
+                    ]
                     seat_rows = list(
                         WorkspaceMembership._base_manager.select_for_update(
                             of=("self",)
@@ -478,11 +560,10 @@ class InviteUsersTool(BaseTool):
                             "you can grant. Change it on the Members page."
                         )
 
-                    requested_ws_level = Level.from_string(
-                        Level.normalize_ws_role(workspace_role)
-                    )
-                    workspace_access = [
-                        {"workspace_id": str(workspace.id), "level": requested_ws_level}
+                    # Each requested workspace at the requested role's level,
+                    # the one workspace_role_and_level gave with its role.
+                    workspace_access: list[dict[str, Any]] = [
+                        {"workspace_id": str(workspace.id), "level": workspace_level}
                         for workspace in workspaces
                     ]
 
@@ -505,7 +586,10 @@ class InviteUsersTool(BaseTool):
                     # higher of the invite's level and the current active
                     # seat's. This rule is the tool's own, applied here, not
                     # in accept(), which writes the invite's levels as given
-                    # for every other caller.
+                    # for every other caller. Each level is then the one its
+                    # workspace role holds (_seat_level), so every seat
+                    # accept() writes or brings back holds a role and level
+                    # that match.
                     seat_levels = {
                         str(seat.workspace_id): seat.level_or_legacy
                         for seat in seat_rows
@@ -514,9 +598,11 @@ class InviteUsersTool(BaseTool):
                     workspace_access = [
                         {
                             "workspace_id": entry["workspace_id"],
-                            "level": max(
-                                entry["level"],
-                                seat_levels.get(entry["workspace_id"]) or 0,
+                            "level": _seat_level(
+                                max(
+                                    entry["level"],
+                                    seat_levels.get(entry["workspace_id"]) or 0,
+                                )
                             ),
                         }
                         for entry in workspace_access
@@ -538,7 +624,7 @@ class InviteUsersTool(BaseTool):
                     )
                     invite.refresh_expiration()
                     if target_user.is_active:
-                        invite.accept(target_user)
+                        invite.accept(target_user, restore_removed=True)
                     else:
                         # As a Members page resend does (its invite create
                         # does not refresh the expiry): a fresh expiry

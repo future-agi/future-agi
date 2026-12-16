@@ -1,6 +1,11 @@
 import { useEffect, useRef, useCallback } from "react";
 import { useAuthContext } from "src/auth/hooks";
-import { openAuthenticatedSocket } from "src/components/websocket/open-authenticated-socket";
+import { requestWebSocketUrl } from "src/components/websocket/use-socket";
+import {
+  MAX_SOCKET_FAILURES,
+  useSocketResume,
+  useSocketSessionToken,
+} from "src/components/websocket/socket-recovery";
 import { useWorkspace } from "src/contexts/WorkspaceContext";
 import {
   AUTH_REJECTED_CLOSE_CODE,
@@ -34,15 +39,21 @@ const backoffDelay = (attempt) =>
  *
  * Usage:
  *   const { sendChat, sendStop, sendFeedback } = useFalconSocket();
+ *
+ * `onWidgetRender(data)` receives Imagine widget events. Replies come back on
+ * the socket that sent the request, so only the Imagine chat that asked gets
+ * them; a socket without the callback ignores them.
  */
-export const useFalconSocket = () => {
+export const useFalconSocket = ({ onWidgetRender } = {}) => {
   const { user } = useAuthContext();
+  const sessionToken = useSocketSessionToken(user?.accessToken);
   const { currentWorkspaceId } = useWorkspace();
   const socketRef = useRef(null);
   const retriesRef = useRef(0);
   const timerRef = useRef(null);
   const pingRef = useRef(null);
   const mountedRef = useRef(true);
+  const pendingRef = useRef(false);
   const connectRef = useRef(null);
   const contextTokenRef = useRef(null);
   const authFailuresRef = useRef(0);
@@ -50,6 +61,13 @@ export const useFalconSocket = () => {
   // rejection started it, and only while no newer socket has been opened.
   const socketIdRef = useRef(0);
   const refreshingRef = useRef(null);
+  const pendingPayloadsRef = useRef([]);
+  const lastSeqByConversationRef = useRef({});
+  // Held in a ref so a new callback each render does not reopen the socket.
+  const onWidgetRenderRef = useRef(onWidgetRender);
+  useEffect(() => {
+    onWidgetRenderRef.current = onWidgetRender;
+  }, [onWidgetRender]);
 
   const {
     appendTextDelta,
@@ -105,20 +123,25 @@ export const useFalconSocket = () => {
     [scheduleReconnect],
   );
 
-  const connect = useCallback(() => {
+  const connect = useCallback(async () => {
     // The context token gates the connection; the stored token is the one the
     // REST client keeps current, so it is the one the socket sends.
-    const contextToken = user?.accessToken;
-    if (!contextToken) return;
+    const contextToken = sessionToken;
+    if (!contextToken || !mountedRef.current || pendingRef.current) return;
     if (contextTokenRef.current !== contextToken) {
       // A new sign-in gets a fresh budget of token rejections.
       authFailuresRef.current = 0;
+      retriesRef.current = 0;
       contextTokenRef.current = contextToken;
     }
     const token = getCurrentAccessToken(contextToken);
 
     // The server keeps rejecting the token; only a new token reconnects.
-    if (authFailuresRef.current >= MAX_AUTH_FAILURES) return;
+    if (
+      authFailuresRef.current >= MAX_AUTH_FAILURES ||
+      retriesRef.current >= MAX_SOCKET_FAILURES
+    )
+      return;
 
     // Don't open a second socket if one is already connecting/open
     if (
@@ -129,13 +152,29 @@ export const useFalconSocket = () => {
       return;
     }
 
-    const ws = openAuthenticatedSocket(
-      "/ws/falcon-ai/",
-      token,
-      currentWorkspaceId,
-    );
     socketIdRef.current += 1;
     const socketId = socketIdRef.current;
+    pendingRef.current = true;
+    let ws;
+    try {
+      const query = currentWorkspaceId
+        ? { workspace_id: currentWorkspaceId }
+        : {};
+      const url = await requestWebSocketUrl(token, "/ws/falcon-ai/", query);
+      if (!mountedRef.current || socketIdRef.current !== socketId) return;
+      ws = new WebSocket(url);
+    } catch (err) {
+      if (mountedRef.current && socketIdRef.current === socketId) {
+        if (err?.retryable === false) {
+          retriesRef.current = MAX_SOCKET_FAILURES;
+          return;
+        }
+        scheduleReconnect(backoffDelay(retriesRef.current++));
+      }
+      return;
+    } finally {
+      if (socketIdRef.current === socketId) pendingRef.current = false;
+    }
     socketRef.current = ws;
 
     ws.onopen = () => {
@@ -147,6 +186,16 @@ export const useFalconSocket = () => {
         }
       }, 30000);
 
+      if (pendingPayloadsRef.current.length > 0) {
+        const queued = pendingPayloadsRef.current.splice(0);
+        queued.forEach((p) => {
+          try {
+            ws.send(JSON.stringify(p));
+          } catch {
+            // ignore closed socket
+          }
+        });
+      }
       // On reconnect, check if there is an active stream to resume
       const store = useFalconStore.getState();
       if (store.currentConversationId && store.isStreaming) {
@@ -154,6 +203,9 @@ export const useFalconSocket = () => {
           JSON.stringify({
             type: "reconnect",
             conversation_id: store.currentConversationId,
+            last_seq:
+              lastSeqByConversationRef.current[store.currentConversationId] ||
+              0,
           }),
         );
       }
@@ -177,7 +229,7 @@ export const useFalconSocket = () => {
       retriesRef.current = 0;
       authFailuresRef.current = 0;
       try {
-        const { type, data } = parsed;
+        const { type, data, seq } = parsed;
 
         // Filter: ignore events from a different conversation
         if (data?.conversation_id) {
@@ -188,6 +240,20 @@ export const useFalconSocket = () => {
           ) {
             // Event belongs to a different conversation — ignore it
             return;
+          }
+        }
+
+        // Deduplicate sequenced stream events across reconnect replay and live fan-out
+        if (typeof seq === "number" && seq > 0) {
+          const seqConvId =
+            data?.conversation_id ||
+            useFalconStore.getState().currentConversationId;
+          if (seqConvId) {
+            const seenSeq = lastSeqByConversationRef.current[seqConvId] || 0;
+            if (seq <= seenSeq) {
+              return;
+            }
+            lastSeqByConversationRef.current[seqConvId] = seq;
           }
         }
 
@@ -320,28 +386,10 @@ export const useFalconSocket = () => {
             }
             break;
 
-          case "widget_render": {
-            import("src/components/imagine/useImagineStore").then(
-              ({ default: useImagineStore }) => {
-                const store = useImagineStore.getState();
-                const action = data.action || "add";
-                if (action === "add" && data.widget) {
-                  store.addWidget(data.widget);
-                } else if (action === "update" && data.widget) {
-                  store.updateWidget(data.widget.id, data.widget);
-                } else if (action === "replace_all") {
-                  store.replaceAll(
-                    data.widgets || (data.widget ? [data.widget] : []),
-                  );
-                } else if (action === "remove" && data.widget?.id) {
-                  store.removeWidget(data.widget.id);
-                } else if (data.widget) {
-                  store.addWidget(data.widget);
-                }
-              },
-            );
+          case "widget_render":
+            // Not after unmount: the tab that asked has moved on.
+            if (mountedRef.current) onWidgetRenderRef.current?.(data);
             break;
-          }
 
           default:
             break;
@@ -378,7 +426,7 @@ export const useFalconSocket = () => {
       retriesRef.current += 1;
     };
   }, [
-    user?.accessToken,
+    sessionToken,
     currentWorkspaceId,
     scheduleReconnect,
     refreshTokenThenReconnect,
@@ -390,12 +438,24 @@ export const useFalconSocket = () => {
     setActiveSkill,
   ]);
 
+  useSocketResume(() => {
+    if (socketRef.current?.readyState === WebSocket.OPEN || pendingRef.current)
+      return;
+    clearTimeout(timerRef.current);
+    timerRef.current = null;
+    retriesRef.current = 0;
+    connect();
+  });
+
   useEffect(() => {
     connectRef.current = connect;
     mountedRef.current = true;
+    retriesRef.current = 0;
     connect();
     return () => {
       mountedRef.current = false;
+      socketIdRef.current += 1;
+      pendingRef.current = false;
       clearTimeout(timerRef.current);
       clearInterval(pingRef.current);
       if (socketRef.current) {
@@ -406,31 +466,36 @@ export const useFalconSocket = () => {
   }, [connect]);
 
   const sendChat = useCallback((message, conversationId, context, fileIds) => {
-    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      const store = useFalconStore.getState();
-      const selectedCtx = store.selectedContext;
-      const activeSkill = store.activeSkill;
+    const store = useFalconStore.getState();
+    const selectedCtx = store.selectedContext;
+    const activeSkill = store.activeSkill;
 
-      // Build the context payload — override page if user chose a specific context
-      const contextPayload =
-        selectedCtx && selectedCtx !== "auto"
-          ? { ...context, page: selectedCtx }
-          : context;
+    // Build the context payload — override page if user chose a specific context
+    const contextPayload =
+      selectedCtx && selectedCtx !== "auto"
+        ? { ...context, page: selectedCtx }
+        : context;
 
-      const payload = {
-        type: "chat",
-        message,
-        conversation_id: conversationId,
-        context: contextPayload,
-        file_ids: fileIds || [],
-      };
+    const payload = {
+      type: "chat",
+      message,
+      conversation_id: conversationId,
+      context: contextPayload,
+      file_ids: fileIds || [],
+    };
 
-      if (activeSkill) {
-        payload.skill_id = activeSkill.id;
-      }
-
-      socketRef.current.send(JSON.stringify(payload));
+    if (activeSkill) {
+      payload.skill_id = activeSkill.id;
     }
+
+    if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
+      if (conversationId) {
+        lastSeqByConversationRef.current[conversationId] = 0;
+      }
+      socketRef.current.send(JSON.stringify(payload));
+      return true;
+    }
+    return false;
   }, []);
 
   const sendActivateSkill = useCallback((skillId) => {
@@ -442,10 +507,15 @@ export const useFalconSocket = () => {
   }, []);
 
   const sendStop = useCallback(() => {
+    const conversationId = useFalconStore.getState().currentConversationId;
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
-      socketRef.current.send(JSON.stringify({ type: "stop" }));
+      const payload = conversationId
+        ? { type: "stop", conversation_id: conversationId }
+        : { type: "stop" };
+      socketRef.current.send(JSON.stringify(payload));
+      return;
     }
-    // Optimistically clear streaming state so user isn't stuck
+    // Only clear locally when no open socket can deliver a server acknowledgement.
     useFalconStore.getState().setStreaming(false);
   }, []);
 

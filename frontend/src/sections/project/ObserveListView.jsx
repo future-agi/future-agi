@@ -4,6 +4,7 @@ import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
   useEffect,
+  useRef,
   forwardRef,
   useCallback,
   useImperativeHandle,
@@ -13,6 +14,7 @@ import React, {
 import { useNavigate } from "react-router";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
+import { useSdkUrls } from "src/hooks/useSdkUrls";
 import PropTypes from "prop-types";
 import { DataTable, DataTablePagination } from "src/components/data-table";
 import EmptyState from "src/components/empty-state";
@@ -83,6 +85,7 @@ const ObserveListView = forwardRef(
   ) => {
     const navigate = useNavigate();
     const theme = useTheme();
+    const sdkUrls = useSdkUrls();
 
     const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
     const [pageSize, setPageSize] = useState(
@@ -96,6 +99,13 @@ const ObserveListView = forwardRef(
     }));
 
     const debouncedSearch = useDebounce(searchQuery.trim(), 500);
+    const prevSearchRef = useRef(debouncedSearch);
+    useEffect(() => {
+      if (prevSearchRef.current !== debouncedSearch) {
+        prevSearchRef.current = debouncedSearch;
+        setPage(0);
+      }
+    }, [debouncedSearch]);
 
     const sortBy = sorting[0]
       ? SORT_FIELD_MAP[sorting[0].id] || "updated_at"
@@ -134,14 +144,11 @@ const ObserveListView = forwardRef(
       (sel) => {
         setRowSelection(sel);
         if (setSelectedRowsData) {
-          const ids = Object.keys(sel)
-            .filter((k) => sel[k])
-            .map((k) => items[parseInt(k, 10)]?.id)
-            .filter(Boolean);
+          const ids = Object.keys(sel).filter((k) => sel[k]);
           setSelectedRowsData(ids);
         }
       },
-      [items, setSelectedRowsData],
+      [setSelectedRowsData],
     );
 
     const columns = useMemo(
@@ -306,7 +313,7 @@ const ObserveListView = forwardRef(
           title="No traces yet"
           description="Instrument your app once and every LLM call, tool call and agent step shows up here as a trace, grouped by project."
           docsHref="https://docs.futureagi.com/docs/observe"
-          quickstart={quickstartTracing("my-project")}
+          quickstart={quickstartTracing("my-project", sdkUrls)}
         />
       );
     }

@@ -18,28 +18,35 @@ def resolve_version_for_tracking(
     lookup: Callable[[], _T],
     *,
     path: str,
+    pinned: bool = False,
+    log_failure: bool = True,
+    on_failure: Callable[[], None] | None = None,
     **log_context: Any,
 ) -> _T | None:
     """Run a version lookup used for tracking/stamping.
 
-    When building from saved versions is enabled, failures propagate loudly so
-    a run never falls back to the live row silently. When disabled, failures
-    log ``version_tracking_failed`` and return ``None`` so the run continues
-    without a version stamp.
+    When building from saved versions is enabled, or the metric is ``pinned``,
+    failures propagate loudly so a run never falls back to the live row
+    silently. Otherwise they log ``version_tracking_failed``, call
+    ``on_failure`` and return ``None`` so the run continues without a version
+    stamp. ``log_failure=False`` is for a row whose batch already logged it.
     """
-    if build_from_version_enabled():
+    if pinned or build_from_version_enabled():
         return lookup()
     try:
         return lookup()
     except Exception:  # noqa: BLE001 - version stamp is best-effort while switch is off
-        import structlog
+        if on_failure is not None:
+            on_failure()
+        if log_failure:
+            import structlog
 
-        structlog.get_logger(__name__).warning(
-            "version_tracking_failed",
-            path=path,
-            exc_info=True,
-            **log_context,
-        )
+            structlog.get_logger(__name__).warning(
+                "version_tracking_failed",
+                path=path,
+                exc_info=True,
+                **log_context,
+            )
         return None
 
 

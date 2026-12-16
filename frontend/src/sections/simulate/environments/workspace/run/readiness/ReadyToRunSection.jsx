@@ -49,7 +49,7 @@ const isBlocked = (line) => line.status === "blocked";
  * to know after it. Without the report's count it falls back to the check's own state.
  */
 function verdictOf({ selection, checking, blockers, view, noteState }) {
-  const { running, requested } = selection || {};
+  const { running, requested, next } = selection || {};
   const counted = Number.isInteger(running) && requested > 0;
   if (checking) return { title: COPY.summary.checking, role: "info" };
   if (noteState === "failed")
@@ -69,12 +69,20 @@ function verdictOf({ selection, checking, blockers, view, noteState }) {
       return { title: COPY.summary.toLook(view.open.length), role: "warning" };
     return { title: COPY.summary.ready, role: "success" };
   }
-  if (running === 0)
+  if (running === 0) {
+    const nextVerdict = next && COPY.nextVerdict[next];
+    if (nextVerdict)
+      return {
+        title: nextVerdict.title,
+        rest: COPY.verdictRest[noteState] ?? null,
+        role: STATE_ROLE[noteState] ?? nextVerdict.role,
+      };
     return {
       title: COPY.summary.cantStart,
       rest: COPY.verdictRest.allHeld(requested),
       role: "danger",
     };
+  }
   const some = running < requested;
   return {
     title: some
@@ -623,6 +631,7 @@ ReadyToRunSection.propTypes = {
   selection: PropTypes.shape({
     running: PropTypes.number,
     requested: PropTypes.number,
+    next: PropTypes.oneOf(Object.keys(COPY.nextVerdict)),
     held_back: PropTypes.shape({ count: PropTypes.number }),
   }),
   // What sits between the row and the card: the held-back scenarios.

@@ -5,7 +5,7 @@ import DropdownWithSearch from "../../common/DropdownWithSearch";
 import KnowledgeSelectDropDown from "./knowledge-select-dropdown";
 import SvgColor from "src/components/svg-color";
 import { useNavigate, useParams } from "react-router";
-import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useKnowledgeBaseDropdownList } from "src/api/knowledge-base/files";
 import PropTypes from "prop-types";
 
 export default function NavSection({
@@ -19,7 +19,7 @@ export default function NavSection({
   const navigate = useNavigate();
   const { knowledgeId } = useParams();
 
-  const { data: knowledgeBaseList } = useKnowledgeBaseList();
+  const { data: knowledgeBaseList } = useKnowledgeBaseDropdownList();
 
   const knowledgeBaseOptions = useMemo(
     () =>

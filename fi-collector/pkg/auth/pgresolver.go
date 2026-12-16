@@ -33,6 +33,11 @@ type ResolveResult struct {
 	columnsMissing bool
 	mu             sync.RWMutex
 	Projects       map[string]string // project_name → project_id
+	// typedProjects maps project_name → trace_type → project_id for every
+	// live project a lookup found under the name, so a resource that names
+	// its project_type reaches the project of that type
+	// (GetProjectOfTypeInWorkspace).
+	typedProjects map[string]map[string]string
 	// projectTypes maps a project_id to its trace_type ("observe",
 	// "experiment") for the projects whose type resolution learned. A
 	// project missing here has an unknown type.
@@ -113,6 +118,61 @@ func (r *ResolveResult) GetProjectInWorkspace(workspaceID, name string) (string,
 	return r.GetProject(name)
 }
 
+// GetProjectOfTypeInWorkspace returns the project a resource that names name
+// and projectType resolves to. An Experiment resource needs an Experiment
+// project: the one a lookup found for the name, else the name's own project
+// when its recorded type is experiment. An Observe resource takes the Observe
+// project a lookup found for the name, else the name's own project. Any other
+// projectType takes the name's own project (GetProjectInWorkspace).
+func (r *ResolveResult) GetProjectOfTypeInWorkspace(workspaceID, name, projectType string) (string, bool) {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID {
+		return "", false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	id, ok := r.Projects[name]
+	switch projectType {
+	case ProjectTypeExperiment:
+		if typed := r.typedProjects[name][ProjectTypeExperiment]; typed != "" {
+			return typed, true
+		}
+		if !ok || r.projectTypes[id] != ProjectTypeExperiment {
+			return "", false
+		}
+	case ProjectTypeObserve:
+		if typed := r.typedProjects[name][ProjectTypeObserve]; typed != "" {
+			return typed, true
+		}
+	}
+	return id, ok
+}
+
+// SetTypedProjectsInWorkspace records the project id of each trace_type found
+// for a name, under the same workspace-scope proof as SetProjectsInWorkspace.
+// Empty names, types and ids are skipped.
+func (r *ResolveResult) SetTypedProjectsInWorkspace(workspaceID string, typed map[string]map[string]string) bool {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, byType := range typed {
+		for traceType, id := range byType {
+			if name == "" || traceType == "" || id == "" {
+				continue
+			}
+			if r.typedProjects == nil {
+				r.typedProjects = make(map[string]map[string]string, len(typed))
+			}
+			if r.typedProjects[name] == nil {
+				r.typedProjects[name] = make(map[string]string, len(byType))
+			}
+			r.typedProjects[name][traceType] = id
+		}
+	}
+	return true
+}
+
 // SetProject sets a single project mapping, thread-safe.
 func (r *ResolveResult) SetProject(name, id string) {
 	r.mu.Lock()
@@ -178,6 +238,17 @@ func (r *ResolveResult) ProjectTypeInWorkspace(workspaceID, projectID string) st
 	return r.projectTypes[projectID]
 }
 
+// projectLookup is what one project lookup found: ids maps name → default
+// project id, byType maps name → trace_type → project id, types maps project
+// id → trace_type and piiRedaction maps project id → setting. A resolver that
+// cannot read types or settings leaves those maps nil.
+type projectLookup struct {
+	ids          map[string]string
+	byType       map[string]map[string]string
+	types        map[string]string
+	piiRedaction map[string]bool
+}
+
 // SetProjectPIIRedactionInWorkspace records PII redaction settings by project
 // id, under the same workspace-scope proof as SetProjectsInWorkspace. A false
 // setting is recorded like a true one.
@@ -228,6 +299,16 @@ func (r *ResolveResult) MissingProjectsInWorkspace(workspaceID string, names []s
 	return r.MissingProjects(names), true
 }
 
+// missingProjectsInWorkspace is MissingProjectsInWorkspace that also returns
+// a cached name whose request the cached projects cannot answer
+// (projectRequest.lookup), under the same workspace-scope proof.
+func (r *ResolveResult) missingProjectsInWorkspace(workspaceID string, names []string, requests map[string]projectRequest) ([]string, bool) {
+	if r == nil || workspaceID == "" || workspaceID != r.WorkspaceID {
+		return nil, false
+	}
+	return r.missingProjects(names, requests), true
+}
+
 // ProjectIDsInWorkspace snapshots the ids of the visible projects that were
 // resolved through this authentication result. The server uses it as an
 // in-memory sidecar proof before handing canonical rows to the optional
@@ -254,6 +335,17 @@ func (r *ResolveResult) projectIDsInWorkspace(workspaceID string, hidden bool) (
 			result[id] = struct{}{}
 		}
 	}
+	// A project reached by its type is resolved through this result as well.
+	for name, byType := range r.typedProjects {
+		if isReservedProjectName(name) != hidden {
+			continue
+		}
+		for _, id := range byType {
+			if id != "" {
+				result[id] = struct{}{}
+			}
+		}
+	}
 	return result, true
 }
 
@@ -261,12 +353,18 @@ func (r *ResolveResult) projectIDsInWorkspace(workspaceID string, hidden bool) (
 // leaving out names whose permanent value failure was less than failedProjectRetry
 // ago.
 func (r *ResolveResult) MissingProjects(names []string) []string {
+	return r.missingProjects(names, nil)
+}
+
+// missingProjects also returns a cached name whose request the cached
+// projects cannot answer (projectRequest.lookup).
+func (r *ResolveResult) missingProjects(names []string, requests map[string]projectRequest) []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	now := time.Now()
 	var missing []string
 	for _, name := range names {
-		if _, ok := r.Projects[name]; ok {
+		if _, ok := r.Projects[name]; ok && !requests[name].lookup {
 			continue
 		}
 		if until, failed := r.failed[sha256.Sum256([]byte(name))]; failed && now.Before(until) {
@@ -287,6 +385,17 @@ func (r *ResolveResult) DeleteProjectByID(projectID string) bool {
 		if id == projectID {
 			delete(r.Projects, name)
 			removed = true
+		}
+	}
+	for name, byType := range r.typedProjects {
+		for traceType, id := range byType {
+			if id == projectID {
+				delete(byType, traceType)
+				removed = true
+			}
+		}
+		if len(byType) == 0 {
+			delete(r.typedProjects, name)
 		}
 	}
 	delete(r.projectTypes, projectID)
@@ -350,23 +459,94 @@ func (r *PGResolver) Close() {
 }
 
 const validateKeyQuery = `
-		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at
+		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       COALESCE(
+		         k.user_id IS NULL
+		         OR (
+		           u.is_active = true
+		           AND (
+		             EXISTS (
+		               SELECT 1 FROM accounts_organization_membership m
+		               WHERE m.user_id = k.user_id
+		                 AND m.organization_id = k.organization_id
+		                 AND m.is_active = true
+		                 AND m.deleted = false
+		             )
+		             OR (
+		               u.organization_id = k.organization_id
+		               AND NOT EXISTS (
+		                 SELECT 1 FROM accounts_organization_membership m2
+		                 WHERE m2.user_id = k.user_id
+		                   AND m2.organization_id = k.organization_id
+		               )
+		             )
+		           )
+		         ),
+		         false
+		       ) AS owner_member_active
 		FROM accounts_orgapikey k
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
+		LEFT JOIN accounts_user u
+		  ON u.id = k.user_id
 		WHERE k.api_key = $1 AND k.secret_key = $2
 		  AND k.deleted = false
 		LIMIT 1`
 
-// validateKeyWithAgentQuery also reads the agent of a sandbox key. The join is
-// a left join so that a key whose agent row was deleted still validates and is
-// told apart from an invalid key.
+// validateKeyWithAgentQuery also reads the agent of a sandbox key. The joins are
+// left joins so that unbound keys and system keys whose workspace is unusable
+// resolve the default workspace, expired keys retain ErrKeyExpired, and a key
+// whose agent row was deleted is told apart from an invalid key.
 const validateKeyWithAgentQuery = `
 		SELECT k.organization_id, k.workspace_id, k.user_id, k.type, k.enabled, k.expires_at,
+		       w.id, w.organization_id, w.is_active, w.deleted,
+		       COALESCE(
+		         k.user_id IS NULL
+		         OR (
+		           u.is_active = true
+		           AND (
+		             EXISTS (
+		               SELECT 1 FROM accounts_organization_membership m
+		               WHERE m.user_id = k.user_id
+		                 AND m.organization_id = k.organization_id
+		                 AND m.is_active = true
+		                 AND m.deleted = false
+		             )
+		             OR (
+		               u.organization_id = k.organization_id
+		               AND NOT EXISTS (
+		                 SELECT 1 FROM accounts_organization_membership m2
+		                 WHERE m2.user_id = k.user_id
+		                   AND m2.organization_id = k.organization_id
+		               )
+		             )
+		           )
+		         ),
+		         false
+		       ) AS owner_member_active,
 		       k.simulation_agent_id, a.organization_id, a.deleted
 		FROM accounts_orgapikey k
+		LEFT JOIN accounts_workspace w
+		  ON w.id = k.workspace_id
+		LEFT JOIN accounts_user u
+		  ON u.id = k.user_id
 		LEFT JOIN simulate_agent_definition a
 		  ON a.id = k.simulation_agent_id AND k.type = 'ingest'
 		WHERE k.api_key = $1 AND k.secret_key = $2
 		  AND k.deleted = false
+		LIMIT 1`
+
+const systemKeyFounderQuery = `
+		SELECT u.is_active,
+		       EXISTS(
+		           SELECT 1 FROM accounts_organization_membership m
+		           WHERE m.user_id = u.id AND m.organization_id = $1
+		             AND m.is_active = true AND m.deleted = false
+		       )
+		FROM accounts_user u
+		WHERE u.organization_id = $1
+		ORDER BY u.created_at, u.id
 		LIMIT 1`
 
 // ValidateKey checks an API key pair and returns the associated org context.
@@ -389,20 +569,37 @@ func isUndefinedColumn(err error) bool {
 	return errors.As(err, &pgErr) && pgErr.Code == "42703"
 }
 
+// credentialPool returns the primary pool for credential state validation so
+// revocation checks read committed state even when a read replica lags.
+func (r *PGResolver) credentialPool() *pgxpool.Pool {
+	if r.write != nil {
+		return r.write
+	}
+	return r.read
+}
+
 func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, withAgent bool) (*ResolveResult, error) {
 	var orgID, keyType string
 	var workspaceID, userID *string
+	var wsRowID, wsOrgID *string
+	var wsActive, wsDeleted *bool
 	var agentID, agentOrgID *string
 	var agentDeleted *bool
 	var enabled bool
+	var ownerMemberActive bool
 	var expiresAt *time.Time
 
+	pool := r.credentialPool()
 	var err error
 	if withAgent {
-		err = r.read.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
-			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt, &agentID, &agentOrgID, &agentDeleted)
+		err = pool.QueryRow(ctx, validateKeyWithAgentQuery, apiKey, secretKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive,
+			&agentID, &agentOrgID, &agentDeleted)
 	} else {
-		err = r.read.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt)
+		err = pool.QueryRow(ctx, validateKeyQuery, apiKey, secretKey).Scan(
+			&orgID, &workspaceID, &userID, &keyType, &enabled, &expiresAt,
+			&wsRowID, &wsOrgID, &wsActive, &wsDeleted, &ownerMemberActive)
 	}
 	if err != nil {
 		if err == pgx.ErrNoRows {
@@ -419,15 +616,30 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 	if keyExpired(expiresAt, time.Now()) {
 		return nil, ErrKeyExpired
 	}
-	if !enabled {
+	if !enabled || !ownerMemberActive {
 		return nil, nil
 	}
-
-	effectiveWorkspace := ""
-	if workspaceID != nil {
-		effectiveWorkspace = *workspaceID
+	if keyType == "system" {
+		ok, err := r.systemKeyFounderActive(ctx, pool, orgID)
+		if err != nil {
+			return nil, fmt.Errorf("validate system key founder: %w", err)
+		}
+		if !ok {
+			return nil, nil
+		}
 	}
-	if effectiveWorkspace == "" {
+
+	// A key bound to a workspace that is missing, inactive, soft-deleted or in
+	// another organization is invalid. The system key is the exception: its
+	// workspace is only a default, so it falls back to the organization's
+	// default workspace, as the API does.
+	effectiveWorkspace := ""
+	bound := workspaceID != nil && *workspaceID != ""
+	if bound && boundWorkspaceUsable(orgID, wsRowID, wsOrgID, wsActive, wsDeleted) {
+		effectiveWorkspace = *workspaceID
+	} else if bound && keyType != keyTypeSystem {
+		return nil, nil
+	} else {
 		effectiveWorkspace, err = r.resolveDefaultWorkspace(ctx, orgID)
 		if err != nil {
 			return nil, fmt.Errorf("validate key workspace: %w", err)
@@ -453,6 +665,30 @@ func (r *PGResolver) validateKey(ctx context.Context, apiKey, secretKey string, 
 		}
 	}
 	return res, nil
+}
+
+// systemKeyFounderActive reports whether a system key of orgID may be used.
+// It refuses the key only when the org's founding user (the earliest user
+// whose own organization is orgID) exists and is deactivated or no longer an
+// active member. An org with no such user, for example one created through
+// "create additional organization" by a user whose own organization is
+// another org, keeps its system key accepted as before this check existed.
+// Django's system_key_user refuses that case for API calls; the collector
+// deliberately does not, so OTLP ingestion for those orgs keeps working.
+// It reads the same pool as the key itself, so a lagging replica cannot
+// accept a key whose founder was just deactivated.
+func (r *PGResolver) systemKeyFounderActive(ctx context.Context, pool *pgxpool.Pool, orgID string) (bool, error) {
+	var isActive, hasActiveMembership bool
+	err := pool.QueryRow(ctx, systemKeyFounderQuery, orgID).Scan(
+		&isActive, &hasActiveMembership,
+	)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return true, nil
+		}
+		return false, err
+	}
+	return isActive && hasActiveMembership, nil
 }
 
 // projectPIIRedactionExpr reads a tracer_project row's PII redaction setting,
@@ -530,7 +766,8 @@ const insertQ = `
 
 // resolveProjectsQuery also reads a PII redaction setting for each name. The
 // lookup is by name only, so one name can match live projects of several
-// trace_types, and the row the caller keeps among them is arbitrary. The
+// trace_types; the caller keeps the Observe one (lowest id on a tie) for the
+// name, and each of them for its own type (ResolveProjectsByType). The
 // setting read on every row is therefore that of the name, not of the row:
 // true when any live project of that name in the same organization and
 // workspace has redaction on, whichever trace_type it has. The rows returned,
@@ -547,7 +784,8 @@ const resolveProjectsQuery = `
 		)
 		FROM tracer_project p
 		WHERE p.organization_id = $1 AND p.workspace_id = $2
-		  AND p.name = ANY($3) AND p.deleted = false`
+		  AND p.name = ANY($3) AND p.deleted = false
+		ORDER BY p.name, (p.trace_type = 'observe') DESC, p.id`
 
 // ResolvedProject is the project a name resolved to, its trace_type
 // ("observe", "experiment") and the PII redaction setting of its name: on
@@ -582,34 +820,79 @@ func (r *PGResolver) ResolveProjects(
 func (r *PGResolver) ResolveProjectsWithTypes(
 	ctx context.Context, orgID, workspaceID string, names []string,
 ) (map[string]ResolvedProject, error) {
+	result, _, err := r.ResolveProjectsByType(ctx, orgID, workspaceID, names)
+	return result, err
+}
+
+// ResolveProjectsByType is ResolveProjectsWithTypes plus, from the same
+// statement, every live project of each name keyed by trace_type: the
+// unique index on live (name, trace_type) per organization and workspace
+// leaves at most one of each. A resource that names its project_type is
+// stamped with the project of that type, except that an experiment resource
+// whose name has no Experiment project on the read pool or the writer takes
+// the name's own project; one that names none takes the name's project,
+// the Observe one.
+func (r *PGResolver) ResolveProjectsByType(
+	ctx context.Context, orgID, workspaceID string, names []string,
+) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	return resolveProjectsByType(ctx, r.read, orgID, workspaceID, names)
+}
+
+// ResolveProjectsByTypeOnPrimary is ResolveProjectsByType on the write pool,
+// the primary, which project auto-create already requires. The read pool may
+// lag behind it: a project it does not show yet is not proof that none exists.
+// It runs the same statement, with the same organization, workspace and name
+// arguments, as ResolveProjectsByType.
+func (r *PGResolver) ResolveProjectsByTypeOnPrimary(
+	ctx context.Context, orgID, workspaceID string, names []string,
+) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
+	return resolveProjectsByType(ctx, r.write, orgID, workspaceID, names)
+}
+
+func resolveProjectsByType(
+	ctx context.Context, q pgQuerier, orgID, workspaceID string, names []string,
+) (map[string]ResolvedProject, map[string]map[string]ResolvedProject, error) {
 	for _, name := range names {
 		if err := validateProjectName(name, "project_name"); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	if len(names) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if orgID == "" || workspaceID == "" {
-		return nil, fmt.Errorf("resolve projects requires organization and workspace scope")
+		return nil, nil, fmt.Errorf("resolve projects requires organization and workspace scope")
 	}
 
-	rows, err := r.read.Query(ctx, resolveProjectsQuery, orgID, workspaceID, names)
+	rows, err := q.Query(ctx, resolveProjectsQuery, orgID, workspaceID, names)
 	if err != nil {
-		return nil, fmt.Errorf("resolve projects: %w", err)
+		return nil, nil, fmt.Errorf("resolve projects: %w", err)
 	}
 	defer rows.Close()
 
 	result := make(map[string]ResolvedProject, len(names))
+	byType := make(map[string]map[string]ResolvedProject, len(names))
 	for rows.Next() {
 		var id, name, traceType string
 		var piiRedaction bool
 		if err := rows.Scan(&id, &name, &traceType, &piiRedaction); err != nil {
-			return nil, fmt.Errorf("scan project: %w", err)
+			return nil, nil, fmt.Errorf("scan project: %w", err)
 		}
-		result[name] = ResolvedProject{ID: id, TraceType: traceType, PIIRedaction: piiRedaction}
+		p := ResolvedProject{ID: id, TraceType: traceType, PIIRedaction: piiRedaction}
+		if byType[name] == nil {
+			byType[name] = make(map[string]ResolvedProject, 2)
+		}
+		if _, seen := byType[name][traceType]; !seen {
+			byType[name][traceType] = p
+		}
+		// Rows are ordered so the first one per name is the Observe project
+		// (lowest id on a tie); a later duplicate must not replace it.
+		if _, seen := result[name]; seen {
+			continue
+		}
+		result[name] = p
 	}
-	return result, rows.Err()
+	return result, byType, rows.Err()
 }
 
 func (r *PGResolver) resolveDefaultWorkspace(ctx context.Context, orgID string) (string, error) {
@@ -709,12 +992,15 @@ const piiReadChunk = 1000
 // piiEffectiveQuery reads the effective PII redaction setting of each project
 // id in $1. It is on when either holds:
 //   - name-wide: a live project with the same organization, the same
-//     workspace (NULL matching NULL) and the same name, of any trace_type,
-//     has the flag on; the row itself is one of them while it is live.
+//     workspace (NULL matching NULL, plus the organization's active default
+//     workspace when the project has no workspace) and the same name, of any
+//     trace_type, has the flag on; the row itself is one of them while it is
+//     live.
 //   - hidden simulation project (simulation_agent_id set): a live source
 //     project of its agent has the flag on, or a live project with that
-//     source's organization, workspace (NULL matching NULL) and name has it
-//     on. The sources are the agent's production project and the project of
+//     source's organization, workspace (NULL matching NULL, plus the
+//     organization's active default workspace when the source has no
+//     workspace) and name has it on. The sources are the agent's production project and the project of
 //     its observability provider. The name-wide set of a live source
 //     includes the source row, so the source's own flag counts.
 //
@@ -756,7 +1042,19 @@ const piiEffectiveQuery = `
 		EXISTS (
 		  SELECT 1 FROM tracer_project
 		  WHERE organization_id = p.organization_id
-		    AND workspace_id IS NOT DISTINCT FROM p.workspace_id
+		    AND (
+		      workspace_id IS NOT DISTINCT FROM p.workspace_id
+		      OR (
+		        p.workspace_id IS NULL
+		        AND workspace_id IN (
+		          SELECT w.id FROM accounts_workspace w
+		          WHERE w.organization_id = p.organization_id
+		            AND w.is_default = true
+		            AND w.is_active = true
+		            AND w.deleted = false
+		        )
+		      )
+		    )
 		    AND name = p.name AND deleted = false
 		    AND (
 		CASE
@@ -792,7 +1090,19 @@ const piiEffectiveQuery = `
 		    AND EXISTS (
 		      SELECT 1 FROM tracer_project
 		      WHERE organization_id = s.organization_id
-		        AND workspace_id IS NOT DISTINCT FROM s.workspace_id
+		        AND (
+		          workspace_id IS NOT DISTINCT FROM s.workspace_id
+		          OR (
+		            s.workspace_id IS NULL
+		            AND workspace_id IN (
+		              SELECT w.id FROM accounts_workspace w
+		              WHERE w.organization_id = s.organization_id
+		                AND w.is_default = true
+		                AND w.is_active = true
+		                AND w.deleted = false
+		            )
+		          )
+		        )
 		        AND name = s.name AND deleted = false
 		        AND (
 		CASE
@@ -828,7 +1138,19 @@ const piiNameWideQuery = `
 		EXISTS (
 		  SELECT 1 FROM tracer_project
 		  WHERE organization_id = p.organization_id
-		    AND workspace_id IS NOT DISTINCT FROM p.workspace_id
+		    AND (
+		      workspace_id IS NOT DISTINCT FROM p.workspace_id
+		      OR (
+		        p.workspace_id IS NULL
+		        AND workspace_id IN (
+		          SELECT w.id FROM accounts_workspace w
+		          WHERE w.organization_id = p.organization_id
+		            AND w.is_default = true
+		            AND w.is_active = true
+		            AND w.deleted = false
+		        )
+		      )
+		    )
 		    AND name = p.name AND deleted = false
 		    AND (` + projectPIIRedactionExpr + `)
 		)
@@ -957,4 +1279,13 @@ func scanProjectPIIRedaction(
 func isUndefinedColumnOrTable(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && (pgErr.Code == "42703" || pgErr.Code == "42P01")
+}
+
+// boundWorkspaceUsable reports whether a key's bound workspace row exists,
+// belongs to the key's organization, is active, and is not soft-deleted.
+func boundWorkspaceUsable(orgID string, wsID, wsOrgID *string, wsActive, wsDeleted *bool) bool {
+	return wsID != nil && *wsID != "" &&
+		wsOrgID != nil && *wsOrgID == orgID &&
+		wsActive != nil && *wsActive &&
+		wsDeleted != nil && !*wsDeleted
 }

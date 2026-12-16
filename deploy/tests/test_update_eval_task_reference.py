@@ -341,6 +341,32 @@ class EvalTaskReferenceTests(unittest.TestCase):
             with self.subTest(name=name),self.assertRaises(AssertionError): exec(t.SCHEMA_CHECK,env)
         self.assertLess(t.PREPARE.index('PostgreSQL required'),t.PREPARE.index('with transaction.atomic():'))
 
+    def test_schema_accepts_v1_67_0_optional_fields_and_positive_int_check(self):
+        env,columns,constraints=schema_env()
+        def add_field(alias,table,name,kind,nullable,length):
+            field=SimpleNamespace(name=name,column=name,null=nullable,max_length=length,
+                get_internal_type=lambda kind=kind:kind,unique=False,primary_key=False,
+                many_to_one=False,one_to_one=False,db_constraint=True,flatchoices=[])
+            meta=env[alias]._meta
+            meta.concrete_fields.append(field)
+            prev=meta.get_field
+            meta.get_field=lambda k,f=field,n=name,p=prev:f if k==n else p(k)
+            columns[table].append(SimpleNamespace(name=name,null_ok=nullable))
+        add_field('Task',TABLE,'sampling_policy','JSONField',True,None)
+        add_field('Project','tracer_project','analysis_source_generation','PositiveBigIntegerField',False,None)
+        add_field('Project','tracer_project','sampling_contact_attribute','CharField',False,200)
+        constraints['tracer_project']['project_gen_check']={
+            'check':True,'columns':['analysis_source_generation']}
+        exec(t.SCHEMA_CHECK,env)
+        constraints['tracer_project']['unexpected_check']={
+            'check':True,'columns':['sampling_contact_attribute']}
+        with self.assertRaisesRegex(AssertionError,'unexpected physical check'):
+            exec(t.SCHEMA_CHECK,env)
+        del constraints['tracer_project']['unexpected_check']
+        add_field('Task',TABLE,'unreviewed_column','CharField',True,32)
+        with self.assertRaisesRegex(AssertionError,'field inventory drift'):
+            exec(t.SCHEMA_CHECK,env)
+
     def test_actual_chunks_replay_and_refuse_partial_payload_membership_or_work_conflicts(self):
         for start in (0,50000,70000,90000):
             env=orm_env(); env['a'].update(start=start,stop=start+2500)
@@ -509,8 +535,10 @@ class EvalTaskReferenceTests(unittest.TestCase):
             self.assertFalse(any(isinstance(n,ast.keyword) and n.arg=='ignore_conflicts' for n in ast.walk(tree)))
             self.assertFalse(any(isinstance(n,ast.Attribute) and n.attr in
                 ('delete','schema_editor','migrate','delay','apply_async') for n in ast.walk(tree)))
-            for forbidden in ('ANALYZE','pg_stat','start_eval_task_workflow','InstantEval','analysis_source_generation'):
+            for forbidden in ('ANALYZE','pg_stat','start_eval_task_workflow','InstantEval'):
                 self.assertNotIn(forbidden,program)
+        for program in (t.ROWS,t.CHUNK,t.VERIFY):
+            self.assertNotIn('analysis_source_generation',program)
         tree=ast.parse(t.VERIFY)
         self.assertFalse(any(isinstance(n,ast.Attribute) and n.attr in ('bulk_create','bulk_update','update','save') for n in ast.walk(tree)))
 

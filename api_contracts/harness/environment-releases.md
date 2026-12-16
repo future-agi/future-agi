@@ -960,7 +960,8 @@ Under `/simulate/api/`, organization-scoped like the other harness routes.
 | Route | Request | Response |
 |---|---|---|
 | `GET harness-releases/` | | `{results: [{id, digest, name, system, parent: {digest, name} or null, derived_from: {digest, name or null} or null (a designed release's template, §7.9), provenance: [{target, document, part, sha256, rows?, replaced}] (§7.9), tools: [{name, description, mutates_state}], policy: {parameters: [{name, type, default, allowed}], agent_rules: [{id, text}]}, suites: [{id, digest, name, scenario_count, origins: {base, specialized, custom}, policy_profile}], catalogue}]}`; system releases and the organization's own, the newest of each name; an earlier one stays usable by what was made from it. `catalogue` is `{title, summary, channel, records, apps, example_requests}` or `null` |
-| `POST harness-releases/fit/` | `{suite_id, agent_version_id, pairing?}`; `pairing` (environment tool to agent tool or `null`) is the person's edits over the suggestion, 400 `pairing_invalid` when one names no real pair | `{agent: {name, version}, agent_tools, rows: [{world, agent, kind: "matched", "mapped" or "missing"}], platform_actions, total, unmeasured: [{key, title}]}`; nothing is built, but a Viewer is refused as on any other `POST`; 409 `agent_tools_unavailable` |
+| `POST harness-releases/fit/` | `{suite_id, agent_version_id, pairing?, progress_id?}`; `progress_id` (an id the page makes: a UUID, else up to 64 letters, digits, `-` or `_`) lets the page read the fit's steps while it runs; `pairing` (environment tool to agent tool or `null`) is the person's edits over the suggestion, 400 `pairing_invalid` when one names no real pair | `{agent: {name, version}, agent_tools, rows: [{world, agent, kind: "matched", "mapped" or "missing"}], platform_actions, total, unmeasured: [{key, title}]}`; nothing is built, but a Viewer is refused as on any other `POST`; 409 `agent_tools_unavailable` |
+| `GET harness-releases/fit/progress/{progress_id}/` | the `progress_id` a fit was asked with | `{steps: [{key: "agent", "map" or "count", label, state: "pending", "running", "done", "skipped" or "failed", detail}], done, total, current, failed}`: where that fit has got, `detail` saying what a step found or why it failed; every step is pending until the fit starts, and the steps are kept 10 minutes |
 | `POST harness-adaptations/` | `{suite_id, agent_version_id, agent?, name, idempotency_key, parallelism?, pairing?, mode?}` (the key in the body; `parallelism` is the composition's, §7.3; `pairing` as in `fit/`; `mode` `review` or `run`, §7.5); `agent` as in a hosted job (`connector` `retell_chat`, `retell` or `vapi`, `mode: "provider_import"`, `config`, `secret_refs`), reaching the version's own provider agent (409 `agent_connection_mismatch`), and the version's own connection when left out; a code agent takes none and is reached through its own code (§7.5, Code agents); the agent definition's type must match the connector's modality (400 `agent_modality_mismatch`) | 202, the job (`HarnessJobReadSerializer`); the UI follows it like any harness job |
 | `GET harness-adaptations/{id}/design/` | | `{state: "checking", "awaiting_approval", "building", "ready" or "failed", failure, composition_id, agent, world, suite, scenarios, fit, conflicts: {checked, conflicts}, check}`; `check` is the approval question's `data` while it is open |
 | `POST harness-adaptations/{id}/approve/` | | 202 `{id}`; answers the open approval question yes; 409 `adaptation_not_awaiting_approval` or `conversation_closed` |
@@ -1149,6 +1150,23 @@ design's conversation answers 409 `conversation_closed`.
 suite's `metadata.template_suite` names the template's suite. Every imported
 table and attached file records its source document and sha256 in the
 environment's `metadata.provenance`.
+
+**Sources when customizing a ready environment.** `POST
+/simulate/api/harness-releases/customize/` accepts `source_selection` with the
+same `document_ids`, `document_purposes` and `knowledge_base` shape as a new
+design. `change` may be empty when sources are supplied; an empty request is
+rejected. Uploads and KB files are checked against the current organization
+and workspace. Sources put the copy in `awaiting_source_review`: no authoring
+attempt starts until the person approves the source review, including policy
+proposals and personal-data decisions. Text-only customization starts directly.
+
+Approval pins the reviewed snapshot and dispatches the copy through the existing
+source-review scheduler. The controller receives the private snapshot and its
+receipt; the builder does not receive raw uploads or private source identifiers.
+Retries retain the approved snapshot. Completion checks that both sealed releases
+carry its digest before registering the private copy. Source approval is separate
+from the subsequent design approval. The original ready release is unchanged;
+the copy starts unlocked.
 
 **Billing.** The builder's model spend is journaled to
 `/work/authoring/cost.json` and billed as authoring when the attempt is cleaned

@@ -2,9 +2,11 @@ import React from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, userEvent, waitFor } from "src/utils/test-utils";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import InviteAcceptedPage from "../invite-accepted";
 import ResetPasswordView from "../jwt-password-reset-view";
 import {
+  NOTICE_MAX_AGE_MS,
   consumePasswordSuccessNotice,
   redirectToLoginWithNotice,
 } from "../password-success-notice";
@@ -100,6 +102,35 @@ it.each([
   expect(enqueue).toHaveBeenCalledExactlyOnceWith(message, { variant: "success" });
 });
 
+it("shows a notice inside the age limit once", () => {
+  sessionStorage.setItem(
+    "passwordSuccessNotice",
+    JSON.stringify({ id: "reset", at: Date.now() - NOTICE_MAX_AGE_MS + 5_000 }),
+  );
+  const enqueue = vi.fn();
+  consumePasswordSuccessNotice(enqueue);
+  consumePasswordSuccessNotice(enqueue);
+  expect(enqueue).toHaveBeenCalledExactlyOnceWith("New password set successfully", {
+    variant: "success",
+  });
+});
+
+it.each([
+  [
+    "an expired",
+    () => JSON.stringify({ id: "reset", at: Date.now() - NOTICE_MAX_AGE_MS - 5_000 }),
+  ],
+  ["a future-dated", () => JSON.stringify({ id: "reset", at: Date.now() + 60_000 })],
+  ["an unreadable", () => "reset"],
+  ["an unknown", () => JSON.stringify({ id: "other", at: Date.now() })],
+])("drops %s stored notice without showing it", (_, stored) => {
+  sessionStorage.setItem("passwordSuccessNotice", stored());
+  const enqueue = vi.fn();
+  consumePasswordSuccessNotice(enqueue);
+  expect(enqueue).not.toHaveBeenCalled();
+  expect(sessionStorage.getItem("passwordSuccessNotice")).toBeNull();
+});
+
 it.each([
   [false, "Update password"],
   [true, "Set password & continue"],
@@ -122,7 +153,9 @@ it("keeps the in-memory success toast when a storage write fails", () => {
   });
   try {
     redirectToLoginWithNotice("reset", enqueue, navigate);
-    expect(navigate).toHaveBeenCalledExactlyOnceWith("/auth/jwt/login");
+    expect(navigate).toHaveBeenCalledExactlyOnceWith("/auth/jwt/login", {
+      replace: true,
+    });
     expect(enqueue).toHaveBeenCalledExactlyOnceWith("New password set successfully", {
       variant: "success",
     });
@@ -130,4 +163,14 @@ it("keeps the in-memory success toast when a storage write fails", () => {
   } finally {
     write.mockRestore();
   }
+});
+
+it("renders the invitation page under the replay text-mask class", async () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <InviteAcceptedPage />
+    </QueryClientProvider>,
+  );
+  const field = await screen.findByPlaceholderText("Enter your password");
+  expect(field.closest(`.${AUTH_REPLAY_MASK_CLASS}`)).not.toBeNull();
 });

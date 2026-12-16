@@ -88,6 +88,20 @@ _EXTRAS = (
     ("022_attr_value_bloom_indexes.sql", 2, 1, "INDEX", "idx_attrs_num_values"),
     ("023_attr_value_ngram_index.sql", 1, 0, "INDEX", "idx_attrs_str_ngram"),
     ("024_spans_created_at_index.sql", 1, 0, "INDEX", "auto_minmax_index_created_at"),
+    (
+        "039_environment_release_default_expr_and_indexes.sql",
+        4,
+        2,
+        "INDEX",
+        "idx_environment",
+    ),
+    (
+        "039_environment_release_default_expr_and_indexes.sql",
+        4,
+        3,
+        "INDEX",
+        "idx_release",
+    ),
 )
 
 
@@ -204,6 +218,39 @@ def _qualify_reference(sql, keyword, name, database):
     return sql[: ref.start()] + f"{database}.{name}" + sql[ref.end() :]
 
 
+_SPANS_UPGRADE_FILE = ("039_environment_release_default_expr_and_indexes.sql", 4)
+_SPANS_UPGRADE_COLUMNS = ("environment", "release")
+_SPANS_UPGRADE_ADDITIONS = frozenset(
+    ("spans", column) for column in _SPANS_UPGRADE_COLUMNS
+)
+
+
+def _validate_database(database):
+    if (
+        not isinstance(database, str)
+        or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,127}", database)
+        or database.lower() in {"system", "information_schema"}
+    ):
+        raise NativeBootstrapError(
+            "explicit native database and boolean options required"
+        )
+
+
+def native_spans_upgrade_statements(database):
+    """Metadata-only 039 statements for retained pre-028 spans tables."""
+    _validate_database(database)
+    filename, count = _SPANS_UPGRADE_FILE
+    return tuple(
+        _qualify_reference(
+            _statement((filename, count, index), "ALTER TABLE spans"),
+            "TABLE",
+            "spans",
+            database,
+        )
+        for index in range(count)
+    )
+
+
 def native_definitions(
     database,
     *,
@@ -216,11 +263,9 @@ def native_definitions(
     Dashboard opt-in only provisions its two objects; it does not change routing
     or claim coverage. No native eval logger or legacy lifecycle catalog is made.
     """
+    _validate_database(database)
     if (
-        not isinstance(database, str)
-        or not re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]{0,127}", database)
-        or database.lower() in {"system", "information_schema"}
-        or type(include_backfill) is not bool
+        type(include_backfill) is not bool
         or type(include_dashboard_rollup) is not bool
         or type(include_current_lists) is not bool
     ):
@@ -350,7 +395,7 @@ def _check_mv(client, name, row, ddl, database):
             raise NativeBootstrapError(f"{name}: incompatible MV SELECT")
 
 
-def _inspect(client, database, definitions):
+def _inspect(client, database, definitions, *, allow_spans_upgrade=False):
     if _rows(client, "SELECT currentDatabase()", width=1) != [(database,)]:
         raise NativeBootstrapError("native client database does not match target")
     if _rows(
@@ -413,7 +458,15 @@ def _inspect(client, database, definitions):
             _identity(row[-1], name, "TABLE", database)
             try:
                 core._check_table(
-                    name, row, columns[name], {}, ddl, database=database, native=True
+                    name,
+                    row,
+                    columns[name],
+                    {},
+                    ddl,
+                    database=database,
+                    allow_additions=allow_spans_upgrade and name == "spans",
+                    native=True,
+                    additions=_SPANS_UPGRADE_ADDITIONS,
                 )
             except core.BootstrapError:
                 raise NativeBootstrapError(
@@ -484,7 +537,16 @@ def _inspect(client, database, definitions):
                 )
             if name in tables:
                 core._check_view_columns(name, columns[name], header)
-    return missing
+    missing_span_cols = (
+        tuple(
+            column
+            for column in _SPANS_UPGRADE_COLUMNS
+            if column not in columns["spans"]
+        )
+        if allow_spans_upgrade and "spans" in tables
+        else ()
+    )
+    return missing, missing_span_cols
 
 
 def inspect_native(
@@ -503,7 +565,10 @@ def inspect_native(
             include_dashboard_rollup=include_dashboard_rollup,
             include_current_lists=include_current_lists,
         )
-        return _inspect(client, database, definitions)
+        missing, missing_span_cols = _inspect(
+            client, database, definitions, allow_spans_upgrade=True
+        )
+        return missing + tuple(f"spans.{column}" for column in missing_span_cols)
     except NativeBootstrapError:
         raise
     except Exception:
@@ -551,7 +616,7 @@ def _update_dictionary_credentials(client, database, definitions, ch_user, ch_pa
                 "retained, no retry"
             ) from None
     if stale and (
-        _inspect(client, database, definitions)
+        _inspect(client, database, definitions)[0]
         or _stale_dictionaries(client, database, definitions, ch_user, ch_password)
     ):
         raise NativeBootstrapError(
@@ -587,7 +652,9 @@ def bootstrap_native(
             include_dashboard_rollup=include_dashboard_rollup,
             include_current_lists=include_current_lists,
         )
-        missing = _inspect(client, database, definitions)
+        missing, missing_span_cols = _inspect(
+            client, database, definitions, allow_spans_upgrade=True
+        )
         for name in missing:
             try:
                 client.command(
@@ -600,16 +667,33 @@ def bootstrap_native(
             # Empty-server preflight cannot infer SELECT types before spans
             # exists. Verify that newly materialized prerequisite and all target
             # mappings before attaching any rollup/MV to future inserts.
-            if name == "spans" and "spans" in _inspect(client, database, definitions):
+            if (
+                name == "spans"
+                and "spans" in _inspect(client, database, definitions)[0]
+            ):
                 raise NativeBootstrapError(
                     "spans CREATE not visible; no rollup/MV creation attempted"
                 )
-        if missing and _inspect(client, database, definitions):
+        upgraded: tuple[str, ...] = ()
+        if missing_span_cols:
+            for statement in native_spans_upgrade_statements(database):
+                try:
+                    client.command(statement)
+                except Exception:  # noqa: BLE001
+                    raise NativeBootstrapError(
+                        "native spans upgrade failed; partial state retained, no retry"
+                    ) from None
+            upgraded = tuple(f"spans.{column}" for column in missing_span_cols)
+        if (missing or upgraded) and _inspect(client, database, definitions)[0]:
             raise NativeBootstrapError(
                 "native postflight incomplete; partial state retained"
             )
-        return missing + _update_dictionary_credentials(
-            client, database, definitions, ch_user, ch_password
+        return (
+            missing
+            + upgraded
+            + _update_dictionary_credentials(
+                client, database, definitions, ch_user, ch_password
+            )
         )
     except NativeBootstrapError:
         raise

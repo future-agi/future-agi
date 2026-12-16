@@ -9,6 +9,7 @@ import pytest
 import structlog
 import structlog.testing
 
+from simulate.services.hosted_harness_diagnostics import redact_log_text
 from simulate.services.hosted_sandbox import (
     DaytonaSandboxRuntimeProvider,
     E2BSandboxRuntimeProvider,
@@ -27,6 +28,8 @@ from simulate.services.hosted_sandbox.command_env import (
     hosted_command_env,
 )
 from simulate.services.hosted_sandbox.e2b import E2BFilesystem, E2BProcess
+from simulate.tests.e2b_commands import RecordingCommands
+from simulate.tests.sandbox_reads import Read, answer_read, reading_exec
 
 
 def _spec(**overrides) -> SandboxLaunchSpec:
@@ -201,8 +204,10 @@ class _E2BFiles:
 class _E2BCommands:
     bootstrap_exit_code = 0
 
-    def __init__(self):
+    def __init__(self, files=None):
         self.calls = []
+        # What a bounded read through exec finds: the sandbox's files, by path.
+        self.files = {} if files is None else files
 
     def run(self, command, **kwargs):
         self.calls.append((command, kwargs))
@@ -216,6 +221,12 @@ class _E2BCommands:
                 exit_code=type(self).bootstrap_exit_code,
             )
         marker = re.search(r"(__FUTUREAGI_EXIT_[0-9a-f]+__)", command).group(1)
+        wrapped = command.removeprefix("set +e; ( ")
+        read = answer_read(self.files, wrapped.partition(" ); _futureagi_code=")[0])
+        if read is not None:
+            return SimpleNamespace(
+                stdout=f"{read.result}\n{marker}{read.exit_code}\n", stderr=""
+            )
         return SimpleNamespace(stdout=f"output\n{marker}7\n", stderr="problem")
 
     def list(self, **_kwargs):
@@ -228,7 +239,7 @@ class _E2BSandbox:
 
     def __init__(self):
         self.files = _E2BFiles()
-        self.commands = _E2BCommands()
+        self.commands = _E2BCommands(self.files.values)
         self.killed = False
         self.renewed_timeout = None
 
@@ -367,7 +378,9 @@ def test_e2b_process_preserves_exit_code_and_reconnectable_command(monkeypatch):
         process.get_session_command("alk-harness", command.cmd_id).status == "running"
     )
 
-    submitted_command, submitted_options = raw.commands.calls[-1]
+    [(submitted_command, submitted_options)] = [
+        call for call in raw.commands.calls if call[1].get("background")
+    ]
     assert secret not in submitted_command
     assert submitted_options["envs"] == {
         "PROVIDER_TOKEN": secret,
@@ -481,14 +494,15 @@ def test_e2b_isolation_locks_work_down_as_root_and_always_writes_the_exit_code(
     # The exit code is written by the root shell after the steps, so a drop that fails to start
     # still ends with its code instead of reading as a command that disappeared.
     steps_end = command.rindex(") >> /run/futureagi/provider-commands/")
-    written = command.index(
-        "printf '%s' \"$_futureagi_code\" > /run/futureagi/provider-commands/"
-    )
+    written = command.index("python3 -I -c ")
     assert steps_end < written
-    assert (
-        "chown svc-control:svc-control /run/futureagi/provider-commands/"
-        in command[written:]
-    )
+    tail = command[written:]
+    assert "/run/futureagi/provider-commands/" in tail
+    assert ".exit" in tail
+    assert "O_NOFOLLOW" in tail
+    assert "fchown" in tail
+    assert "svc-control" in tail
+    assert "chown svc-control:svc-control" not in tail
 
 
 def test_e2b_without_the_image_marker_runs_exactly_today_s_command(monkeypatch):
@@ -633,6 +647,205 @@ def test_e2b_reports_a_missing_file_apart_from_a_missing_sandbox(monkeypatch):
     assert files.download_file("/work/builder-cost.json") == b"{}"
 
 
+class _E2BReaderGonePartWay:
+    """A stream whose file is reported missing after its first chunk."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
+    def __iter__(self):
+        from e2b import FileNotFoundException
+
+        yield b"{"
+        raise FileNotFoundException("/work/seed-result.json")
+
+
+@pytest.mark.parametrize("when", ["on-open", "part-way"])
+def test_e2b_reports_a_missing_file_from_a_stream_as_missing(monkeypatch, when):
+    """A stream reports a missing file as download_file does, not as a lost sandbox.
+    'on-open' is existing behaviour, kept so it stays covered; 'part-way' is the case
+    a stream read that fails after its first chunk needs."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    if when == "part-way":
+        raw.files.read = lambda *_args, **_kwargs: _E2BReaderGonePartWay()
+    files = E2BFilesystem(raw, "svc-control")
+
+    with pytest.raises(SandboxFileNotFoundError) as missing:
+        list(files.download_file_stream("/work/seed-result.json"))
+    assert not isinstance(missing.value, SandboxNotFoundError)
+
+
+_LOG_ID = "73:tok"
+_LOG_PATH = "/run/futureagi/provider-commands/tok.log"
+_OVER_CEILING = "[command log exceeded the 16 MiB read ceiling]"
+# A key file's text; the header is built at run time so none sits in the source.
+_KEY_HEADER = "-----" + "BEGIN PRIVATE KEY-----"
+_KEY_FILE = (
+    f"{_KEY_HEADER}\n"
+    "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDf3kz9Wq7nRt2L\n"
+    "x8Hc1vYb6PsMe4Ju0aGi5NoKd3TrQ9wZl7FhXc2UyB8mVe1OqS4gIa6jDp0EtRn\n"
+    "-----END PRIVATE KEY-----"
+)
+
+
+def _whole_read(*_args, **_kwargs):
+    raise AssertionError("a command's file was read whole")
+
+
+def _log_process(monkeypatch, files, *, ceiling, reads):
+    """The E2B adapter, its log ceiling ``ceiling`` bytes, over a guest that answers
+    bounded reads from ``files``. Reading a command's log or exit file whole fails
+    the test."""
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    monkeypatch.setattr(
+        "simulate.services.hosted_sandbox.e2b._COMMAND_LOG_CEILING_BYTES", ceiling
+    )
+    raw = SimpleNamespace(
+        sandbox_id="e2b-sandbox",
+        commands=RecordingCommands(reading_exec(files, reads=reads)),
+        files=SimpleNamespace(read=_whole_read),
+    )
+    return E2BProcess(raw, "svc-control")
+
+
+def test_an_e2b_command_log_over_the_ceiling_comes_back_as_a_note_alone(monkeypatch):
+    reads = []
+    log = b"guest-log-line\n" * 8
+    process = _log_process(monkeypatch, {_LOG_PATH: log}, ceiling=64, reads=reads)
+
+    logs = process.get_session_command_logs("alk-harness", _LOG_ID, request_timeout=30)
+
+    # Not one byte of the log, so no part of a secret in it reaches a sink.
+    assert logs.output == _OVER_CEILING
+    assert "guest-log" not in logs.output
+    # The guest was asked for the ceiling and one byte, as the adapter's user, with
+    # time to move a whole ceiling even when the caller allows less.
+    assert reads == [Read("head", _LOG_PATH, 65)]
+    [(_command, options)] = process._sandbox.commands.calls
+    assert (options["user"], options["timeout"]) == ("svc-control", 60)
+
+
+def test_an_e2b_command_log_under_the_ceiling_is_read_whole(monkeypatch):
+    reads = []
+    text = f"loading the key\n{_KEY_FILE}\ncafé ready\r\n"
+    process = _log_process(
+        monkeypatch, {_LOG_PATH: text.encode()}, ceiling=4096, reads=reads
+    )
+
+    output = process.get_session_command_logs("alk-harness", _LOG_ID).output
+
+    # The text E2B's whole-file read gave, so redaction sees the whole key.
+    assert output == text
+    assert reads == [Read("head", _LOG_PATH, 4097)]
+    redacted = redact_log_text(output, [_KEY_FILE])
+    assert redacted == "loading the key\n[REDACTED]\ncafé ready\r\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, ""),
+        ({_LOG_PATH: b""}, ""),
+        ({_LOG_PATH: b"caf\xc3\xa9\r\n\xff"}, "café\r\n\N{REPLACEMENT CHARACTER}"),
+    ],
+    ids=["missing", "empty", "not-utf-8"],
+)
+def test_an_e2b_command_log_reads_as_e2b_s_text_read_did(monkeypatch, files, expected):
+    reads = []
+    process = _log_process(monkeypatch, files, ceiling=64, reads=reads)
+
+    logs = process.get_session_command_logs("alk-harness", _LOG_ID)
+
+    assert logs.output == expected
+    assert reads == [Read("head", _LOG_PATH, 65)]
+
+
+def _erased(size):
+    """``size`` bytes that redaction deletes: ANSI resets, then NULs."""
+    ansi = b"\x1b[0m" * (size // 8)
+    return ansi + b"\x00" * (size - len(ansi))
+
+
+@pytest.mark.parametrize("over", [False, True], ids=["at-the-ceiling", "past-it"])
+def test_padding_cannot_cut_an_e2b_command_log_inside_a_secret(monkeypatch, over):
+    """Padding that redaction deletes still counts toward the ceiling. The log is
+    read whole, so redaction sees all of the key, or not at all: never cut in it."""
+    key = _KEY_FILE.encode()
+    # Past it, a cut at the ceiling would end half way through the key.
+    log = _erased(1024 - (len(key) // 2 if over else len(key))) + key
+    reads = []
+    process = _log_process(monkeypatch, {_LOG_PATH: log}, ceiling=1024, reads=reads)
+
+    output = process.get_session_command_logs("alk-harness", _LOG_ID).output
+    redacted = redact_log_text(output, [_KEY_FILE])
+
+    assert reads == [Read("head", _LOG_PATH, 1025)]
+    if over:
+        assert output == _OVER_CEILING
+    else:
+        assert output == log.decode()
+        assert redacted == "[REDACTED]"
+    for line in _KEY_FILE.splitlines():
+        assert line not in redacted
+
+
+def test_the_command_log_ceiling_stays_above_the_diagnostics_cuts():
+    """Diagnostics keep a cut of a log read whole: a log they would cut must not come
+    back as the over-ceiling note instead."""
+    from simulate.services import hosted_harness_diagnostics as diagnostics
+    from simulate.services.hosted_sandbox import e2b
+
+    assert e2b._COMMAND_LOG_CEILING_BYTES > diagnostics._ENTRYPOINT_LOG_LIMIT_BYTES
+    assert e2b._COMMAND_LOG_CEILING_BYTES > diagnostics._EPHEMERAL_LOG_LIMIT_BYTES
+
+
+_EXIT_PATH = "/run/futureagi/provider-commands/tok.exit"
+
+
+@pytest.mark.parametrize(
+    ("marker", "code"),
+    [(b"0", 0), (b"137", 137), (b" 2\n", 2)],
+    ids=["success", "killed", "padded"],
+)
+def test_an_e2b_exit_file_is_read_capped_and_parsed_as_before(
+    monkeypatch, marker, code
+):
+    reads = []
+    process = _log_process(monkeypatch, {_EXIT_PATH: marker}, ceiling=64, reads=reads)
+
+    command = process.get_session_command("alk-harness", _LOG_ID, request_timeout=7)
+
+    assert command.exit_code == code
+    assert (command.cmd_id, command.status) == (_LOG_ID, "finished")
+    # The cap and one byte, as the adapter's user, in the caller's time.
+    assert reads == [Read("head", _EXIT_PATH, 33)]
+    [(_command, options)] = process._sandbox.commands.calls
+    assert (options["user"], options["timeout"]) == ("svc-control", 7)
+
+
+@pytest.mark.parametrize(
+    "marker",
+    # Padded past the cap, a whole read would have parsed it as a success.
+    [b"exited", b"0" + b" " * 64],
+    ids=["malformed", "over-the-cap"],
+)
+def test_an_e2b_exit_file_over_its_cap_fails_as_a_malformed_one_does(
+    monkeypatch, marker
+):
+    reads = []
+    process = _log_process(monkeypatch, {_EXIT_PATH: marker}, ceiling=64, reads=reads)
+
+    with pytest.raises(ValueError):
+        process.get_session_command("alk-harness", _LOG_ID)
+
+    # Only the cap and one byte left the guest; the file was never read whole.
+    assert reads == [Read("head", _EXIT_PATH, 33)]
+
+
 def test_e2b_template_capacity_fails_closed(settings):
     settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
     settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
@@ -662,3 +875,370 @@ def test_unknown_sandbox_provider_fails_closed(settings):
 
     with pytest.raises(SandboxProviderConfigurationError, match="unsupported"):
         sandbox_provider_name()
+
+
+def test_e2b_require_isolation_without_marker_raises(monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=False)
+    process = E2BProcess(raw, "svc-control")
+
+    with pytest.raises(SandboxIsolationUnavailable, match="isolation marker missing"):
+        process.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                run_async=True,
+                require_isolation=True,
+            ),
+        )
+
+
+def test_e2b_require_isolation_on_synchronous_command_raises(monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxIsolationUnavailable
+
+    monkeypatch.setitem(sys.modules, "e2b", _fake_e2b_module())
+    raw = _E2BSandbox()
+    raw.commands = _E2BIsolationCommands(marker=True)
+    process = E2BProcess(raw, "svc-control")
+
+    with pytest.raises(
+        SandboxIsolationUnavailable, match="synchronous session commands cannot isolate"
+    ):
+        process.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                run_async=False,
+                require_isolation=True,
+            ),
+        )
+
+
+def test_daytona_refuses_require_isolation():
+    from simulate.services.hosted_sandbox.base import SandboxIsolationUnavailable
+    from simulate.services.hosted_sandbox.daytona import DaytonaProcessProxy
+
+    proxy = DaytonaProcessProxy(object())
+    with pytest.raises(SandboxIsolationUnavailable, match="provider cannot isolate"):
+        proxy.execute_session_command(
+            "rl-serve",
+            SandboxCommandRequest(
+                command=_COMMAND,
+                steps=_STEPS,
+                require_isolation=True,
+            ),
+        )
+
+
+def _rich_e2b_module(sandbox_cls):
+    base_err = type("SandboxException", (Exception,), {})
+    return SimpleNamespace(
+        Sandbox=sandbox_cls,
+        SandboxException=base_err,
+        SandboxNotFoundException=type("SandboxNotFoundException", (base_err,), {}),
+        FileNotFoundException=type("FileNotFoundException", (base_err,), {}),
+        RateLimitException=type("RateLimitException", (base_err,), {}),
+        AuthenticationException=type("AuthenticationException", (Exception,), {}),
+        InvalidArgumentException=type("InvalidArgumentException", (base_err,), {}),
+        TemplateException=type("TemplateException", (base_err,), {}),
+        TimeoutException=type("TimeoutException", (base_err,), {}),
+        NotEnoughSpaceException=type("NotEnoughSpaceException", (base_err,), {}),
+    )
+
+
+def test_e2b_exception_translation_maps_429_and_status_codes(settings, monkeypatch):
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+
+    class _ErrorSandbox:
+        exc_to_raise = None
+
+        @classmethod
+        def create(cls, **_kwargs):
+            raise cls.exc_to_raise
+
+    fake_e2b = _rich_e2b_module(_ErrorSandbox)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
+
+    provider = E2BSandboxRuntimeProvider()
+
+    _ErrorSandbox.exc_to_raise = fake_e2b.RateLimitException("429: too many sandboxes")
+    with pytest.raises(SandboxCapacityError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.status_code == 429
+
+    _ErrorSandbox.exc_to_raise = fake_e2b.SandboxException("429: concurrent limit")
+    with pytest.raises(SandboxCapacityError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.status_code == 429
+
+    cases = [
+        (fake_e2b.AuthenticationException("401: bad key"), 401),
+        (fake_e2b.InvalidArgumentException("400: bad arg"), 400),
+        (fake_e2b.TemplateException("422: bad template"), 422),
+        (fake_e2b.TimeoutException("408: timed out"), 408),
+        (fake_e2b.NotEnoughSpaceException("507: full"), 507),
+        (fake_e2b.SandboxException("403: forbidden"), 403),
+    ]
+    for sdk_exc, expected_status in cases:
+        _ErrorSandbox.exc_to_raise = sdk_exc
+        with pytest.raises(SandboxProviderError) as exc_info:
+            provider.create(_spec(), timeout=60)
+        assert not isinstance(exc_info.value, SandboxCapacityError)
+        assert exc_info.value.status_code == expected_status
+
+
+def test_e2b_init_failure_with_failed_kill_attaches_unverified_sandbox_id(
+    settings, monkeypatch
+):
+    fake_e2b = None
+
+    class _FailingInitCommands:
+        def run(self, *_args, **_kwargs):
+            raise fake_e2b.SandboxException("500: init failed")
+
+    class _UnkillableSandbox:
+        sandbox_id = "e2b-leaked-99"
+        traffic_access_token = "tok"
+
+        def __init__(self):
+            self.commands = _FailingInitCommands()
+
+        def kill(self):
+            raise fake_e2b.SandboxException("503: kill failed")
+
+    class _SandboxCls:
+        @classmethod
+        def create(cls, **_kwargs):
+            return _UnkillableSandbox()
+
+    fake_e2b = _rich_e2b_module(_SandboxCls)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
+
+    provider = E2BSandboxRuntimeProvider()
+    with pytest.raises(SandboxProviderError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.unverified_sandbox_id == "e2b-leaked-99"
+
+
+def test_e2b_sandbox_delete_releases_platform_slot_and_init_kill_failure_retains_slot(
+    settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import e2b as e2b_mod
+
+    fake_e2b = None
+    created_ids: list[str] = []
+    mode = {"init": "ok", "kill": "ok"}
+
+    class _Commands:
+        def run(self, *_args, **_kwargs):
+            if mode["init"] == "fail":
+                raise fake_e2b.SandboxException("500: init failed")
+            return SimpleNamespace(exit_code=0)
+
+    class _FakeSandbox:
+        def __init__(self, sandbox_id: str) -> None:
+            self.sandbox_id = sandbox_id
+            self.traffic_access_token = "tok"
+            self.commands = _Commands()
+
+        def kill(self) -> bool:
+            if mode["kill"] == "fail":
+                raise fake_e2b.SandboxException("503: kill failed")
+            if mode["kill"] == "not_found":
+                raise fake_e2b.SandboxNotFoundException("404: already gone")
+            return True
+
+    class _SandboxCls:
+        @classmethod
+        def create(cls, **_kwargs):
+            sbx_id = f"sbx-slot-{len(created_ids) + 1}"
+            created_ids.append(sbx_id)
+            return _FakeSandbox(sbx_id)
+
+    fake_e2b = _rich_e2b_module(_SandboxCls)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_MAX_CONCURRENT = 1
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.0
+
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+
+    e2b_mod.reset_platform_slots()
+    try:
+        provider = E2BSandboxRuntimeProvider()
+
+        # Direct E2BSandbox.delete() must release its slot so the next create succeeds.
+        sbx1 = provider.create(_spec(), timeout=60)
+        assert e2b_mod._PLATFORM_SLOT_STORE.active_count() == 1
+        with pytest.raises(SandboxCapacityError):
+            provider.create(_spec(), timeout=60)
+        sbx1.delete()
+        assert e2b_mod._PLATFORM_SLOT_STORE.active_count() == 0
+        sbx2 = provider.create(_spec(), timeout=60)
+        sbx2.delete()
+        assert e2b_mod._PLATFORM_SLOT_STORE.active_count() == 0
+
+        # Init failure with failed kill attaches unverified_sandbox_id and keeps slot reserved.
+        mode["init"] = "fail"
+        mode["kill"] = "fail"
+        with pytest.raises(SandboxProviderError) as orphan_exc:
+            provider.create(_spec(), timeout=60)
+        orphan_id = orphan_exc.value.unverified_sandbox_id
+        assert orphan_id == created_ids[-1]
+        assert e2b_mod._PLATFORM_SLOT_STORE.active_count() == 1
+        with pytest.raises(SandboxCapacityError):
+            provider.create(_spec(), timeout=60)
+        e2b_mod.reset_platform_slots()
+
+        # Init failure with confirmed kill releases the slot.
+        mode["kill"] = "ok"
+        with pytest.raises(SandboxProviderError) as killed_exc:
+            provider.create(_spec(), timeout=60)
+        assert killed_exc.value.unverified_sandbox_id is None
+        assert e2b_mod._PLATFORM_SLOT_STORE.active_count() == 0
+
+        # Init failure when sandbox is already absent (404) also releases the slot.
+        mode["kill"] = "not_found"
+        with pytest.raises(SandboxProviderError) as gone_exc:
+            provider.create(_spec(), timeout=60)
+        assert gone_exc.value.unverified_sandbox_id is None
+        assert e2b_mod._PLATFORM_SLOT_STORE.active_count() == 0
+    finally:
+        e2b_mod.reset_platform_slots()
+
+
+def test_e2b_create_and_get_fail_fast_on_rate_limit_without_retrying(
+    settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+    from simulate.services.hosted_sandbox import e2b as e2b_mod
+
+    fake_e2b = None
+    calls = {"create": 0, "connect": 0}
+    sleeps: list[float] = []
+    connect_mode = {"succeed_on": None}
+
+    class _RateLimitedSandbox:
+        @classmethod
+        def create(cls, **_kwargs):
+            calls["create"] += 1
+            raise fake_e2b.RateLimitException("429: too many sandboxes")
+
+        @classmethod
+        def connect(cls, sandbox_id, **_kwargs):
+            calls["connect"] += 1
+            if (
+                connect_mode["succeed_on"] is not None
+                and calls["connect"] >= connect_mode["succeed_on"]
+            ):
+                return SimpleNamespace(
+                    sandbox_id=sandbox_id,
+                    traffic_access_token="tok",
+                    commands=SimpleNamespace(),
+                    files=SimpleNamespace(),
+                )
+            raise fake_e2b.RateLimitException("429: probe rate limited")
+
+    fake_e2b = _rich_e2b_module(_RateLimitedSandbox)
+    monkeypatch.setitem(sys.modules, "e2b", fake_e2b)
+    monkeypatch.setattr(e2b_mod.time, "sleep", lambda delay: sleeps.append(delay))
+    settings.E2B_API_KEY = "e2b-key"
+    settings.ALK_E2B_TEMPLATE_REFERENCE = "alk-hosted-e2b:build-123"
+    settings.ALK_E2B_TEMPLATE_BUILD_ID = "build-123"
+    settings.ALK_E2B_TEMPLATE_CPU_UNITS = 4
+    settings.ALK_E2B_TEMPLATE_MEMORY_MB = 8192
+    settings.ALK_E2B_TEMPLATE_DISK_GB = 10
+    settings.ALK_E2B_MAX_TTL_SECONDS = 86400
+    settings.ALK_HOSTED_SANDBOX_RETRY_ATTEMPTS = 4
+    settings.ALK_HOSTED_SANDBOX_RETRY_BASE_SECONDS = 0.5
+    settings.ALK_HOSTED_SANDBOX_MAX_CONCURRENT = 0
+
+    provider = E2BSandboxRuntimeProvider()
+
+    # 1. create() always fails fast on 429 with zero retries/sleeps.
+    with pytest.raises(SandboxCapacityError) as create_exc:
+        provider.create(_spec(), timeout=60)
+    assert create_exc.value.status_code == 429
+    assert calls["create"] == 1
+    assert sleeps == []
+
+    # 2. get(..., fail_fast_429=True) fails fast on 429 for bounded reconciler/delete probes.
+    with pytest.raises(SandboxCapacityError) as get_exc:
+        provider.get("sbx-probe-1", request_timeout=5, fail_fast_429=True)
+    assert get_exc.value.status_code == 429
+    assert calls["connect"] == 1
+    assert sleeps == []
+
+    # 3. Default get() keeps 429 retry resilience for live in-flight run/chat/cancel callers.
+    calls["connect"] = 0
+    connect_mode["succeed_on"] = 3
+    reconnected = provider.get("sbx-inflight-1", request_timeout=5)
+    assert reconnected.id == "sbx-inflight-1"
+    assert calls["connect"] == 3
+    assert len(sleeps) == 2
+
+
+def test_daytona_rate_limit_maps_to_sandbox_capacity_error_with_retry_after(
+    settings, monkeypatch
+):
+    from simulate.services.hosted_sandbox import SandboxCapacityError
+
+    class _DaytonaError(Exception):
+        def __init__(self, message, *, status_code=None, headers=None):
+            super().__init__(message)
+            self.status_code = status_code
+            self.headers = headers or {}
+
+    class _DaytonaRateLimitError(_DaytonaError):
+        pass
+
+    class _RateLimitedClient:
+        def __init__(self, _config):
+            pass
+
+        def create(self, _params, *, timeout):
+            raise _DaytonaRateLimitError(
+                "rate limited", status_code=429, headers={"Retry-After": "12"}
+            )
+
+    fake_daytona = _fake_daytona_module()
+    fake_daytona.Daytona = _RateLimitedClient
+    fake_daytona.DaytonaError = _DaytonaError
+    fake_daytona.DaytonaRateLimitError = _DaytonaRateLimitError
+    monkeypatch.setitem(sys.modules, "daytona", fake_daytona)
+    settings.DAYTONA_API_KEY = "key"
+    settings.ALK_DAYTONA_SNAPSHOT = "alk-hosted-v1"
+    settings.ALK_DAYTONA_DOCKERFILE = ""
+
+    provider = DaytonaSandboxRuntimeProvider()
+    with pytest.raises(SandboxCapacityError) as exc_info:
+        provider.create(_spec(), timeout=60)
+    assert exc_info.value.status_code == 429
+    assert exc_info.value.retry_after_seconds == 12.0

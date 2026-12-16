@@ -22,6 +22,7 @@ import {
   Tile,
   Wait,
 } from "src/sections/auth/signal/parts";
+import { AUTH_REPLAY_MASK_CLASS } from "src/utils/sessionReplayPolicy";
 import { redirectToLoginWithNotice } from "./password-success-notice";
 
 export default function InviteAcceptedPage() {
@@ -229,8 +230,11 @@ export default function InviteAcceptedPage() {
   };
 
   return (
-    <AuthSignalLayout mode="signup" stepKey={tokenStatus}>
-      {renderPageContent()}
-    </AuthSignalLayout>
+    // Session replay masks text and input values inside this root.
+    <div className={AUTH_REPLAY_MASK_CLASS} style={{ display: "contents" }}>
+      <AuthSignalLayout mode="signup" stepKey={tokenStatus}>
+        {renderPageContent()}
+      </AuthSignalLayout>
+    </div>
   );
 }

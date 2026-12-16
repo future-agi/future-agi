@@ -18,7 +18,7 @@ from sockets.org_scope import resolve_socket_organization
 from sockets.routing import websocket_urlpatterns
 from sockets.workspace_access import PERMISSION_DENIED, WorkspaceAccessGate
 from tfc.constants.levels import Level
-from tfc.middleware.jwt_auth import JWTAuthMiddleware
+from tfc.middleware.jwt_auth import AUTH_PROTOCOL, JWTAuthMiddleware
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -77,7 +77,8 @@ def test_data_socket_closes_with_no_organization_code(gated_org):
         token = await sync_to_async(lambda: issue_tokens(gated_org.user)["access"])()
         socket = WebsocketCommunicator(
             APPLICATION,
-            f"/ws/connect/?token={token}&organization_id={gated_org.organization.id}",
+            f"/ws/connect/?organization_id={gated_org.organization.id}",
+            subprotocols=[AUTH_PROTOCOL, f"bearer.{token}"],
         )
         connected, code = await socket.connect(timeout=10)
         await socket.disconnect()

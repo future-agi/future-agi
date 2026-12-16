@@ -15,10 +15,20 @@ import logging
 import uuid
 from collections import Counter
 from collections.abc import Callable, Collection
-from typing import Any, TypedDict, cast
+from typing import Any, cast
 
 from django.core.cache import cache
-from django.db.models import Count, F, Func, JSONField, QuerySet
+from django.db.models import (
+    BooleanField,
+    Case,
+    Count,
+    F,
+    Func,
+    JSONField,
+    QuerySet,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KT, KeyTransform
 
 from simulate.constants.run_outcome import SCENARIO_RESULTS
@@ -55,6 +65,7 @@ from simulate.services.run_results_v3_queries import (
 )
 from simulate.services.run_results_v3_scan import scan_call_values
 from simulate.services.run_results_v3_scoring import (
+    HARNESS_PASSED,
     LiveEvals,
     live_eval_specs,
     live_eval_specs_by_run_test,
@@ -83,9 +94,18 @@ CALL_VALUE_FIELDS = (
     "result_scenario_ref",
     "result_trial_index",
     "result_actors",
+    "surface_measurement_status",
+    "result_harness_passed",
+    "result_has_step_trajectory",
 )
 # What the cached rows hold; a change to CALL_VALUE_FIELDS bumps it.
-ROWS_SHAPE = "calls:v8"
+ROWS_SHAPE = "calls:v11"
+GRADING_RULES_VERSION = "v5"
+RUN_SUMMARY_SHAPE = f"run-summary:{GRADING_RULES_VERSION}"
+RUN_VERDICTS_SHAPE = f"run-verdicts:v2:{GRADING_RULES_VERSION}"
+TRIALS_SHAPE = f"trials:v2:{GRADING_RULES_VERSION}"
+# scenarios v4: a trial that never finished in an ended run is not scored.
+SCENARIOS_SHAPE = f"scenarios:v5:{GRADING_RULES_VERSION}"
 METRIC_FIELDS = {
     "duration": "duration_seconds",
     "latency": "result_latency_ms",
@@ -141,6 +161,25 @@ def _call_values(
         result_actors=KeyTransform(
             "summary", KeyTransform("harness_call_actors", "call_metadata")
         ),
+        result_harness_passed=Case(
+            When(
+                call_metadata__harness_outcome_status__in=list(HARNESS_PASSED),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
+        result_has_step_trajectory=Case(
+            When(
+                call_metadata__alk_visual_artifacts__has_any_keys=(
+                    "rlds_trajectory",
+                    "timeline",
+                ),
+                then=Value(True),
+            ),
+            default=Value(False),
+            output_field=BooleanField(),
+        ),
     )
     for values in scoring_values(queryset, *fields, *scores):
         row = {field: values[field] for field in CALL_VALUE_FIELDS}
@@ -165,6 +204,12 @@ def _cache_key(
     calls: int | None = None,
     shape: str = ROWS_SHAPE,
 ) -> str | None:
+    """Cache key for a finished run's rows, run summary and trial pass.
+
+    Grading writes must reopen the run and settle it again: the settle stamps a new
+    ``completed_at``. A write that changes a call's ``eval_outputs`` without that
+    leaves the cached rows, summary and trial pass stale.
+    """
     if execution.status != TestExecution.ExecutionStatus.COMPLETED:
         return None
     version = execution.completed_at or execution.updated_at
@@ -445,7 +490,7 @@ def run_outcome_summaries(
                 [],
                 configs=configs.get(execution.run_test_id, []),
                 calls=calls.get(execution.id, 0),
-                shape="run-summary:v4",
+                shape=RUN_SUMMARY_SHAPE,
             )
             for execution in completed
         }
@@ -492,34 +537,6 @@ def run_outcome_summaries(
             )
     return {
         execution.id: summaries.get(execution.id, empty) for execution in executions
-    }
-
-
-class GradedPass(TypedDict):
-    """A run's pass rate as its run page and compare read it, for the lists that show the run."""
-
-    # Calls that passed.
-    graded_passed: int
-    # Calls that passed or failed: the rate's base. An errored call counts as failed unless it is an environment
-    # error on its linked hosted run; inconclusive and unscored calls are counted apart.
-    graded_measured: int
-    # Percent, two places; None when no call passed or failed.
-    graded_pass_rate: float | None
-
-
-def graded_passes(executions: list[TestExecution]) -> dict[Any, GradedPass]:
-    """Each run's pass rate from ``run_outcome_summaries``, the summary the run page and compare show.
-
-    The runs list, the agent's runs and an environment's last run read this, so a run shows one pass rate on every
-    page. The trial pass (``trial_pass_rate``) stays in those payloads as the run's reliability read.
-    """
-    return {
-        run_id: {
-            "graded_passed": summary["outcomes"]["passed"],
-            "graded_measured": summary["measured"],
-            "graded_pass_rate": summary["pass_rate"],
-        }
-        for run_id, summary in run_outcome_summaries(executions).items()
     }
 
 

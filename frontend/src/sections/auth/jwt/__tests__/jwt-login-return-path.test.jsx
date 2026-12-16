@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
   login: vi.fn(),
+  enqueue: vi.fn(),
 }));
 
 vi.mock("src/routes/hooks", async () => ({
@@ -24,7 +25,7 @@ vi.mock("src/auth/hooks", () => ({
 }));
 vi.mock("src/auth/context/jwt/utils", () => ({
   setSession: vi.fn(),
-  setRefreshToken: vi.fn(),
+  adoptRefreshCookie: vi.fn(),
 }));
 vi.mock("src/utils/axios", () => ({
   default: { get: mocks.get, post: mocks.post },
@@ -50,7 +51,7 @@ vi.mock("src/hooks/useDeploymentMode", () => ({
   usePostLoginPath: () => DEFAULT_PATH,
 }));
 vi.mock("src/components/snackbar", () => ({
-  useSnackbar: () => ({ enqueueSnackbar: vi.fn() }),
+  useSnackbar: () => ({ enqueueSnackbar: mocks.enqueue }),
 }));
 vi.mock("@simplewebauthn/browser", () => ({
   browserSupportsWebAuthn: () => true,
@@ -238,7 +239,10 @@ describe("password success notice on the login page", () => {
     if (path.includes("invitation")) {
       mocks.get.mockRejectedValueOnce(new Error("Invitation unavailable"));
     }
-    sessionStorage.setItem("passwordSuccessNotice", "reset");
+    sessionStorage.setItem(
+      "passwordSuccessNotice",
+      JSON.stringify({ id: "reset", at: Date.now() }),
+    );
     window.history.replaceState({}, "", path);
     renderLogin();
     await screen.findByRole("button", { name: "Log in", exact: true });

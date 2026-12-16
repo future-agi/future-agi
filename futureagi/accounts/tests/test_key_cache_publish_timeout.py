@@ -10,11 +10,12 @@ closed.
 import socket
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
-from django.test import override_settings
 from django.urls import get_resolver
 
+from accounts import key_cache
 from accounts.key_cache import publish_key_revocation
 
 # The stand-in closes its connections this long after the first one arrives,
@@ -82,13 +83,17 @@ def silent_redis():
 
 
 @pytest.fixture
-def short_redis_timeouts(silent_redis):
-    with override_settings(
-        REDIS_URL=silent_redis.url,
-        REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-        REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-    ):
-        yield
+def short_redis_timeouts(silent_redis, monkeypatch):
+    monkeypatch.setattr(
+        key_cache,
+        "settings",
+        SimpleNamespace(
+            REDIS_URL=silent_redis.url,
+            REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+            REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+        ),
+    )
+    yield
 
 
 def test_publish_returns_within_socket_timeouts_when_redis_does_not_reply(
@@ -103,16 +108,22 @@ def test_publish_returns_within_socket_timeouts_when_redis_does_not_reply(
     )
 
 
-def test_publish_keeps_its_timeouts_when_the_redis_url_sets_longer_ones(silent_redis):
+def test_publish_keeps_its_timeouts_when_the_redis_url_sets_longer_ones(
+    silent_redis, monkeypatch
+):
     url = f"{silent_redis.url}?socket_timeout=30&socket_connect_timeout=30"
-    with override_settings(
-        REDIS_URL=url,
-        REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-        REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
-    ):
-        started = time.monotonic()
-        publish_key_revocation("api-key-synthetic", "secret-key-synthetic")
-        elapsed = time.monotonic() - started
+    monkeypatch.setattr(
+        key_cache,
+        "settings",
+        SimpleNamespace(
+            REDIS_URL=url,
+            REDIS_CACHE_SOCKET_CONNECT_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+            REDIS_CACHE_SOCKET_TIMEOUT_SECONDS=TEST_SOCKET_TIMEOUT_SECONDS,
+        ),
+    )
+    started = time.monotonic()
+    publish_key_revocation("api-key-synthetic", "secret-key-synthetic")
+    elapsed = time.monotonic() - started
     assert elapsed < PUBLISH_DEADLINE_SECONDS, (
         f"publish took {elapsed:.1f}s with Redis not replying and URL timeouts "
         f"of 30s, want under {PUBLISH_DEADLINE_SECONDS}s"
@@ -121,14 +132,14 @@ def test_publish_keeps_its_timeouts_when_the_redis_url_sets_longer_ones(silent_r
 
 @pytest.mark.django_db
 def test_key_creation_returns_credentials_when_redis_does_not_reply(
-    auth_client, short_redis_timeouts, django_capture_on_commit_callbacks
+    signed_in_client, short_redis_timeouts, django_capture_on_commit_callbacks
 ):
     # Load the URLconf first: the first request of a process imports every
     # view module, which is not what this test times.
     assert get_resolver().url_patterns
     started = time.monotonic()
     with django_capture_on_commit_callbacks(execute=True):
-        response = auth_client.post(
+        response = signed_in_client.post(
             "/accounts/key/generate_secret_key/",
             {"key_name": "Key With Redis Not Replying"},
             format="json",

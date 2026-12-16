@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "bigeye"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/bigeye/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "Bigeye API key"
+      help: "API credential from your Bigeye developer settings."
+      helpUrl: "https://docs.bigeye.com"
+  verify:
+    tool: "list_bigeye_metrics"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://docs.bigeye.com"
+    format: "openapi-3"
+    sha256: "9a0ec0360226e3ef5b353c16e4fbe50ac5fd65eb3e3f3ab1d15fbd6325395567"
+    licence: "Vendor API specification at bigeye.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://docs.bigeye.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"
