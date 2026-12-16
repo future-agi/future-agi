@@ -2152,81 +2152,75 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.queryByText(/The build is running\./)).toBeNull();
   });
 
+  // Mirror socket invalidation without waiting for fallback polling.
+  async function pushJobUpdate(client, job) {
+    getHarnessJob.mockResolvedValue(job);
+    await act(async () => {
+      await client.invalidateQueries({
+        queryKey: ["harness-job", "job-build"],
+      });
+    });
+  }
+
   it("keeps the build strip through the release checks", async () => {
-    let currentJob = {
+    getHarnessJob.mockResolvedValue({
       ...BUILDING_JOB,
       status: { stage: "connecting_agent", created_at: NOW },
-    };
-    getHarnessJob.mockImplementation(() => Promise.resolve(currentJob));
+    });
 
-    renderWorkspace("/dashboard/simulate/environments/job-build");
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
 
     expect(await screen.findByTestId("build-strip")).toHaveTextContent(
       "Connecting agent · 8 of 12",
     );
 
-    currentJob = {
+    await pushJobUpdate(client, {
       ...BUILDING_JOB,
       status: { stage: "running", created_at: NOW },
-    };
-    await waitFor(
-      () =>
-        expect(screen.getByTestId("build-strip")).toHaveTextContent(
-          "Running · 9 of 12",
-        ),
-      { timeout: 6000 },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("build-strip")).toHaveTextContent(
+        "Running · 9 of 12",
+      ),
     );
 
-    currentJob = {
+    await pushJobUpdate(client, {
       ...BUILDING_JOB,
       status: { stage: "grading", created_at: NOW },
-    };
-    await waitFor(
-      () =>
-        expect(screen.getByTestId("build-strip")).toHaveTextContent(
-          "Grading · 10 of 12",
-        ),
-      { timeout: 6000 },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("build-strip")).toHaveTextContent(
+        "Grading · 10 of 12",
+      ),
     );
     const runButtons = screen.getAllByRole("button", {
       name: /Run simulation/,
     });
     expect(runButtons.length).toBeGreaterThan(0);
     runButtons.forEach((button) => expect(button).toBeDisabled());
-  }, 15000);
+  });
 
   it("swaps the build experience for the workspace in place when the job completes", async () => {
-    // First poll is still building; the 2s harness-job refetch then lands
-    // completed. There is no adopt hand-off — buildStatus flips building→ready
-    // off the shared poll and the same url renders the workspace tabs.
-    const COMPLETED_BUILD_JOB = {
+    getHarnessJob.mockResolvedValue(BUILDING_JOB);
+    const { client } = renderWorkspace(
+      "/dashboard/simulate/environments/job-build",
+    );
+
+    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
+    expect(useEnvironmentsStore.getState().byEnv["job-build"]).toBeUndefined();
+
+    await pushJobUpdate(client, {
       ...BUILDING_JOB,
       status: { stage: "completed", created_at: NOW },
       platform: { run_test_id: "rt2", test_execution_id: "ex2" },
       scenarios: [JOB_SCENARIO],
-    };
-    // A mutable stage the shared job poll reads, so the build state is stable
-    // until we flip it — then the 2s refetch lands "completed".
-    let currentJob = BUILDING_JOB;
-    getHarnessJob.mockImplementation(() => Promise.resolve(currentJob));
-
-    renderWorkspace("/dashboard/simulate/environments/job-build");
-
-    // It starts with the build strip...
-    expect(await screen.findByTestId("build-strip")).toBeInTheDocument();
-    // ...and the placeholder env state is NOT seeded while building, so the real
-    // derived world (not the building-time generated pool) wins once it lands.
-    expect(useEnvironmentsStore.getState().byEnv["job-build"]).toBeUndefined();
-
-    // ...then the job completes: Run enables (the harness bridge is live) and the
-    // build strip is gone and the workspace took over in place, same url.
-    currentJob = COMPLETED_BUILD_JOB;
-    await waitFor(
-      () =>
-        expect(
-          screen.getByRole("button", { name: /Run simulation/ }),
-        ).toBeEnabled(),
-      { timeout: 6000 },
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: /Run simulation/ }),
+      ).toBeEnabled(),
     );
     expect(screen.queryByTestId("build-strip")).toBeNull();
     // Env state is seeded now (from the completed job), not before.
@@ -2234,7 +2228,7 @@ describe("EnvironmentWorkspace route shell", () => {
     expect(screen.getByTestId("location")).toHaveTextContent(
       "/dashboard/simulate/environments/job-build",
     );
-  }, 12000);
+  });
 
   it("locks a template-seeded env: no overflow, Fork to edit on Overview", async () => {
     seedClientEnv(TEMPLATE, seedFromTemplate(TEMPLATE, NOW));
