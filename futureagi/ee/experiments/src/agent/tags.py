@@ -6,7 +6,24 @@ from openai import OpenAI
 from agentic_eval.core.embeddings.embeddings_v2 import get_embedding_model
 from agentic_eval.core.llm.provider_keys import required_provider_key
 
-# NOTE: chromadb is lazy-loaded in Tags.__init__ to avoid loading onnxruntime at startup
+# NOTE: chromadb is lazy-loaded via the optional vectordb extra so EE installs
+# without chromadb/onnxruntime can still import this module cleanly.
+
+
+def _load_chromadb():
+    try:
+        from tfc.utils.lazy_extras import load_extra
+    except ImportError:
+        try:
+            import chromadb
+        except ImportError as exc:
+            raise ImportError(
+                "`chromadb` is part of the optional `vectordb` dependency group, "
+                "which is not installed in this build. Install the `vectordb` extra "
+                "(`uv sync --extra vectordb` or `pip install '.[vectordb]'`) to use Tags."
+            ) from exc
+        return chromadb
+    return load_extra("chromadb", "vectordb")
 
 
 # class EmbeddingModel:
@@ -21,7 +38,7 @@ from agentic_eval.core.llm.provider_keys import required_provider_key
 
 class Tags:
     def __init__(self, metric_properties: dict):
-        import chromadb
+        chromadb = _load_chromadb()
 
         self.metric_id = metric_properties["id"]
         self.metric_properties = metric_properties

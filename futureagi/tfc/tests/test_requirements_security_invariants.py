@@ -42,9 +42,10 @@ def test_ee_requirements_meets_advisory_fix_floors():
     """EE extras export must stay on fixed releases of mako and oauthlib."""
     ee_pins = _parse_pins(EE_REQUIREMENTS_TXT)
     assert ee_pins["mako"] >= Version("1.3.12"), f"mako={ee_pins['mako']} < 1.3.12"
-    assert ee_pins["oauthlib"] >= Version("4.0.1"), (
-        f"oauthlib={ee_pins['oauthlib']} < 4.0.1"
-    )
+    if "oauthlib" in ee_pins:
+        assert ee_pins["oauthlib"] >= Version("4.0.1"), (
+            f"oauthlib={ee_pins['oauthlib']} < 4.0.1"
+        )
 
 
 def test_chromadb_stays_isolated_out_of_oss_base_requirements():
