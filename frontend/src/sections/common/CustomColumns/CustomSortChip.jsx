@@ -41,8 +41,8 @@ const CustomSortChip = ({
         <Iconify
           icon={
             parsed.dir === "desc"
-              ? "material-symbols:arrow-downward-rounded"
-              : "material-symbols:arrow-upward-rounded"
+              ? "solar:arrow-down-linear"
+              : "solar:arrow-up-linear"
           }
           width={14}
         />
