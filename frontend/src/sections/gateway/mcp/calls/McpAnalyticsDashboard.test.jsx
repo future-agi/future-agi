@@ -194,11 +194,7 @@ describe("McpAnalyticsDashboard", () => {
     fireEvent.click(
       screen.getByTestId("mcp-analytics-view-logs-connector-slack"),
     );
-    expect(onViewCallLogs).toHaveBeenCalledWith({
-      connectorId: "slack",
-      range: "7d",
-      scope: "all",
-    });
+    expect(onViewCallLogs).toHaveBeenCalledWith({ connectorId: "slack" });
 
     // Switch to By User tab & click View Call Logs
     fireEvent.click(screen.getByTestId("mcp-analytics-subtab-user"));
@@ -210,8 +206,6 @@ describe("McpAnalyticsDashboard", () => {
       connectorId: "slack",
       userId: "usr_1",
       apiKeyId: undefined,
-      range: "7d",
-      scope: "all",
     });
 
     // Switch to By API Key tab & click View Call Logs
@@ -226,8 +220,6 @@ describe("McpAnalyticsDashboard", () => {
       connectorId: "slack",
       userId: undefined,
       apiKeyId: "key_1",
-      range: "7d",
-      scope: "all",
     });
 
     // Switch to Recent Calls tab

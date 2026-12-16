@@ -32,6 +32,67 @@ function oauthSlateApp() {
   };
 }
 
+it.each([
+  [
+    "alone",
+    { data: { mcp: { virtual_servers: { slate: { members: ["slate"] } } } } },
+    "slate — left empty (and its tool rules will be removed)",
+    true,
+  ],
+  [
+    "shared",
+    {
+      data: {
+        mcp: { virtual_servers: { slate: { members: ["slate", "other"] } } },
+      },
+    },
+    "slate — loses this app’s tools",
+    true,
+  ],
+  [
+    "pending",
+    { isFetching: true },
+    "slate — impact could not be confirmed",
+    false,
+  ],
+  [
+    "failed",
+    { isError: true },
+    "slate — impact could not be confirmed",
+    false,
+  ],
+])(
+  "reports virtual-server bundle impact accurately with %s config",
+  (_, current, expectedBundleLine, resolved) => {
+    config = current;
+    const app = oauthSlateApp();
+    render(
+      <DisconnectLosses
+        open
+        app={app}
+        action={orgRemovalScope(app)}
+        onClose={vi.fn()}
+        onConfirm={vi.fn()}
+      />,
+    );
+    const review = screen.getByRole("dialog");
+    expect(review).toHaveTextContent("Affected virtual server bundles");
+    expect(review).toHaveTextContent(expectedBundleLine);
+    expect(review).toHaveTextContent(
+      "This does not directly edit other apps’ saved tool rules.",
+    );
+    if (resolved) {
+      expect(review).not.toHaveTextContent(
+        "Virtual servers may lose this app’s tools.",
+      );
+    } else {
+      expect(review).toHaveTextContent(
+        "Virtual servers may lose this app’s tools. A virtual server and its rules may be removed if it belongs to an affected server and no members remain.",
+      );
+    }
+  },
+);
+
 it("lists every dependent virtual server bundle by member reference, even beyond the app card", () => {
   config = {
     data: {

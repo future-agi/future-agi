@@ -38,6 +38,31 @@ describe("Universal MCP helpers", () => {
     expect(token).toContain("Authorization");
     expect(token).toContain("AGENTCC_API_KEY");
   });
+
+  it("omits inputs and bearer_token_env_var in OAuth mode for VS Code and Codex", () => {
+    const url = "https://gw.example.com/mcp";
+    const vscodeOauth = buildUniversalClientSnippet({
+      clientId: "vscode",
+      mcpUrl: url,
+      authMode: "oauth",
+      visibility: "all",
+    });
+    const parsed = JSON.parse(vscodeOauth.replace(/^\/\/[^\n]*\n/, ""));
+    expect(parsed.inputs).toBeUndefined();
+    expect(parsed.servers["future-agi-mcp"]).toEqual({
+      type: "http",
+      url,
+    });
+
+    const codexOauth = buildUniversalClientSnippet({
+      clientId: "codex",
+      mcpUrl: url,
+      authMode: "oauth",
+      visibility: "all",
+    });
+    expect(codexOauth).toContain("[mcp_servers.future-agi-mcp]");
+    expect(codexOauth).not.toContain("bearer_token_env_var");
+  });
 });
 
 describe("UniversalMcpModal", () => {
@@ -72,8 +97,10 @@ describe("UniversalMcpModal", () => {
     );
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-vscode"));
+    expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
+      ".vscode/mcp.json",
+    );
     const vscodeSnippet = screen.getByTestId("universal-mcp-snippet").textContent;
-    expect(vscodeSnippet).toContain(".vscode/mcp.json");
     const parsedVscode = JSON.parse(vscodeSnippet.replace(/^\/\/[^\n]*\n/, ""));
     expect(parsedVscode.inputs).toEqual([
       expect.objectContaining({

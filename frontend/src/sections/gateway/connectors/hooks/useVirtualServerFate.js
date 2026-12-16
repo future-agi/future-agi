@@ -96,12 +96,16 @@ export function affectedVirtualServerBundles(
   { serverIds, requireCurrent = true } = {},
 ) {
   const cards = Array.isArray(app?.servers) ? app.servers : [];
-  const ids = new Set([
-    ...(Array.isArray(serverIds) ? serverIds : []),
-    ...cards.map((card) => card?.server_id),
-  ].filter(Boolean));
+  const hasExplicitServerIds = Array.isArray(serverIds);
+  const ids = new Set(
+    (hasExplicitServerIds
+      ? serverIds
+      : cards.map((card) => card?.server_id)
+    ).filter(Boolean),
+  );
   const cardBundles = new Map();
   for (const card of cards) {
+    if (hasExplicitServerIds && !ids.has(card?.server_id)) continue;
     const slug = card?.virtual_server?.slug;
     if (typeof slug === "string" && slug && !cardBundles.has(slug)) {
       cardBundles.set(slug, card?.virtual_server?.title || "");

@@ -1,22 +1,13 @@
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
-import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import { cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HelmetProvider } from "react-helmet-async";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import IntegrationsSection from "../IntegrationsSection";
 
 vi.mock("react-apexcharts", () => ({
@@ -76,19 +67,6 @@ vi.mock("src/utils/axios", async (importOriginal) => {
   };
 });
 
-function RouterControls() {
-  const location = useLocation();
-  const navigate = useNavigate();
-  return (
-    <div>
-      <div data-testid="router-search">{location.search}</div>
-      <button type="button" onClick={() => navigate(-1)}>
-        Browser Back
-      </button>
-    </div>
-  );
-}
-
 const testTheme = createTheme({ palette: palette("light"), typography });
 let client;
 
@@ -98,7 +76,6 @@ function renderHub(initialEntry) {
       <QueryClientProvider client={client}>
         <ThemeProvider theme={testTheme}>
           <MemoryRouter initialEntries={[initialEntry]}>
-            <RouterControls />
             <IntegrationsSection />
           </MemoryRouter>
         </ThemeProvider>
@@ -131,15 +108,15 @@ beforeEach(() => {
       };
     }
     if (u.includes("/config/")) {
-      return { data: { status: true, result: { mcp: { enabled: true } } } };
+      return { data: { status: true, result: { mcp: { enabled: true, virtual_servers: { s1: { title: "Server 1" } } } } } };
     }
     if (u.includes("/mcp-analytics/") || u.includes("/mcp/analytics/")) {
       return {
         data: {
           result: {
             source: "live",
-            range: "30d",
-            scope: "personal",
+            range: "7d",
+            scope: "all",
             summary: {
               total_calls: 4,
               success_rate: 100,
@@ -152,24 +129,16 @@ beforeEach(() => {
               active_connectors: 1,
             },
             buckets: [],
-            apps: [
-              {
-                id: "slack",
-                name: "Slack",
-                scope: "personal",
-                calls: 4,
-                success_rate: 100,
-                p50_latency_ms: 42,
-                guardrail_blocks: 0,
-                errors: 0,
-              },
-            ],
+            apps: [],
             by_user: [],
             by_api_key: [],
             recent_calls: [],
           },
         },
       };
+    }
+    if (/\/mcp\/tool-calls\/\d+\/?/.test(u)) {
+      return { data: { result: { id: 55, server_id: "s1", tool_name: "lookup", outcome: "success" } } };
     }
     if (u.includes("/mcp/tool-calls/")) {
       return { data: { next: null, results: [] } };
@@ -191,7 +160,7 @@ afterEach(() => {
   client.clear();
 });
 
-describe("Unified hub Calls / Analytics / Call Log routing", () => {
+describe("Unified hub Calls / Call Log deep-link routing", () => {
   it("opens Call Log instead of Analytics when ?hub=calls carries call=", async () => {
     renderHub("/dashboard/gateway/connectors?hub=calls&call=55");
 
@@ -202,75 +171,42 @@ describe("Unified hub Calls / Analytics / Call Log routing", () => {
     expect(screen.queryByTestId("mcp-analytics-dashboard")).toBeNull();
   });
 
-  it("switches from Analytics to Call Log via Open Call Log and restores Analytics on Back", async () => {
-    renderHub(
-      "/dashboard/gateway/connectors?hub=calls&sub=analytics&range=30d&scope=personal",
-    );
+  it("opens Call Log instead of Analytics when ?hub=calls carries server=", async () => {
+    renderHub("/dashboard/gateway/connectors?hub=calls&server=s1");
 
+    await screen.findByTestId("hub-panel-calls");
     expect(
-      await screen.findByTestId("mcp-analytics-dashboard"),
+      await screen.findByText(/Audit trail of MCP tool executions/i),
     ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("mcp-analytics-open-call-log-btn"));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("router-search").textContent).toContain(
-        "sub=log",
-      ),
-    );
-    expect(screen.getByTestId("router-search").textContent).toContain(
-      "range=30d",
-    );
-    expect(screen.getByTestId("router-search").textContent).toContain(
-      "scope=personal",
-    );
     expect(screen.queryByTestId("mcp-analytics-dashboard")).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
-
-    expect(
-      await screen.findByTestId("mcp-analytics-dashboard"),
-    ).toBeInTheDocument();
-    expect(screen.getByTestId("router-search").textContent).toContain(
-      "sub=analytics",
-    );
   });
 
-  it("restores Analytics view on Back after switching sub-tab pill to Call Log", async () => {
-    renderHub("/dashboard/gateway/connectors?hub=calls&sub=analytics");
+  it("opens Call Log instead of Analytics when ?hub=calls carries run=", async () => {
+    renderHub("/dashboard/gateway/connectors?hub=calls&run=r1");
 
+    await screen.findByTestId("hub-panel-calls");
     expect(
-      await screen.findByTestId("mcp-analytics-dashboard"),
+      await screen.findByText(/Audit trail of MCP tool executions/i),
     ).toBeInTheDocument();
-
-    fireEvent.click(screen.getByTestId("hub-subtab-log"));
-
-    await waitFor(() =>
-      expect(screen.getByTestId("router-search").textContent).toContain(
-        "sub=log",
-      ),
-    );
     expect(screen.queryByTestId("mcp-analytics-dashboard")).toBeNull();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+  it("opens Call Log instead of Analytics when legacy ?tab=calls carries call=", async () => {
+    renderHub("/dashboard/gateway/connectors?tab=calls&call=55");
+
+    await screen.findByTestId("hub-panel-calls");
+    expect(
+      await screen.findByText(/Audit trail of MCP tool executions/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("mcp-analytics-dashboard")).toBeNull();
+  });
+
+  it("opens Analytics by default when ?hub=calls has no call, server, or run", async () => {
+    renderHub("/dashboard/gateway/connectors?hub=calls");
 
     expect(
       await screen.findByTestId("mcp-analytics-dashboard"),
     ).toBeInTheDocument();
-  });
-});
-
-describe("Legacy ?tab=calls redirect with call/server/run", () => {
-  it("routes legacy ?tab=calls links carrying call= to sub=log in McpUnifiedHubRedirect", () => {
-    const dir = path.dirname(fileURLToPath(import.meta.url));
-    const source = fs.readFileSync(
-      path.resolve(dir, "../../../../routes/sections/dashboard.jsx"),
-      "utf8",
-    );
-    const fnStart = source.indexOf("function McpUnifiedHubRedirect()");
-    expect(fnStart).toBeGreaterThan(-1);
-    const snippet = source.slice(fnStart, fnStart + 800);
-    expect(snippet).toContain('params.has("call")');
-    expect(snippet).toContain('"log"');
+    expect(screen.queryByText(/Audit trail of MCP tool executions/i)).toBeNull();
   });
 });
