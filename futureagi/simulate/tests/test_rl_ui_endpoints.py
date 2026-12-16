@@ -2937,6 +2937,7 @@ def test_attempts_and_attempt_detail_serialize_weighted_reward_and_null(
         api_key=key,
     )
     now = timezone.now()
+    train_task = rl_sessions.Playable.of(lock).train_tasks()[0]
     block = {
         "definition": rl_sessions.WEIGHTED_REWARD_V1,
         "value": 0.25,
@@ -2953,7 +2954,7 @@ def test_attempts_and_attempt_detail_serialize_weighted_reward_and_null(
         sandbox_token="tok-opt",
         last_seen_at=now,
         expires_at=now + timedelta(hours=1),
-        task="t0",
+        task=train_task,
         split="train",
         state=RlSession.State.CLOSED,
         finished_at=now,
@@ -2974,7 +2975,7 @@ def test_attempts_and_attempt_detail_serialize_weighted_reward_and_null(
         sandbox_token="tok-plain",
         last_seen_at=now,
         expires_at=now + timedelta(hours=1),
-        task="t0",
+        task=train_task,
         split="train",
         state=RlSession.State.CLOSED,
         finished_at=now,

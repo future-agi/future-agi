@@ -1372,6 +1372,8 @@ def test_log_not_kept_attempt_filters_pagination_and_train_eval_exclusion(
             "title",
             "result",
             "reward",
+            "weighted_reward",
+            "weighted_reward_definition",
             "status",
             "not_scored_reason",
             "steps",
