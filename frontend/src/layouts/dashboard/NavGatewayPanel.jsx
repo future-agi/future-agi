@@ -2,7 +2,6 @@ import React from "react";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import IconButton from "@mui/material/IconButton";
 
 import { usePathname } from "src/routes/hooks";
 import { useNavigate } from "react-router";
@@ -18,7 +17,7 @@ export default function NavGatewayPanel() {
   const pathname = usePathname();
   const navigate = useNavigate();
   const navGatewayData = useNavGatewayData();
-  const { gatewayOpen, setGatewayOpen } = useGatewayOpen();
+  const { gatewayOpen } = useGatewayOpen();
 
   // Collect all items across groups for active path detection
   const allItems = navGatewayData.flatMap((group) => group.items || []);
@@ -86,13 +85,6 @@ export default function NavGatewayPanel() {
           >
             Gateway
           </Typography>
-          <IconButton
-            size="small"
-            onClick={() => setGatewayOpen(false)}
-            sx={{ width: 20, color: "text.disabled" }}
-          >
-            <Iconify icon="solar:alt-arrow-left-linear" width={16} />
-          </IconButton>
         </Box>
 
         {/* Items */}

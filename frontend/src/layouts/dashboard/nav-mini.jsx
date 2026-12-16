@@ -17,7 +17,7 @@ import {
   useNavUpgradeData,
   useWorkspaceSettingsNav,
 } from "./config-navigation";
-import { IconButton, Typography } from "@mui/material";
+import { IconButton, Tooltip, Typography } from "@mui/material";
 import SvgColor from "src/components/svg-color";
 import ProductSwitcher from "src/sections/omega/shell/ProductSwitcher";
 import { useSettingsContext } from "src/components/settings";
@@ -83,26 +83,29 @@ export default function NavMini() {
             group label, and the bottom block under a subtle top border. */}
         <Stack sx={{ pt: "8px", width: 1 }} gap="4px" alignItems="center">
           <ProductSwitcher collapsed />
-          <IconButton
-            onClick={() =>
-              settings.onUpdate(
-                "themeLayout",
-                settings.themeLayout === "vertical" ? "mini" : "vertical",
-              )
-            }
-            size="small"
-            sx={{
-              color: "text.secondary",
-              width: 36,
-              p: 0,
-              "&:hover": { bgcolor: "action.hover" },
-            }}
-          >
-            <SvgColor
-              sx={{ height: "14px", width: "14px" }}
-              src="/assets/icons/navbar/ic_nav_close_toggle.svg"
-            />
-          </IconButton>
+          <Tooltip title="Expand sidebar" placement="right">
+            <IconButton
+              aria-label="Expand sidebar"
+              onClick={() =>
+                settings.onUpdate(
+                  "themeLayout",
+                  settings.themeLayout === "vertical" ? "mini" : "vertical",
+                )
+              }
+              size="small"
+              sx={{
+                color: "text.secondary",
+                width: 36,
+                p: 0,
+                "&:hover": { bgcolor: "action.hover" },
+              }}
+            >
+              <SvgColor
+                sx={{ height: "18px", width: "18px" }}
+                src="/assets/icons/navbar/ic_nav_expand.svg"
+              />
+            </IconButton>
+          </Tooltip>
           <WorkspaceSwitcher collapsed />
           <NavSectionMini
             data={navDashboardData}

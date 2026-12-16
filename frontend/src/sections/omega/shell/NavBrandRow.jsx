@@ -2,6 +2,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import IconButton from "@mui/material/IconButton";
 import Stack from "@mui/material/Stack";
+import Tooltip from "@mui/material/Tooltip";
 
 import SvgColor from "src/components/svg-color";
 import { useSettingsContext } from "src/components/settings";
@@ -25,22 +26,28 @@ export default function NavBrandRow({ showCollapse = true }) {
     >
       <ProductSwitcher />
       {showCollapse && (
-        <IconButton
-          aria-label="Collapse sidebar"
-          size="small"
-          onClick={() =>
-            settings.onUpdate(
-              "themeLayout",
-              settings.themeLayout === "vertical" ? "mini" : "vertical",
-            )
-          }
-          sx={{ color: "text.primary" }}
-        >
-          <SvgColor
-            sx={{ height: "25px", width: "25px" }}
-            src="/assets/icons/navbar/ic_nav_toggle.svg"
-          />
-        </IconButton>
+        <Tooltip title="Collapse sidebar" placement="right">
+          <IconButton
+            aria-label="Collapse sidebar"
+            size="small"
+            onClick={() =>
+              settings.onUpdate(
+                "themeLayout",
+                settings.themeLayout === "vertical" ? "mini" : "vertical",
+              )
+            }
+            sx={{
+              color: "text.secondary",
+              "&:hover": { color: "text.primary" },
+            }}
+          >
+            {/* A sidebar panel with an arrow: it reads as "sidebar", not "back". */}
+            <SvgColor
+              sx={{ height: "18px", width: "18px" }}
+              src="/assets/icons/navbar/ic_nav_toggle.svg"
+            />
+          </IconButton>
+        </Tooltip>
       )}
     </Stack>
   );
