@@ -76,6 +76,8 @@ def _asked_human() -> Q:
 def _ask_resolution(facts: QuerySet[TopicSessionFact], n: int) -> float:
     served = Q(outcome="resolved") | (Q(outcome="escalated") & _asked_human())
     return facts.filter(served).count() / n
+
+
 PCT = "pct"
 Z95 = 1.96
 NO_RATE = {"value": None, "n": 0, "margin95": None, "source": None}

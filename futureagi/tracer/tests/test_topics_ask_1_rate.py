@@ -247,9 +247,7 @@ def test_asks_resolution_counts_a_handover_the_user_asked_for(
         "end": now.isoformat(),
     }
 
-    rate = result(
-        get(auth_client, observe_project, measure="ask_resolution", **window)
-    )
+    rate = result(get(auth_client, observe_project, measure="ask_resolution", **window))
     assert rate["n"] == 10
     assert rate["value"] == pytest.approx(0.8)
     assert rate["margin95"] == pytest.approx(wilson_half(8, 10), abs=1e-4)

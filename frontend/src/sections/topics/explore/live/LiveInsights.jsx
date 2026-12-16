@@ -1073,8 +1073,7 @@ const fixChips = (item) =>
 // names "ask") can be asked about directly, beside its row.
 function FixRow({ item, peak, worse, open, ask }) {
   const silent =
-    item.action?.id === "ask" ||
-    (item.chips ?? []).includes("silent_failure");
+    item.action?.id === "ask" || (item.chips ?? []).includes("silent_failure");
   return (
     <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
       <ButtonBase
