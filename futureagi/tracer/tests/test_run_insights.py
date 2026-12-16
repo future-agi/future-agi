@@ -497,6 +497,44 @@ def test_no_view_reaches_the_insights_tables_except_through_the_lookups():
     assert sites == READERS
 
 
+def _base_sites(path):
+    """Every use of ``_configs`` or ``_runs`` in ``path``, and the function it
+    is used in. A call, an alias, an import or ``module._runs`` all count."""
+    found = set()
+
+    def walk(node, stack):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                walk(child, [*stack, child.name])
+                continue
+            if isinstance(child, ast.Name):
+                name = child.id
+            elif isinstance(child, ast.Attribute):
+                name = child.attr
+            elif isinstance(child, ast.alias):
+                name = child.name
+            else:
+                name = None
+            if name in ("_configs", "_runs"):
+                found.add((path.name, name, ".".join(stack)))
+            walk(child, stack)
+
+    walk(ast.parse(path.read_text()), [])
+    return found
+
+
+def test_only_the_observe_lookups_use_the_workspace_scoped_bases():
+    """``_configs`` and ``_runs`` keep to the caller's workspace but not to
+    Observe's rows, so a view that used one directly would reach a run's."""
+    sites = set()
+    for path in sorted(VIEWS.glob("*.py")):
+        sites |= _base_sites(path)
+    assert sites == {
+        ("insights.py", "_configs", "observe_config"),
+        ("insights.py", "_runs", "observe_report"),
+    }
+
+
 def test_observes_two_project_keyed_reads_leave_a_runs_rows_out():
     """Observe's report list and its launch by report id read one function,
     which leaves a run's rows out; the rule is written there and nowhere else
