@@ -419,7 +419,10 @@ class ModelHubConfig(AppConfig):
                     f"allows {sorted(LOCAL_DEVELOPER_COMMANDS)}. "
                     "For operator account and rollout tasks without a shell, "
                     "use `manage.py create_user --staff --superuser` and "
-                    "`manage.py omega_rollout`."
+                    "`manage.py omega_rollout`. "
+                    "For break-glass self-hosted operator recovery (never allowed on Cloud), "
+                    "run `manage.py shell` with NO_STARTUP_DB_MUTATIONS=false and "
+                    "ALLOW_OPERATOR_SHELL=true."
                 )
             if command == "migrate":
                 post_migrate.connect(

@@ -3054,8 +3054,9 @@ class EvaluationRunner:
                     else:
                         cell_values_strings.append(cell.value if cell.value else "")
                 else:
-                    logger.error(
-                        f"unable to retrieve cell value for column id : {column_id}"
+                    logger.warning(
+                        "unable to retrieve cell value for column id : %s",
+                        column_id,
                     )
                     cell_values_strings.append("")
 

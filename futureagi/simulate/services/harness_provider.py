@@ -2025,6 +2025,16 @@ def _connector_credential_readiness(
         if len(candidates) > 1:
             llm_options = candidates
             required_api_keys -= set(llm_options)
+    elif not remote:
+        # When at least one model provider key is unconditionally required
+        # elsewhere in the repo (e.g. OPENAI_API_KEY in voice/embedding helpers),
+        # other model-provider keys that appeared only via nullable alternatives
+        # (e.g. a multi-provider selector file) remain optional rather than required.
+        required_api_keys -= (
+            (safe_nullable_keys & MODEL_PROVIDER_API_KEYS)
+            - strict_model_keys
+            - safe_scan_required
+        )
     api_keys = (
         []
         if remote
@@ -2193,7 +2203,9 @@ def _analyze_source_archive(
     )
 
 
-def _preflight_source_connectors(organization, payload, workspace_id=None):
+def _preflight_source_connectors(
+    organization, payload, workspace_id=None, *, refuse_blocked: bool = False
+):
     """Scan the submitted source the same way authoring will, so preflight asks for the
     credential family the agent actually uses instead of every family."""
     # Remote/provider/website targets have no source tree to acquire. Provider metadata
@@ -2202,6 +2214,19 @@ def _preflight_source_connectors(organization, payload, workspace_id=None):
     if payload["source"]["kind"] in {"remote", "provider", "website"}:
         return [], [], 0, [], [], []
     archive = _acquire_preflight_source_archive(organization, payload, workspace_id)
+    if refuse_blocked and _source_inspection_enabled():
+        from simulate.services.harness_source_inspection import (
+            blocker_error,
+            inspect_source,
+        )
+
+        blocker = inspect_source(
+            archive,
+            subfolder=payload["source"].get("subfolder"),
+            entry=_picked_entry_text(payload),
+        ).first_blocker
+        if blocker is not None:
+            raise blocker_error(blocker)
     return _analyze_source_archive(archive, payload)
 
 
@@ -2304,12 +2329,15 @@ def _validate_required_credential_files(
     *,
     values: Mapping[str, Any] | None = None,
     stored_secrets: Mapping[str, Any] | Callable[[], Mapping[str, Any]] | None = None,
+    refuse_blocked: bool = False,
 ):
     """Refuse a launch whose source explicitly requires an absent credential file:
     one neither its refs nor ``available_names`` (a connected version's) hold."""
     from simulate.services.hosted_harness import HostedHarnessError
 
-    analysis = _preflight_source_connectors(organization, payload, workspace_id)
+    analysis = _preflight_source_connectors(
+        organization, payload, workspace_id, refuse_blocked=refuse_blocked
+    )
     (
         _,
         file_aliases,
@@ -2536,6 +2564,13 @@ _SOURCE_FIX_HINTS = {
     ),
 }
 
+_GITHUB_SOURCE_FIX_HINTS = {
+    "source_archive_too_large": (
+        "Upload only the agent's folder as an archive instead of connecting"
+        " the full repository"
+    ),
+}
+
 
 def _check(
     check_id,
@@ -2667,13 +2702,18 @@ def _preflight_checks(
             )
         )
     elif source_error is not None:
+        fix = (
+            _GITHUB_SOURCE_FIX_HINTS.get(source_error.code)
+            if source_kind == "github"
+            else None
+        ) or _SOURCE_FIX_HINTS.get(source_error.code, source_error.message)
         checks.append(
             _check(
                 "source",
                 "Source reachable",
                 "failed",
                 source_error.message,
-                fix=_SOURCE_FIX_HINTS.get(source_error.code, source_error.message),
+                fix=fix,
             )
         )
     else:
@@ -3483,6 +3523,7 @@ def _rerun_credentials_agent(
         changed_set_runnable,
         own_credential_set,
         preflight_agent_version,
+        preflight_failure_attribution,
         public_preflight_report,
     )
     from simulate.services.harness_versioning.versions import pins_runs
@@ -3537,6 +3578,7 @@ def _rerun_credentials_agent(
             "The changed credentials didn't pass their check, so nothing was rerun",
             status_code=422,
             details={
+                "attribution": preflight_failure_attribution(result.report),
                 "agent_version_id": str(version.id),
                 "preflight_report": public_preflight_report(result.report),
             },
@@ -3895,7 +3937,10 @@ class HostedHarnessProvider:
         """Start adapting an agent to a release suite (contract §7.5): a hosted job like any
         other, whose payload carries `metadata.adaptation`."""
         from simulate.services.harness_agent_versions import _require_ready
-        from simulate.services.harness_fit import resolved_pairing
+        from simulate.services.harness_fit import (
+            is_chat_endpoint_agent,
+            resolved_pairing,
+        )
         from simulate.services.harness_releases import (
             _run_measurable,
             adaptation_payload,
@@ -3993,6 +4038,9 @@ class HostedHarnessProvider:
                 agent_version,
                 agent=agent,
                 credential_values=data.get("credential_values"),
+                # A self-hosted chat endpoint has no tools of its own; the world's
+                # tools stay unpaired and it is reached through its URL.
+                allow_empty_tools=is_chat_endpoint_agent(agent_version),
             )
             secret_values = resolved_secrets.secret_values
             payload = adaptation_payload(
@@ -4997,6 +5045,7 @@ class HostedHarnessProvider:
                 stored_secrets=_stored_secrets_for(
                     connected_runtime if connected_build else None
                 ),
+                refuse_blocked=replayed is None,
             )
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)

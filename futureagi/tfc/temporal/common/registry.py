@@ -961,7 +961,7 @@ def _ensure_activities_registered() -> None:
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_LAUNCH],
-            activities=[launch_hosted_harness_job],
+            activities=[launch_hosted_harness_job, launch_agent_fix_sandbox],
         )
         register_for_queues(
             queues=[QUEUE_RUNNER_POLL],

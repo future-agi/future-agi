@@ -280,10 +280,10 @@ def own_storage_audio_refused(object_key: str, organization_id: object) -> bool:
     A key outside the media namespaces (``_MEDIA_NAMESPACES``) is refused
     whether or not an organization is known. Without an organization
     (``None``), a key in a media namespace is read as before. Any other
-    ``organization_id`` is read by ``reader_organization_id``: a key naming
-    another organization is refused (``own_storage_key_of_other_org``), and
-    so is every key when it names no organization, never read as if none
-    had been given."""
+    ``organization_id`` is read by ``reader_organization_id``: the key is
+    allowed only when ``own_storage_key_organization`` resolves its owner to
+    that exact organization, so keys naming another organization or no
+    resolvable owner are refused."""
     parts: list[str] = str(object_key or "").split("/")
     if _media_namespace(parts) is None:
         return True
@@ -292,7 +292,7 @@ def own_storage_audio_refused(object_key: str, organization_id: object) -> bool:
     organization: str | None = reader_organization_id(organization_id)
     if organization is None:
         return True
-    return own_storage_key_of_other_org(object_key, organization)
+    return own_storage_key_organization(object_key) != organization
 
 
 def own_storage_key_organization(object_key: str) -> str | None:

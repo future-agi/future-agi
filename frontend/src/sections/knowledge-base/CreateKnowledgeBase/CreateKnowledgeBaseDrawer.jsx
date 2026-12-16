@@ -1,5 +1,6 @@
 import SideDrawer from "src/components/side-drawer";
 import {
+  Alert,
   Box,
   Button,
   IconButton,
@@ -24,6 +25,7 @@ import axios, { endpoints } from "src/utils/axios";
 import { useNavigate, useParams } from "react-router";
 import SdkInfoDialog from "./SdkInfoDialog";
 import { useKnowledgeBaseList } from "src/api/knowledge-base/files";
+import { useKnowledgeBaseReadiness } from "src/api/knowledge-base/readiness";
 import { ConfirmDialog } from "src/components/custom-dialog";
 import { useDebounce } from "src/hooks/use-debounce";
 import { RESPONSE_CODES } from "src/utils/constants";
@@ -64,6 +66,8 @@ const CreateKnowledgeBaseDrawerChild = ({
   const navigate = useNavigate();
   const [currentTab, setCurrentTab] = useState("Upload");
   const { refetch: refetchKnowledgeBaseList } = useKnowledgeBaseList();
+  const { data: readiness } = useKnowledgeBaseReadiness();
+  const indexingUnavailable = readiness && readiness.ready === false;
 
   const [showSdkInfo, setShowSdkInfo] = useState(false);
 
@@ -298,6 +302,14 @@ const CreateKnowledgeBaseDrawerChild = ({
               gap: "16px",
             }}
           >
+            {indexingUnavailable && (
+              <Alert
+                severity="warning"
+                data-testid="kb-indexing-readiness-notice"
+              >
+                {readiness.message}
+              </Alert>
+            )}
             <Box sx={{ display: "flex", gap: "16px", flexDirection: "column" }}>
               {!knowledgeId && (
                 // All fields Here
