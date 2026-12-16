@@ -164,7 +164,8 @@ WARNING_TEXTS = {
         "own check can fail."
     ),
     "evidence_not_captured": (
-        "{check} reads {evidence}, which this agent does not share with the test; it will read Not measured."
+        "{check} reads {evidence}, which this agent does not share with the test; it will read Not measured"
+        "{unless}."
     ),
     # A model judged the expected outcome may contradict a cited rule; ALK keeps the case running, as written.
     "policy_conflict": (
@@ -925,13 +926,19 @@ def scenario_lifecycle(
                     environment, suite_version, environment_version, proofs
                 )
             missing = _uncaptured_check(entry, not_captured)
-            if missing is not None:
+            if missing is not None and entry is not None:
                 view["warning"] = "evidence_not_captured"
                 view["warning_text"] = warning_text(
                     "evidence_not_captured",
                     entry,
                     check=missing[0],
                     evidence=EVIDENCE_LABELS[missing[1]],
+                    # The run's grading scores a check that reads the calls alone on a call that captured some.
+                    unless=(
+                        " unless the run captures the agent's tool calls"
+                        if set(entry["evidence"][missing[0]]) == {"tool_calls"}
+                        else ""
+                    ),
                 )
         recorded = [str(one) for one in (entry or {}).get("recorded") or []]
         if (

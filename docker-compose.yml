@@ -361,6 +361,7 @@ services:
       # reached through another host name.
       VITE_HOST_API: ${VITE_HOST_API:-}
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Optional AG Grid Enterprise licence key; empty -> AG Grid Community.
       VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
       # Omega UI runtime toggle (unset -> auto-detect from /omega/api/healthz,
       # 1/true -> force on, 0/false -> force off) and optional Console URL.
@@ -512,7 +513,9 @@ services:
   # own `code-executor` name points at its built-in sandbox). nsjail allows
   # network access, as in the distributed stack.
   code-executor:
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    # x-release-please-end
     profiles: ["sandbox"]
     privileged: true
     environment:

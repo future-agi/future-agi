@@ -279,7 +279,9 @@ services:
   # their state and block dependants; they are never automatically restarted.
   postgres-schema-bootstrap:
     <<: &backend-bootstrap
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+      # x-release-please-start-version
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      # x-release-please-end
       working_dir: /app/backend
       restart: "no"
     environment:
@@ -354,7 +356,9 @@ services:
   # ==========================================================================
 
   frontend:
-    image: futureagi/frontend:${FRONTEND_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${FRONTEND_PORT:-3000}:80"
     environment:
@@ -364,6 +368,8 @@ services:
       # Empty -> the sidebar "Help" entry points at the community Discord.
       # Set it to send users to your own support channel instead.
       VITE_HELP_LINK: ${VITE_HELP_LINK:-}
+      # Optional AG Grid Enterprise licence key. Empty -> the grids run on
+      # AG Grid Community (no trial watermark, no licence banner).
       VITE_AG_GRID_LICENSE_KEY: ${VITE_AG_GRID_LICENSE_KEY:-}
       AGENTCC_GATEWAY_PORT: ${AGENTCC_GATEWAY_PORT:-8090}
       # Runtime Omega UI toggle and optional Console iframe URL (injected via docker-entrypoint.sh).
@@ -377,7 +383,9 @@ services:
     restart: unless-stopped
 
   backend:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${BACKEND_PORT:-8000}:80"
     env_file:
@@ -415,6 +423,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # S3_ENDPOINT_URL points at minio:9000; start it with the API so a
+      # partial `up backend` does not 500 on object-storage requests.
+      minio:
+        condition: service_started
       temporal:
         condition: service_healthy
       agentcc-gateway:
@@ -428,7 +440,9 @@ services:
     restart: unless-stopped
 
   worker:
-    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+    # x-release-please-end
     env_file:
       - path: .env
         required: false
@@ -454,13 +468,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      minio:
+        condition: service_started
     volumes:
       - telemetry-data:/data/telemetry
     restart: unless-stopped
 
   worker-default:
     <<: &queue-worker
-      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-latest}
+      # x-release-please-start-version
+      image: futureagi/future-agi:${FUTURE_AGI_VERSION:-v1.66.0}
+      # x-release-please-end
       profiles: ["workers", "all", "full"]
       env_file:
         - path: .env
@@ -480,6 +498,8 @@ services:
           condition: service_healthy
         redis:
           condition: service_healthy
+        minio:
+          condition: service_started
       restart: unless-stopped
     environment:
       <<: *backend-env
@@ -575,7 +595,9 @@ services:
     # compose is local/dev only (prod runs on k8s/helm), so default the tag
     # instead of requiring the var — avoids breaking every compose command when
     # SIMULATION_RUNNER_VERSION is unset.
-    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/future-agi-simulation-runner:${SIMULATION_RUNNER_VERSION:-v1.66.0}
+    # x-release-please-end
     environment:
       <<: *backend-env
       SERVICE_TYPE: temporal-worker
@@ -637,7 +659,9 @@ services:
   # LLM gateway. Provider creds live in agentcc-gateway/config.yaml (override
   # the shipped example via AGENTCC_CONFIG_PATH).
   agentcc-gateway:
-    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/agentcc-gateway:${AGENTCC_GATEWAY_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${AGENTCC_GATEWAY_PORT:-8090}:8080"
     env_file:
@@ -679,7 +703,9 @@ services:
     restart: unless-stopped
 
   serving:
-    image: futureagi/serving:${SERVING_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/serving:${SERVING_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "127.0.0.1:${SERVING_PORT:-8080}:8080"
     env_file:
@@ -704,7 +730,9 @@ services:
   # A service added in docker-compose.override.yml that calls code-executor
   # must list both networks: [default, executor].
   code-executor:
-    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/code-executor:${CODE_EXECUTOR_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "127.0.0.1:${CODE_EXECUTOR_PORT:-8060}:8060"
     networks: [executor]
@@ -1156,7 +1184,7 @@ services:
     restart: unless-stopped
 
   temporal-admin-tools:
-    image: temporalio/admin-tools:1.29.7
+    image: temporalio/admin-tools:1.29.7-tctl-1.18.4-cli-1.7.2
     profiles: ["observability", "all", "full"]
     environment:
       TEMPORAL_CLI_ADDRESS: temporal:7233

@@ -9,7 +9,9 @@
 
 services:
   frontend:
-    image: futureagi/frontend:${FRONTEND_VERSION:-latest}
+    # x-release-please-start-version
+    image: futureagi/frontend:${FRONTEND_VERSION:-v1.66.0}
+    # x-release-please-end
     ports:
       - "${FRONTEND_PORT:-3000}:80"
     environment:
