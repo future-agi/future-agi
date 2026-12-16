@@ -839,6 +839,20 @@ export function fitLine(points) {
   return { a: my - b * mx, b };
 }
 
+// The dose chart says the number follows the rollout only when the fitted
+// line holds at least this share of the days' spread (its R²).
+const FOLLOWS_FIT = 0.8;
+
+/** The share of the points' spread the line y = a + b·x holds (R²). */
+export function fitShare(points, a, b) {
+  if (points.length < 2) return 0;
+  const mean = points.reduce((sum, p) => sum + p.y, 0) / points.length;
+  const total = points.reduce((sum, p) => sum + (p.y - mean) ** 2, 0);
+  if (!(total > 0)) return 0;
+  const left = points.reduce((sum, p) => sum + (p.y - (a + b * p.x)) ** 2, 0);
+  return 1 - left / total;
+}
+
 const TICK_STEPS = [1, 2, 2.5, 5, 10, 20, 25, 50, 100];
 
 /**
@@ -899,9 +913,18 @@ export function doseModel(
       : Math.max(digits, Math.min(leadDigits(perTen), SLOPE_MAX_DIGITS)),
   );
   const amount = unit === "%" ? `${part} points` : part;
+  // The design's words, "Drop follows rollout", only where the days sit
+  // close to the fitted line; else the line is named as a fit.
+  const follows = sign !== 0 && fitShare(points, a, b) >= FOLLOWS_FIT;
   let title = "Flat fitted line";
-  if (sign < 0) title = "Fitted line falls";
-  else if (sign > 0) title = "Fitted line rises";
+  if (sign < 0) title = follows ? "Drop follows rollout" : "Fitted line falls";
+  else if (sign > 0) {
+    title = follows ? "Rise follows rollout" : "Fitted line rises";
+  }
+  // The change by its short name, as the design writes it: "v2.4".
+  const name = isText(event?.label)
+    ? event.label.trim().replace(/^Prompt\s+/i, "")
+    : "";
   const before = model?.columns?.find((column) => column.key === "before");
   const rest = model?.columns?.find((column) => column.kind === "rest");
   const own = model?.columns?.find(
@@ -917,7 +940,9 @@ export function doseModel(
       : null;
   return {
     title,
-    slopeText: `${amount} per 10% more`,
+    slopeText: name
+      ? `Each 10% on ${name} · ${amount}`
+      : `Each 10% more · ${amount}`,
     sign,
     points,
     a,
