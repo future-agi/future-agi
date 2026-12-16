@@ -449,7 +449,11 @@ def test_image_template_unavailable_model_reports_guidance_without_fetching_imag
 def test_image_template_non_vision_catalog_model_preserves_modality_error(
     prompt_template, prompt_version, workspace, async_mode, monkeypatch
 ):
-    model = "o3-mini"
+    model = "gpt-6.2-astra"
+    monkeypatch.setattr(
+        "model_hub.views.prompt_template.litellm.utils.supports_vision",
+        lambda model: False,
+    )
     prompt_version.prompt_config_snapshot = {
         "messages": [
             {

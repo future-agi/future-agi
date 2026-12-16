@@ -1,6 +1,7 @@
 import copy
 import json
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from enum import Enum
 from typing import Any
@@ -82,15 +83,26 @@ class KBSeedInstructionAgent:
         self.doc_ids = doc_ids
         self.table_name = table_name
         if llm is None:
-            self.llm = LLM(
+            from ee.agenthub.synthetic_data_agent.provider_resolver import (
+                resolve_synthetic_llm_config,
+            )
+
+            resolved = resolve_synthetic_llm_config(
                 model_name=model_name,
                 temperature=temperature,
                 max_tokens=max_tokens,
                 provider=provider,
             )
+            self.llm = LLM(
+                model_name=resolved.model_name,
+                temperature=resolved.temperature,
+                max_tokens=resolved.max_tokens,
+                provider=resolved.provider,
+                api_key=resolved.api_key,
+            )
         else:
             self.llm = llm
-        self.client = OpenAI()
+        self.client = OpenAI() if os.getenv("OPENAI_API_KEY") else None
         self.logger = logging.getLogger(__name__)
         self.db_client = ClickHouseVectorDB()
         self.rag = EmbeddingManager()
@@ -292,13 +304,7 @@ class KBSeedInstructionAgent:
                 # Combine instruction with seed data chunk for relevance matching
                 queries.append(seed_data)
             queries.append(instruction_text)
-            _cfg = ModelConfigs.VERTEX_GEMINI_3_7_FLASH
-            llm_q = LLM(
-                model_name=_cfg.model_name,
-                temperature=_cfg.temperature,
-                max_tokens=_cfg.max_tokens,
-                provider=_cfg.provider,
-            )
+            llm_q = self.llm
             content = []
             content.append(
                 {

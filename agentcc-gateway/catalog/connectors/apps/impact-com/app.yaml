@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "impact-com"
+version: "1.0.0"
+name: "impact.com"
+description: "Enterprise partnership management platform for affiliate, creator, and referral programs."
+vendor:
+  name: "impact.com"
+  domains:
+    - "impact.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "affiliate-marketing"
+  - "partnerships"
+  - "influencer"
+tags:
+  - "partnerships"
+  - "affiliates"
+  - "creators"
+  - "payouts"
+docsUrl: "https://integrations.impact.com/impact-brand/reference"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://integrations.impact.com/impact-brand/reference"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

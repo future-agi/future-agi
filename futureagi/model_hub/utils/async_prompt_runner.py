@@ -79,8 +79,7 @@ async def run_template_async(
 
         if run_index is not None and (run_index < 0 or run_index >= max_len):
             raise ValueError(
-                f"run_index {run_index} is out of bounds. "
-                f"Valid range: 0 to {max_len - 1}"
+                f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
             )
 
         indices_to_process = [run_index] if run_index is not None else range(max_len)

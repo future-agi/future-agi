@@ -1,0 +1,33 @@
+schema: "connector-manifest/v1#app"
+id: "metabase"
+version: "1.0.0"
+name: "Metabase"
+description: "Inspect Metabase BI databases, saved questions (cards), dashboards, and run ad-hoc SQL queries."
+vendor:
+  name: "Metabase"
+  domains:
+    - "metabase.com"
+    - "metabaseapp.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "analytics"
+  - "bi"
+tags:
+  - "analytics"
+  - "bi"
+  - "data"
+docsUrl: "https://www.metabase.com/docs/latest/api-documentation"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://www.metabase.com/docs/latest/api-documentation"
+    fetchedAt: "2026-12-03"
+  - fact: "docsUrl"
+    url: "https://www.metabase.com/docs/latest/api-documentation"
+    fetchedAt: "2026-12-03"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

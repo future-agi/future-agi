@@ -532,6 +532,11 @@ class CallExecution(BaseModel):
     RESET_FIELDS = [
         "monitor_call_data",
         "provider_call_data",
+        "error_message",
+        "logs_ingested_at",
+        "logs_summary",
+        "customer_logs_summary",
+        "customer_log_url",
         "service_provider_call_id",
         "customer_call_id",
         "status",
@@ -544,9 +549,11 @@ class CallExecution(BaseModel):
         "cost_cents",
         "customer_cost_cents",
         "customer_cost_breakdown",
+        "customer_latency_metrics",
         "stt_cost_cents",
         "llm_cost_cents",
         "tts_cost_cents",
+        "storage_cost_cents",
         "vapi_cost_cents",
         "call_summary",
         "ended_reason",
@@ -572,6 +579,12 @@ class CallExecution(BaseModel):
         "ai_interruption_rate",
         "avg_stop_time_after_interruption_ms",
         "conversation_metrics_data",
+        "error_message",
+        "customer_latency_metrics",
+        "customer_log_url",
+        "logs_ingested_at",
+        "logs_summary",
+        "customer_logs_summary",
         "surface_measurement_status",
     ]
 
@@ -586,6 +599,11 @@ class CallExecution(BaseModel):
         self.monitor_call_data = None
         # Clear provider-neutral metadata and payloads so reruns re-fetch data
         self.provider_call_data = None
+        self.error_message = None
+        self.logs_ingested_at = None
+        self.logs_summary = None
+        self.customer_logs_summary = None
+        self.customer_log_url = None
         self.service_provider_call_id = None
         self.customer_call_id = None
         self.status = CallExecution.CallStatus.PENDING
@@ -598,6 +616,7 @@ class CallExecution(BaseModel):
         self.cost_cents = None
         self.customer_cost_cents = None
         self.customer_cost_breakdown = None
+        self.customer_latency_metrics = None
         self.stt_cost_cents = None
         self.llm_cost_cents = None
         self.tts_cost_cents = None
@@ -627,6 +646,14 @@ class CallExecution(BaseModel):
         self.ai_interruption_rate = None
         self.avg_stop_time_after_interruption_ms = None
         self.conversation_metrics_data = None
+        # The earlier attempt's error, latency figures and call log: the new
+        # attempt reports its own, and its log is fetched afresh.
+        self.error_message = None
+        self.customer_latency_metrics = None
+        self.customer_log_url = None
+        self.logs_ingested_at = None
+        self.logs_summary = None
+        self.customer_logs_summary = None
         self.surface_measurement_status = None
 
         if not isinstance(self.call_metadata, dict):

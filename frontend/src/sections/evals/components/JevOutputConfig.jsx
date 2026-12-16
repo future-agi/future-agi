@@ -138,21 +138,21 @@ export default function JevOutputConfig({
                 disabled={disabled || index === 0}
                 onClick={() => moveLevel(index, -1)}
               >
-                <Iconify icon="mdi:arrow-up" />
+                <Iconify icon="solar:arrow-up-linear" />
               </IconButton>
               <IconButton
                 aria-label={`Move level ${index} down`}
                 disabled={disabled || index === levels.length - 1}
                 onClick={() => moveLevel(index, 1)}
               >
-                <Iconify icon="mdi:arrow-down" />
+                <Iconify icon="solar:arrow-down-linear" />
               </IconButton>
               <IconButton
                 aria-label={`Remove level ${index}`}
                 disabled={disabled}
                 onClick={() => setLevels(levels.filter((_, i) => i !== index))}
               >
-                <Iconify icon="mdi:close" />
+                <Iconify icon="solar:close-linear" />
               </IconButton>
             </Box>
           ))}

@@ -219,7 +219,7 @@ git add agentcc-gateway/README.md agentcc-gateway/config.example.yaml agentcc-ga
 It stopped at `git add` (exit 128), before any commit:
 
 ```text
-fatal: Unable to create '/Users/nikhilpareek/rick-workspace/tickets/TH-8088/future-agi/.git/worktrees/impl/index.lock': Operation not permitted
+fatal: Unable to create '<repo>/.git/worktrees/impl/index.lock': Operation not permitted
 ```
 
 No retry, escalation, alternate index or workaround was attempted. These

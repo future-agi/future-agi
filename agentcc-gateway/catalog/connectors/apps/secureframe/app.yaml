@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "secureframe"
+version: "1.0.0"
+name: "Secureframe"
+description: "Automated security compliance and GRC platform for SOC 2, ISO 27001, FedRAMP, and vendor risk."
+vendor:
+  name: "Secureframe"
+  domains:
+    - "secureframe.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "grc"
+  - "compliance"
+  - "security"
+tags:
+  - "secureframe"
+  - "soc2"
+  - "iso27001"
+  - "hipaa"
+  - "trust-center"
+docsUrl: "https://docs.secureframe.com/api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.secureframe.com/api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

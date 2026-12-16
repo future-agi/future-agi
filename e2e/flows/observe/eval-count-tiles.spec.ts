@@ -322,13 +322,17 @@ test('OBS-E2E-037: Observe count tiles use one latest completed eval per span', 
       await expect(page.getByRole('tab', { name: 'Evals', exact: true })).toHaveAttribute('aria-selected', 'true', { timeout: UI_READY });
     }, { timeout: UI_READY });
     await test.step('expand the latest per-span result and explanation', async () => {
-      const toggle = page.getByRole('button', { name: /^(Show per-span breakdown \(1\)|Hide per-span breakdown)$/ });
+      // The child span's rollup has scope 'span', so the toggle names its pass count.
+      const toggle = page.getByRole('button', {
+        name: /^(Show|Hide) how 0 of 1 passed is counted$/,
+      });
       // EvalRollupBreakdown owns this Box; scope away from the raw-attempt list below it.
       const breakdown = toggle.locator('..');
       await toggle.click();
       await expect(breakdown.getByText(evalName, { exact: true })).toHaveText(evalName, { timeout: UI_READY });
-      await expect(breakdown.getByText('0/1 passed', { exact: true })).toBeVisible({ timeout: UI_READY });
-      await expect(breakdown.getByText('fail', { exact: true })).toBeVisible({ timeout: UI_READY });
+      await expect(breakdown.getByText('0 of 1 passed', { exact: true }))
+        .toBeVisible({ timeout: UI_READY });
+      await expect(breakdown.getByText('Fail', { exact: true })).toBeVisible({ timeout: UI_READY });
       await expect(breakdown.getByRole('button', { name: 'View span', exact: true })).toHaveCount(1, { timeout: UI_READY });
       await breakdown.getByRole('button', { name: 'Show explanation', exact: true }).click();
       await expect(breakdown.getByText(explanations[1], { exact: true })).toBeVisible({ timeout: UI_READY });
