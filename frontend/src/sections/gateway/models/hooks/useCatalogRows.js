@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useMemo } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { useOrganization } from "src/contexts/OrganizationContext";
@@ -30,21 +31,16 @@ const retainedReads = new WeakMap();
 function useRetainedRead(query, queryKey, scope, valid, enabled = true) {
   const client = useQueryClient();
   const cache = client.getQueryCache().find({ queryKey, exact: true });
-  const version = managedModelsReadVersion(cache);
   const retained = retainedReads.get(cache)?.get(scope);
-  const retainedData = retained?.version === version ? retained.data : undefined;
-  // Revalidate legacy data on remount even when we can display proven facts.
-  // A failed read keeps those facts, unless a successful mutation superseded
-  // them. Never replace them with unvalidated data from another legacy scope.
+  const retainedData = retained?.data;
   const [saved, setSaved] = useState(() => ({
     scope,
-    version,
     confirmed: query.data === undefined,
     data: retainedData,
   }));
   let current = saved;
-  if (saved.scope !== scope || saved.version !== version) {
-    current = { scope, version, confirmed: false, data: retainedData };
+  if (saved.scope !== scope) {
+    current = { scope, confirmed: false, data: retainedData };
     setSaved(current);
   } else if (
     saved.confirmed &&
@@ -59,7 +55,7 @@ function useRetainedRead(query, queryKey, scope, valid, enabled = true) {
   const refetch = useCallback(
     async (...args) => {
       setSaved((previous) =>
-        previous.scope === scope && previous.version === version
+        previous.scope === scope
           ? { ...previous, checking: true, error: null }
           : previous,
       );
@@ -67,14 +63,13 @@ function useRetainedRead(query, queryKey, scope, valid, enabled = true) {
       const error =
         result.error || (!valid(result.data) ? INCOMPLETE_READ : null);
       setSaved((previous) => {
-        if (previous.scope !== scope || previous.version !== version) {
+        if (previous.scope !== scope) {
           return previous;
         }
         return error
           ? { ...previous, checking: false, error }
           : {
               scope,
-              version,
               confirmed: true,
               data: result.data,
               checking: false,
@@ -82,16 +77,16 @@ function useRetainedRead(query, queryKey, scope, valid, enabled = true) {
       });
       return result;
     },
-    [read, scope, valid, version],
+    [read, scope, valid],
   );
 
   useEffect(() => {
     if (current.confirmed && valid(current.data)) {
       const scopes = retainedReads.get(cache) ?? new Map();
-      scopes.set(scope, { version, data: current.data });
+      scopes.set(scope, { data: current.data });
       retainedReads.set(cache, scopes);
     }
-  }, [cache, scope, version, current.confirmed, current.data, valid]);
+  }, [cache, scope, current.confirmed, current.data, valid]);
 
   useEffect(() => {
     if (enabled && !current.confirmed) void refetch();
@@ -115,6 +110,13 @@ function useRetainedRead(query, queryKey, scope, valid, enabled = true) {
     isLoading: !data && !error,
     isFetching: current.checking || query.isFetching,
   };
+}
+
+function useVersionedScope(queryKey, scope) {
+  const client = useQueryClient();
+  const cache = client.getQueryCache().find({ queryKey, exact: true });
+  const version = managedModelsReadVersion(cache);
+  return version ? `${scope}#v${version}` : scope;
 }
 
 export function useModelReadScope(gatewayId) {
@@ -153,20 +155,24 @@ export function useCatalogRows() {
     retryDeploymentMode,
   } = useGatewayContext();
   const scope = useModelReadScope(gatewayId);
+  const managedStatusQuery = useManagedModelsStatus();
+  const statusScope = useVersionedScope([MANAGED_MODELS_QUERY_KEY], scope);
   const status = useRetainedRead(
-    useManagedModelsStatus(),
+    managedStatusQuery,
     [MANAGED_MODELS_QUERY_KEY],
-    scope,
+    statusScope,
     validStatus,
     Boolean(gatewayId),
   );
   const offered = status.data?.available !== false;
+  const managedCatalogQuery = useManagedCatalog({
+    enabled: Boolean(status.data) && offered,
+  });
+  const catalogScope = useVersionedScope([MANAGED_CATALOG_QUERY_KEY], scope);
   const catalog = useRetainedRead(
-    useManagedCatalog({
-      enabled: Boolean(status.data) && offered,
-    }),
+    managedCatalogQuery,
     [MANAGED_CATALOG_QUERY_KEY],
-    scope,
+    catalogScope,
     validCatalog,
     Boolean(gatewayId) && Boolean(status.data) && offered,
   );
