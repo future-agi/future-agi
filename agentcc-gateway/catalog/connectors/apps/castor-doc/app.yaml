@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "castor-doc"
-version: "1.0.0"
+version: "1.0.1"
 name: "CastorDoc"
 description: "AI-assisted data catalog, automated SQL lineage, and knowledge curation."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.castordoc.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.castordoc.com"
