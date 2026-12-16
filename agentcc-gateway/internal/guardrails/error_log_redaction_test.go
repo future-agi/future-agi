@@ -78,3 +78,46 @@ func TestGuardrailErrorLogOmitsCredential(t *testing.T) {
 		t.Error("the log lost the error's diagnosis")
 	}
 }
+
+func TestGuardrailErrorLogOmitsRequestOrgSecret(t *testing.T) {
+	orgKey := "guardrail-org-unshaped-secret-" + strings.Repeat("9", 16)
+
+	logs := &guardrailLogBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	defer slog.SetDefault(prev)
+
+	rc := models.AcquireRequestContext()
+	defer rc.Release()
+	rc.AddLogSecrets(orgKey)
+	ctx := models.WithRequestContext(context.Background(), rc)
+
+	failing := &mockGuardrail{
+		name:   "remote-check",
+		stage:  StagePre,
+		result: &CheckResult{Err: errors.New("upstream rejected org key " + orgKey)},
+	}
+	input := &CheckInput{Request: &models.ChatCompletionRequest{Model: "gpt-4o"}, Metadata: map[string]string{}}
+
+	engine := NewEngine(config.GuardrailsConfig{
+		Enabled:        true,
+		FailOpen:       true,
+		DefaultTimeout: 5 * time.Second,
+		Rules:          []config.GuardrailRuleConfig{{Name: "remote-check", Stage: "pre", Mode: "sync", Action: "block"}},
+	}, map[string]Guardrail{"remote-check": failing})
+	engine.RunPre(ctx, input, nil, policy.RequestPolicyNone)
+	(&GuardrailPlugin{}).runGuardrailSafe(ctx, failing, input, 5*time.Second, true)
+
+	out := logs.String()
+	for _, line := range []string{`msg="guardrail error"`, `msg="dynamic guardrail error"`} {
+		if !strings.Contains(out, line) {
+			t.Errorf("no %q log line", line)
+		}
+	}
+	if strings.Contains(out, orgKey) {
+		t.Error("request org secret reached guardrail error log")
+	}
+	if !strings.Contains(out, "upstream rejected org key") {
+		t.Error("guardrail error log lost diagnosis")
+	}
+}
