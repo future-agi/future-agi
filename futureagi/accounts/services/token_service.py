@@ -76,6 +76,19 @@ def record_last_login(user, *, at=None):
     return now
 
 
+def invalidate_password_reset_tokens(user):
+    """Deactivate all active password-reset tokens for ``user``.
+
+    Only rows tagged with ``PASSWORD_RESET_ORIGIN`` are touched so live
+    session access tokens remain active.
+    """
+    AuthToken.objects.filter(
+        user=user,
+        auth_origin=PASSWORD_RESET_ORIGIN,
+        is_active=True,
+    ).update(is_active=False)
+
+
 def _mint_with_row(
     user,
     token_type,
@@ -138,6 +151,7 @@ def issue_tokens(
     user = lock_current_user(user)
     if accept_invites:
         accept_pending_invites(user)
+    invalidate_password_reset_tokens(user)
     AuthToken.objects.filter(
         user=user, auth_type=AuthTokenType.REFRESH.value, is_active=True
     ).update(is_active=False)

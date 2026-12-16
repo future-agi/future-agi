@@ -548,11 +548,10 @@ def _login_payload(user):
             currentOrganizationId=str(org.id),
         )
     membership = get_org_membership(user)
+    from accounts.utils import is_owner_membership
+
     new_org = bool(
-        org
-        and org.is_new
-        and membership
-        and membership.role == OrganizationRoles.OWNER.value
+        org and org.is_new and membership and is_owner_membership(membership)
     )
 
     return {**issue_tokens(user), "new_org": new_org}
@@ -1840,13 +1839,41 @@ def resend_invitation_emails(request):
 
     # Resolve the actor's current organization for scoping
     organization = getattr(request, "organization", None) or request.user.organization
+    from accounts.models.organization_invite import OrganizationInvite
+    from accounts.models.organization_membership import OrganizationMembership
 
     for user_id in user_ids:
         try:
-            # Org-scoping: only allow resending for users in the actor's organization
-            user = User.objects.select_related("organization").get(
-                pk=user_id, organization=organization
+            # Org-scoping: look up targets by membership or pending invite in
+            # the actor's organization rather than the legacy User.organization FK.
+            membership = (
+                OrganizationMembership.no_workspace_objects.select_related(
+                    "user", "organization"
+                )
+                .filter(
+                    user_id=user_id,
+                    organization=organization,
+                    deleted=False,
+                )
+                .order_by("-is_active", "-updated_at")
+                .first()
             )
+            if membership is not None:
+                user = membership.user
+            else:
+                candidate = (
+                    User.objects.select_related("organization")
+                    .filter(pk=user_id)
+                    .first()
+                )
+                if (
+                    candidate is None
+                    or not OrganizationInvite.pending_for(candidate)
+                    .filter(organization=organization)
+                    .exists()
+                ):
+                    raise User.DoesNotExist
+                user = candidate
 
             # Same rule as the per-member resend: only an account still
             # waiting on a pending invite gets a link. A deactivated or active

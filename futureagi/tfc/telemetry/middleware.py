@@ -96,6 +96,11 @@ SENSITIVE_BODY_PATH_PREFIXES = (
     # Span and trace tag update routes carry user-defined tag payloads and responses.
     "/tracer/observation-span/update-tags/",
     "/tracer/trace/*/tags/",
+    # Provider credential management routes carry API keys and stringified config JSON.
+    "/model-hub/api-keys/",
+    # Alert configuration routes carry Slack webhook delivery credentials.
+    "/tracer/alerts/",
+    "/tracer/user-alerts/",
 )
 # Collection paths whose bodies are never recorded, matched as the path itself
 # only: the list and query actions routed below each one are still recorded.
