@@ -53,6 +53,9 @@ logger = structlog.get_logger(__name__)
 _request_context: ContextVar[MCPRequestContext | None] = ContextVar(
     "mcp_request_context", default=None
 )
+_request_session_id: ContextVar[str | None] = ContextVar(
+    "mcp_request_session_id", default=None
+)
 
 # Create the low-level MCP server so inputSchema comes directly from OpenAPI.
 mcp = Server(
@@ -379,6 +382,7 @@ def _bind_context(context: MCPRequestContext) -> MCPRequestContext:
 
 def _clear_context() -> None:
     _request_context.set(None)
+    _request_session_id.set(None)
     clear_workspace_context()
 
 
@@ -468,10 +472,11 @@ async def call_generated_tool(name: str, arguments: dict):
             data={"required_scope": tool.group},
         )
 
-    from mcp_server.exceptions import RateLimitExceededError
+    from mcp_server.exceptions import RateLimitExceededError, SessionRevokedError
     from mcp_server.rate_limiter import check_rate_limit, get_rate_limit_tier
     from mcp_server.usage_helpers import (
         get_or_create_session,
+        is_session_revoked,
         record_usage,
         update_session_counters,
     )
@@ -479,6 +484,14 @@ async def call_generated_tool(name: str, arguments: dict):
     connection, enabled_names = await sync_to_async(_enabled_tools_for_context)(context)
     if name not in enabled_names:
         return _error_result(f"Tool is disabled: {name}", code="FORBIDDEN")
+
+    request_session_id = _request_session_id.get()
+    if await sync_to_async(is_session_revoked)(
+        connection,
+        request_session_id,
+        transport="streamable_http",
+    ):
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
 
     try:
         tier = await sync_to_async(get_rate_limit_tier)(context.organization)
@@ -503,9 +516,14 @@ async def call_generated_tool(name: str, arguments: dict):
             )
         return _error_result(str(exc), code="RATE_LIMITED")
 
-    session = await sync_to_async(get_or_create_session)(
-        connection, transport="streamable_http"
-    )
+    try:
+        session = await sync_to_async(get_or_create_session)(
+            connection,
+            session_id=request_session_id,
+            transport="streamable_http",
+        )
+    except SessionRevokedError:
+        return _error_result("Session has been revoked", code="SESSION_REVOKED")
     started_at = time.time()
     try:
         data = await executor.execute(tool, arguments, context)
@@ -794,6 +812,7 @@ _AUTH_HEADER_NAMES = (
     b"x-api-key",
     b"x-secret-key",
     b"x-workspace-id",
+    b"mcp-session-id",
 )
 
 
@@ -927,6 +946,7 @@ async def _mcp_streamable_with_auth(scope, receive, send):
             await response(scope, receive, send)
             return
 
+    _request_session_id.set(headers_str.get("mcp-session-id") or None)
     logger.debug(
         "mcp_request_authenticated",
         method=method,
