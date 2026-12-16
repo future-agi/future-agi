@@ -21,6 +21,7 @@ import {
   mapColors,
   mapScale,
   mixColor,
+  pointValue,
   storyValue,
 } from "../mapScale";
 import { placeLabels } from "../mapLabels";
@@ -181,6 +182,19 @@ describe("colour by", () => {
     });
     expect(scale.items[1].color).toBe(seriesColor(theme, 1));
     expect(scale.describe(points[0])).toBe("Prompt v2.4");
+  });
+
+  it("names the coloured value on a dot's card, else the story one", () => {
+    const point = { attrs: { prompt_version: "v2.4", model: "gpt" } };
+    expect(pointValue(point, null, "prompt_version")).toBe("Prompt v2.4");
+    const scale = mapScale({
+      colorBy: "attr:model",
+      lens: "want",
+      groups,
+      theme,
+    });
+    expect(pointValue(point, scale, "prompt_version")).toBe("gpt");
+    expect(pointValue({ attrs: {} }, null, "prompt_version")).toBeNull();
   });
 
   it("splits numbers into quartiles and days into a ramp", () => {

@@ -33,7 +33,7 @@ import {
   moveRings,
   wholeLobe,
 } from "./live/mapLayers";
-import { mapColors } from "./live/mapScale";
+import { mapColors, pointValue } from "./live/mapScale";
 
 const position = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
 const reducedMotion = () =>
@@ -886,7 +886,7 @@ export default function ConversationPlot({
           hover={hover}
           frame={{ width, height }}
           avoid={hoverAvoid}
-          describe={scale?.describe}
+          describe={(p) => pointValue(p, scale, meta.story_key)}
           meta={meta}
           color={pointColor ?? hoverColor}
         />

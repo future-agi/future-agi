@@ -135,7 +135,16 @@ export function valueLabel(key, value) {
   if (key === "prompt_version") return `Prompt ${text}`;
   if (key === "gen_ai.agent.version" || key === "agent_version")
     return `Agent ${text}`;
+  if (key === "gen_ai.voice.tts.model") return `Voice ${text}`;
   return text;
+}
+
+// The value a dot's card names: the one being coloured, else the
+// project's story attribute (Prompt v2.4, a repo language).
+export function pointValue(point, scale, storyKey) {
+  if (scale?.describe) return scale.describe(point);
+  const value = storyKey ? point.attrs?.[storyKey] : null;
+  return value == null ? null : valueLabel(storyKey, value);
 }
 
 const allPoints = (groups) => groups.flatMap((g) => g.points);
