@@ -22,7 +22,7 @@ import { HUB_TABS, hubPath } from "./insightsHubLinks";
 // it always has.
 
 // Observe's page segment -> the hub tab that is now its home.
-export const HUB_TAB_OF_OBSERVE_PAGE = Object.freeze({
+const HUB_TAB_OF_OBSERVE_PAGE = Object.freeze({
   insights: HUB_TABS.REPORTS,
   ask: HUB_TABS.ASK,
 });

@@ -390,7 +390,9 @@ describe("ObserveTabBar — Insights hub link-out", () => {
 
   it("keeps the bar's own Insights tab while the flag is off", () => {
     renderWithCtx();
-    expect(screen.getByRole("button", { name: "Insights" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Insights" }),
+    ).toBeInTheDocument();
     expect(hubLink()).toBeNull();
   });
 
@@ -697,15 +699,18 @@ describe("ObserveTabBar — Insights hub tooltip and T shortcut", () => {
   });
 
   // With the hub the only home of Insights, A opens its Reports there.
-  it.each(["a", "A"])("opens this project's Reports in the hub on %s", (key) => {
-    setInsightsHubOverride(true);
-    setTopicsTabOverride(true);
-    const onTabChange = vi.fn();
-    renderWithCtx({ onTabChange });
-    press(key);
-    expect(window.location.pathname).toBe("/dashboard/insights/p1/reports");
-    expect(onTabChange).not.toHaveBeenCalled();
-  });
+  it.each(["a", "A"])(
+    "opens this project's Reports in the hub on %s",
+    (key) => {
+      setInsightsHubOverride(true);
+      setTopicsTabOverride(true);
+      const onTabChange = vi.fn();
+      renderWithCtx({ onTabChange });
+      press(key);
+      expect(window.location.pathname).toBe("/dashboard/insights/p1/reports");
+      expect(onTabChange).not.toHaveBeenCalled();
+    },
+  );
 
   it("does not take A typed into a field or held down", () => {
     setInsightsHubOverride(true);

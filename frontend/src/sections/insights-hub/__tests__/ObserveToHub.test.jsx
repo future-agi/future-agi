@@ -86,7 +86,9 @@ describe("ObserveToHub", () => {
 
   it("opens the project's Ask in the hub, keeping the run and the hand-off", () => {
     setInsightsHubOverride(true);
-    renderAt("/dashboard/observe/p1/ask?new=1&seed=k1&unit=sessions&tab=sessions");
+    renderAt(
+      "/dashboard/observe/p1/ask?new=1&seed=k1&unit=sessions&tab=sessions",
+    );
     expect(screen.queryByText("Observe project")).toBeNull();
     expect(screen.getByTestId("at")).toHaveTextContent(
       "/dashboard/insights/p1/ask?new=1&seed=k1&unit=sessions",
@@ -111,7 +113,10 @@ describe("ObserveToHub", () => {
 
   it("keeps the navigation state", () => {
     setInsightsHubOverride(true);
-    renderAt({ pathname: "/dashboard/observe/p1/ask", state: { from: "traces" } });
+    renderAt({
+      pathname: "/dashboard/observe/p1/ask",
+      state: { from: "traces" },
+    });
     expect(screen.getByTestId("state")).toHaveTextContent('{"from":"traces"}');
   });
 });

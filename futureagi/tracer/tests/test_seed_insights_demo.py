@@ -933,8 +933,10 @@ def test_no_map_units_write_no_vectors_and_no_layout(organization, workspace):
         seed.project_id(organization.id, workspace.id, spec.key)
         for spec in seed.PROJECTS
     ]
-    assert not TopicSessionFact._base_manager.filter(project_id__in=ids).exclude(
-        embed_model=""
-    ).exists()
+    assert (
+        not TopicSessionFact._base_manager.filter(project_id__in=ids)
+        .exclude(embed_model="")
+        .exists()
+    )
     assert not TopicMapLayout._base_manager.filter(project_id__in=ids).exists()
     assert "Map of" not in out

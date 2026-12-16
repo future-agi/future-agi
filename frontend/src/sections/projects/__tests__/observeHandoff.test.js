@@ -107,8 +107,7 @@ describe("where a hand-off opens", () => {
   it("opens the hub when asked to, whatever the flag", () => {
     setInsightsHubOverride(false);
     expect(
-      parse(askLink("p1", { unit: "traces" }, { target: HUB_TARGET }))
-        .pathname,
+      parse(askLink("p1", { unit: "traces" }, { target: HUB_TARGET })).pathname,
     ).toBe("/dashboard/insights/p1/ask");
     expect(
       parse(insightsReportLink("p1", {}, { target: HUB_TARGET })).pathname,
