@@ -80,9 +80,7 @@ def test_reference_rows_are_read_with_their_typed_values(user, organization, wor
 
 
 @pytest.mark.django_db
-def test_reference_rows_of_another_dataset_are_not_found(
-    user, organization, workspace
-):
+def test_reference_rows_of_another_dataset_are_not_found(user, organization, workspace):
     dataset, question, _score = _dataset(organization, workspace, user)
     other, other_question, _ = _dataset(organization, workspace, user, name="Other")
     foreign = _row(other, {other_question: "not yours"})
