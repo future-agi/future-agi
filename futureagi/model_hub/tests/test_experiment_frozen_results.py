@@ -5,10 +5,12 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass, field
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
 
+from model_hub.services import experiment_frozen_results as frozen_service
 from model_hub.services.experiment_frozen_results import (
     FROZEN_SNAPSHOTS_KEY,
     FrozenResultsError,
@@ -122,6 +124,20 @@ def _sample_metrics():
     }
 
 
+def _freeze_run(experiment, run, *, rows, metrics=None, **kwargs):
+    """Freeze ``run`` as if its stored run items produced ``rows`` and ``metrics``.
+
+    A run-bound snapshot always takes its rows from the stored run items, never
+    from the caller, so the extraction is stubbed here instead of passing rows.
+    """
+    with patch.object(
+        frozen_service,
+        "extract_run_rows_and_metrics",
+        return_value=(rows, metrics),
+    ):
+        return freeze_experiment_results(experiment, run, **kwargs)
+
+
 def test_freeze_creates_immutable_sha256_snapshot_and_preserves_sibling_metadata():
     exp = _StubExperiment(run_metadata={"native_snapshot": {"id": "snap-1"}})
     run = _StubRun(experiment=exp)
@@ -129,7 +145,7 @@ def test_freeze_creates_immutable_sha256_snapshot_and_preserves_sibling_metadata
     metrics = _sample_metrics()
     actor = SimpleNamespace(id="u-1", name="Maya Chen", email="maya@example.com")
 
-    snapshot = freeze_experiment_results(
+    snapshot = _freeze_run(
         exp,
         run,
         label="Release candidate v1",
@@ -159,7 +175,7 @@ def test_mutating_live_rows_metrics_or_returned_copy_never_alters_frozen_snapsho
     live_rows = _sample_rows()
     live_metrics = _sample_metrics()
 
-    created = freeze_experiment_results(
+    created = _freeze_run(
         exp,
         run,
         label="Baseline v1",
@@ -198,7 +214,7 @@ def test_mutating_live_rows_metrics_or_returned_copy_never_alters_frozen_snapsho
 def test_diff_classifies_regressed_improved_within_noise_added_and_removed():
     exp = _StubExperiment()
     run = _StubRun(experiment=exp)
-    snapshot = freeze_experiment_results(
+    snapshot = _freeze_run(
         exp,
         run,
         label="Golden freeze",
@@ -320,9 +336,7 @@ def test_diff_marks_within_noise_rows_unchanged_and_supports_lower_is_better_met
             "direction": "lower",
         },
     }
-    snap = freeze_experiment_results(
-        exp, run, label="Noise test", rows=rows, metrics=metrics
-    )
+    snap = _freeze_run(exp, run, label="Noise test", rows=rows, metrics=metrics)
 
     # ex-1 moves within noise threshold (0.005 <= 0.01); ex-2 lowers hallucination rate (0.25 -> 0.05 = improved!)
     cand_rows = [
@@ -412,7 +426,7 @@ def test_tenant_and_workspace_scope_refuses_cross_tenant_and_cross_workspace_acc
 def test_rejects_snapshot_tampering_and_negative_noise_threshold():
     exp = _StubExperiment()
     run = _StubRun(experiment=exp)
-    snap = freeze_experiment_results(exp, run, label="v1", rows=_sample_rows())
+    snap = _freeze_run(exp, run, label="v1", rows=_sample_rows())
     tampered = deepcopy(snap)
     tampered["rows"][0]["scores"]["accuracy"]["value"] = 0.01
 
@@ -532,6 +546,13 @@ def test_views_enforce_tenant_scope_write_permissions_and_compare_diff(monkeypat
         ),
     )
 
+    # Freezing a run reads its stored items, so stub that extraction too.
+    monkeypatch.setattr(
+        frozen_service,
+        "extract_run_rows_and_metrics",
+        lambda run: (_sample_rows(), _sample_metrics()),
+    )
+
     list_view = view_mod.ExperimentFrozenResultsListView()
     detail_view = view_mod.ExperimentFrozenResultsDetailView()
 
@@ -578,12 +599,7 @@ def test_views_enforce_tenant_scope_write_permissions_and_compare_diff(monkeypat
         workspace=ws_a,
         user=editor_user,
         query_params={},
-        data={
-            "run_id": str(run_base.id),
-            "label": "Frozen baseline",
-            "rows": _sample_rows(),
-            "metrics": _sample_metrics(),
-        },
+        data={"run_id": str(run_base.id), "label": "Frozen baseline"},
     )
     post_res = list_view.post(req_post, exp.id)
     assert post_res.status_code == 201
