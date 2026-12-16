@@ -1,6 +1,6 @@
 """The tag store matches a new tag to the nearest stored one by embedding."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -52,11 +52,13 @@ def test_generate_tags_reuses_similar_tag_and_stores_new_one(monkeypatch):
     ):
         tagger = tags.Tags({"id": "metric", "eval_instructions": "Be polite."})
     tagger.add_tags(["POSITIVE:polite"])
-    tagger._get_tags_from_reason = MagicMock(
-        return_value=["NEGATIVE:courteous", "NEGATIVE:rude"]
-    )
 
-    assert tagger.generate_tags("reason") == ["POSITIVE:polite", "NEGATIVE:rude"]
+    with patch.object(
+        tagger,
+        "_get_tags_from_reason",
+        return_value=["NEGATIVE:courteous", "NEGATIVE:rude"],
+    ):
+        assert tagger.generate_tags("reason") == ["POSITIVE:polite", "NEGATIVE:rude"]
     assert tagger.get_existing_tags() == ["polite", "rude"]
 
 
