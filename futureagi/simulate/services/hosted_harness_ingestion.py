@@ -52,8 +52,10 @@ from simulate.services.harness_storage import (
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
+    accepts_late_run_ending,
     canonical_digest,
     canonical_json_bytes,
+    settle_late_run_delivery,
     update_execution_counts,
 )
 from simulate.services.hosted_harness_validation import (
@@ -581,6 +583,8 @@ def ingest_result_receipt(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
         update_execution_counts(attempt.job)
+        if attempt.cleanup_verified_at is not None:
+            settle_late_run_delivery(attempt)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
         job = attempt.job
@@ -1069,7 +1073,11 @@ def _store_event(
         rejection_code=rejection and rejection["code"],
         rejection_message=rejection and rejection["message"],
     )
-    if rejection is None and event["type"] == "stage_changed":
+    if (
+        rejection is None
+        and event["type"] == "stage_changed"
+        and attempt.cleanup_verified_at is None
+    ):
         attempt.job.current_stage = event["payload"]["to"]
         attempt.job.content_updated_at = timezone.now()
         attempt.job.save(
@@ -1160,6 +1168,15 @@ def _store_event(
         payload = event["payload"]
         from simulate.services.hosted_harness import platform_set_failure
 
+        attempt.terminal_event_received = True
+        if (
+            attempt.cleanup_verified_at is not None
+            and attempt.job.state != HostedHarnessJob.State.RETRY_WAIT
+            and not accepts_late_run_ending(attempt)
+        ):
+            # Keep the event on record without replacing a cancellation, a
+            # platform refusal, or the outcome of a non-call job.
+            return None, []
         kept = platform_set_failure(attempt)
         guest_failure_raw = payload.get("failure")
         if isinstance(guest_failure_raw, dict):
@@ -1172,7 +1189,11 @@ def _store_event(
         attempt.terminal_reason = payload.get("reason")
         attempt.terminal_failure = kept or guest_failure_raw
         attempt.terminal_event_received = True
-        attempt.state = HostedHarnessAttempt.State.FINALIZING
+        if attempt.cleanup_verified_at is None:
+            attempt.state = HostedHarnessAttempt.State.FINALIZING
+        else:
+            # Cleanup is already verified. There is no finalization left to poll.
+            settle_late_run_delivery(attempt, guest_ending=True)
         if attempt.terminal_stage == "failed" and isinstance(
             attempt.terminal_failure, dict
         ):
