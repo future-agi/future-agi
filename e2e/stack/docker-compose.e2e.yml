@@ -312,6 +312,8 @@ services:
       HARNESS_AGENT_READING_ENABLED: "true"
       # The reading sandbox's model endpoint is under the backend's public base URL.
       HARNESS_PUBLIC_BASE_URL: https://platform.e2e.invalid
+      # The run token's one model: one the e2e gateway serves (gateway.e2e.yaml, on mock-llm).
+      ALK_HARNESS_MODEL: gpt-4o
       MODEL_SERVING_URL: http://mock-llm:8080
       FUTURE_AGI_TELEMETRY_DISABLED: "true"
       FUTURE_AGI_TELEMETRY_URL: http://127.0.0.1:9
@@ -340,6 +342,10 @@ services:
   mock-daytona:
     image: node:22-alpine
     command: ["node", "/srv/server.mjs"]
+    environment:
+      # A reading session makes one model call on its run's token, at the backend as the
+      # compose network reaches it (the token's material names the public base URL).
+      PLATFORM_URL: http://backend
     volumes:
       - ./e2e/stack/mock-daytona/server.mjs:/srv/server.mjs:ro
     ports:
