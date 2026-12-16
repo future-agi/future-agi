@@ -82,14 +82,13 @@ class SandboxPreview:
 
 @dataclass(frozen=True)
 class SandboxSnapshotInfo:
-    """Metadata describing a retained or full-memory provider snapshot."""
+    """Metadata describing a provider runtime snapshot."""
 
     id: str
     name: str | None = None
-    mode: str = "filesystem"
+    names: tuple[str, ...] = ()
+    mode: str | None = None
     created_at: str | None = None
-    expires_at: str | None = None
-    retention_seconds: int | None = None
 
 
 class SandboxProviderError(RuntimeError):
@@ -196,8 +195,10 @@ class SandboxRuntimeProvider(ABC):
     # False when renew_ttl cannot extend a sandbox that already exists.
     supports_lease_renewal = True
     supports_memory_pause = False
-    supports_snapshot_retention = False
-    supports_coding_agent_template = False
+
+    @property
+    def supports_coding_agent_template(self) -> bool:
+        return False
 
     def renew_ttl(self, sandbox: Any, ttl_seconds: int) -> None:
         """Re-arm the sandbox lease after provisioning, when supported.
@@ -273,24 +274,30 @@ class SandboxRuntimeProvider(ABC):
         sandbox: Any,
         *,
         name: str | None = None,
-        mode: str = "full",
-        retention_seconds: int | None = None,
+        mode: str = "filesystem",
     ) -> SandboxSnapshotInfo:
-        del sandbox, name, mode, retention_seconds
+        del sandbox, name, mode
         raise SandboxProviderConfigurationError(
             f"{self.name} does not support creating runtime snapshots"
         )
 
     def list_snapshots(
-        self, *, name: str | None = None, limit: int | None = None
+        self,
+        *,
+        sandbox: Any = None,
+        sandbox_id: str | None = None,
+        name: str | None = None,
+        limit: int | None = None,
     ) -> list[SandboxSnapshotInfo]:
-        del name, limit
+        del sandbox, sandbox_id, name, limit
         raise SandboxProviderConfigurationError(
             f"{self.name} does not support listing runtime snapshots"
         )
 
-    def delete_snapshot(self, snapshot_id: str) -> bool:
-        del snapshot_id
+    def delete_snapshot(
+        self, snapshot_id: str, *, sandbox_id: str | None = None
+    ) -> bool:
+        del snapshot_id, sandbox_id
         raise SandboxProviderConfigurationError(
             f"{self.name} does not support deleting runtime snapshots"
         )

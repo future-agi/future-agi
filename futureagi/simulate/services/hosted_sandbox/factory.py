@@ -18,7 +18,6 @@ class SandboxRuntimePolicy:
     supports_runtime_selection: bool = False
     max_ttl_seconds: int | None = None
     supports_memory_pause: bool = False
-    supports_snapshot_retention: bool = False
     supports_coding_agent_template: bool = False
 
 
@@ -64,7 +63,6 @@ def sandbox_runtime_policy() -> SandboxRuntimePolicy:
             fixed_resources=E2BSandboxRuntimeProvider.configured_resources(),
             max_ttl_seconds=int(getattr(settings, "ALK_E2B_MAX_TTL_SECONDS", 0)),
             supports_memory_pause=True,
-            supports_snapshot_retention=True,
             supports_coding_agent_template=bool(
                 getattr(settings, "ALK_E2B_CODING_AGENT_TEMPLATE_REFERENCE", "")
             ),

@@ -89,6 +89,17 @@ export function canUseNetwork(caps) {
   return caps.networkModes.includes("full");
 }
 
+/** Whether the server reports support for create-time sandbox metadata/labels. */
+export function canUseMetadata(caps) {
+  if (!caps || typeof caps !== "object") return false;
+  return Boolean(
+    caps.features?.metadata === true ||
+      caps.metadata === true ||
+      caps.metadata?.supported === true ||
+      caps.supportsMetadata === true,
+  );
+}
+
 /** True when EE offers named sizes (any of them may be unavailable). */
 export function hasSizes(caps) {
   return Array.isArray(caps.sizes) && caps.sizes.length > 0;
@@ -373,7 +384,7 @@ export function validateForm(form, caps) {
   if (name && new TextEncoder().encode(name).length > 120) {
     errors.name = "At most 120 UTF-8 bytes";
   }
-  if (form.metadataText && form.metadataText.trim()) {
+  if (canUseMetadata(caps) && form.metadataText && form.metadataText.trim()) {
     const parsed = parseMetadataInput(form.metadataText);
     if (parsed.error) errors.metadataText = parsed.error;
   }
@@ -417,11 +428,13 @@ export function validateForm(form, caps) {
 }
 
 /** The POST /workspace/sandboxes body. Only fields the API accepts. */
-export function buildCreatePayload(form) {
+export function buildCreatePayload(form, caps = undefined) {
   const name = form.name.trim();
-  const parsedMetadata = form.metadataText
-    ? parseMetadataInput(form.metadataText).metadata
-    : null;
+  const metadataAllowed = caps === undefined ? true : canUseMetadata(caps);
+  const parsedMetadata =
+    metadataAllowed && form.metadataText
+      ? parseMetadataInput(form.metadataText).metadata
+      : null;
   const source =
     form.source === "catalog"
       ? { template: form.template }

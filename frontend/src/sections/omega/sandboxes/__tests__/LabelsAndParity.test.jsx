@@ -188,16 +188,41 @@ describe("Sandboxes list, detail, snapshot retention, and coding-agent UI parity
     expect(parseMetadataInput("_bad=1").error).toBeTruthy();
 
     const baseForm = initialForm(CAPS_V2);
-    expect(buildCreatePayload(baseForm).metadata).toBeUndefined();
+    // Server without reported metadata capability: validateForm skips metadata and buildCreatePayload omits it.
+    expect(buildCreatePayload({ ...baseForm, metadataText: "env=prod" }, CAPS_V2).metadata).toBeUndefined();
     expect(
       validateForm({ ...baseForm, metadataText: "bad_entry" }, CAPS_V2)
         .metadataText,
+    ).toBeUndefined();
+
+    // Server reporting metadata capability: validation enforces server rules and payload carries metadata.
+    const CAPS_WITH_META = { ...CAPS_V2, features: { metadata: true } };
+    expect(
+      validateForm({ ...baseForm, metadataText: "bad_entry" }, CAPS_WITH_META)
+        .metadataText,
     ).toBeTruthy();
+    expect(
+      buildCreatePayload({ ...baseForm, metadataText: "env=prod" }, CAPS_WITH_META)
+        .metadata,
+    ).toEqual({ env: "prod" });
+
+    const { unmount: unmountGated } = renderSandboxes(
+      <CreateSandboxDrawer
+        open
+        caps={CAPS_V2}
+        onClose={vi.fn()}
+        onCreated={vi.fn()}
+      />,
+      { api: fakeApi() },
+    );
+    expect(screen.queryByTestId("create-metadata")).toBeNull();
+    unmountGated();
 
     const omegaJson = vi.fn(async () => ({
       sandboxes: [],
       caps: {
         canCreate: true,
+        features: { metadata: true },
         images: ["omega/python-3.12:latest", "omega/coding-agent:latest"],
       },
     }));
@@ -227,6 +252,7 @@ describe("Sandboxes list, detail, snapshot retention, and coding-agent UI parity
       />,
       { api: fakeApi({ create: createSpy }) },
     );
+    expect(screen.getByText(/do not include secrets/i)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("create-template-coding-agent"));
     fireEvent.change(screen.getByTestId("create-metadata"), {
       target: { value: "env=staging, owner=qa" },

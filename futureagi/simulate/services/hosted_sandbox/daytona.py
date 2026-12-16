@@ -180,7 +180,6 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
     # The lifetime is fixed at create; renew_ttl is the base no-op.
     supports_lease_renewal = False
     supports_memory_pause = False
-    supports_snapshot_retention = False
 
     def __init__(self) -> None:
         try:
@@ -230,33 +229,38 @@ class DaytonaSandboxRuntimeProvider(SandboxRuntimeProvider):
         domain_allow_list = (
             None if spec.unrestricted_egress else ",".join(allowed_domains) or None
         )
-        common = {
-            "language": "python",
-            "os_user": spec.os_user,
-            "labels": spec.labels,
-            "network_block_all": (
-                False if spec.unrestricted_egress else not domain_allow_list
-            ),
-            "domain_allow_list": domain_allow_list,
-            "ephemeral": True,
-            "ttl_minutes": ttl_minutes,
-            "auto_delete_interval": ttl_minutes,
-        }
+        network_block_all = False if spec.unrestricted_egress else not domain_allow_list
+        create_params: CreateSandboxFromImageParams | CreateSandboxFromSnapshotParams
         if self.dockerfile:
-            params = CreateSandboxFromImageParams(
+            create_params = CreateSandboxFromImageParams(
                 image=Image.from_dockerfile(self.dockerfile),
                 resources=Resources(
                     cpu=spec.cpu_units,
                     memory=max(4, (spec.memory_mb + 1023) // 1024),
                     disk=spec.disk_gb,
                 ),
-                **common,
+                language="python",
+                os_user=spec.os_user,
+                labels=spec.labels,
+                network_block_all=network_block_all,
+                domain_allow_list=domain_allow_list,
+                ephemeral=True,
+                ttl_minutes=ttl_minutes,
+                auto_delete_interval=ttl_minutes,
             )
         else:
-            params = CreateSandboxFromSnapshotParams(
-                snapshot=spec.runtime_name or self.snapshot, **common
+            create_params = CreateSandboxFromSnapshotParams(
+                snapshot=spec.runtime_name or self.snapshot,
+                language="python",
+                os_user=spec.os_user,
+                labels=spec.labels,
+                network_block_all=network_block_all,
+                domain_allow_list=domain_allow_list,
+                ephemeral=True,
+                ttl_minutes=ttl_minutes,
+                auto_delete_interval=ttl_minutes,
             )
-        sandbox = _call(self._client.create, params, timeout=timeout)
+        sandbox = _call(self._client.create, create_params, timeout=timeout)
         return DaytonaSandbox(sandbox)
 
     def get(
