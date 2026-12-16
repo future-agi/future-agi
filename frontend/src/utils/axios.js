@@ -2437,7 +2437,7 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-status/", { id: id }),
     mcpTools: (id) => apiPath("/agentcc/gateways/{id}/mcp-tools/", { id: id }),
     mcpServedTools: (id) =>
-      uncontractedApiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
+      apiPath("/agentcc/gateways/{id}/mcp-served-tools/", { id }),
     updateMcpServer: (id) =>
       apiPath("/agentcc/gateways/{id}/update-mcp-server/", { id: id }),
     removeMcpServer: (id) =>
@@ -2450,7 +2450,7 @@ export const endpoints = {
       apiPath("/agentcc/gateways/{id}/mcp-resources/", { id: id }),
     mcpPrompts: (id) =>
       apiPath("/agentcc/gateways/{id}/mcp-prompts/", { id: id }),
-    mcpApprovals: uncontractedApiPath("/agentcc/mcp/approvals/"),
+    mcpApprovals: apiPath("/agentcc/mcp/approvals/"),
     mcpApproval: (approvalId) =>
       uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/", {
         approval_id: approvalId,
@@ -2460,7 +2460,7 @@ export const endpoints = {
         approval_id: approvalId,
       }),
     mcpApprovalDecision: (approvalId) =>
-      uncontractedApiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
+      apiPath("/agentcc/mcp/approvals/{approval_id}/decision/", {
         approval_id: approvalId,
       }),
     mcpToolCalls: uncontractedApiPath("/agentcc/mcp/tool-calls/"),
@@ -2492,7 +2492,7 @@ export const endpoints = {
       uncontractedApiPath("/agentcc/mcp/credentials/{credential_id}/rotate/", {
         credential_id: credentialId,
       }),
-    mcpProbe: uncontractedApiPath("/agentcc/mcp/probe/"),
+    mcpProbe: apiPath("/agentcc/mcp/probe/"),
     mcpRegistry: apiPath("/agentcc/mcp-registry/"),
     mcpRegistryEntry: (entryId) =>
       apiPath("/agentcc/mcp-registry/{entry_id}/", {

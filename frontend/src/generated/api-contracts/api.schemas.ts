@@ -3295,6 +3295,50 @@ export interface GatewayHealthErrorResponseApi {
   details?: GatewayHealthErrorResponseApiDetails;
 }
 
+export interface GatewayMCPServedToolIdentityApi {
+  /** @minLength 1 */
+  platform: string;
+  toolkit_slug: string;
+  toolkit_name: string;
+  source?: string;
+}
+
+export interface GatewayMCPServedToolPriceApi {
+  /** @minLength 1 */
+  sku: string;
+  usd_per_unit_billed: number;
+  markup_percent: number;
+}
+
+export type GatewayMCPServedToolApiAnnotations = { [key: string]: string };
+
+export type GatewayMCPServedToolApiInputSchema = { [key: string]: string };
+
+export interface GatewayMCPServedToolApi {
+  /** @minLength 1 */
+  name: string;
+  /** @minLength 1 */
+  server_id: string;
+  /** @minLength 1 */
+  upstream_name: string;
+  revision?: string;
+  quarantined: boolean;
+  identity?: GatewayMCPServedToolIdentityApi;
+  annotations?: GatewayMCPServedToolApiAnnotations;
+  price?: GatewayMCPServedToolPriceApi;
+  description?: string;
+  input_schema?: GatewayMCPServedToolApiInputSchema;
+  version?: string;
+  deprecated?: boolean;
+  deprecation_message?: string;
+  replaced_by?: string;
+}
+
+export interface GatewayMCPServedToolsResponseApi {
+  status: boolean;
+  result: GatewayMCPServedToolApi[];
+}
+
 export type GatewayMCPStatusResultApiServersItem = { [key: string]: unknown };
 
 export interface GatewayMCPStatusResultApi {
@@ -3927,6 +3971,221 @@ export interface MCPRegistryDeleteResultApi {
 export interface MCPRegistryDeleteResponseApi {
   status: boolean;
   result: MCPRegistryDeleteResultApi;
+}
+
+export interface AgentccMCPApprovalPrincipalApi {
+  /** @minLength 1 */
+  kind: string;
+  key_id?: string;
+  user_id?: string;
+  client_id?: string;
+}
+
+export type AgentccMCPApprovalApiStatus =
+  (typeof AgentccMCPApprovalApiStatus)[keyof typeof AgentccMCPApprovalApiStatus];
+
+export const AgentccMCPApprovalApiStatus = {
+  pending: "pending",
+  approved: "approved",
+  denied: "denied",
+  expired: "expired",
+  used: "used",
+} as const;
+
+export interface AgentccMCPApprovalRequesterApi {
+  /**
+   * Name of the organization's API key named in principal.key_id.
+   * @minLength 1
+   */
+  key_name?: string;
+  /**
+   * Owner recorded on that API key.
+   * @minLength 1
+   */
+  key_owner?: string;
+  /**
+   * Name of the active organization member named in principal.user_id.
+   * @minLength 1
+   */
+  user_name?: string;
+}
+
+export interface AgentccMCPApprovalApi {
+  /** @minLength 1 */
+  approval_id: string;
+  /** @minLength 1 */
+  org_id: string;
+  virtual_server_id: string;
+  /** @minLength 1 */
+  tool: string;
+  args_hash: string;
+  agent_run_id?: string;
+  principal: AgentccMCPApprovalPrincipalApi;
+  end_user?: string;
+  status: AgentccMCPApprovalApiStatus;
+  requested_at: string;
+  expires_at: string;
+  decided_by?: string;
+  decided_at?: string;
+  note?: string;
+  requested_by: AgentccMCPApprovalRequesterApi;
+  /**
+   * Name of the active organization member named in decided_by; null when there is no decision or the decider is not a current member.
+   * @minLength 1
+   */
+  decided_by_name: string;
+}
+
+export interface AgentccMCPApprovalListResponseApi {
+  status: boolean;
+  result: AgentccMCPApprovalApi[];
+  /** Pass as cursor for the next page. Empty or absent when there is no next page. */
+  next_cursor?: string;
+}
+
+export type AgentccMCPApprovalDecisionRequestApiDecision =
+  (typeof AgentccMCPApprovalDecisionRequestApiDecision)[keyof typeof AgentccMCPApprovalDecisionRequestApiDecision];
+
+export const AgentccMCPApprovalDecisionRequestApiDecision = {
+  approve: "approve",
+  deny: "deny",
+} as const;
+
+export interface AgentccMCPApprovalDecisionRequestApi {
+  decision: AgentccMCPApprovalDecisionRequestApiDecision;
+  /**
+   * SHA-256 of the arguments the reviewer was shown, as the approval row's args_hash. Required to approve.
+   * @minLength 1
+   * @pattern ^[0-9a-fA-F]{64}$
+   */
+  args_hash?: string;
+}
+
+export interface AgentccMCPApprovalResponseApi {
+  status: boolean;
+  result: AgentccMCPApprovalApi;
+}
+
+export type AgentccMCPProbeRequestApiTransport =
+  (typeof AgentccMCPProbeRequestApiTransport)[keyof typeof AgentccMCPProbeRequestApiTransport];
+
+export const AgentccMCPProbeRequestApiTransport = {
+  http: "http",
+  sse: "sse",
+} as const;
+
+export type AgentccMCPProbeRequestApiPartValues = { [key: string]: string };
+
+export type AgentccMCPProbeAuthApiType =
+  (typeof AgentccMCPProbeAuthApiType)[keyof typeof AgentccMCPProbeAuthApiType];
+
+export const AgentccMCPProbeAuthApiType = {
+  bearer: "bearer",
+  api_key: "api_key",
+} as const;
+
+export interface AgentccMCPProbeAuthPartApi {
+  /**
+   * @minLength 1
+   * @maxLength 32
+   */
+  in: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  name: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+}
+
+/**
+ * query sends an api_key as the query parameter name.
+ */
+export type AgentccMCPProbeAuthApiIn =
+  (typeof AgentccMCPProbeAuthApiIn)[keyof typeof AgentccMCPProbeAuthApiIn];
+
+export const AgentccMCPProbeAuthApiIn = {
+  query: "query",
+} as const;
+
+export interface AgentccMCPProbeAuthApi {
+  type: AgentccMCPProbeAuthApiType;
+  /**
+   * @minLength 1
+   * @maxLength 128
+   */
+  header?: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  name?: string;
+  /**
+   * @minLength 1
+   * @maxLength 8192
+   */
+  value: string;
+  parts?: AgentccMCPProbeAuthPartApi[];
+  /** query sends an api_key as the query parameter name. */
+  in?: AgentccMCPProbeAuthApiIn;
+}
+
+export interface AgentccMCPProbeRequestApi {
+  /**
+   * @minLength 1
+   * @maxLength 2048
+   */
+  url: string;
+  transport?: AgentccMCPProbeRequestApiTransport;
+  auth?: AgentccMCPProbeAuthApi;
+  /** Not accepted: stored credentials are not available here. Send the credential inline as auth. */
+  credential_id?: string;
+  /**
+   * @minLength 1
+   * @maxLength 256
+   */
+  catalog_ref?: string;
+  part_values?: AgentccMCPProbeRequestApiPartValues;
+}
+
+export interface AgentccMCPProbeServerInfoApi {
+  name: string;
+  title?: string;
+  version?: string;
+}
+
+export interface AgentccMCPProbeToolApi {
+  name: string;
+  title?: string;
+  description?: string;
+  read_only_hint?: boolean;
+  destructive_hint?: boolean;
+  idempotent_hint?: boolean;
+  open_world_hint?: boolean;
+  revision?: string;
+}
+
+export interface AgentccMCPProbeResultApi {
+  ok: boolean;
+  era?: string;
+  server_info?: AgentccMCPProbeServerInfoApi;
+  /** @minimum 0 */
+  tool_count?: number;
+  tools_hash?: string;
+  tools?: AgentccMCPProbeToolApi[];
+  /** @minimum 0 */
+  latency_ms: number;
+  /** @minLength 1 */
+  error: string;
+}
+
+export interface AgentccMCPProbeResponseApi {
+  status: boolean;
+  result: AgentccMCPProbeResultApi;
 }
 
 export type AgentccOrgConfigApiGuardrails = { [key: string]: unknown };
@@ -4651,6 +4910,11 @@ export interface SdkUrlsApi {
   traces_url: string;
 }
 
+export interface OAuthProvidersApi {
+  google: boolean;
+  github: boolean;
+}
+
 export interface DeploymentInfoResultApi {
   mode: DeploymentInfoResultApiMode;
   total_spend_budgets_enforced: boolean;
@@ -4659,6 +4923,7 @@ export interface DeploymentInfoResultApi {
   sdk_urls: SdkUrlsApi | null;
   public_signup_open?: boolean | null;
   account_exists?: boolean | null;
+  oauth_providers?: OAuthProvidersApi;
 }
 
 export interface DeploymentInfoResponseApi {
@@ -11837,6 +12102,8 @@ export type DatasetRowDataRequestApiFiltersItem = {
   filter_config: DatasetRowDataRequestApiFiltersItemFilterConfig;
 };
 
+export type DatasetRowDataRequestApiSearch = { [key: string]: unknown };
+
 export type DatasetRowDataRequestApiSortItemType =
   (typeof DatasetRowDataRequestApiSortItemType)[keyof typeof DatasetRowDataRequestApiSortItemType];
 
@@ -11852,6 +12119,7 @@ export type DatasetRowDataRequestApiSortItem = {
 
 export interface DatasetRowDataRequestApi {
   filters?: DatasetRowDataRequestApiFiltersItem[];
+  search?: DatasetRowDataRequestApiSearch;
   /** @maxItems 1 */
   sort?: DatasetRowDataRequestApiSortItem[];
   row_id: string;
@@ -67821,6 +68089,21 @@ export type AgentccEmailAlertsList200 = {
   results: AgentccEmailAlertApi[];
 };
 
+export type AgentccGatewaysMcpServedToolsParams = {
+  /**
+   * @maxLength 256
+   */
+  vs?: string;
+  /**
+   * @maxLength 256
+   */
+  key_id?: string;
+  /**
+   * @maxLength 256
+   */
+  server_id?: string;
+};
+
 export type AgentccGuardrailConfigsPiiEntitiesParams = {
   /**
    * A page number within the paginated result set.
@@ -67908,6 +68191,31 @@ export type AgentccMcpRegistryListParams = {
    */
   limit?: number;
 };
+
+export type AgentccMcpApprovalsListParams = {
+  status?: AgentccMcpApprovalsListStatus;
+  /**
+   * @minLength 1
+   * @maxLength 4096
+   */
+  cursor?: string;
+  /**
+   * @minimum 1
+   * @maximum 1000
+   */
+  limit?: number;
+};
+
+export type AgentccMcpApprovalsListStatus =
+  (typeof AgentccMcpApprovalsListStatus)[keyof typeof AgentccMcpApprovalsListStatus];
+
+export const AgentccMcpApprovalsListStatus = {
+  pending: "pending",
+  approved: "approved",
+  denied: "denied",
+  expired: "expired",
+  used: "used",
+} as const;
 
 export type AgentccOrgConfigsListParams = {
   /**
