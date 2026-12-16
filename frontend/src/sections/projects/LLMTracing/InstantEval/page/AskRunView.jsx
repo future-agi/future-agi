@@ -953,6 +953,7 @@ export default function AskRunView({
   needsEvaluator = false,
   runAgainConfirm,
   onCancelRunAgain,
+  initialQuestion,
 }) {
   const navigate = useNavigate();
   const canRun = useCanStartRuns();
@@ -964,7 +965,10 @@ export default function AskRunView({
   // Its users' sessions are the most it can read, not a count.
   const upTo = unit === "users" ? "up to " : "";
   const { questions, records, summary } = run;
-  const [focus, setFocus] = useState({ configId: null, answer: null });
+  const [focus, setFocus] = useState({
+    configId: initialQuestion || null,
+    answer: null,
+  });
   // {filter, label} from a chart, or {ids, label} from a chart that still
   // selects rows by id (it has every row).
   const [selection, setSelection] = useState(null);
@@ -980,8 +984,13 @@ export default function AskRunView({
   // while that selection stays.
   const [refused, setRefused] = useState(null);
 
-  // Focus the first question once the questions are known.
-  const firstConfigId = questions[0]?.configId || null;
+  // Focus the first question (or the one asked for) once the questions are
+  // known.
+  const firstConfigId =
+    (initialQuestion &&
+      questions.find((q) => q.configId === initialQuestion)?.configId) ||
+    questions[0]?.configId ||
+    null;
   useEffect(() => {
     setFocus((current) =>
       current.configId && questions.some((q) => q.configId === current.configId)
@@ -989,6 +998,13 @@ export default function AskRunView({
         : { configId: firstConfigId, answer: null },
     );
   }, [firstConfigId, questions]);
+  // Inside the hub each question has its own rail card: one opens the run
+  // on its question.
+  useEffect(() => {
+    if (!initialQuestion) return;
+    setFocus({ configId: initialQuestion, answer: null });
+    setSelection(null);
+  }, [initialQuestion]);
 
   const question =
     questions.find((item) => item.configId === focus.configId) || questions[0];
@@ -2083,4 +2099,6 @@ AskRunView.propTypes = {
     credits: PropTypes.number,
   }),
   onCancelRunAgain: PropTypes.func,
+  // The question to open on, by config id (a rail card's in the hub).
+  initialQuestion: PropTypes.string,
 };

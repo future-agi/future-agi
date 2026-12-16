@@ -9,6 +9,7 @@ import PropTypes from "prop-types";
 import { useParams } from "react-router";
 import { Link as RouterLink, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { useSnackbar } from "notistack";
 import {
   Alert,
   Box,
@@ -54,6 +55,7 @@ import AskRunView from "./AskRunView";
 import { RERUNNABLE_STATES, isNotFound, useAskRun } from "./useAskRun";
 import { rerunScope, seedScope } from "./askScope";
 import {
+  ASK_QUESTION_PARAM,
   ASK_RUN_PARAM,
   ASK_UNIT_PARAM,
   OBSERVE_TAB_PARAM,
@@ -93,6 +95,7 @@ function RunPane({
   configsLoading = false,
   onProgress,
   evaluatorGone = () => false,
+  question,
 }) {
   const run = useAskRun({
     projectId,
@@ -147,6 +150,7 @@ function RunPane({
       needsEvaluator={run.questions.some(evaluatorGone)}
       runAgainConfirm={runAgainConfirm}
       onCancelRunAgain={onCancelRunAgain}
+      initialQuestion={question}
     />
   );
 }
@@ -166,6 +170,8 @@ RunPane.propTypes = {
   onProgress: PropTypes.func,
   // Whether a question's saved evaluator is gone, so it is recreated.
   evaluatorGone: PropTypes.func,
+  // The question the run opens on (its rail card's), by config id.
+  question: PropTypes.string,
 };
 
 function Welcome({ onNew }) {
@@ -202,9 +208,11 @@ Welcome.propTypes = { onNew: PropTypes.func.isRequired };
 export default function AskPage() {
   const { observeId } = useParams();
   const { inHub } = useInsightsHub();
+  const { enqueueSnackbar } = useSnackbar();
   const railKey = inHub ? `hub-${RAIL_KEY}` : RAIL_KEY;
   const [searchParams, setSearchParams] = useSearchParams();
   const runId = searchParams.get(ASK_RUN_PARAM);
+  const questionParam = searchParams.get(ASK_QUESTION_PARAM) || undefined;
   const isNew = searchParams.get(ASK_NEW_PARAM) === "1";
   const seedKey = searchParams.get(ASK_SEED_PARAM);
   const unitParam = searchParams.get(ASK_UNIT_PARAM);
@@ -341,11 +349,15 @@ export default function AskPage() {
       if (unitParam === runUnit && (inHub || tabParam === tabForUnit(runUnit)))
         return;
       go(
-        { [ASK_RUN_PARAM]: runId, [ASK_UNIT_PARAM]: runUnit },
+        {
+          [ASK_RUN_PARAM]: runId,
+          [ASK_UNIT_PARAM]: runUnit,
+          ...(questionParam ? { [ASK_QUESTION_PARAM]: questionParam } : {}),
+        },
         { replace: true },
       );
     },
-    [inHub, unitParam, tabParam, runId, go],
+    [inHub, unitParam, tabParam, runId, questionParam, go],
   );
 
   const newQuestion = (nextUnit = unit) => {
@@ -452,6 +464,15 @@ export default function AskPage() {
       }));
       setPending(null);
       refreshHistory();
+      // Inside the hub a new run says where its answers go: each question
+      // asked has its own card on the left.
+      if (inHub && !existingItems)
+        enqueueSnackbar(
+          started.questions.length > 1
+            ? `${started.questions.length} questions are answering. Each has its own card on the left.`
+            : "Answering. Answers land on the timeline as they arrive, and the card on the left keeps them.",
+          { variant: "info" },
+        );
       // New questions were saved as evaluators.
       queryClient.invalidateQueries({
         queryKey: [SAVED_QUESTIONS_KEY, observeId],
@@ -668,6 +689,7 @@ export default function AskPage() {
         configsLoading={saved.isLoading}
         onProgress={setOpenProgress}
         evaluatorGone={evaluatorGone}
+        question={questionParam}
       />
     );
   } else if (latest.isError) {
@@ -698,6 +720,7 @@ export default function AskPage() {
           projectId={observeId}
           configsById={configsById}
           selectedId={isNew ? null : runId}
+          selectedQuestion={questionParam}
           openProgress={openProgress}
           collapsed={collapsed}
           onToggle={toggleRail}
@@ -705,10 +728,11 @@ export default function AskPage() {
           onRecreate={(runItem) =>
             recreateQuestions(runItem.items, runItem.unit)
           }
-          onOpen={(runItem) =>
+          onOpen={(runItem, configId) =>
             go({
               [ASK_RUN_PARAM]: runItem.taskId,
               [ASK_UNIT_PARAM]: runItem.unit,
+              ...(configId ? { [ASK_QUESTION_PARAM]: configId } : {}),
             })
           }
         />

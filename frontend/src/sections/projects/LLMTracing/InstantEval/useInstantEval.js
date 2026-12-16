@@ -742,6 +742,9 @@ export function historyRun(run, configsById = {}) {
     pending: run.pending || 0,
     // When it last moved: its last answer, or its task's last change.
     lastActivityAt: run.last_activity_at || null,
+    // A random sample of the view: the rows it read of how many.
+    isSample: Boolean(run.is_sample),
+    population: typeof run.population === "number" ? run.population : null,
   };
 }
 

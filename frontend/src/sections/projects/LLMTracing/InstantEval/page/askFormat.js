@@ -1,6 +1,19 @@
-import { formatSeconds } from "../instantEvalUnits";
+import { unitWord } from "src/sections/projects/observePopulation";
+import { formatAgo, formatSeconds } from "../instantEvalUnits";
 
 // Words and numbers the Ask page shows.
+
+// What a rail card's first line says in the hub: the rows it read and when,
+// "Random 1,000 · just now" for a sample, "49 sessions · 2 h ago" otherwise.
+export function hubCardMeta(runItem, now = Date.now()) {
+  const rows = runItem.rows;
+  const age = formatAgo(runItem.createdAt, now);
+  if (rows == null) return age;
+  const size = runItem.isSample
+    ? `Random ${rows.toLocaleString()}`
+    : `${rows.toLocaleString()} ${unitWord(runItem.unit, rows)}`;
+  return [size, age].filter(Boolean).join(" · ");
+}
 
 const DAY_MS = 24 * 3600 * 1000;
 
