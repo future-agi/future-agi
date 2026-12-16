@@ -1748,7 +1748,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                         "type": "error",
                         "data": {
                             "error": (
-                                "The response could not be completed. "
+                                "An internal error occurred and the response could not be completed. "
                                 "Any text shown is partial. Please retry."
                             ),
                             "conversation_id": conversation_id,
