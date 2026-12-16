@@ -1,0 +1,690 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://docs.complyadvantage.com/",
+    "sha256": "3b6e5769ca15bfc5f366ec367ca1b15b6f891d0f245bf589f26fa4a9ca1a79af"
+  },
+  "tools": [
+    {
+      "name": "list_ca_customers",
+      "title": "List ComplyAdvantage ca customers",
+      "description": "Retrieve a paginated list of ca customers from ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH/PROHIBITED"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca customers per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_customer",
+      "title": "Get ComplyAdvantage ca customer",
+      "description": "Fetch full details for one ComplyAdvantage ca customer by ca_customer_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers/{ca_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH/PROHIBITED"
+          },
+          "ca_customer_id": {
+            "type": "string",
+            "description": "ComplyAdvantage ca customer identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "ca_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ca_customers",
+      "title": "Search ComplyAdvantage ca customers",
+      "description": "Search and filter ComplyAdvantage ca customers by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/customers/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH/PROHIBITED"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ca customers"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_customer",
+      "title": "Create ComplyAdvantage ca customer",
+      "description": "Create a new ca customer record in ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/customers"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH/PROHIBITED"
+          },
+          "external_identifier": {
+            "type": "string",
+            "description": "Internal customer ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "PERSON or COMPANY"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "external_identifier",
+          "type",
+          "name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ca_customer",
+      "title": "Update ComplyAdvantage ca customer",
+      "description": "Update fields on an existing ComplyAdvantage ca customer.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/customers/{ca_customer_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "risk_level": {
+            "type": "string",
+            "description": "LOW/MEDIUM/HIGH/PROHIBITED"
+          },
+          "ca_customer_id": {
+            "type": "string",
+            "description": "ComplyAdvantage ca customer identifier"
+          },
+          "external_identifier": {
+            "type": "string",
+            "description": "Internal customer ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "PERSON or COMPANY"
+          },
+          "name": {
+            "type": "string",
+            "description": "Full legal name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "ca_customer_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ca_cases",
+      "title": "List ComplyAdvantage ca cases",
+      "description": "Retrieve a paginated list of ca cases from ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca cases per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_case",
+      "title": "Get ComplyAdvantage ca case",
+      "description": "Fetch full details for one ComplyAdvantage ca case by ca_case_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/cases/{ca_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_case_id": {
+            "type": "string",
+            "description": "ComplyAdvantage ca case identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "ca_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_case",
+      "title": "Create ComplyAdvantage ca case",
+      "description": "Create a new ca case record in ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/cases"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "customer_identifier": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "state": {
+            "type": "string",
+            "description": "NOT_STARTED/IN_PROGRESS/POSITIVE/NEGATIVE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "customer_identifier",
+          "state"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_ca_case",
+      "title": "Update ComplyAdvantage ca case",
+      "description": "Update fields on an existing ComplyAdvantage ca case.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v2/cases/{ca_case_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_case_id": {
+            "type": "string",
+            "description": "ComplyAdvantage ca case identifier"
+          },
+          "customer_identifier": {
+            "type": "string",
+            "description": "Customer UUID"
+          },
+          "state": {
+            "type": "string",
+            "description": "NOT_STARTED/IN_PROGRESS/POSITIVE/NEGATIVE"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "ca_case_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ca_monitored_lists",
+      "title": "List ComplyAdvantage ca monitored lists",
+      "description": "Retrieve a paginated list of ca monitored lists from ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/custom-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca monitored lists per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_monitored_list",
+      "title": "Get ComplyAdvantage ca monitored list",
+      "description": "Fetch full details for one ComplyAdvantage ca monitored list by ca_monitored_list_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/custom-lists/{ca_monitored_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_monitored_list_id": {
+            "type": "string",
+            "description": "ComplyAdvantage ca monitored list identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "ca_monitored_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_ca_monitored_list",
+      "title": "Create ComplyAdvantage ca monitored list",
+      "description": "Create a new ca monitored list record in ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/custom-lists"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Internal watchlist name"
+          },
+          "list_type": {
+            "type": "string",
+            "description": "BLOCKLIST or ALLOWLIST"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "name",
+          "list_type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_ca_monitored_list",
+      "title": "Delete ComplyAdvantage ca monitored list",
+      "description": "Permanently delete a ca monitored list from ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v2/custom-lists/{ca_monitored_list_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ca_monitored_list_id": {
+            "type": "string",
+            "description": "ComplyAdvantage ca monitored list identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "ca_monitored_list_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_ca_alerts",
+      "title": "List ComplyAdvantage ca alerts",
+      "description": "Retrieve a paginated list of ca alerts from ComplyAdvantage.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "SANCTIONS/PEP/ADVERSE_MEDIA"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum ca alerts per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_ca_alert",
+      "title": "Get ComplyAdvantage ca alert",
+      "description": "Fetch full details for one ComplyAdvantage ca alert by ca_alert_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts/{ca_alert_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "SANCTIONS/PEP/ADVERSE_MEDIA"
+          },
+          "ca_alert_id": {
+            "type": "string",
+            "description": "ComplyAdvantage ca alert identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "ca_alert_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_ca_alerts",
+      "title": "Search ComplyAdvantage ca alerts",
+      "description": "Search and filter ComplyAdvantage ca alerts by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v2/alerts/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_type": {
+            "type": "string",
+            "description": "SANCTIONS/PEP/ADVERSE_MEDIA"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for ca alerts"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "screen_ca_entity",
+      "title": "Run ComplyAdvantage AML Screen",
+      "description": "Screen a person or company against OFAC, EU, UN, PEP, and adverse media.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/workflows/sync/create-and-screen"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Full person or legal entity name"
+          },
+          "type": {
+            "type": "string",
+            "description": "PERSON or COMPANY"
+          },
+          "fuzziness": {
+            "type": "number",
+            "description": "Name match fuzziness 0-1"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "name",
+          "type"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "mute_ca_false_positive",
+      "title": "Resolve ComplyAdvantage Alert",
+      "description": "Mark a sanctions or PEP alert as false positive with compliance audit note.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v2/alerts/{alert_id}/decision"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "alert_id": {
+            "type": "string",
+            "description": "Alert UUID"
+          },
+          "decision": {
+            "type": "string",
+            "description": "FALSE_POSITIVE or TRUE_POSITIVE"
+          },
+          "comment": {
+            "type": "string",
+            "description": "Analyst rationale"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.complyadvantage.com",
+        "required": [
+          "alert_id",
+          "decision",
+          "comment"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "thinkific"
+version: "1.0.0"
+name: "Thinkific"
+description: "Automate customer academies, course bundles, promo coupons, and enrollments in Thinkific."
+vendor:
+  name: "Thinkific Labs"
+  domains:
+    - "thinkific.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "edtech"
+  - "online-courses"
+  - "customer-education"
+tags:
+  - "thinkific"
+  - "bundles"
+  - "coupons"
+  - "enrollments"
+docsUrl: "https://developers.thinkific.com/api/api-documentation/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developers.thinkific.com/api/api-documentation/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

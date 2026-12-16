@@ -1,0 +1,220 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://www.twilio.com/docs/usage/api",
+    "sha256": "3ec6b8db477f7818ac99632cfc0214ddd617d04db1964ebc6662bdb5a96985eb"
+  },
+  "tools": [
+    {
+      "name": "list_messages",
+      "title": "List Twilio SMS messages",
+      "description": "List sent and received SMS/MMS messages for a Twilio Account SID.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/{AccountSid}/Messages.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Twilio Account SID (AC...)"
+          },
+          "To": {
+            "type": "string",
+            "description": "Filter by recipient number"
+          },
+          "PageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "AccountSid"
+        ],
+        "x-origin": "https://api.twilio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "send_sms",
+      "title": "Send Twilio SMS",
+      "description": "Send an outbound SMS or MMS message via Twilio.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2010-04-01/Accounts/{AccountSid}/Messages.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Account SID"
+          },
+          "From": {
+            "type": "string",
+            "description": "Twilio sender E.164 phone number"
+          },
+          "To": {
+            "type": "string",
+            "description": "Recipient E.164 phone number"
+          },
+          "Body": {
+            "type": "string",
+            "description": "SMS text message"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "AccountSid",
+          "From",
+          "To",
+          "Body"
+        ],
+        "x-origin": "https://api.twilio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_calls",
+      "title": "List Twilio voice calls",
+      "description": "List recent inbound and outbound programmable voice calls.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/{AccountSid}/Calls.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Account SID"
+          },
+          "PageSize": {
+            "type": "integer",
+            "description": "Page size",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "AccountSid"
+        ],
+        "x-origin": "https://api.twilio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_call",
+      "title": "Initiate Twilio voice call",
+      "description": "Start a programmable outbound voice call with a TwiML URL.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/2010-04-01/Accounts/{AccountSid}/Calls.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Account SID"
+          },
+          "From": {
+            "type": "string",
+            "description": "Caller ID number"
+          },
+          "To": {
+            "type": "string",
+            "description": "Destination phone number"
+          },
+          "Url": {
+            "type": "string",
+            "description": "TwiML instructions URL"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "AccountSid",
+          "From",
+          "To",
+          "Url"
+        ],
+        "x-origin": "https://api.twilio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_phone_numbers",
+      "title": "List Twilio phone numbers",
+      "description": "List incoming phone numbers provisioned in a Twilio account.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/2010-04-01/Accounts/{AccountSid}/IncomingPhoneNumbers.json"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "AccountSid": {
+            "type": "string",
+            "description": "Account SID"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "AccountSid"
+        ],
+        "x-origin": "https://api.twilio.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

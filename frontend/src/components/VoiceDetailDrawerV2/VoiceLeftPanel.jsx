@@ -1,4 +1,4 @@
-import React, { Fragment, useMemo, useState } from "react";
+import React, { Fragment, useEffect, useMemo, useState } from "react";
 import PropTypes from "prop-types";
 import { Box, Stack, Typography } from "@mui/material";
 import CompactTabs from "./CompactTabs";
@@ -8,6 +8,7 @@ import { getLoadingStateWithRespectiveStatus } from "src/sections/test-detail/co
 import PathAnalysisView from "./PathAnalysisView";
 import TranscriptView from "./TranscriptView";
 import VoiceAudioBridge from "./VoiceAudioBridge";
+import useVoiceAudioStore from "./voiceAudioStore";
 import { hasCallRecording } from "src/sections/test-detail/TestDetailDrawer/callRecording";
 import { LEFT_PANEL_TAB_SHAPE } from "./constants";
 
@@ -50,6 +51,8 @@ const VoiceLeftPanel = ({
   onOpenLogLine = null,
 }) => {
   const isSimulate = data?.module === "simulate";
+  const clearPendingSeek = useVoiceAudioStore((s) => s.clearPendingSeek);
+  useEffect(() => () => clearPendingSeek(), [clearPendingSeek]);
   const [ownTab, setOwnTab] = useState(TABS.TRANSCRIPT);
   // A host that outlives this panel can hold the chosen tab itself.
   const currentTab = tab ?? ownTab;

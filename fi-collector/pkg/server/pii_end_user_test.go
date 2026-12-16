@@ -42,18 +42,25 @@ func piiWrittenRows(t *testing.T, ch *chBodies, table string) []map[string]any {
 
 func piiWrittenByProject(t *testing.T, ch *chBodies, table string) map[string]map[string]any {
 	t.Helper()
+	expected := map[string]bool{
+		piiOnProject:     true,
+		piiSecondProject: true,
+		piiNoKeyProject:  true,
+		piiOffProject:    true,
+	}
 	rows := make(map[string]map[string]any)
 	for _, row := range piiWrittenRows(t, ch, table) {
 		id, _ := row["project_id"].(string)
+		if !expected[id] {
+			t.Fatalf("unexpected project row %q in %s", id, table)
+		}
 		if rows[id] != nil {
 			t.Fatalf("duplicate project row in %s", table)
 		}
 		rows[id] = row
 	}
-	for _, project := range []string{piiOnProject, piiSecondProject, piiNoKeyProject, piiOffProject} {
-		if rows[project] == nil {
-			t.Fatalf("missing mixed-project row in %s", table)
-		}
+	if len(rows) != len(expected) {
+		t.Fatalf("wrote %d project rows in %s, want exact set of %d", len(rows), table, len(expected))
 	}
 	return rows
 }
@@ -117,6 +124,8 @@ func TestPIIScalarIdentityRows(t *testing.T) {
 			number    float64 // the clean numeric value kept in attrs_number, or 0
 		}{
 			{"account-prefix", "", "acct12345678-415-555-0100", "acct12345678-" + token("PHONE_NUMBER", "415-555-0100"), 0},
+			{"account-prefix-short-label", "", "acct12345-home", "acct12345-home", 0},
+			{"slash-label", "", "030/1234567-home", token("PHONE_NUMBER", "030/1234567") + "-home", 0},
 			{"extension", "", "member-4155550100 ext. 42", "member-" + token("PHONE_NUMBER", "4155550100 ext. 42"), 0},
 			{"dotted-label", "", "415.5550100-home", token("PHONE_NUMBER", "415.5550100") + "-home", 0},
 			{"parenthesized-label", "", "(415) 5550100-work", token("PHONE_NUMBER", "(415) 5550100") + "-work", 0},
@@ -599,6 +608,79 @@ func TestPIIEndUserAttributesThroughBatchWriters(t *testing.T) {
 					if row["end_user_id"] != wantUUID || user["end_user_id"] != wantUUID ||
 						user["user_id"] != id || user["user_id_hash"] != hash || user["metadata"] != meta {
 						t.Error("curated end user and span did not use the same stored identity")
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestPIISameDigitsUnderTwoUserIDTypes(t *testing.T) {
+	const digits = "14155550100"
+	orders := [][2]string{
+		{"phone", "custom"},
+		{"custom", "phone"},
+	}
+	for _, mode := range []string{"plain", "keyed"} {
+		keys := piiTestIDKeys{}
+		if mode == "keyed" {
+			keys[piiOnProject] = piiscrub.NewIDTokenSigner(sha256.Sum256([]byte("synthetic dual-type key")))
+		}
+		wantPhone := "<PHONE_NUMBER>"
+		if sign := keys[piiOnProject]; sign != nil {
+			wantPhone = "<PHONE_NUMBER:" + sign(digits) + ">"
+		}
+		for _, order := range orders {
+			name := mode + "/" + order[0] + "-then-" + order[1]
+			t.Run(name, func(t *testing.T) {
+				td := piiTraces("pii-on")
+				rs := td.ResourceSpans().At(0)
+				rs.Resource().Attributes().PutStr("project_type", "observe")
+				ss := rs.ScopeSpans().At(0)
+				first := ss.Spans().At(0)
+				first.SetName("span-0")
+				first.Attributes().PutStr("user.id", digits)
+				first.Attributes().PutStr("user.id.type", order[0])
+				second := ss.Spans().AppendEmpty()
+				second.SetTraceID(first.TraceID())
+				second.SetSpanID([8]byte{0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02})
+				second.SetName("span-1")
+				second.Attributes().PutStr("user.id", digits)
+				second.Attributes().PutStr("user.id.type", order[1])
+
+				spans, users := piiWriteIdentities(t, td, keys)
+				if len(spans) != 2 || len(users) != 2 {
+					t.Fatalf("wrote %d spans and %d end users, want 2 each", len(spans), len(users))
+				}
+				byName := map[string]map[string]any{}
+				for _, s := range spans {
+					byName[s["name"].(string)] = s
+				}
+				userByID := map[string]map[string]any{}
+				for _, u := range users {
+					userByID[u["end_user_id"].(string)] = u
+				}
+				spanNames := [2]string{"span-0", "span-1"}
+				for idx, typ := range order {
+					spanRow := byName[spanNames[idx]]
+					if spanRow == nil {
+						t.Fatalf("missing span-%d", idx)
+					}
+					wantVal := digits
+					if typ == "phone" {
+						wantVal = wantPhone
+					}
+					attrs, _ := spanRow["attrs_string"].(map[string]any)
+					if attrs["user.id"] != wantVal {
+						t.Fatalf("span-%d (type=%s) user.id = %v, want %q", idx, typ, attrs["user.id"], wantVal)
+					}
+					wantUUID := detid.EndUserID(piiOnProject, calOrg, wantVal, typ).String()
+					if spanRow["end_user_id"] != wantUUID {
+						t.Fatalf("span-%d (type=%s) end_user_id = %v, want %q", idx, typ, spanRow["end_user_id"], wantUUID)
+					}
+					uRow := userByID[wantUUID]
+					if uRow == nil || uRow["user_id"] != wantVal {
+						t.Fatalf("missing or mismatched end_user row for type=%s: %v", typ, uRow)
 					}
 				}
 			})

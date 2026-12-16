@@ -366,24 +366,38 @@ def list_cluster_scan_issues(
     return [_as_issue(f) for f in rows], total
 
 
+def _matching_scan_issues(cluster_uuid: str, trace_uuids: list[str], query: str):
+    return _current_findings(cluster_uuid, trace_uuids).filter(
+        Q(statement__icontains=query)
+        | Q(kind__icontains=query)
+        | Q(category__icontains=query)
+        | Q(group_label__icontains=query)
+        | Q(cluster__issue_group__icontains=query)
+    )
+
+
 def search_cluster_scan_issues(
     cluster_uuid: str, trace_uuids: list[str], query: str, limit: int
 ) -> list[InvestigationIssue]:
     """[transitive] Scan issues matching ``query`` (brief / category / group),
-    capped at ``limit + 1`` for has_more."""
+    capped at ``limit``."""
     rows = (
-        _current_findings(cluster_uuid, trace_uuids)
-        .filter(
-            Q(statement__icontains=query)
-            | Q(kind__icontains=query)
-            | Q(category__icontains=query)
-            | Q(group_label__icontains=query)
-            | Q(cluster__issue_group__icontains=query)
-        )
+        _matching_scan_issues(cluster_uuid, trace_uuids, query)
         .select_related("cluster", "report")
-        .order_by("-created_at", "-id")[: limit + 1]
+        .order_by("-created_at", "-id")[:limit]
     )
     return [_as_issue(f) for f in rows]
+
+
+def count_matching_scan_issues(
+    cluster_uuid: str, trace_uuids: list[str], query: str
+) -> tuple[int, int]:
+    """[transitive] Total matching scan issues and distinct matched traces."""
+    agg = _matching_scan_issues(cluster_uuid, trace_uuids, query).aggregate(
+        total=Count("id"),
+        matched_traces=Count("report__trace_id", distinct=True),
+    )
+    return int(agg["total"] or 0), int(agg["matched_traces"] or 0)
 
 
 def count_cluster_scan_issues(cluster_uuid: str, trace_uuids: list[str]) -> int:
@@ -521,7 +535,8 @@ def trace_eval_results(project_id: str, trace_uuid: str) -> list[EvalLogger]:
 
 def get_eval_result_for_read(scope_q: Q, eval_uuid: str) -> EvalLogger | None:
     """[transitive] One eval row for ``read(eval_result)`` — the ``scope_q`` is the
-    project guard (membership in this cluster's evidence). ``None`` if absent.
+    project guard (membership in this cluster's evidence on this project's spans,
+    see the agent's _project_eval_scope_q). ``None`` if absent.
     select_related('custom_eval_config')."""
     return (
         EvalLogger.objects.filter(scope_q)

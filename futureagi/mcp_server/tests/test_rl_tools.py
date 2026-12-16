@@ -70,6 +70,9 @@ def test_rl_run_tool_schemas(registry):
         "policy",
         "lock_id",
         "release_digest",
+        "training_run",
+        "round",
+        "checkpoint",
     } == set(create.request["parameters"]["body"])
     trials_schema = create.input_schema["properties"]["trials"]
     assert trials_schema["minimum"] == 1
@@ -184,6 +187,7 @@ def test_create_rl_run_records_rl_api_key_id_for_revocation(
     from tfc.utils import storage_client
 
     settings.HARNESS_VERSIONING_ENABLED = True
+    settings.HARNESS_PUBLIC_BASE_URL = "https://platform.example"
     fake_storage = _RealisticStorage()
     monkeypatch.setattr(storage_client, "_client", fake_storage)
     monkeypatch.setattr(
