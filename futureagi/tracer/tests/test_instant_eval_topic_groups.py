@@ -14,7 +14,11 @@ import pytest
 from tracer.models.topics import TopicConfig, TopicConfigStatus, TopicStatus
 from tracer.services import instant_eval_summary as summary_service
 from tracer.services.topics import store
-from tracer.tests._topics import live, topic
+from tracer.tests._topics import live, switch_on, topic
+from tracer.tests.test_instant_eval_insights_licensing import (
+    _keep_service_state as _keep_service_state,
+)
+from tracer.tests.test_instant_eval_insights_licensing import enterprise
 from tracer.tests.test_instant_eval_scale import ROWS, _summary
 from tracer.tests.test_instant_eval_scale import answered_run as answered_run
 from tracer.tests.test_instant_eval_scale import billed as billed
@@ -29,6 +33,13 @@ from tracer.tests.test_instant_eval_scale import yes_no as yes_no
 pytestmark = pytest.mark.django_db
 
 READ_AT = datetime(2026, 10, 13, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def topics_on(_keep_service_state, settings, monkeypatch):
+    """Topics and Instant eval licensed, and Topics switched on."""
+    switch_on(settings, monkeypatch, "instant_eval")
+    return settings
 
 
 @pytest.fixture
@@ -170,3 +181,32 @@ def test_no_topic_groups_while_answering_or_with_topics_off(
         status=TopicConfigStatus.OFF
     )
     assert summary_service.topic_groups(settled) == {}
+
+
+def test_no_topic_groups_or_filters_where_topics_is_off_or_unlicensed(
+    auth_client, observe_project, yes_no, sorted_run, settings
+):
+    task, ids, refund, _ = sorted_run
+    view = _view(observe_project, task, [yes_no])
+    assert summary_service.topic_groups(view)
+
+    def refused():
+        response = auth_client.get(
+            ROWS,
+            {
+                "project_id": str(observe_project.id),
+                "eval_task_id": str(task.id),
+                "group": f"topic:{refund.id}",
+            },
+        )
+        return response.status_code == 400
+
+    # Switched off for the organization.
+    settings.TOPICS_TAB = False
+    assert summary_service.topic_groups(view) == {}
+    assert refused()
+    # On, but without the topics entitlement.
+    settings.TOPICS_TAB = True
+    enterprise("instant_eval")
+    assert summary_service.topic_groups(view) == {}
+    assert refused()

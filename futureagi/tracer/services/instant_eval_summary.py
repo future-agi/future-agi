@@ -890,14 +890,34 @@ GROUP BY {group}
 
 
 def _topics_live(project_id: str) -> bool:
-    """Whether the project's Topics is live (or paused for credits, whose
+    """Whether Topics can be read for the project, as its own endpoints
+    decide: on for the organization (``topics.gate``), licensed (the topics
+    entitlement), and live for the project (or paused for credits, whose
     readings still stand)."""
+    from accounts.models.organization import Organization
+    from tfc.ee_gating import EEFeature, check_ee_feature
+    from tracer.models.project import Project
     from tracer.models.topics import TopicConfig, TopicConfigStatus
+    from tracer.services.topics import gate
 
-    return TopicConfig.no_workspace_objects.filter(
+    live = TopicConfig.no_workspace_objects.filter(
         project_id=project_id,
         status__in=(TopicConfigStatus.LIVE, TopicConfigStatus.PAUSED_CREDITS),
     ).exists()
+    if not live:
+        return False
+    org_id = (
+        Project._base_manager.filter(pk=project_id)
+        .values_list("organization_id", flat=True)
+        .first()
+    )
+    if not org_id or not gate.enabled_for(Organization(pk=org_id)):
+        return False
+    try:
+        check_ee_feature(EEFeature.TOPICS, org_id=str(org_id))
+    except Exception:  # noqa: BLE001 - any refusal leaves Topics' groups out
+        return False
+    return True
 
 
 def _answer_joins(view: RunView) -> tuple[str, str]:
@@ -1833,9 +1853,14 @@ def _group_condition(view: RunView, group: str, p: _Params) -> str:
         return "r.error" if key == "error" else "NOT r.error"
     if dim == "consistent" and view.by_user:
         return _consistent_condition(group, key, p)
-    if dim == "topic" and view.unit in TOPIC_UNITS:
-        return _topic_condition(view, key, p)
-    if dim == "attr" and view.unit in TOPIC_UNITS:
+    if dim in ("topic", "attr"):
+        # Read only where the summary would group by it.
+        if view.unit not in TOPIC_UNITS or not (
+            view.project_id and _topics_live(view.project_id)
+        ):
+            raise BadFilter(f"Unreadable group: {group}")
+        if dim == "topic":
+            return _topic_condition(view, key, p)
         return _attr_condition(view, key, p)
     raise BadFilter(f"Unreadable group: {group}")
 

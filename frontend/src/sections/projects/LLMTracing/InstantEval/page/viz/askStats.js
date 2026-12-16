@@ -260,7 +260,13 @@ function sumTallies(tallies, labels) {
  * {key, dimension, partition, where, filter, n, answered, errors, byLabel,
  *  cells?: "day|hour,…" (time groups), day?, from?, to?}.
  */
-export function buildGroups(summary, questions, question, unit) {
+export function buildGroups(
+  summary,
+  questions,
+  question,
+  unit,
+  { topics = false } = {},
+) {
   const { configId, labels } = question;
   const groups = [];
   const add = (group) => groups.push({ partition: group.dimension, ...group });
@@ -465,15 +471,15 @@ export function buildGroups(summary, questions, question, unit) {
     },
   );
   // What Topics knows of the rows (the server reads it once a run has
-  // settled): each row's topic, and each attribute its reading kept, one
-  // partition per attribute ("where channel is chat").
+  // settled), inside the hub: each row's topic, and each attribute its
+  // reading kept, one partition per attribute ("where channel is chat").
   facet(
     "topic",
-    () => true,
+    () => topics,
     (entry) => `where topic is ${entry.label || entry.key}`,
   );
   groupEntries(summary, "attr").forEach((entry) => {
-    if (!entry.attr) return;
+    if (!topics || !entry.attr) return;
     const t = tally(entry, configId, labels);
     const name = String(entry.attr_label || entry.attr).toLowerCase();
     const value = entry.value ?? entry.label;
@@ -747,6 +753,8 @@ export function findPatterns({
   unit = "sessions",
   window,
   max = MAX_PATTERNS,
+  // Whether to look at Topics' groups (a topic, an attribute): the hub does.
+  topics = false,
 }) {
   const summary =
     given ||
@@ -786,6 +794,7 @@ export function findPatterns({
     questions,
     question,
     unit,
+    { topics },
   );
   // Time groups holding the same answered cells are one group: keep the
   // clearest description.

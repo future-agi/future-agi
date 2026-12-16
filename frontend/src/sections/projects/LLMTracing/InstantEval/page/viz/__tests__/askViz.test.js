@@ -427,24 +427,37 @@ describe("findPatterns", () => {
       counts: { [RESOLVED]: { No: k, Yes: 24 - k } },
       ...extra,
     });
-    const found = findPatterns({
-      summary: {
-        ...summary,
-        groups: {
-          ...summary.groups,
-          topic: [entry("topic-1", "Refund status", 23)],
-          attr: [
-            entry("channel|voice", "voice", 22, {
-              attr: "channel",
-              attr_label: "Channel",
-              value: "voice",
-            }),
-          ],
-        },
+    const withTopics = {
+      ...summary,
+      groups: {
+        ...summary.groups,
+        topic: [entry("topic-1", "Refund status", 23)],
+        attr: [
+          entry("channel|voice", "voice", 22, {
+            attr: "channel",
+            attr_label: "Channel",
+            value: "voice",
+          }),
+        ],
       },
+    };
+    const found = findPatterns({
+      summary: withTopics,
+      questions: QUESTIONS,
+      focus: { configId: RESOLVED, answer: "No" },
+      topics: true,
+    });
+    // Observe (no `topics`) leaves them out.
+    const observe = findPatterns({
+      summary: withTopics,
       questions: QUESTIONS,
       focus: { configId: RESOLVED, answer: "No" },
     });
+    expect(
+      [...observe.patterns, ...observe.more].some((p) =>
+        ["topic", "attr"].includes(p.dimension),
+      ),
+    ).toBe(false);
     const all = [...found.patterns, ...found.more];
     const topic = all.find((p) => p.dimension === "topic");
     expect(topic.where).toBe("where topic is Refund status");

@@ -557,8 +557,9 @@ export default function AskPatterns({
         questions: chartQuestions(questionList, counts),
         focus: shownFocus,
         unit,
+        topics: inHub,
       }),
-    [counts, questionList, shownFocus, unit],
+    [counts, questionList, shownFocus, unit, inHub],
   );
   const consistency = useMemo(
     () =>
