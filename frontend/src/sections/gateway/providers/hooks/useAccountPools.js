@@ -4,6 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "src/utils/axios";
 
 export const ACCOUNT_POOLS_BASE = "/agentcc/account-pools";
+// Pool model discovery (/account-pools/models, /models/refresh) is not registered on dev
+// until tracked gateway backend endpoints (#11723) land; gate requests cleanly to avoid 405 Method Not Allowed.
+export const POOL_MODELS_ROUTES_AVAILABLE = false;
 export const ACCOUNT_POOLS_QUERY_KEY = ["gateway", "account-pools"];
 export const ACCOUNT_POOL_MODELS_QUERY_KEY = ["gateway", "account-pools", "models"];
 export const ACCOUNT_POOL_HEALTH_QUERY_KEY = ["gateway", "account-pools", "health"];
@@ -52,7 +55,11 @@ export function useAccountPools({ enabled = true, silent = false, queryClient } 
   );
 }
 
-export function useAccountPoolModels({ enabled = true, silent = false, queryClient } = {}) {
+export function useAccountPoolModels({
+  enabled = POOL_MODELS_ROUTES_AVAILABLE,
+  silent = false,
+  queryClient,
+} = {}) {
   return useQuery(
     {
       queryKey: ACCOUNT_POOL_MODELS_QUERY_KEY,
@@ -63,7 +70,7 @@ export function useAccountPoolModels({ enabled = true, silent = false, queryClie
         );
         return res?.data ?? res;
       },
-      enabled,
+      enabled: POOL_MODELS_ROUTES_AVAILABLE && Boolean(enabled),
       staleTime: 15000,
       retry: 1,
       meta: { errorHandled: true },
