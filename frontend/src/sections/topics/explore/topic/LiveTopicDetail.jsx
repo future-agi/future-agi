@@ -84,9 +84,9 @@ const COMPARED = {
 // and falls-short topics read as the design does (metrics, chart, Close the
 // loop, then the breakdown); a silent failure leads with the breakdown,
 // since only behaviour shows it.
-const DEFAULT_ORDER = ["time", "loop", "cause", "bd", "map", "subs"];
+const DEFAULT_ORDER = ["time", "loop", "cause", "bd", "subs"];
 const STORY_ORDER = {
-  silent: ["bd", "map", "time", "loop", "cause", "subs"],
+  silent: ["bd", "time", "loop", "cause", "subs"],
   concentrated: DEFAULT_ORDER,
   falls_short: DEFAULT_ORDER,
   default: DEFAULT_ORDER,
@@ -1319,7 +1319,8 @@ function ScopedTopic({ cohort, filters, start, end }) {
       />
     ),
     // The map reads through the query client, as the page's other reads.
-    // A subtopic and the catch-all topic have no cluster of their own.
+    // A subtopic and the catch-all topic have no cluster of their own. It
+    // follows the topic's conversations, as in the design.
     map: client &&
       !topic.parent_id &&
       topic.name?.trim().toLowerCase() !== "other" && (
@@ -1487,6 +1488,7 @@ function ScopedTopic({ cohort, filters, start, end }) {
             onUndo={undoMove}
             canEdit={canRun}
           />
+          {parts.map || null}
         </>
       )}
       {example && (
