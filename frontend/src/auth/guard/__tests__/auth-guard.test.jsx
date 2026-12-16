@@ -44,6 +44,7 @@ vi.mock("src/utils/rolePermissionMapping", () => ({
   ROLES: { WORKSPACE_VIEWER: "Workspace Viewer" },
 }));
 vi.mock("src/hooks/useDeploymentMode", () => ({
+  useDeploymentMode: () => ({ isOSS: false }),
   usePostLoginPath: () => "/dashboard/develop",
 }));
 vi.mock("src/components/snackbar", () => ({

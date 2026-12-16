@@ -115,8 +115,7 @@ class TestSafeBackgroundTask:
 
     def test_wrapper_executes_function(self):
         """Test that wrapper executes the wrapped function."""
-        # Import the wrapper - it's a local function, so we need to test indirectly
-        from django.db import close_old_connections, connection
+        from model_hub.views import prompt_template
 
         executed = []
 
@@ -124,25 +123,15 @@ class TestSafeBackgroundTask:
             executed.append((arg1, arg2))
             return "result"
 
-        # Simulate what _safe_background_task does
-        def safe_wrapper(func, *args, **kwargs):
-            def wrapped():
-                try:
-                    close_old_connections()
-                    connection.ensure_connection()
-                    return func(*args, **kwargs)
-                finally:
-                    close_old_connections()
-
-            return wrapped
-
         with (
-            patch("django.db.close_old_connections"),
-            patch("django.db.connection.ensure_connection"),
+            patch.object(prompt_template, "close_old_connections") as close,
+            patch.object(prompt_template, "connection") as connection,
         ):
-            wrapped = safe_wrapper(test_func, "a", "b")
+            wrapped = prompt_template._safe_background_task(test_func, "a", "b")
             result = wrapped()
 
+        assert close.call_count == 2
+        connection.ensure_connection.assert_called_once_with()
         assert executed == [("a", "b")]
         assert result == "result"
 

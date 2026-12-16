@@ -31,7 +31,7 @@ func vertexRefusalStatus(status int) bool {
 // determines the public error code, including for mid-stream events.
 func (p *Provider) parseError(status int, body []byte, sentSecret string) *models.APIError {
 	if strings.TrimSpace(sentSecret) == "" {
-		return parseGeminiError(status, body)
+		return parseGeminiError(status, body, p.apiKey, sentSecret)
 	}
 	oversized := p.vertexAI && len(body) > maxVertexErrorInspectionBytes
 	if oversized {
@@ -46,7 +46,7 @@ func (p *Provider) parseError(status int, body []byte, sentSecret string) *model
 		)
 		return models.UpstreamRejection(effectiveStatus)
 	}
-	return parseGeminiError(status, body)
+	return parseGeminiError(status, body, p.apiKey, sentSecret)
 }
 
 // effectiveGeminiErrorStatus maps a Gemini/Vertex error status when present in

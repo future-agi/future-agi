@@ -106,8 +106,8 @@ def own_run_dir(argv):
 
 
 class Jail:
-    """Stands in for subprocess.run: records each nsjail command and what its
-    run directory holds while the run is going."""
+    """Stands in for _run_nsjail_bounded: records each nsjail command and what
+    its run directory holds while the run is going."""
 
     def __init__(self, executor, barrier=None, error=None):
         self.executor = executor
@@ -137,7 +137,7 @@ class Jail:
             self.barrier.wait(timeout=10)
         if self.error is not None:
             raise self.error
-        return types.SimpleNamespace(stdout=SUCCESS, stderr="", returncode=0)
+        return (SUCCESS, "", 0, False)
 
 
 def marker_of(call, language):
@@ -179,7 +179,7 @@ def assert_sees_only_its_own_run(executor, language, this, other):
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_each_run_mounts_only_its_own_directory(executor, language):
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         for marker in MARKERS:
             result = run(executor, language, marker)
             assert result["status"] == "success", result
@@ -201,7 +201,7 @@ def test_overlapping_runs_do_not_see_each_other(executor, language):
     def one(marker):
         results.append(run(executor, language, marker))
 
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         threads = [threading.Thread(target=one, args=(marker,)) for marker in MARKERS]
         for thread in threads:
             thread.start()
@@ -234,7 +234,7 @@ def test_run_directory_is_removed_on_timeout_and_error(
     executor, language, error, message
 ):
     jail = Jail(executor, error=error)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "error"
@@ -248,7 +248,7 @@ def test_run_directory_is_removed_on_timeout_and_error(
 def test_run_directory_is_removed_when_the_script_cannot_be_written(executor, language):
     with (
         mock.patch.object(executor, "_write_script", side_effect=OSError("disk full")),
-        mock.patch.object(executor.subprocess, "run") as jail,
+        mock.patch.object(executor, "_run_nsjail_bounded") as jail,
     ):
         result = run(executor, language, MARKERS[0])
 
@@ -279,7 +279,7 @@ def test_the_shared_base_lies_under_the_directory_each_jail_replaces():
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_nsjail_runs_enforce_process_budget(executor, language):
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "success", result
@@ -328,7 +328,8 @@ def test_nsjail_blocks_user_created_network_namespaces(monkeypatch, allow_networ
     policy = jail_args[jail_args.index("--seccomp_string") + 1]
     assert "unshare" in policy
     assert "setns" in policy
-    assert "clone3" in policy
+    assert "clone_flags" in policy
+    assert "SYSCALL[435]" in policy
     assert "0x50000000" in policy
     assert "DEFAULT ALLOW" in policy
 
@@ -336,7 +337,7 @@ def test_nsjail_blocks_user_created_network_namespaces(monkeypatch, allow_networ
 @pytest.mark.parametrize("language", sorted(LAUNCHERS))
 def test_nsjail_runs_apply_namespace_seccomp_policy(executor, language):
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "success", result
@@ -356,7 +357,7 @@ def test_nsjail_mounts_writable_tmpfs_and_sets_tmp_cwd_and_env(
     monkeypatch.setenv("TMPDIR", "/host/tmp")
     monkeypatch.setenv("HOST_SECRET", "must-not-leak")
     jail = Jail(executor)
-    with mock.patch.object(executor.subprocess, "run", jail):
+    with mock.patch.object(executor, "_run_nsjail_bounded", jail):
         result = run(executor, language, MARKERS[0])
 
     assert result["status"] == "success", result

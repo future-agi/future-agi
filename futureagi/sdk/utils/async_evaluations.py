@@ -130,6 +130,7 @@ def _handle_async_eval(
     eval_config=None,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -147,6 +148,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                organization=organization,
                 workspace_unpinned=workspace_unpinned,
             )
         else:
@@ -162,6 +164,7 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                organization=organization,
                 workspace_unpinned=workspace_unpinned,
             )
             result = [result]
@@ -184,6 +187,7 @@ def _handle_batched_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -209,6 +213,7 @@ def _handle_batched_async_eval(
             eval_config,
             error_localizer_enabled,
             on_evaluation_created=on_evaluation_created,
+            organization=organization,
             workspace_unpinned=workspace_unpinned,
         )
         results.append(result)
@@ -238,6 +243,7 @@ def _create_async_eval_row(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -247,7 +253,9 @@ def _create_async_eval_row(
         if workspace_unpinned:
             trace_data["workspace_unpinned"] = True
 
-    _org = get_current_organization() or user.organization
+    _org = organization or get_current_organization()
+    if _org is None:
+        raise ValueError("A request organization is required for async evaluation.")
     evaluation = Evaluation.objects.create(
         user=user,
         organization=_org,
@@ -278,6 +286,7 @@ def _handle_single_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
     *,
     workspace_unpinned: bool = False,
 ):
@@ -293,6 +302,7 @@ def _handle_single_async_eval(
         eval_config,
         error_localizer_enabled,
         on_evaluation_created=on_evaluation_created,
+        organization=organization,
         workspace_unpinned=workspace_unpinned,
     )
 
