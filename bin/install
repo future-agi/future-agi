@@ -229,6 +229,8 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$ROOT/bin/lib/summary.sh"
 # shellcheck source=lib/build-local.sh
 . "$ROOT/bin/lib/build-local.sh"
+# shellcheck source=lib/images.sh
+. "$ROOT/bin/lib/images.sh"
 LOG_FILE="$ROOT/install-$(date +%Y%m%d-%H%M%S).log"
 exec 3>>"$LOG_FILE"
 printf "# Future AGI install log — %s\n# host: %s, uname: %s\n\n" \
@@ -1213,6 +1215,23 @@ while IFS=$'\t' read -r service image; do
     preflight_fail "$image is not built yet. Re-run with --from-source to build it from this checkout, or set its tag in .env (FUTURE_AGI_VERSION) back to a published release"
   fi
 done <<<"$SERVICE_IMAGES"
+
+# A `latest` or untagged image (bin/lib/images.sh) is whatever the registry
+# serves today: refuse to pull one unless the operator opts in.
+if (( ${#pull_services[@]} > 0 )); then
+  floating_images=$(floating_service_images <<<"$SERVICE_IMAGES" |
+    awk -F'\t' -v pulled=" ${pull_services[*]} " 'index(pulled, " " $1 " ") { print "    " $1 ": " $2 }')
+  if [[ -n "$floating_images" ]]; then
+    if floating_images_allowed; then
+      warn "Pulling floating (latest or untagged) images because FI_ALLOW_FLOATING_IMAGES is set:"
+      printf '%s\n' "$floating_images" >&2
+      log_only "$floating_images"
+    else
+      say "$floating_images"
+      die "These images are latest or untagged, so the registry decides which release they run. Pin each to a release tag (FUTURE_AGI_VERSION and the other *_VERSION keys in .env, or your compose override), or set FI_ALLOW_FLOATING_IMAGES=1 in the shell or .env to pull them anyway."
+    fi
+  fi
+fi
 
 if [[ "$(env_value FUTURE_AGI_VERSION "")" == local ]] && (( FROM_SOURCE == 0 )); then
   say "  ${DIM}FUTURE_AGI_VERSION=local: using the images last built by --from-source${RESET}"

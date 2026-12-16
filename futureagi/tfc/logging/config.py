@@ -8,12 +8,14 @@ import sys
 
 import structlog
 
+from .checkout import install_checkout_filters
 from .processors import (
     add_otel_context,
     add_otel_context_from_record,
     add_pid_and_tid,
     add_region_context,
     drop_user_email,
+    redact_clickhouse_query_sql,
     scrub_saml_event,
 )
 from .ws_privacy import (
@@ -69,6 +71,7 @@ def get_processors():
         scrub_ws_event,
         add_otel_context,  # FutureAGI addition: OpenTelemetry context
         drop_user_email,
+        redact_clickhouse_query_sql,
     ]
     embedded_worker = os.getenv("FI_EMBEDDED_TEMPORAL_WORKER", "").strip().lower()
     if embedded_worker in ("1", "true", "yes", "on"):
@@ -88,6 +91,10 @@ def get_renderer():
 def configure_structlog(cache_logger_on_first_use: bool = True):
     """Configure structlog with proper processors."""
     install_websocket_redaction()
+    # Also install the checkout redaction at every configured log sink's final
+    # output (tfc.logging.checkout), so any process using this configuration
+    # is covered.
+    install_checkout_filters()
     structlog.configure(
         processors=get_processors()
         + [
@@ -110,6 +117,9 @@ def get_logging_config(base_dir: str) -> dict:
         Django LOGGING dict
     """
     install_websocket_redaction()
+    # Protect stdlib-only users of this configuration too: every stream and
+    # file handler sanitizes checkout paths in the text it finally writes.
+    install_checkout_filters()
     log_level = os.getenv("LOG_LEVEL", "INFO")
     # stdout, where every service's logs are collected. LOG_STREAM=stderr is for
     # a one-off manage.py command whose stdout is its output (./bin/dev manage).
@@ -147,6 +157,7 @@ def get_logging_config(base_dir: str) -> dict:
         scrub_ws_event,
         add_otel_context_from_record,  # Reads from LogRecord AND current span
         drop_user_email,
+        redact_clickhouse_query_sql,
     ]
 
     config = {

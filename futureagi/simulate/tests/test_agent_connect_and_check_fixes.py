@@ -711,3 +711,181 @@ class TestFailedVersionReuseAndReconnectValidation:
         assert result["runnable"] is False
         assert result["blocked_code"] == "all_cases_blocked"
         assert result["held_back"] == 1
+
+
+class TestGithub413RemedyCopy:
+    def test_acquire_source_archive_github_413_advises_uploading_agent_folder(
+        self, monkeypatch, settings
+    ):
+        from simulate.services.hosted_harness_gateway import acquire_source_archive
+
+        settings.ALK_HOSTED_SOURCE_MAX_BYTES = 10
+
+        def fake_checkout(_repo, _ref, dest, _token):
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "agent.py").write_text("print('hello world')\n", encoding="utf-8")
+
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.github_checkout", fake_checkout
+        )
+        monkeypatch.setattr(
+            "simulate.services.hosted_harness_gateway.subprocess.run",
+            lambda *_a, **_k: SimpleNamespace(returncode=0, stdout="a" * 40 + "\n"),
+        )
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            acquire_source_archive(
+                uuid.uuid4(),
+                uuid.uuid4(),
+                {"kind": "github", "repository": "acme/monorepo", "ref": "main"},
+                label="test-413",
+            )
+
+        exc = exc_info.value
+        assert exc.code == "source_archive_too_large"
+        assert exc.status_code == 413
+        assert "github repository" in exc.message.lower()
+        assert "agent's folder" in exc.message.lower()
+        assert "from the upload" not in exc.message.lower()
+        assert "compressed source exceeds" not in exc.message.lower()
+
+    def test_store_source_archive_413_preserves_archive_upload_message(self, settings):
+        import io
+
+        from simulate.services.hosted_harness_gateway import store_source_archive
+
+        settings.ALK_HOSTED_SOURCE_MAX_BYTES = 10
+        org = SimpleNamespace(id=uuid.uuid4())
+
+        with pytest.raises(HostedHarnessError) as exc_info:
+            store_source_archive(
+                org,
+                [io.BytesIO(b"print('hello world')\n")],
+                ["agent.py"],
+                "my-agent",
+            )
+
+        exc = exc_info.value
+        assert exc.code == "source_archive_too_large"
+        assert exc.status_code == 413
+        assert exc.message == "compressed source exceeds the hosted source limit"
+
+    def test_preflight_checks_github_413_uses_github_fix_hint_and_archive_keeps_existing(
+        self, monkeypatch
+    ):
+        from simulate.services.harness_provider import (
+            _preflight_checks,
+            run_preflight_checks,
+        )
+
+        github_err = HostedHarnessError(
+            "source_archive_too_large",
+            "The GitHub repository exceeds the hosted source size limit."
+            " Upload only the agent's folder as an archive.",
+            status_code=413,
+        )
+        archive_err = HostedHarnessError(
+            "source_archive_too_large",
+            "compressed source exceeds the hosted source limit",
+            status_code=413,
+        )
+
+        github_source = next(
+            c
+            for c in _preflight_checks("github", github_err, 0, [], [], [])
+            if c["id"] == "source"
+        )
+        assert github_source["status"] == "failed"
+        assert github_source["detail"] == github_err.message
+        assert "agent's folder" in github_source["fix"].lower()
+        assert "from the upload" not in github_source["fix"].lower()
+
+        archive_source = next(
+            c
+            for c in _preflight_checks("archive", archive_err, 0, [], [], [])
+            if c["id"] == "source"
+        )
+        assert archive_source["status"] == "failed"
+        assert archive_source["detail"] == archive_err.message
+        assert (
+            archive_source["fix"]
+            == "Remove dependencies, build output and recordings from the upload"
+        )
+
+        # End-to-end through run_preflight_checks when GitHub acquisition raises 413.
+        monkeypatch.setattr(
+            "simulate.services.harness_provider._source_inspection_enabled",
+            lambda: True,
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_provider._acquire_preflight_source_archive",
+            lambda *_a, **_k: (_ for _ in ()).throw(github_err),
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_provider._scan_required_env_spec",
+            lambda *_a, **_k: ([], []),
+        )
+        monkeypatch.setattr(
+            "simulate.services.harness_provider._preflight_credential_probe",
+            lambda *_a, **_k: [],
+        )
+        checks, _readiness, _probe, source_error, _analysis = run_preflight_checks(
+            SimpleNamespace(id=uuid.uuid4()),
+            {
+                "source": {
+                    "kind": "github",
+                    "repository": "acme/monorepo",
+                    "ref": "main",
+                    "subfolder": "agents/livekit",
+                },
+                "agent": {"connector": "auto", "config": {}, "secret_refs": {}},
+            },
+            workspace_id=uuid.uuid4(),
+        )
+        assert source_error is github_err
+        source_check = next(c for c in checks if c["id"] == "source")
+        assert source_check["status"] == "failed"
+        assert "github repository" in source_check["detail"].lower()
+        assert "agent's folder" in source_check["fix"].lower()
+        assert "from the upload" not in source_check["fix"].lower()
+
+    def test_check_failure_and_preflight_failure_message_split_github_vs_archive_413(
+        self,
+    ):
+        report = {"error": "source_archive_too_large", "checks": []}
+
+        github_runtime = HarnessAgentVersionRuntime(
+            source_kind=HarnessAgentVersionRuntime.SourceKind.GITHUB,
+            preflight_status=Status.FAILED,
+            preflight_report=report,
+        )
+        github_failure = check_failure(github_runtime)
+        assert github_failure is not None
+        assert github_failure["code"] == "source_archive_too_large"
+        assert github_failure["retryable"] is False
+        assert "github repository" in github_failure["message"].lower()
+        assert "agent's folder" in github_failure["message"].lower()
+        assert "from the upload" not in github_failure["message"].lower()
+        assert (
+            preflight_failure_message(report, source_kind="github")
+            == github_failure["message"]
+        )
+
+        archive_runtime = HarnessAgentVersionRuntime(
+            source_kind=HarnessAgentVersionRuntime.SourceKind.ARCHIVE,
+            preflight_status=Status.FAILED,
+            preflight_report=report,
+        )
+        archive_failure = check_failure(archive_runtime)
+        assert archive_failure is not None
+        assert archive_failure["code"] == "source_archive_too_large"
+        assert archive_failure["retryable"] is False
+        assert archive_failure["message"] == (
+            "The uploaded project archive is too large. Remove dependencies, build"
+            " output, and recordings from the upload."
+        )
+        assert (
+            preflight_failure_message(report, source_kind="archive")
+            == archive_failure["message"]
+        )
+        assert preflight_failure_message(report) == archive_failure["message"]

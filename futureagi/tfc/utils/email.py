@@ -9,8 +9,11 @@ import structlog
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
 from django.core.mail.backends.console import EmailBackend as ConsoleEmailBackend
+from django.core.mail.backends.dummy import EmailBackend as DummyEmailBackend
+from django.core.mail.backends.filebased import EmailBackend as FilebasedEmailBackend
 from django.template.loader import render_to_string
 from django.utils.html import strip_tags
+from django.utils.module_loading import import_string
 
 from tfc.ee_loader import is_cloud_env
 
@@ -29,7 +32,13 @@ _UNDELIVERED_BACKENDS = frozenset(
     {
         _CONSOLE_BACKEND,
         "django.core.mail.backends.dummy.EmailBackend",
+        "django.core.mail.backends.filebased.EmailBackend",
     }
+)
+_UNDELIVERED_BACKEND_CLASSES = (
+    ConsoleEmailBackend,
+    DummyEmailBackend,
+    FilebasedEmailBackend,
 )
 logger = structlog.get_logger(__name__)
 _WHITESPACE_RE = re.compile(r"\n[ \t]*\n[ \t]*\n+")
@@ -123,9 +132,24 @@ def _html_to_text(html_body):
 
 
 def email_delivery_configured() -> bool:
-    """Whether a sent email reaches its recipient."""
+    """Whether a sent email reaches its recipient.
+
+    Empty, unimportable, and non-delivering backends (console, dummy,
+    filebased) — including custom subclasses of those backends — return False.
+    Operators declaring a delivering custom backend should subclass
+    ``django.core.mail.backends.base.BaseEmailBackend`` or a real transport
+    backend such as SMTP or Anymail.
+    """
     backend = (getattr(settings, "EMAIL_BACKEND", "") or "").strip()
-    return bool(backend) and backend not in _UNDELIVERED_BACKENDS
+    if not backend or backend in _UNDELIVERED_BACKENDS:
+        return False
+    try:
+        backend_cls = import_string(backend)
+    except ImportError:
+        return False
+    if not isinstance(backend_cls, type):
+        return False
+    return not issubclass(backend_cls, _UNDELIVERED_BACKEND_CLASSES)
 
 
 def redact_email_address(address: str) -> str:
