@@ -247,7 +247,9 @@ def _create_async_eval_row(
         if workspace_unpinned:
             trace_data["workspace_unpinned"] = True
 
-    _org = get_current_organization() or user.organization
+    _org = get_current_organization()
+    if _org is None:
+        raise ValueError("A request organization is required for async evaluation.")
     evaluation = Evaluation.objects.create(
         user=user,
         organization=_org,
