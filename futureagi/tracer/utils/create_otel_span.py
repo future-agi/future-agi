@@ -336,14 +336,13 @@ def _redaction_settings(
 ) -> dict[str, bool]:
     """Whether each project name of *span_dicts* redacts; empty when none of them
     names a project."""
-    # A project is identified as conversion resolves it: by name, project type and
-    # the request's workspace.
+    # The setting is read per name in the request's workspace, across project
+    # types: any project with the name and redaction on redacts it.
     projects: set[tuple[str, str | None]] = set()
     for span in span_dicts:
         name = _project_name(span)
         if name:
-            # Conversion stores a span with a non-text type under "experiment",
-            # as the lookup does for None; a list or dict could not be hashed.
+            # A list or dict type could not be hashed; the type does not decide.
             kind: object = span.get("project_type")
             projects.add((name, kind if isinstance(kind, str) else None))
     if not projects:
@@ -791,6 +790,17 @@ def _scrub_event(entry: object, cache: ScrubCache | None = None) -> object:
     }
 
 
+def _scrub_call_logs_attribute(attributes: dict) -> dict:
+    """Scrub Vapi ``call_logs`` in *attributes* using the voice-call rules."""
+    if "call_logs" not in attributes or attributes["call_logs"] is None:
+        return attributes
+    from tracer.utils.observability_provider import scrub_call_logs
+
+    updated = dict(attributes)
+    updated["call_logs"] = scrub_call_logs(attributes["call_logs"])
+    return updated
+
+
 def _scrub_row_field(
     field: str,
     value: object,
@@ -823,7 +833,8 @@ def _scrub_row_field(
             # The adapter keys the OTLP path scrubs too (``_scrub_adapter_content``),
             # and the end user's ids and the links' span ids, as the OTLP paths
             # scrub them.
-            return _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            scrubbed = _scrub_keyed_ids(_scrub_adapter_keys(view[key]), sign)
+            return _scrub_call_logs_attribute(scrubbed)
         if field == "resource_attributes":
             return _scrub_end_user_ids(_scrub_adapter_keys(view[key]), sign)
         return view[key]
@@ -831,7 +842,7 @@ def _scrub_row_field(
         # The legacy copy of the attributes, which reads fall back to: the same
         # rules as span_attributes.
         scrubbed = _scrub_adapter_keys(scrub_span_attributes(value, strict=True))
-        return _scrub_keyed_ids(scrubbed, sign)
+        return _scrub_call_logs_attribute(_scrub_keyed_ids(scrubbed, sign))
     return _scrub_whole(field, value, cache)
 
 

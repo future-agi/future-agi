@@ -3628,6 +3628,15 @@ class AddExperimentEvalView(APIView):
                 raw_config.get("mapping") if isinstance(raw_config, dict) else None
             )
             logger.info("experiment_eval_config", config=raw_config)
+            # The experiment's Add evaluations drawer maps the source dataset's
+            # columns. As experiment create and update do, point each one the
+            # snapshot copied at its copy; ids with no copy are still refused.
+            if experiment.snapshot_dataset_id and isinstance(raw_mapping, dict):
+                raw_mapping = _translate_eval_mapping(
+                    raw_mapping,
+                    _build_column_mapping_from_snapshot(experiment.snapshot_dataset),
+                )
+                raw_config = {**raw_config, "mapping": raw_mapping}
             try:
                 _validate_experiment_eval_mapping_columns(
                     raw_mapping,

@@ -2,6 +2,7 @@ from functools import partial
 
 from django.contrib import admin
 from django.db import transaction
+from django.utils import timezone
 
 from agentcc.models import (
     AgentccAPIKey,
@@ -59,34 +60,32 @@ class AgentccAPIKeyAdmin(admin.ModelAdmin):
                 )
             )
 
-    def delete_model(self, request, obj):
-        key_pk = obj.pk
-        gateway_key_id = obj.gateway_key_id
-        super().delete_model(request, obj)
-        if gateway_key_id:
+    def _soft_delete_key(self, obj: AgentccAPIKey) -> None:
+        """Revoke and soft-delete ``obj`` locally; the gateway hears after commit.
+
+        The row is kept (REVOKED, deleted) so the key stays out of gateway
+        bulk sync even when the gateway cannot be reached right now.
+        """
+        obj.status = AgentccAPIKey.REVOKED
+        obj.deleted = True
+        if obj.deleted_at is None:
+            obj.deleted_at = timezone.now()
+        obj.save(update_fields=["status", "deleted", "deleted_at", "updated_at"])
+        if obj.gateway_key_id:
             transaction.on_commit(
                 partial(
                     auth_bridge.notify_gateway_key_change,
-                    key_pk=key_pk,
-                    gateway_key_id=gateway_key_id,
+                    key_pk=obj.pk,
+                    gateway_key_id=obj.gateway_key_id,
                 )
             )
 
+    def delete_model(self, request, obj):
+        self._soft_delete_key(obj)
+
     def delete_queryset(self, request, queryset):
-        targets = [
-            (key_pk, gateway_key_id)
-            for key_pk, gateway_key_id in queryset.values_list("pk", "gateway_key_id")
-            if gateway_key_id
-        ]
-        super().delete_queryset(request, queryset)
-        for key_pk, gateway_key_id in targets:
-            transaction.on_commit(
-                partial(
-                    auth_bridge.notify_gateway_key_change,
-                    key_pk=key_pk,
-                    gateway_key_id=gateway_key_id,
-                )
-            )
+        for obj in queryset:
+            self._soft_delete_key(obj)
 
 
 @admin.register(AgentccRequestLog)
