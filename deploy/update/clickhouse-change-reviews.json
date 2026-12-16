@@ -696,8 +696,8 @@
     },
     {
       "path": "deploy/standalone/bin/bootstrap.py",
-      "before_sha256": "473950a5fe018504ccdac4b96fb9623c783b64e3dec1f37628aadc3aeee43246",
-      "after_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
+      "before_sha256": "9c37e204e75cd6643993878bb8cfc84ca4e71149910f21627a5bf524df7c670f",
+      "after_sha256": "e086236dfa7edb925309b5824933e56dfa3eb2300872033dd2b1d73abe4a73f5",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -725,8 +725,8 @@
           "clickhouse:derived_metric_snapshot_buckets",
           "clickhouse:schema_versions"
         ],
-        "mitigation": "No ClickHouse schema or step change. Only adds _handoff_logs_to_appuser() before touching READY (chmod 0644) so standalone api/worker running as appuser can append to tfc/logs/*.log after root bootstrap. Rollback: revert file.",
-        "review": "https://github.com/future-agi/future-agi/pull/4309#discussion_r4657946974",
+        "mitigation": "No ClickHouse schema or step change. Only the boot banner's Traces row text: it names FI_TRACES_URL (the SDKs' trace collector variable) instead of FI_BASE_URL. Rollback: revert the line.",
+        "review": "https://github.com/future-agi/future-agi/pull/10570#discussion_r4925588609",
         "reviewer": "nik13",
         "large_volume_rehearsal": true
       }
