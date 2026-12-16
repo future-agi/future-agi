@@ -33,6 +33,26 @@ urlpatterns = [
         "usage/v2/usage-workspace-breakdown/",
         CloudBillingFixtureUsageView.as_view(kind="workspace_breakdown"),
     ),
+    path(
+        "usage/v2/billing-overview/",
+        CloudBillingFixtureUsageView.as_view(kind="billing_overview"),
+    ),
+    path(
+        "usage/v2/budgets/",
+        CloudBillingFixtureUsageView.as_view(kind="budgets"),
+    ),
+    path(
+        "usage/v2/invoices/",
+        CloudBillingFixtureUsageView.as_view(kind="invoices"),
+    ),
+    path(
+        "usage/v2/payment-methods/",
+        CloudBillingFixtureUsageView.as_view(kind="payment_methods"),
+    ),
+    path(
+        "usage/v2/plans-and-addons/",
+        CloudBillingFixtureUsageView.as_view(kind="plans_and_addons"),
+    ),
     *product_urlpatterns,
     path("accounts/e2e/clean-signup/", clean_signup),
     path("sdk/e2e/legacy-eval/", E2ELegacyEvalView.as_view()),

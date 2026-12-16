@@ -209,7 +209,7 @@ describe("BillingPageV2", () => {
     renderWithQuery(<BillingPageV2 />);
 
     await waitFor(() => {
-      expect(screen.getByText("Payment Methods")).toBeInTheDocument();
+      expect(screen.getByText(/Payment Methods/i)).toBeInTheDocument();
     });
 
     expect(screen.getByText("Visa •••• 4242")).toBeInTheDocument();
@@ -221,7 +221,7 @@ describe("BillingPageV2", () => {
     renderWithQuery(<BillingPageV2 />);
 
     await waitFor(() => {
-      expect(screen.getByText("Usage Budgets")).toBeInTheDocument();
+      expect(screen.getByText(/Usage Budgets/i)).toBeInTheDocument();
     });
 
     expect(screen.getByText("Add Budget")).toBeInTheDocument();

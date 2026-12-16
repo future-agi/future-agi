@@ -2,6 +2,7 @@
 
 import json
 from contextvars import ContextVar
+from typing import ClassVar
 
 from accounts.views.signup import user_signup
 from django.db.models.query import QuerySet
@@ -118,8 +119,8 @@ class CloudBillingFixtureUsageView(APIView):
     browser identity so Settings -> Usage & Billing renders the real SimulationRunLimitCard
     without cloud-overlay endpoints. Ordinary callers still receive 404."""
 
-    authentication_classes = []
-    permission_classes = []
+    authentication_classes: ClassVar[tuple] = ()
+    permission_classes: ClassVar[tuple] = ()
     kind = "overview"
 
     def get(self, request, *args, **kwargs):
@@ -131,6 +132,25 @@ class CloudBillingFixtureUsageView(APIView):
             return Response({"result": {"series": []}})
         if self.kind == "workspace_breakdown":
             return Response({"result": {"workspaces": []}})
+        if self.kind == "billing_overview":
+            return Response(
+                {
+                    "result": {
+                        "plan": "payg",
+                        "period": "2026-12",
+                        "total": 0.76,
+                        "line_items": [],
+                    }
+                }
+            )
+        if self.kind == "budgets":
+            return Response({"result": {"budgets": []}})
+        if self.kind == "invoices":
+            return Response({"result": {"invoices": []}})
+        if self.kind == "payment_methods":
+            return Response({"result": []})
+        if self.kind == "plans_and_addons":
+            return Response({"result": {"billing_interval": "monthly"}})
         return Response(
             {
                 "result": {
