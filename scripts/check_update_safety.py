@@ -1315,7 +1315,11 @@ def operation_risks(
         except Exception as exc:
             raise GateError(f"{app}.{model}.{operation.name}: cannot resolve historical backend column constraint; "
                             "update the migration/field implementation and scripts/check_update_safety.py") from exc
-        if not state_only and migrates_on_postgres(rendered.model._meta):
+        if (
+            not state_only
+            and getattr(rendered, "model", None) is not None
+            and migrates_on_postgres(rendered.model._meta)
+        ):
             # Adding an implicit join creates a table; an ordinary FK is inline.
             constraints = fk_constraints((rendered,))
             if rendered.many_to_many:
@@ -1399,10 +1403,16 @@ def operation_risks(
 
 
 def migration_entry(loader, key, migration, replay_cache=None):
-    from django.db import migrations
     from django.db.migrations.state import ProjectState
 
+    try:
+        from django.db import migrations
+    except ImportError:
+        migrations = None
+
     def drops_storage(operation):
+        if migrations is None:
+            return False
         if isinstance(operation, migrations.SeparateDatabaseAndState):
             return any(map(drops_storage, operation.database_operations))
         return isinstance(operation, (migrations.RemoveField, migrations.DeleteModel))
