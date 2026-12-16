@@ -689,9 +689,12 @@ Trend.propTypes = {
 };
 
 // One narrow bar a day, spread across the card.
-function DayBars({ days, color, label }) {
+function DayBars({ days, color, label, marker = null }) {
   const top = Math.max(1, ...days.map((d) => d.value));
   const width = `min(24px, ${100 / (2 * days.length)}%)`;
+  // A release the card's topic shipped on one of its days: a dashed line
+  // just before that day's bar, as the design's card bars draw it.
+  const release = marker?.release ? marker : null;
   return (
     <Stack
       direction="row"
@@ -702,17 +705,30 @@ function DayBars({ days, color, label }) {
       sx={{ height: 30, width: "100%" }}
     >
       {days.map((d) => (
-        <Box
-          key={d.date}
-          title={`${shortDay(d.date)} · ${d.value}`}
-          sx={{
-            width,
-            flexShrink: 0,
-            bgcolor: color,
-            borderRadius: "2px 2px 0 0",
-            height: `${(100 * d.value) / top}%`,
-          }}
-        />
+        <React.Fragment key={d.date}>
+          {release && release.date === d.date && (
+            <Box
+              data-testid="card-release"
+              title={`${release.label} · ${shortDay(d.date)}`}
+              sx={{
+                alignSelf: "stretch",
+                flexShrink: 0,
+                borderLeft: "1px dashed",
+                borderColor: "text.tertiary",
+              }}
+            />
+          )}
+          <Box
+            title={`${shortDay(d.date)} · ${d.value}`}
+            sx={{
+              width,
+              flexShrink: 0,
+              bgcolor: color,
+              borderRadius: "2px 2px 0 0",
+              height: `${(100 * d.value) / top}%`,
+            }}
+          />
+        </React.Fragment>
       ))}
     </Stack>
   );
@@ -721,6 +737,8 @@ DayBars.propTypes = {
   days: PropTypes.array.isRequired,
   color: PropTypes.string.isRequired,
   label: PropTypes.string,
+  /** The card's release: `{ date, label, release }`; drawn when `release`. */
+  marker: PropTypes.object,
 };
 
 // A card's ⋯ menu. It sits beside the card's button, never inside it, so
@@ -825,6 +843,7 @@ function Side({ topic, measure, volume, onOpen, units }) {
         days={seen}
         color={barColor}
         label={`${capital(units.many)} a day: ${seen.map((d) => formatCount(d.value)).join(", ")}`}
+        marker={topic.marker}
       />
     );
   } else if (unmet) {
@@ -842,7 +861,7 @@ function Side({ topic, measure, volume, onOpen, units }) {
   if (!chart && !fresh)
     chart =
       counted && values.length > 1 ? (
-        <DayBars days={values} color={barColor} />
+        <DayBars days={values} color={barColor} marker={topic.marker} />
       ) : topic.basic &&
         measure.id === "error_share" &&
         Number.isFinite(topic.measure.value) ? (

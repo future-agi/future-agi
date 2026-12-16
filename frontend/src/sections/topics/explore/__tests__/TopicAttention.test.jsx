@@ -329,6 +329,36 @@ describe("Worth your attention on live Topics", () => {
     ).toBeNull();
   });
 
+  it("draws the release a side card's topic shipped on, before that day's bar", () => {
+    const shipped = {
+      ...cancel,
+      marker: { date: "2026-11-27", label: "Prompt v2.4", release: true },
+    };
+    renderCards({
+      topics: [refund, shipped, address],
+      ranked: [refund, shipped, address],
+    });
+    const card = screen.getByRole("button", {
+      name: "Open topic: Cancel subscription",
+    });
+    const line = within(card).getByTestId("card-release");
+    const day = shortDay("2026-11-27");
+    expect(line).toHaveAttribute("title", `Prompt v2.4 · ${day}`);
+    expect(line.nextSibling).toHaveAttribute("title", `${day} · 1180`);
+  });
+
+  it("draws no line for a version only first seen in a sample", () => {
+    const seen = {
+      ...cancel,
+      marker: { date: "2026-11-27", label: "v2.4", release: false },
+    };
+    renderCards({
+      topics: [refund, seen, address],
+      ranked: [refund, seen, address],
+    });
+    expect(screen.queryByTestId("card-release")).toBeNull();
+  });
+
   it("shows a missing tool as its resolution with a calm outcome bar", () => {
     const { onOpen } = renderCards();
     const card = screen.getByRole("button", {
