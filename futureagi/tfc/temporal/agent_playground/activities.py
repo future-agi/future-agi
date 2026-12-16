@@ -883,15 +883,29 @@ def _refuse_module_node(parent_graph_execution_id: str, module_node_id: str) -> 
             )
             .exists()
         )
+        now = timezone.now()
         if parent_live:
             NodeExecution.no_workspace_objects.update_or_create(
                 graph_execution_id=UUID(parent_graph_execution_id),
                 node_id=UUID(module_node_id),
                 defaults={
                     "status": NodeExecutionStatus.FAILED,
-                    "completed_at": timezone.now(),
+                    "completed_at": now,
                     "error_message": REFERENCE_NOT_FOUND_MESSAGE,
                 },
+            )
+        else:
+            # Mark any pre-existing NodeExecution FAILED and soft-deleted without
+            # creating a new live row on an already-deleted parent execution.
+            NodeExecution.all_objects.using("default").filter(
+                graph_execution_id=UUID(parent_graph_execution_id),
+                node_id=UUID(module_node_id),
+            ).update(
+                status=NodeExecutionStatus.FAILED,
+                completed_at=now,
+                error_message=REFERENCE_NOT_FOUND_MESSAGE,
+                deleted=True,
+                deleted_at=now,
             )
     activity.logger.warning(f"Module link refused: module_node={module_node_id}")
     return _module_refusal(module_node_id)
