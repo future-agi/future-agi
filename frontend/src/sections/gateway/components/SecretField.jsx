@@ -58,7 +58,7 @@ const SecretField = ({
                 size="small"
                 onClick={() => onChange("")}
                 disabled={disabled}
-                sx={{ py: 0, height: 22 }}
+                sx={{ py: 0 }}
               >
                 Replace
               </Button>
@@ -69,7 +69,7 @@ const SecretField = ({
                   color="error"
                   onClick={() => onChange(null)}
                   disabled={disabled}
-                  sx={{ py: 0, height: 22 }}
+                  sx={{ py: 0 }}
                 >
                   Remove
                 </Button>
