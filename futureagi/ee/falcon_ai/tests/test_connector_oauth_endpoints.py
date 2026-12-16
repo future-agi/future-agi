@@ -224,6 +224,15 @@ class TestAuthenticateView:
         connector = self._connector(user, workspace, server_url=url, auth_type="none")
         log = Mock()
         monkeypatch.setattr("ee.falcon_ai.views_connectors.logger", log)
+        monkeypatch.setattr(
+            outbound,
+            "pinned_client",
+            lambda timeout, **kwargs: outbound.client(timeout),
+        )
+        monkeypatch.setattr(
+            "ee.falcon_ai.views_connectors.check_connector_call_address",
+            lambda _url: None,
+        )
 
         response = self._authenticate(auth_client, connector)
 

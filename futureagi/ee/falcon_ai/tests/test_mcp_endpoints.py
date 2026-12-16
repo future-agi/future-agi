@@ -68,20 +68,27 @@ def test_discover_tools_at_keyed_mcp_endpoint(monkeypatch):
     )
     log = Mock()
     monkeypatch.setattr(mcp_proxy, "logger", log)
+    saved = Mock(
+        side_effect=lambda conn, updates, **_kw: [
+            setattr(conn, k, v) for k, v in updates.items()
+        ]
+    )
+    monkeypatch.setattr(mcp_proxy, "save_connector", saved)
     connector = SimpleNamespace(
         server_url=ORIGIN + "/sse?api_key=dummy",
         transport="sse",
         name="Docs",
         auth_type="none",
-        save_if_target_unchanged=Mock(return_value=True),
+        discovered_tools=[],
     )
-    loaded_target = (connector.server_url, connector.transport)
 
     result = MCPConnectorProxy().discover_tools_sync(connector)
 
     assert result == {"success": True, "count": 1, "tools": tools}
     assert connector.discovered_tools == tools
-    assert connector.save_if_target_unchanged.call_args.args[0] == loaded_target
+    saved.assert_called_once()
+    assert saved.call_args.args[0] is connector
+    assert saved.call_args.args[1]["discovered_tools"] == tools
     log.debug.assert_called_once_with(
         "mcp_endpoint_success", url=ORIGIN + "/mcp", connector="Docs"
     )

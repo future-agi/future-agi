@@ -653,7 +653,10 @@ class MCPConnectorProxy:
             if isinstance(last_error, NotAConnectorAnswer):
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
-            data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+            try:
+                data = self._legacy_sse_exchange(connector, payload, headers, timeout)
+            except Exception as e:
+                raise _safe_endpoint_error(e) from None
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
         # addresses is told as such when no address answered as a connector.
@@ -849,9 +852,12 @@ class MCPConnectorProxy:
                 outside_the_protocol = last_error
         if self._legacy_sse_applies(connector, last_error):
             # The legacy exchange is blocking; run it off the event loop.
-            data = await asyncio.to_thread(
-                self._legacy_sse_exchange, connector, payload, headers, timeout
-            )
+            try:
+                data = await asyncio.to_thread(
+                    self._legacy_sse_exchange, connector, payload, headers, timeout
+                )
+            except Exception as e:
+                raise _safe_endpoint_error(e) from None
             return connector.server_url, data
         # A server that answered outside the connector protocol at one of the
         # addresses is told as such when no address answered as a connector.
