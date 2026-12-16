@@ -22,7 +22,9 @@ def has_encrypted_prefix(value: Any) -> bool:
     return isinstance(value, str) and value.startswith(ENCRYPTED_PREFIX)
 
 
-def _decode_legacy_salted(value: str) -> tuple[bool, str | None]:
+def _decode_legacy_salted(
+    value: str, *, allow_unsalted_fallback: bool = False
+) -> tuple[bool, str | None]:
     if not value:
         return False, None
     try:
@@ -36,6 +38,8 @@ def _decode_legacy_salted(value: str) -> tuple[bool, str | None]:
         except UnicodeDecodeError:
             logger.warning("model_hub_legacy_credential_decode_failed")
             return True, None
+    if not allow_unsalted_fallback:
+        return False, None
     # Fallback matching dev's legacy reader for rows salted under an earlier
     # SECRET_KEY: base64-decode, drop the 16-byte salt prefix, and decode UTF-8.
     if len(decoded) <= 16:
@@ -172,7 +176,7 @@ def decrypt_credential_value(value: Any, *, model_label: str = "") -> str | None
     if has_encrypted_prefix(value):
         ok, plain = _decrypt_fernet(value, model_label, log=True)
         return plain if ok else None
-    matched, plain = _decode_legacy_salted(value)
+    matched, plain = _decode_legacy_salted(value, allow_unsalted_fallback=True)
     return plain if matched else value
 
 
@@ -205,7 +209,7 @@ def seal_credential_value(
         # Preserve readable legacy rows on metadata-only saves when no persistent
         # key is configured so restarts never strand existing credentials.
         return value, decrypt_credential_value(value, model_label=model_label)
-    matched, plain = _decode_legacy_salted(value)
+    matched, plain = _decode_legacy_salted(value, allow_unsalted_fallback=unchanged)
     if matched:
         if plain is None:
             return value, None
@@ -348,7 +352,9 @@ def backfill_provider_credentials(
             )
             updates: dict[str, Any] = {}
             if cur and tf and _needs_enc(cur.get(tf)):
-                ct, plain = seal_credential_value(cur[tf], model_label=label)
+                ct, plain = seal_credential_value(
+                    cur[tf], loaded_value=cur[tf], model_label=label
+                )
                 if isinstance(ct, str) and has_encrypted_prefix(ct):
                     ok, rt = _decrypt_fernet(ct, label, log=False)
                     if not ok or rt != plain:

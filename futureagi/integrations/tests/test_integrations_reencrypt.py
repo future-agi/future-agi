@@ -1214,6 +1214,7 @@ class TestEncryptedTokenFieldReencrypt:
         monkeypatch.setattr(reencrypt, "discover_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
         monkeypatch.setattr(
             reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
         )
@@ -1301,6 +1302,7 @@ class TestEncryptedTokenFieldReencrypt:
         monkeypatch.setattr(reencrypt, "discover_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "discover_delivery_columns", lambda: ())
         monkeypatch.setattr(reencrypt, "JSON_KEY_COLUMNS", ())
+        monkeypatch.setattr(reencrypt, "ENC_JSON_COLUMNS", ())
         monkeypatch.setattr(
             reencrypt, "TOKEN_COLUMNS", ((AgentDefinition, ("api_key",)),)
         )

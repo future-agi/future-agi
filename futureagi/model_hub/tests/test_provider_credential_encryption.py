@@ -961,3 +961,136 @@ def test_reconcile_model_hub_credentials_skips_when_no_key_in_non_local_env(
     assert CustomAIModel.objects.get(id=cm.id).actual_json == {
         "api_key": "cm-rec-nokey"
     }
+
+
+def test_caller_supplied_base64_credentials_saved_without_16_byte_truncation(
+    auth_client, ctx, monkeypatch
+):
+    from tfc.middleware.workspace_context import restored_workspace_context
+
+    org, ws, user = ctx
+    auth_client.force_authenticate(user=user)
+    auth_client.set_workspace(ws)
+    with restored_workspace_context(workspace=ws, organization=org):
+        _run_caller_supplied_base64_assertions(auth_client, ctx, monkeypatch)
+
+
+def _run_caller_supplied_base64_assertions(auth_client, ctx, monkeypatch):
+    monkeypatch.setattr(
+        "model_hub.views.custom_model.validate_model_working", lambda **kw: "ok"
+    )
+
+    # Distinct valid base64 strings (>16 decoded UTF-8 bytes, 24-52 chars)
+    b64_24 = base64.b64encode(b"abcdefghijklmnopqr").decode("ascii")
+    b64_40 = base64.b64encode(b"user12345678901234:pass567890").decode("ascii")
+    b64_52 = base64.b64encode(b"es-id-9876543210:es-secret-abcdef123456").decode(
+        "ascii"
+    )
+    b64_nested = base64.b64encode(b"nested-token-0123456789abcdef").decode("ascii")
+    b64_api_ep = base64.b64encode(b"api-ak-1234567890:secret-token-xyz").decode("ascii")
+    b64_sec_ep = base64.b64encode(b"api-sec-1234567890:secret-value-xyz").decode(
+        "ascii"
+    )
+    b64_cm_ep = base64.b64encode(b"api-cm-1234567890:secret-custom-xyz").decode("ascii")
+    b64_az_ep = base64.b64encode(b"api-az-1234567890:secret-azure-xyz").decode("ascii")
+
+    # 1. ORM create across all 4 columns (including nested dict/list leaves)
+    ak_orm = _ak(ctx, "openai", key=b64_24)
+    ak_cfg_orm = _ak(
+        ctx,
+        "azure",
+        config_json={
+            "api_key": b64_40,
+            "api_base": "https://orm.openai.azure.example",
+            "nested": {"headers": [b64_nested], "retries": 2},
+        },
+    )
+    sec_orm = _sec(ctx, "B64OrmSecret", secret_type=SecretType.TOKEN, key=b64_52)
+    cm_orm = _cm(
+        ctx,
+        "b64-orm-cm",
+        "azure",
+        key_config={
+            "api_key": b64_40,
+            "api_base": "https://cm.openai.azure.example",
+            "nested": [{"token": b64_nested}],
+        },
+    )
+
+    assert _raw("model_hub_apikey", "key", ak_orm.id).startswith(ENCRYPTED_PREFIX)
+    assert ApiKey.objects.get(id=ak_orm.id).actual_key == b64_24
+    assert ApiKey.objects.get(id=ak_cfg_orm.id).actual_json == {
+        "api_key": b64_40,
+        "api_base": "https://orm.openai.azure.example",
+        "nested": {"headers": [b64_nested], "retries": 2},
+    }
+    assert SecretModel.objects.get(id=sec_orm.id).actual_key == b64_52
+    assert CustomAIModel.objects.get(id=cm_orm.id).actual_json == {
+        "api_key": b64_40,
+        "api_base": "https://cm.openai.azure.example",
+        "nested": [{"token": b64_nested}],
+    }
+
+    # ORM update with a new base64 credential also preserves exact bytes.
+    ak_orm.key = b64_52
+    ak_orm.save()
+    assert ApiKey.objects.get(id=ak_orm.id).actual_key == b64_52
+
+    # 2. HTTP endpoints: POST /model-hub/api-keys/, /model-hub/secrets/, /model-hub/custom_models/create/
+    ak_resp = auth_client.post(
+        "/model-hub/api-keys/",
+        {"provider": "anthropic", "key": b64_api_ep},
+        format="json",
+    )
+    assert ak_resp.status_code == http_status.HTTP_200_OK
+    ak_ep_id = ak_resp.json()["result"]["id"]
+    assert _raw("model_hub_apikey", "key", ak_ep_id).startswith(ENCRYPTED_PREFIX)
+    assert ApiKey.objects.get(id=ak_ep_id).actual_key == b64_api_ep
+
+    az_resp = auth_client.post(
+        "/model-hub/api-keys/",
+        {
+            "provider": "azure",
+            "config_json": {
+                "api_key": b64_az_ep,
+                "api_base": "https://ep.openai.azure.com",
+                "api_version": "2024-02-01",
+            },
+        },
+        format="json",
+    )
+    assert az_resp.status_code == http_status.HTTP_200_OK
+    az_ep_id = az_resp.json()["result"]["id"]
+    assert ApiKey.objects.get(id=az_ep_id).actual_json["api_key"] == b64_az_ep
+
+    sec_resp = auth_client.post(
+        "/model-hub/secrets/",
+        {
+            "name": "B64ApiSecret",
+            "secret_type": SecretType.TOKEN,
+            "key": b64_sec_ep,
+        },
+        format="json",
+    )
+    assert sec_resp.status_code == http_status.HTTP_201_CREATED
+    sec_ep_id = sec_resp.json()["id"]
+    assert _raw("secrets", "key", sec_ep_id).startswith(ENCRYPTED_PREFIX)
+    assert SecretModel.objects.get(id=sec_ep_id).actual_key == b64_sec_ep
+
+    cm_resp = auth_client.post(
+        "/model-hub/custom_models/create/",
+        {
+            "model_provider": "openai",
+            "model_name": "gpt-4o-mini",
+            "input_token_cost": 0.1,
+            "output_token_cost": 0.2,
+            "config_json": {"key": b64_cm_ep},
+        },
+        format="json",
+    )
+    assert cm_resp.status_code == http_status.HTTP_200_OK
+    cm_ep_id = cm_resp.json()["result"]["data"]["id"]
+    assert _d(_raw("model_hub_customaimodel", "key_config", cm_ep_id))[
+        "key"
+    ].startswith(ENCRYPTED_PREFIX)
+    assert CustomAIModel.objects.get(id=cm_ep_id).actual_json["key"] == b64_cm_ep
