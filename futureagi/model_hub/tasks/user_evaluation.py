@@ -1228,7 +1228,14 @@ def _get_input_keys(input_data):
 def trigger_error_localization_for_standalone(evaluation: Evaluation):
     try:
         input_keys = _get_input_keys(evaluation.input_data)
-        input_types = _get_input_type(evaluation.input_data)
+        # Type detection fetches URL inputs, so the SDK request leaves it to
+        # the localizer worker (empty = not detected yet). Non-dict input
+        # fails here as before.
+        input_types = (
+            {}
+            if isinstance(evaluation.input_data, dict)
+            else _get_input_type(evaluation.input_data)
+        )
 
         workspace = evaluation.workspace
         if not workspace:
@@ -1489,6 +1496,15 @@ def process_single_error_localization(task_id):
             task.workspace = Workspace.objects.get(
                 organization=task.organization, is_default=True, is_active=True
             )
+        if (
+            task.source == ErrorLocalizerSource.STANDALONE
+            and not task.input_types
+            and isinstance(task.input_data, dict)
+            and task.input_data
+        ):
+            # Standalone evaluations leave type detection to this worker.
+            task.input_types = _get_input_type(task.input_data)
+            task.save(update_fields=["input_types"])
         # Pre-check: enforce free tier limits
         try:
             from ee.usage.services.metering import check_usage
@@ -1631,13 +1647,13 @@ def process_single_error_localization(task_id):
             except ImportError:
                 llm_usage_properties = lambda obj: {}
 
-            actual_cost = getattr(localizer, "cost", {}).get("total_cost", 0)
+            actual_cost = getattr(localizer, "cost", {}).get("total_cost") or 0
             if not actual_cost and hasattr(localizer, "llm"):
-                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(localizer.llm, "cost", {}).get("total_cost") or 0
             if not actual_cost:
                 error_agent = getattr(localizer, "error_agent", None)
                 error_llm = getattr(error_agent, "llm", None)
-                actual_cost = getattr(error_llm, "cost", {}).get("total_cost", 0)
+                actual_cost = getattr(error_llm, "cost", {}).get("total_cost") or 0
             if BillingConfig is not None:
                 credits = BillingConfig.get().calculate_ai_credits(actual_cost)
 
