@@ -4784,10 +4784,12 @@ def provider_agent(
     key: AgentKey,
     *,
     lock: bool = True,
+    owners: tuple[str, ...] | None = None,
 ) -> AgentDefinition | None:
     """The agent of this assistant or LiveKit agent in the workspace, connected on the
     Agents page or made by an environment, connected first, then oldest; with ``lock``,
-    under a lock no other making of it passes until this transaction commits."""
+    under a lock no other making of it passes until this transaction commits.
+    ``owners`` narrows it to agents of those owners."""
     from django.db.models import Q
 
     provider, target, agent_type, contact_number, url = key
@@ -4798,7 +4800,7 @@ def provider_agent(
         return None
     owned = HarnessAgentVersionRuntime._base_manager.filter(
         organization_id=organization_id,
-        agent_payload__definition_owner__in=("environment", CONNECTED_OWNER),
+        agent_payload__definition_owner__in=owners or ("environment", CONNECTED_OWNER),
     ).values("agent_definition_id")
     number = (
         Q(contact_number=contact_number)
@@ -4831,10 +4833,18 @@ def provider_agent(
     )
 
 
-def _shared_definition(job: HostedHarnessJob, key: AgentKey) -> AgentDefinition | None:
+def _shared_definition(
+    job: HostedHarnessJob, key: AgentKey, *, environment_only: bool = False
+) -> AgentDefinition | None:
     """The agent of this assistant, under a lock no other creation of it, and no
-    Agents-page connect of it, passes until this one commits."""
-    return provider_agent(job.organization_id, job.workspace_id, key)
+    Agents-page connect of it, passes until this one commits. With
+    ``environment_only``, only one made by environments."""
+    return provider_agent(
+        job.organization_id,
+        job.workspace_id,
+        key,
+        owners=("environment",) if environment_only else None,
+    )
 
 
 def _provider_identifiers(connector: str, config: Mapping[str, Any]):
@@ -6120,7 +6130,12 @@ def ensure_environment_agent(
                     job, found, metadata, version_id=version_id
                 )
             owned = environment_owned(found.id)
-            if not owned and found.latest_version is None:
+            if (
+                not owned
+                and not AgentVersion.no_workspace_objects.filter(
+                    agent_definition_id=found.id
+                ).exists()
+            ):
                 # An agent named with nothing to build from is refused, never
                 # replaced by one made here.
                 raise _agent_has_no_version()
@@ -6156,7 +6171,11 @@ def ensure_environment_agent(
                 )
             requested_id = str(raw_id)
     if definition is None and key is not None:
-        definition = _shared_definition(job, key)
+        # A build that named an agent it can't bind keeps its own credentials, so
+        # it never falls back on the assistant's connected agent.
+        definition = _shared_definition(
+            job, key, environment_only=requested_id is not None
+        )
         if definition is not None and connected_agent(definition.id):
             return _bind_connected_agent(job, definition, metadata, reused=True)
     if definition is None and requested_id is None:
