@@ -80,17 +80,20 @@ test('EVAL-E2E-002: configured evaluator choices stay current in the bound proje
     });
     let templateId = '';
     await test.step('UI: author and publish the choice evaluator', async () => {
+      await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+      const llmTab = page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true });
+      await expect(llmTab).toBeVisible({ timeout: UI_READY });
       const draft = page.waitForResponse(r => new URL(r.url()).pathname === `${TEMPLATES}create-v2/` &&
         r.request().method() === 'POST', { timeout: UI_READY });
-      await page.goto('/dashboard/evaluations/create', { waitUntil: 'domcontentloaded' });
+      await llmTab.click();
+      await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
       const draftResponse = await draft;
       expect(draftResponse.status()).toBe(200);
       templateId = ((await draftResponse.json()) as Created).result.id;
+      await expect(page).toHaveURL(new RegExp(`/dashboard/evaluations/create/${templateId}$`), { timeout: UI_READY });
       await testInfo.attach('eval-template-id', { contentType: 'application/json',
         body: JSON.stringify({ templateId, projectId, siblingId, name, alpha, beta, gamma,
           organizationId: actor.organizationId, workspaceId: actor.workspaceId }) });
-      await page.getByPlaceholder('Eg: Hallucination detector').fill(name);
-      await page.getByRole('tab', { name: 'LLM-As-A-Judge', exact: true }).click();
       // MessageEditorBlock's PromptEditor uses a Quill contenteditable, not textarea.
       await page.locator('.ql-editor[contenteditable="true"]').first()
         .fill(`Classify {{output}} as ${alpha} or ${beta}.`);

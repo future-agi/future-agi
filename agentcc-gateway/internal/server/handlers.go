@@ -1795,40 +1795,45 @@ func (h *Handlers) resolveProviderFor(ctx context.Context, rc *models.RequestCon
 			orgID := rc.Metadata["org_id"]
 			refusedProviders := make(map[string]bool)
 			for _, fbModel := range h.effectiveFallbackPlan(rc, provisionalFallbackRoute(rc, model)) {
-				before := saveHopRouting(rc)
-				fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
-				if !ok {
-					before.restore(rc)
-					continue
-				}
-				var apiErr *models.APIError
-				h.withKeyIdentity(rc, func() {
-					if !h.keyProviderAllowed(rc, fbProviderID) {
-						apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
-						refusedProviders[fbProviderID] = true
-						return
+				for ctx.Err() == nil {
+					before := saveHopRouting(rc)
+					fbP, fbProviderID, upstreamModel, routed, ok := h.resolveFallbackProviderWithExclusion(ctx, orgID, orgCfg, rc, fbModel, refusedProviders)
+					if !ok || refusedProviders[fbProviderID] {
+						before.restore(rc)
+						break
 					}
-					if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
-						apiErr = err
-						refusedProviders[fbProviderID] = true
-						if rc.RefusedFallbackProvider == "" {
-							rc.RefusedFallbackProvider = fbProviderID
+					var apiErr *models.APIError
+					h.withKeyIdentity(rc, func() {
+						if !h.keyProviderAllowed(rc, fbProviderID) {
+							apiErr = models.ErrForbidden(fmt.Sprintf("API key does not have access to provider: %s", fbProviderID))
+							refusedProviders[fbProviderID] = true
+							return
 						}
-						return
+						if err := h.engine.AdmitProvider(ctx, rc, fbProviderID); err != nil {
+							apiErr = err
+							refusedProviders[fbProviderID] = true
+							if rc.RefusedFallbackProvider == "" {
+								rc.RefusedFallbackProvider = fbProviderID
+							}
+							return
+						}
+						apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
+					})
+					if apiErr != nil {
+						before.restore(rc)
+						if refusedProviders[fbProviderID] {
+							continue
+						}
+						break
 					}
-					apiErr = h.hopPolicyRefusal(rc, fbProviderID, fbModel, routed)
-				})
-				if apiErr != nil {
-					before.restore(rc)
-					continue
+					rc.Provider = fbProviderID
+					noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
+					rc.Request.Model = upstreamModel
+					rc.Flags.FallbackUsed = true
+					rc.Metadata["original_model"] = model
+					rc.Metadata["fallback_model"] = fbModel
+					return fbP, upstreamModel, nil
 				}
-				rc.Provider = fbProviderID
-				noteHopModel(rc, hopRouted(rc, rc.Provider, fbModel, routed), upstreamModel)
-				rc.Request.Model = upstreamModel
-				rc.Flags.FallbackUsed = true
-				rc.Metadata["original_model"] = model
-				rc.Metadata["fallback_model"] = fbModel
-				return fbP, upstreamModel, nil
 			}
 		}
 		return nil, "", primaryErr

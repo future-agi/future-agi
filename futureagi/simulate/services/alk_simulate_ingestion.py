@@ -148,6 +148,7 @@ _RESERVED_CALL_METADATA_KEYS = frozenset(
         "harness_outcome_status",
         "chat_session_id",
         "voice_cost_charged_attempt",
+        "text_cost_charged_attempt",
     }
 )
 

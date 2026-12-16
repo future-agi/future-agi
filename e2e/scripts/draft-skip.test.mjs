@@ -209,6 +209,7 @@ const WORKFLOWS = {
     },
     elsewhere: {
       timings: "github.event_name == 'push'",
+      "contract-drift": "github.event_name == 'push'",
       "queue-pool": "github.event_name == 'merge_group'",
       gce: "github.event_name == 'merge_group'",
       "gce-records": "github.event_name == 'merge_group'",
