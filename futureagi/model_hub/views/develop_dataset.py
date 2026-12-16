@@ -5016,6 +5016,8 @@ class AddEmptyColumnsView(APIView):
 
             else:
                 return self._gm.success_response("Column Already Exists")
+        except Http404:
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in adding empty column: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -5334,6 +5336,8 @@ class AddMultipleStaticColumnsView(APIView):
 
                 return self._gm.success_response("Columns added successfully")
 
+        except Http404:
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in adding multiple static columns: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -6210,13 +6214,18 @@ class UpdateColumnNameView(APIView):
                 organization=getattr(request, "organization", None)
                 or request.user.organization,
             )
-            column = get_object_or_404(
-                Column,
-                id=column_id,
-                dataset=dataset,
-                dataset__organization=getattr(request, "organization", None)
-                or request.user.organization,
-            )
+            try:
+                column = get_object_or_404(
+                    Column,
+                    id=column_id,
+                    dataset=dataset,
+                    dataset__organization=getattr(request, "organization", None)
+                    or request.user.organization,
+                )
+            except Http404:
+                return self._gm.not_found(
+                    get_error_message("COLUMN_NOT_FOUND") + str(column_id)
+                )
 
             if new_column_name != column.name:
                 if Column.objects.filter(
@@ -6941,6 +6950,8 @@ class UpdateRowView(APIView):
 
             return self._gm.success_response(f"Successfully updated {len(rows)} row(s)")
 
+        except Http404:
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in updating rows: {str(e)}")
             return self._gm.internal_server_error_response(
@@ -10917,9 +10928,14 @@ class ExtractJsonColumnView(APIView):
             ).exists():
                 return self._gm.bad_request(get_error_message("COLUMN_NAME_EXISTS"))
             # Get source column and verify it exists
-            source_column = get_object_or_404(
-                Column, id=column_id, dataset=dataset, deleted=False
-            )
+            try:
+                source_column = get_object_or_404(
+                    Column, id=column_id, dataset=dataset, deleted=False
+                )
+            except Http404:
+                return self._gm.not_found(
+                    get_error_message("COLUMN_NOT_FOUND") + str(column_id)
+                )
 
             # Create new column
             new_column = Column.objects.create(
@@ -10959,6 +10975,8 @@ class ExtractJsonColumnView(APIView):
                 }
             )
 
+        except Http404:
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Exception as e:
             # If an error occurs, clean up the partially created column
             try:
@@ -16342,6 +16360,8 @@ class DownloadComparisonDatasetView(APIView):
             )
             return response
 
+        except Http404:
+            return self._gm.not_found(get_error_message("DATASET_NOT_FOUND"))
         except Exception as e:
             logger.exception(f"Error in downloading the dataset: {str(e)}")
             return self._gm.internal_server_error_response(
