@@ -51,8 +51,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_native_bootstrap.py",
-      "before_sha256": "6912a084f13f338950dd5c197ccb31bcab764cd4a8593faef77a3099b5e2f8af",
-      "after_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
+      "before_sha256": "2419ac1788bf09d2d330b36ebdc3bafbe2459032a67129f850fd9bd0d1222672",
+      "after_sha256": "8df73a59a7cf70e80c6d4479beffb44b8a6991d7b60bc6679de38a6169c1f654",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -86,8 +86,8 @@
           "clickhouse:storage_policies"
         ],
         "mitigation": "Inspect the exact destination with writers stopped. CREATE IF NOT EXISTS adds absent objects only to a compatible, empty selected layout; a complete retained layout is inspection-only except for replacement of stale, password-backed dictionaries. No POPULATE, existing-table rewrite, or automatic DDL rollback. Inspect partial state before rerunning; for a failed automatic transition use the sealed cold backup, not blanket drops.",
-        "review": "https://github.com/future-agi/future-agi/pull/3588#discussion_r4642126126",
-        "reviewer": "nik13",
+        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906546297",
+        "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
       }
     },
@@ -807,20 +807,21 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/oss_cdc_bootstrap.py",
-      "before_sha256": "35108df1b4591fab977eeb29e4cca47b86cd085a71615a0a2c7a9b4f1911f2b1",
-      "after_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
+      "before_sha256": "9e0957d23fe99b4861b636bea4a7f69b6b973a5d0fcb169e4d8a94b39ed04b41",
+      "after_sha256": "3feb4448b87f6191fd9c1cf255c6e5f709e5bbafa78db20aad5c0448fda8bbe6",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
           "clickhouse_change"
         ],
         "tables": [
+          "clickhouse:spans",
           "clickhouse:simulate_call_execution",
           "clickhouse:tracer_eval_logger"
         ],
-        "mitigation": "Declares additive nullable columns surface_measurement_status, next_attempt_at, and upstream_wait in LANDING so PeerDB bootstrap and upgrade schema gates agree with PostgreSQL models and packaged cdc_004/cdc_005 migrations.",
-        "review": "https://github.com/future-agi/future-agi/pull/5785#discussion_r4796258064",
-        "reviewer": "nik13",
+        "mitigation": "Inspection metadata update only: _SPAN_COLUMNS registers the 039 DEFAULT multiIf expressions for the environment and release LowCardinality(String) columns, which supersede the 028 constant defaults, so bootstrap inspection matches the packaged schema; a retained native spans table still on the exact 028 constant defaults is also accepted (readers fall back to the OTEL attributes for those values), so upgrades of installs bootstrapped before 039 pass. No ALTER, mutation, data backfill, or table rewrite is issued; rollback reverts code with no stored state changes.",
+        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4906542917",
+        "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
       }
     },
@@ -902,8 +903,8 @@
     },
     {
       "path": "futureagi/tracer/services/clickhouse/schema.py",
-      "before_sha256": "aa5b4e116349bb2adce62f8912a0a47919b735a13ad98f76f1560ad299e7fa32",
-      "after_sha256": "03af2398ae61bbacd0dda22bc261a88b32b927e5b0e8d3433d19fd78f4d01f24",
+      "before_sha256": "18c038faef30c26fa8de9d342f90e30e10dbf44e93fc62a8d095355ae524d985",
+      "after_sha256": "a2578aa4c6079969b537e5176921b951c231a389de4e220cc77a3a80ae69d326",
       "declaration": {
         "schema_version": 1,
         "risk_classes": [
@@ -972,7 +973,7 @@
       }
     },
     {
-      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_surface_measurement_status.sql",
+      "path": "futureagi/tracer/services/clickhouse/oss_cdc_migrations/cdc_004_call_execution_fields.sql",
       "before_sha256": null,
       "after_sha256": "e33e87a79ffbdc0e9f614a9a61a931dadda882f579f55fb53ea4e99a6ad758ab",
       "declaration": {
@@ -1041,6 +1042,24 @@
         "mitigation": "Metadata-only additive DDL on clickhouse:spans (ADD COLUMN IF NOT EXISTS environment LowCardinality(String) DEFAULT 'default' and release LowCardinality(String) DEFAULT ''). No data rewrite or mutation; rows written before 028 read the defaults and backfill is opt-in (manage.py ch25_backfill --environment-release, dry-run unless --execute). Rollout applies schema 028 before app and collector pods insert the new columns; rollback deploys previous pods without dropping columns.",
         "review": "https://github.com/future-agi/future-agi/pull/9726#discussion_r4900193179",
         "reviewer": "NVJKKartik",
+        "large_volume_rehearsal": true
+      }
+    },
+    {
+      "path": "futureagi/tracer/services/clickhouse/v2/schema/039_environment_release_default_expr_and_indexes.sql",
+      "before_sha256": null,
+      "after_sha256": "7de5efe01e2132e16d175cc28798ba2ab7883ccfecbda8425d7a3050f363b9d1",
+      "declaration": {
+        "schema_version": 1,
+        "risk_classes": [
+          "clickhouse_change"
+        ],
+        "tables": [
+          "clickhouse:spans"
+        ],
+        "mitigation": "Metadata-only DDL on clickhouse:spans. ADD COLUMN IF NOT EXISTS is a no-op after 028; MODIFY COLUMN changes only the DEFAULT expressions of environment and release (no part rewrite, no mutation), reading resource values with getSubcolumn so INSERTs that omit resource_attrs still succeed; ADD INDEX IF NOT EXISTS adds set(64) and bloom_filter(0.01) skip indexes that cover parts written afterwards, and operators may MATERIALIZE INDEX off-peak for older parts. Rolling-deploy writers that still pass both columns keep working. Parts merged under 028 keep the constants; readers fall back to the OTEL attributes for them, so no backfill is needed. Rollback deploys the previous pods; the defaults and indexes can stay in place or be reverted with MODIFY COLUMN ... DEFAULT and DROP INDEX.",
+        "review": "https://github.com/future-agi/future-agi/pull/9917#discussion_r4905366791",
+        "reviewer": "arjunfagi",
         "large_volume_rehearsal": true
       }
     }

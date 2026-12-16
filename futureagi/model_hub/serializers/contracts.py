@@ -1,6 +1,8 @@
 import json
 
 from django.conf import settings
+from drf_yasg import openapi
+from drf_yasg.inspectors import FieldInspector, NotHandled
 from rest_framework import serializers
 
 from model_hub.constants import (
@@ -1988,6 +1990,29 @@ class EvalTemplateDetailResponseResultSerializer(serializers.Serializer):
     updated_at = serializers.CharField()
 
 
+class EvalTemplateChoicesInspector(FieldInspector):
+    """Swagger 2 has no union type. Avoid JSONField's object-only fallback."""
+
+    def field_to_swagger_object(
+        self, field, swagger_object_type, use_references, **kwargs
+    ):
+        if (
+            swagger_object_type is openapi.Schema
+            and isinstance(field.parent, EvalTemplateDetailResponseResultSerializer)
+            and field.field_name == "choices"
+        ):
+            return {
+                "title": field.label,
+                "description": "Template choices as a list, an object, or null.",
+                "x-nullable": field.allow_null,
+                "x-anyOf": [
+                    {"type": "array", "items": {}},
+                    {"type": "object", "additionalProperties": True},
+                ],
+            }
+        return NotHandled
+
+
 class EvalTemplateDetailResponseSerializer(serializers.Serializer):
     status = serializers.BooleanField()
     result = EvalTemplateDetailResponseResultSerializer()
@@ -3511,6 +3536,7 @@ class DatasetUpdateColumnTypeRequestSerializer(serializers.Serializer):
 
 class DatasetRowDataRequestSerializer(StrictInputSerializer):
     filters = filter_list_field(required=False, default=list)
+    search = JsonObjectRequestField(required=False, default=dict)
     # Row navigation can express one stable scalar key plus the row UUID
     # tie-breaker. Multiple independent cell sorts do not have a bounded
     # continuation predicate and were never applied consistently here.
@@ -3569,7 +3595,18 @@ class UserEvalUpdateRequestSerializer(serializers.Serializer):
 class StartEvalsProcessRequestSerializer(serializers.Serializer):
     user_eval_ids = serializers.ListField(child=serializers.UUIDField())
     experiment_id = serializers.UUIDField(required=False)
-    failed_only = serializers.BooleanField(required=False, default=False)
+    failed_only = serializers.BooleanField(
+        required=False,
+        default=False,
+        help_text="Retry only failed cells. Requires experiment_id when true.",
+    )
+
+    def validate(self, attrs):
+        if attrs.get("failed_only") and not attrs.get("experiment_id"):
+            raise serializers.ValidationError(
+                {"failed_only": "experiment_id is required when failed_only is true."}
+            )
+        return attrs
 
 
 class StopUserEvalRequestSerializer(serializers.Serializer):
@@ -3609,3 +3646,34 @@ class ExperimentAdditionalEvaluationsRequestSerializer(serializers.Serializer):
         child=serializers.UUIDField(),
         allow_empty=False,
     )
+
+
+class KnowledgeBaseReadinessResultSerializer(serializers.Serializer):
+    ready = serializers.BooleanField()
+    message = serializers.CharField(allow_blank=True)
+
+
+class KnowledgeBaseReadinessResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = KnowledgeBaseReadinessResultSerializer()
+
+
+class KnowledgeBaseRetryRequestSerializer(serializers.Serializer):
+    kb_id = serializers.UUIDField()
+    file_ids = serializers.ListField(
+        child=serializers.UUIDField(),
+        required=False,
+        allow_empty=True,
+        max_length=100,
+    )
+
+
+class KnowledgeBaseRetryResultSerializer(serializers.Serializer):
+    kb_id = serializers.UUIDField()
+    retried_file_ids = serializers.ListField(child=serializers.UUIDField())
+    detail = serializers.CharField()
+
+
+class KnowledgeBaseRetryResponseSerializer(serializers.Serializer):
+    status = serializers.BooleanField()
+    result = KnowledgeBaseRetryResultSerializer()

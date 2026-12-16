@@ -1515,6 +1515,17 @@ def _accept(
         raise _conflict("A source review was already accepted for this checkpoint.")
     # Refuse bad decisions and lost Knowledge Base access now, not in the background.
     sources._checked_review(request, _read_staging(row), decisions)
+    if row.owner_kind == Owner.ENVIRONMENT:
+        from simulate.services.harness_source_generation import (
+            acceptance_generates_scenarios,
+            require_environment_generation_capacity,
+        )
+
+        if acceptance_generates_scenarios(row.preview, decisions):
+            from simulate.services.harness_usage import require_harness_authoring
+
+            require_environment_generation_capacity(owner, exclude_review_id=row.pk)
+            require_harness_authoring(str(owner.organization_id))
     row.acceptance = {
         "decisions": decisions,
         "reviewer_id": str(request.user.id),
@@ -1685,11 +1696,12 @@ def _record_acceptance(review_id, attempt, user, staged, applied) -> None:
             else {}
         ),
     }
-    choices = {
-        decision["source_id"]: decision
-        for key in ("record_reviews", "policy_reviews", "reference_reviews")
-        for decision in decisions.get(key, [])
-    }
+    from simulate.services.harness_source_generation import (
+        decision_choices,
+        resolved_source_visibility,
+    )
+
+    choices = decision_choices(decisions)
     for source in row.preview.get("sources", []):
         decision = choices.get(source["pin"]["source_id"], {})
         source["updated_at"] = accepted_at
@@ -1701,11 +1713,9 @@ def _record_acceptance(review_id, attempt, user, staged, applied) -> None:
         if mode:
             source["personal_data_mode"] = mode
         if "audience" in decision:
-            source["visibility"] = (
-                "agent_visible"
-                if decision["audience"].get("tested_agent")
-                else "evaluator_only"
-            )
+            visibility = resolved_source_visibility(source, decision)
+            if visibility is not None:
+                source["visibility"] = visibility
         if "rules" in decision:
             source["accepted_rule_ids"] = [
                 rule["proposal"]["rule_id"]

@@ -6,7 +6,7 @@ import {
   DialogContent,
   DialogTitle,
 } from "@mui/material";
-import ClosableDialog from "src/components/custom-dialog/closable-dialog";
+import { ClosableDialog } from "src/components/custom-dialog";
 
 const AddToDataset = ({ title, content, actionButton, open, onClose }) => {
   return (

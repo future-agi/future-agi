@@ -169,8 +169,8 @@ func TestAnthropicSurfaceWithoutSignatureIsUnchanged(t *testing.T) {
 				t.Fatalf("tool_use id %q, want a plain call_<hex> id", id)
 			}
 			calls, names := geminiCallParts(t, nextAnthropicRequest(id))
-			if len(calls) != 1 || calls[0].ThoughtSignature != "" {
-				t.Fatalf("function call parts = %+v, want one with no thoughtSignature", calls)
+			if len(calls) != 1 || (calls[0].ThoughtSignature != "" && calls[0].ThoughtSignature != dummyThoughtSignature) {
+				t.Fatalf("function call parts = %+v, want one with empty or fallback thoughtSignature", calls)
 			}
 			if len(names) != 1 || names[0] != "get_weather" {
 				t.Errorf("functionResponse names = %v, want [get_weather]", names)

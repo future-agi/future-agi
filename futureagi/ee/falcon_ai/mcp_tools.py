@@ -21,26 +21,35 @@ logger = logging.getLogger(__name__)
 
 # Model providers only accept function names matching ^[A-Za-z0-9_-]{1,64}$.
 _MAX_TOOL_NAME_LENGTH = 64
+_MAX_TOOL_DESCRIPTION_LENGTH = 500
 _VALID_TOOL_NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _INVALID_TOOL_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
 
 
-def _model_tool_name(connector_name: str, tool_name: str) -> str:
-    """Return the name the model sees for a connector tool.
+def _model_tool_name(
+    connector_name: str,
+    tool_name: str,
+    *,
+    connector_id: Any = None,
+) -> str:
+    """Return a collision-resistant name the model sees for a connector tool.
 
-    Names that providers already accept keep their existing form. Any other
-    name has each disallowed character replaced with ``_``, is shortened, and
-    ends with a hash of the original connector and tool names, so the alias is
-    stable and differs for different original names.
+    When ``connector_id`` is provided, appends a short stable hash of
+    ``(connector_id, tool_name)`` so distinct connectors with case/separator
+    variants or boundary-ambiguous names never collide.
     """
-    name = (
+    raw_name = (
         f"mcp_{connector_name}_{tool_name}".replace("-", "_").replace(" ", "_").lower()
     )
-    if _VALID_TOOL_NAME.fullmatch(name):
-        return name
+    stem = _INVALID_TOOL_NAME_CHARS.sub("_", raw_name)
+    if connector_id is not None:
+        identity = f"{connector_id}\x00{tool_name}".encode()
+        digest = hashlib.sha256(identity).hexdigest()[:8]
+        return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
+    if _VALID_TOOL_NAME.fullmatch(raw_name):
+        return raw_name
     original = f"{connector_name}\x00{tool_name}".encode()
     digest = hashlib.sha256(original).hexdigest()[:10]
-    stem = _INVALID_TOOL_NAME_CHARS.sub("_", name)
     return f"{stem[: _MAX_TOOL_NAME_LENGTH - len(digest) - 1]}_{digest}"
 
 
@@ -127,7 +136,7 @@ def check_connector_tool_attempt(
     caller: Any,
     workspace: Any = None,
     organization_id: Any = None,
-    expected_target: tuple[str, str] | None = None,
+    expected_target: tuple[str, str] | tuple[str, str, Any] | None = None,
 ) -> str | None:
     """Return an unavailable message if ``connector_id``, ``tool_name``, or
     ``caller`` access is no longer valid right now, else ``None``."""
@@ -145,11 +154,17 @@ def check_connector_tool_attempt(
     except MCPConnector.DoesNotExist:
         return f"Tool '{tool_name}' is no longer available"
 
-    if (
-        expected_target is not None
-        and (connector.server_url, connector.transport) != expected_target
-    ):
-        return f"Tool '{tool_name}' is no longer available"
+    if expected_target is not None:
+        if (connector.server_url, connector.transport) != expected_target[:2]:
+            return f"Tool '{tool_name}' is no longer available"
+        if len(expected_target) == 3:
+            from ee.falcon_ai.mcp_proxy import MCPConnectorProxy
+
+            if (
+                MCPConnectorProxy._credential_fingerprint(connector)
+                != expected_target[2]
+            ):
+                return f"Tool '{tool_name}' is no longer available"
 
     if not (
         connector.is_active
@@ -190,10 +205,15 @@ class MCPToolWrapper(BaseTool):
         # Prefix with connector name to avoid collisions with built-in tools
         self.name = _model_tool_name(connector.name, tool_name)
         self._remote_tool_name = tool_name  # original name for the MCP call
-
-        self.description = (
-            f"[{connector.name}] {tool_schema.get('description', tool_name)}"
+        raw_annotations = tool_schema.get("annotations")
+        self.annotations: dict[str, Any] = (
+            dict(raw_annotations) if isinstance(raw_annotations, dict) else {}
         )
+
+        raw_description = str(tool_schema.get("description") or tool_name).strip()
+        if len(raw_description) > _MAX_TOOL_DESCRIPTION_LENGTH:
+            raw_description = raw_description[:_MAX_TOOL_DESCRIPTION_LENGTH] + "..."
+        self.description = f"[{connector.name}] {raw_description}"
 
         # Build input model from MCP tool's inputSchema
         input_schema = tool_schema.get("inputSchema", {})
@@ -387,6 +407,18 @@ def load_mcp_tools(organization, workspace=None, *, user=None) -> list[MCPToolWr
                         tool_name,
                         connector.name,
                         e,
+                    )
+
+        name_counts: dict[str, int] = {}
+        for wrapper in tools:
+            name_counts[wrapper.name] = name_counts.get(wrapper.name, 0) + 1
+        if any(count > 1 for count in name_counts.values()):
+            for wrapper in tools:
+                if name_counts[wrapper.name] > 1:
+                    wrapper.name = _model_tool_name(
+                        wrapper._connector.name,
+                        wrapper._remote_tool_name,
+                        connector_id=getattr(wrapper._connector, "id", None),
                     )
 
         logger.info(

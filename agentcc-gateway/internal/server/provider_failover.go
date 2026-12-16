@@ -63,14 +63,14 @@ func (h *Handlers) executeProviderFailover(ctx context.Context, rc *models.Reque
 	if preferred := h.stickyPromptCacheProvider(rc, rc.Model); preferred != "" {
 		ctx = routing.WithPreferredProvider(ctx, preferred)
 	}
-	scoped := fo.WithIndependentHealth(overrides.healthException()).WithAdmission(func(callCtx context.Context, id string) (*routing.ProbeLease, error) {
+	scoped := fo.WithIndependentHealth(overrides.healthException()).WithTargetAdmission(func(callCtx context.Context, id, modelOverride string) (*routing.ProbeLease, error) {
 		if err := callCtx.Err(); err != nil {
 			return nil, err
 		}
 		if !providerAllowedByLock(rc, id) {
 			return nil, routing.ExcludeTarget(routing.ProvidersUnavailableError("provider does not match the accepted provider lock"))
 		}
-		if err := scheduledTargetAdmission(callCtx, rc.Model, id); err != nil {
+		if err := scheduledTargetAdmission(callCtx, rc.Model, id, modelOverride); err != nil {
 			return nil, err
 		}
 		if !h.requestedKeyProviderAllowed(rc, id) || h.engine.AdmitProvider(callCtx, rc, id) != nil {

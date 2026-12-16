@@ -10,6 +10,7 @@ Implements:
 import base64
 import hashlib
 import secrets
+import threading
 from datetime import timedelta
 from urllib.parse import urlencode, urlsplit
 
@@ -19,13 +20,14 @@ from django.utils import timezone
 
 from ee.falcon_ai import outbound
 from ee.falcon_ai.credentials import (
+    AUTH_REQUIRED,
     FalconCredentialError,
     decrypt_falcon_token,
     encrypt_falcon_token,
     require_persistent_key,
 )
 from ee.falcon_ai.mcp_proxy import check_connector_call_address, on_future_agi_cloud
-from ee.falcon_ai.models import ConnectorChanged
+from ee.falcon_ai.models import ConnectorChanged, MCPConnector
 from ee.falcon_ai.oauth_registration import registration_operation, save_registration
 
 
@@ -40,6 +42,20 @@ def _authorization_server_changed(previous: dict, current: dict) -> bool:
 logger = structlog.get_logger(__name__)
 
 HTTP_TIMEOUT = 15.0
+
+_REFRESH_LOCKS_GUARD = threading.Lock()
+_REFRESH_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _connector_refresh_lock(connector_pk) -> threading.Lock:
+    key = str(connector_pk)
+    with _REFRESH_LOCKS_GUARD:
+        lock = _REFRESH_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _REFRESH_LOCKS[key] = lock
+        return lock
+
 
 # Endpoints taken from the server's metadata. The authorization endpoint is
 # opened in the user's browser; the token and registration endpoints receive
@@ -132,8 +148,6 @@ def _bounded_request_json(method: str, url: str, *, headers=None, **kwargs):
     from typing import Any
     from unittest.mock import Base as MockBase
 
-    import httpx
-
     from ee.falcon_ai import outbound
 
     req_headers = {"Accept-Encoding": "identity", **(headers or {})}
@@ -148,6 +162,31 @@ def _bounded_request_json(method: str, url: str, *, headers=None, **kwargs):
             return _read_bounded_json(response)
 
 
+def _origin_without_userinfo(server_url: str) -> str:
+    """Return ``scheme://host[:port]`` from ``server_url``, without userinfo."""
+    cleaned = server_url.strip().rstrip("/")
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError:
+        return ""
+    host_port = parsed.netloc.rpartition("@")[2]
+    if not parsed.scheme or not host_port:
+        return ""
+    if "\\" in host_port or any(
+        ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in host_port
+    ):
+        return ""
+    origin = f"{parsed.scheme}://{host_port}"
+    try:
+        parts = urlsplit(origin)
+        port = parts.port
+    except ValueError:
+        return ""
+    if not parts.hostname or port == 0:
+        return ""
+    return origin
+
+
 def discover_oauth_metadata(server_url: str) -> dict:
     """Fetch OAuth 2.0 Authorization Server Metadata (RFC 8414).
 
@@ -156,19 +195,16 @@ def discover_oauth_metadata(server_url: str) -> dict:
 
     Returns the metadata dict or raises an exception.
     """
-    # Normalize the base URL
-    base_url = server_url.rstrip("/")
-    # Strip any path beyond the origin for well-known discovery
-    from urllib.parse import urlparse
-
-    parsed = urlparse(base_url)
-    origin = f"{parsed.scheme}://{parsed.netloc}"
+    origin = _origin_without_userinfo(server_url)
+    if not origin:
+        raise RuntimeError("Could not discover OAuth metadata: invalid server URL")
 
     well_known_paths = [
         "/.well-known/oauth-authorization-server",
         "/.well-known/openid-configuration",
     ]
 
+    last_error: Exception | None = None
     for path in well_known_paths:
         url = origin + path
         metadata = None
@@ -187,12 +223,18 @@ def discover_oauth_metadata(server_url: str) -> dict:
                             metadata = _read_bounded_json(response)
         except (outbound.ResponseTooLarge, outbound.ResponseEncoded):
             raise
-        except Exception:  # noqa: BLE001 - fail closed; the cause is not exposed
-            logger.debug("oauth_metadata_attempt_failed")
+        except Exception as e:  # noqa: BLE001 - fail closed; the cause is not exposed
+            last_error = e
+            logger.debug(
+                "oauth_metadata_attempt_failed",
+                url=url,
+                error=outbound.failure_message(e),
+            )
             continue
         if metadata is None:
             continue
         if not isinstance(metadata, dict):
+            last_error = ValueError("OAuth metadata is not a JSON object")
             continue
         # Outside the try: metadata naming an endpoint that is not https
         # refuses discovery rather than falling through to the next path.
@@ -204,7 +246,10 @@ def discover_oauth_metadata(server_url: str) -> dict:
         )
         return metadata
 
-    raise RuntimeError("Could not discover OAuth metadata")
+    raise RuntimeError(
+        f"Could not discover OAuth metadata from {origin}: "
+        f"{outbound.failure_message(last_error) if last_error else 'not found'}"
+    )
 
 
 def register_client(metadata: dict, redirect_uri: str) -> dict:
@@ -277,14 +322,18 @@ def _authorization_address_allowed(address) -> bool:
     return scheme == "https" or (scheme == "http" and not on_future_agi_cloud())
 
 
-def build_authorization_url(connector, redirect_uri: str) -> str:
+def build_authorization_url(connector, redirect_uri: str, initiated_by=None) -> str:
     """Read fresh registration, perform HTTP unlocked, then generation-CAS save."""
+    if initiated_by is None:
+        initiated_by = getattr(connector, "oauth_initiated_by", None)
     require_persistent_key()
     with registration_operation(connector) as current:
-        return _build_authorization_url(current, redirect_uri)
+        return _build_authorization_url(
+            current, redirect_uri, initiated_by=initiated_by
+        )
 
 
-def _build_authorization_url(connector, redirect_uri: str) -> str:
+def _build_authorization_url(connector, redirect_uri: str, initiated_by=None) -> str:
     """Prepare registration/PKCE; a superseding writer makes persistence fail."""
     needs_registration = not connector.oauth_client_id
     if connector.oauth_client_secret:
@@ -340,8 +389,15 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
     pkce = generate_pkce()
     connector.oauth_code_verifier = pkce["code_verifier"]
 
-    # Step 4: Generate state
-    state = secrets.token_urlsafe(32)
+    # Step 4: Generate state and bind initiating user
+    if initiated_by is not None:
+        connector.oauth_initiated_by = initiated_by
+    raw_state = secrets.token_urlsafe(32)
+    has_initiator = (
+        getattr(connector, "oauth_initiated_by_id", None) is not None
+        or getattr(connector, "oauth_initiated_by", None) is not None
+    )
+    state = f"u.{raw_state}" if has_initiator else raw_state
     connector.oauth_state = state
 
     # Step 5: Save connector
@@ -353,6 +409,7 @@ def _build_authorization_url(connector, redirect_uri: str) -> str:
             "oauth_client_secret",
             "oauth_code_verifier",
             "oauth_state",
+            "oauth_initiated_by",
             "updated_at",
         ]
         + (
@@ -437,9 +494,10 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     else:
         connector.oauth_token_expires_at = None
 
-    # Clear PKCE and state (single-use)
+    # Clear PKCE, state, and initiator (single-use)
     connector.oauth_code_verifier = ""
     connector.oauth_state = ""
+    connector.oauth_initiated_by = None
     connector.is_verified = True
     connector.last_error = ""
 
@@ -451,6 +509,7 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
             "oauth_token_expires_at",
             "oauth_code_verifier",
             "oauth_state",
+            "oauth_initiated_by",
             "is_verified",
             "last_error",
             "updated_at",
@@ -467,13 +526,13 @@ def _exchange_code_for_tokens(connector, code: str, redirect_uri: str) -> dict:
     return token_data
 
 
-def refresh_access_token(connector) -> dict:
+def refresh_access_token(connector, *, before_save=None) -> dict:
     """Validate a live generation before HTTP and CAS before saving rotation."""
     with registration_operation(connector, match_registration=True) as current:
-        return _refresh_access_token(current)
+        return _refresh_access_token(current, before_save=before_save)
 
 
-def _refresh_access_token(connector) -> dict:
+def _refresh_access_token(connector, *, before_save=None) -> dict:
     """No retries after a conflict: a provider may have consumed the old token."""
     metadata = connector.oauth_server_metadata
     if not metadata or not metadata.get("token_endpoint"):
@@ -517,6 +576,9 @@ def _refresh_access_token(connector) -> dict:
     else:
         connector.oauth_token_expires_at = None
 
+    if before_save is not None:
+        before_save()
+
     connector.last_error = ""
     saved = save_registration(
         connector,
@@ -535,7 +597,14 @@ def _refresh_access_token(connector) -> dict:
     return token_data
 
 
-def get_valid_access_token(connector) -> str:
+def _token_needs_refresh(connector) -> bool:
+    expires_at = connector.oauth_token_expires_at
+    if expires_at is None:
+        return False
+    return bool(timezone.now() >= expires_at - timedelta(seconds=60))
+
+
+def get_valid_access_token(connector, *, before_save=None) -> str:
     """Get a valid access token, refreshing if expired.
 
     Returns the plaintext access token string.
@@ -549,30 +618,88 @@ def get_valid_access_token(connector) -> str:
     if not access_token:
         raise RuntimeError("No OAuth access token; connector requires authorization")
 
-    # Check expiration (with 60-second buffer)
-    if connector.oauth_token_expires_at:
-        if timezone.now() >= connector.oauth_token_expires_at - timedelta(seconds=60):
-            logger.info("oauth_token_expired_refreshing", connector=connector.name)
-            try:
-                refresh_access_token(connector)
-                access_token = _decode_token(connector.oauth_access_token)
-            except FalconCredentialError:
-                raise
-            except (outbound.ResponseTooLarge, outbound.ResponseEncoded) as exc:
-                logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
-                raise RuntimeError(
-                    f"OAuth token expired and refresh failed: "
-                    f"{outbound.oauth_failure_message(exc)}"
-                ) from None
-            except (
-                httpx.HTTPError,
-                RuntimeError,
-                ValueError,
-                KeyError,
-                TypeError,
-                OSError,
-            ):
-                logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
-                raise RuntimeError("OAuth token expired and refresh failed") from None
+    if not _token_needs_refresh(connector):
+        return access_token
 
-    return access_token
+    if connector.oauth_refresh_token:
+        # Validate the caller's refresh token at rest before DB re-read so a
+        # typed credential refusal is never masked by a stale DB snapshot.
+        _decode_token(connector.oauth_refresh_token)
+
+    lost = False
+    fresh = None
+    with _connector_refresh_lock(connector.pk):
+        try:
+            # A competing refresh may have rotated the token while we waited.
+            fresh = MCPConnector.no_workspace_objects.get(pk=connector.pk)
+            if (fresh.server_url, fresh.transport) != (
+                connector.server_url,
+                connector.transport,
+            ):
+                # Repointed since the caller loaded it: a token for the
+                # new server must never go to the old one.
+                lost = True
+            elif not fresh.oauth_access_token:
+                # Signed out (or repointed and back) since the caller
+                # loaded it.
+                lost = True
+            elif _token_needs_refresh(fresh):
+                logger.info("oauth_token_expired_refreshing", connector=fresh.name)
+                before_gen = fresh.credential_generation
+                before_access = fresh.oauth_access_token
+                before_refresh = fresh.oauth_refresh_token
+                try:
+                    refresh_access_token(fresh, before_save=before_save)
+                except ConnectorChanged:
+                    lost = True
+                except FalconCredentialError:
+                    latest = MCPConnector.no_workspace_objects.filter(
+                        pk=connector.pk
+                    ).first()
+                    if (
+                        latest is None
+                        or latest.credential_generation != before_gen
+                        or latest.oauth_access_token != before_access
+                        or latest.oauth_refresh_token != before_refresh
+                    ):
+                        lost = True
+                    else:
+                        raise
+        except MCPConnector.DoesNotExist:
+            lost = True
+        except FalconCredentialError:
+            raise
+        except (outbound.ResponseTooLarge, outbound.ResponseEncoded) as exc:
+            logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
+            raise RuntimeError(
+                f"OAuth token expired and refresh failed: "
+                f"{outbound.oauth_failure_message(exc)}"
+            ) from None
+        except (
+            httpx.HTTPError,
+            RuntimeError,
+            ValueError,
+            KeyError,
+            TypeError,
+            OSError,
+        ):
+            logger.error("oauth_refresh_failed", connector_id=str(connector.pk))
+            raise RuntimeError("OAuth token expired and refresh failed") from None
+
+    if lost or fresh is None:
+        # No token, so no request goes out without an Authorization header,
+        # and nothing stale stays in memory.
+        connector.clear_credentials()
+        raise FalconCredentialError(AUTH_REQUIRED)
+
+    connector.oauth_access_token = fresh.oauth_access_token
+    connector.oauth_refresh_token = fresh.oauth_refresh_token
+    connector.oauth_token_expires_at = fresh.oauth_token_expires_at
+    connector.last_error = fresh.last_error
+    connector.updated_at = fresh.updated_at
+    connector.credential_generation = fresh.credential_generation
+    if hasattr(fresh, "_credential_snapshot"):
+        connector._credential_snapshot = fresh._credential_snapshot
+    if hasattr(fresh, "_credential_alias"):
+        connector._credential_alias = fresh._credential_alias
+    return _decode_token(connector.oauth_access_token)

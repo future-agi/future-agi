@@ -21,6 +21,52 @@ logger = structlog.get_logger(__name__)
 
 START_FAILURE_MESSAGE = "The evaluation could not be started. Please retry."
 
+# Bounded concurrency for batched CI/CD evaluation runs: keeps in-flight
+# provider calls well below the per-org evaluation rate limit (avoids
+# self-rate-limiting on 100-row evaluate-pipeline runs).
+EVAL_BATCH_MAX_CONCURRENT = 5
+
+
+def _start_evaluation_batch_workflow_safely(
+    evaluation_ids: list[str], *, max_concurrent: int = EVAL_BATCH_MAX_CONCURRENT
+) -> None:
+    """Start one RunEvaluationBatchWorkflow for a batch; on failure mark rows FAILED."""
+    if not evaluation_ids:
+        return
+    try:
+        from tfc.temporal.evaluations import start_evaluation_batch_workflow
+
+        workflow_id = start_evaluation_batch_workflow(
+            evaluation_ids=evaluation_ids,
+            max_concurrent=max_concurrent,
+        )
+        logger.info(
+            "evaluation_batch_workflow_started",
+            workflow_id=workflow_id,
+            count=len(evaluation_ids),
+            max_concurrent=max_concurrent,
+        )
+    except Exception as e:
+        logger.exception(
+            "evaluation_batch_workflow_start_failed",
+            count=len(evaluation_ids),
+            error=str(e),
+        )
+        try:
+            Evaluation.no_workspace_objects.filter(
+                id__in=evaluation_ids,
+                status=StatusChoices.PENDING.value,
+            ).update(
+                status=StatusChoices.FAILED.value,
+                error_message=START_FAILURE_MESSAGE,
+                updated_at=timezone.now(),
+            )
+        except Exception:
+            logger.exception(
+                "evaluation_batch_start_failure_mark_failed",
+                count=len(evaluation_ids),
+            )
+
 
 def _start_evaluation_workflow_safely(evaluation_id: str) -> None:
     """Start the evaluation workflow; on failure mark the row FAILED.
@@ -84,6 +130,9 @@ def _handle_async_eval(
     eval_config=None,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
+    *,
+    workspace_unpinned: bool = False,
 ):
     try:
         if is_batched:
@@ -99,6 +148,8 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                organization=organization,
+                workspace_unpinned=workspace_unpinned,
             )
         else:
             result = _handle_single_async_eval(
@@ -113,6 +164,8 @@ def _handle_async_eval(
                 eval_config,
                 error_localizer_enabled,
                 on_evaluation_created=on_evaluation_created,
+                organization=organization,
+                workspace_unpinned=workspace_unpinned,
             )
             result = [result]
 
@@ -134,6 +187,9 @@ def _handle_batched_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
+    *,
+    workspace_unpinned: bool = False,
 ):
     results = []
     if not inputs or not isinstance(list(inputs.values())[0], list):
@@ -141,10 +197,11 @@ def _handle_batched_async_eval(
 
     keys = list(inputs.keys())
     num_items = len(inputs[keys[0]])
+    evaluation_ids: list[str] = []
 
     for i in range(num_items):
         input_item = {key: inputs[key][i] for key in keys}
-        result = _handle_single_async_eval(
+        result, eval_id = _create_async_eval_row(
             eval_template,
             input_item,
             model,
@@ -156,13 +213,25 @@ def _handle_batched_async_eval(
             eval_config,
             error_localizer_enabled,
             on_evaluation_created=on_evaluation_created,
+            organization=organization,
+            workspace_unpinned=workspace_unpinned,
         )
         results.append(result)
+        evaluation_ids.append(eval_id)
+
+    if evaluation_ids:
+        transaction.on_commit(
+            partial(
+                _start_evaluation_batch_workflow_safely,
+                evaluation_ids,
+                max_concurrent=EVAL_BATCH_MAX_CONCURRENT,
+            )
+        )
 
     return results
 
 
-def _handle_single_async_eval(
+def _create_async_eval_row(
     eval_template,
     inputs,
     model,
@@ -174,13 +243,19 @@ def _handle_single_async_eval(
     eval_config,
     error_localizer_enabled: bool = False,
     on_evaluation_created=None,
+    organization=None,
+    *,
+    workspace_unpinned: bool = False,
 ):
+    trace_data: dict[str, object] | None = None
     if trace_eval:
         trace_data = {"span_id": span_id, "custom_eval_name": custom_eval_name}
-    else:
-        trace_data = None
+        if workspace_unpinned:
+            trace_data["workspace_unpinned"] = True
 
-    _org = get_current_organization() or user.organization
+    _org = organization or get_current_organization()
+    if _org is None:
+        raise ValueError("A request organization is required for async evaluation.")
     evaluation = Evaluation.objects.create(
         user=user,
         organization=_org,
@@ -196,16 +271,48 @@ def _handle_single_async_eval(
         # Recorded before the workflow starts, so an in-flight
         # Idempotency-Key replay can return this eval id.
         on_evaluation_created(evaluation)
+    return _format_async_eval_result(eval_template, evaluation.id), str(evaluation.id)
+
+
+def _handle_single_async_eval(
+    eval_template,
+    inputs,
+    model,
+    user,
+    workspace,
+    span_id,
+    custom_eval_name,
+    trace_eval,
+    eval_config,
+    error_localizer_enabled: bool = False,
+    on_evaluation_created=None,
+    organization=None,
+    *,
+    workspace_unpinned: bool = False,
+):
+    result, eval_id = _create_async_eval_row(
+        eval_template,
+        inputs,
+        model,
+        user,
+        workspace,
+        span_id,
+        custom_eval_name,
+        trace_eval,
+        eval_config,
+        error_localizer_enabled,
+        on_evaluation_created=on_evaluation_created,
+        organization=organization,
+        workspace_unpinned=workspace_unpinned,
+    )
 
     # Start the workflow only once the row is committed: callers such as the
     # CI/CD pipeline create rows inside transaction.atomic, and a worker that
     # runs before the commit cannot see the row. With no open transaction
     # Django runs the callback immediately.
-    transaction.on_commit(
-        partial(_start_evaluation_workflow_safely, str(evaluation.id))
-    )
+    transaction.on_commit(partial(_start_evaluation_workflow_safely, eval_id))
 
-    return _format_async_eval_result(eval_template, evaluation.id)
+    return result
 
 
 def _format_async_eval_result(eval_template, evaluation_id):

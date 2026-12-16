@@ -23,6 +23,7 @@ import OrgConfigEditor from "../../gateway/settings/OrgConfigEditor";
 import { useNavigate } from "react-router-dom";
 import { paths } from "src/routes/paths";
 import GatewayEmptyState from "../components/GatewayEmptyState";
+import GatewayCacheSetupNotice from "../components/GatewayCacheSetupNotice";
 import {
   notEnforcedReason,
   sectionEnforcement,
@@ -56,7 +57,9 @@ const CacheOffState = ({ config }) => {
   const navigate = useNavigate();
   const reason = notEnforcedReason({ data: config }, "cache");
   return (
-    <GatewayEmptyState
+    <Stack spacing={2}>
+      <GatewayCacheSetupNotice gatewayCacheEnabled={false} />
+      <GatewayEmptyState
       icon="cache"
       title="Response caching is off"
       titleComponent="h2"
@@ -65,7 +68,8 @@ const CacheOffState = ({ config }) => {
       }`}
       actionLabel="Open gateway settings"
       onAction={() => navigate(paths.dashboard.gateway.settings)}
-    />
+      />
+    </Stack>
   );
 };
 

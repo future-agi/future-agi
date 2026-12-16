@@ -129,6 +129,7 @@ return 1
 	// discarded batch (-1), so a confirm cannot revive a discarded one.
 	confirmScript = redis.NewScript(`
 if redis.call('EXISTS', KEYS[1]) == 0 then return -1 end
+if redis.call('HEXISTS', KEYS[1], 'accepted') == 1 then return 1 end
 if redis.call('HEXISTS', KEYS[1], 'completed_ns') == 1 then return -1 end
 redis.call('HSET', KEYS[1], 'accepted', '1')
 return 1

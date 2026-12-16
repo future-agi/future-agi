@@ -69,10 +69,21 @@ MODES = {
     },
     "datasets": {
         "categories": ["context", "datasets", "annotations"],
+        # Dataset eval setup often needs a template made or read first.
+        "extra_tools": ["create_eval_template", "get_eval_template"],
         "description": "Dataset management",
     },
     "evaluations": {
         "categories": ["context", "evaluations", "web"],
+        # 'add evals' / 'run evals' lands here on any page (keyword match), and
+        # the prompt points those asks at dataset eval tools, which the catalog
+        # files under `datasets`. Tool calls resolve only from the mode's list.
+        "extra_tools": [
+            "configure_dataset_evaluation",
+            "run_dataset_evals",
+            "list_dataset_evaluations",
+            "list_datasets",
+        ],
         "description": "Evaluation analysis",
     },
     "tracing": {
@@ -320,6 +331,9 @@ def load_tools_for_mode(mode, active_skill=None):
     if active_skill and hasattr(active_skill, "tool_names"):
         skill_tool_names = active_skill.tool_names or []
         for name in skill_tool_names:
+            # The widget canvas is only offered in Imagine mode.
+            if name == "render_widget" and mode != "imagine":
+                continue
             tool = tool_registry.get(name)
             if tool and name not in seen:
                 tools.append(tool)

@@ -139,6 +139,8 @@ const FAMILIES = new Map(
       "artifact_store",
     ],
     ["product_withheld", "product_withheld"],
+    // EE's machine-readable cause for a sandbox-machine-only deployment.
+    ["sandbox_machine_required", "remote_only"],
     [
       "Sandboxes are off on this deployment. An operator enables them with OMEGA_WORKSPACE_SANDBOXES=1 and a container sandbox binding.",
       "disabled_config",
@@ -324,7 +326,11 @@ function capsFacts(operation, body) {
     (refusal.field == null || refusal.field === "deployment")
   ) {
     facts.marker = "deployment-off";
-    facts.reason = classify(refusal.reason);
+    // EE names the cause (`cause`, such as sandbox_machine_required) when it
+    // has one; an older EE only words it in `reason`.
+    const byCause = classify(refusal.cause);
+    facts.reason =
+      byCause.kind === "canonical" ? byCause : classify(refusal.reason);
     chooseAuthority(facts);
   } else {
     facts.marker = "other-create-refusal";

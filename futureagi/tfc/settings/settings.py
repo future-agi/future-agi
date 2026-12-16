@@ -699,6 +699,7 @@ EMAIL_BACKEND = os.getenv(
         else "django.core.mail.backends.console.EmailBackend"
     ),
 )
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "15"))
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL"
 )  # if you don't already have this in settings
@@ -863,6 +864,9 @@ ACTIVATION_RUNTIME_STATE_REQUIRED = os.environ.get(
 FUTUREAGI_CLOUD_GATEWAY_URL = os.environ.get(
     "FUTUREAGI_CLOUD_GATEWAY_URL", "https://gateway.futureagi.com"
 )
+# Shared gateway budget for Protect and Protect Flash, in seconds. The
+# evaluator falls back to 20 unless this is a positive, finite number.
+PROTECT_TIMEOUT_SECONDS = os.environ.get("PROTECT_TIMEOUT_SECONDS", "20")
 
 # ── Multi-Region ──────────────────────────────────────────────
 REGION = os.environ.get("REGION", "us")
@@ -1124,6 +1128,8 @@ FI_REQUIRE_ID_TOKEN_SECRET = os.getenv(
 
 # Internal API authentication (shared secret for service-to-service calls)
 INTERNAL_API_SECRET = os.getenv("INTERNAL_API_SECRET", "")
+# Optional verify-only previous internal service secret during rotation.
+INTERNAL_API_SECRET_PREVIOUS = os.getenv("INTERNAL_API_SECRET_PREVIOUS", "")
 
 
 def _voice_switch(name: str, raw: str) -> bool:
@@ -1140,32 +1146,63 @@ def _voice_switch(name: str, raw: str) -> bool:
     raise ImproperlyConfigured(f"{name} must be true or false")
 
 
-def _not_the_shared_secret(name: str, value: str, shared: str) -> str:
-    """A voice worker secret or key, which must not be the shared secret, also
-    when the two differ only in surrounding whitespace."""
+def _not_the_shared_secret(
+    name: str,
+    value: str,
+    shared: str,
+    *,
+    forbidden_name: str = "INTERNAL_API_SECRET",
+) -> str:
+    """A voice worker secret or key, which must not equal a forbidden secret,
+    also when the two differ only in surrounding whitespace."""
 
     from django.core.exceptions import ImproperlyConfigured
 
     if value.strip() and value.strip() == shared.strip():
-        raise ImproperlyConfigured(f"{name} must differ from INTERNAL_API_SECRET")
+        raise ImproperlyConfigured(f"{name} must differ from {forbidden_name}")
+    if (
+        forbidden_name == "INTERNAL_API_SECRET"
+        and value.strip()
+        and INTERNAL_API_SECRET_PREVIOUS.strip()
+        and value.strip() == INTERNAL_API_SECRET_PREVIOUS.strip()
+    ):
+        raise ImproperlyConfigured(
+            f"{name} must differ from INTERNAL_API_SECRET_PREVIOUS"
+        )
     return value
 
 
+def _not_django_secret_key(name: str, value: str, secret_key: str) -> str:
+    """Voice signing keys must not reuse Django's SECRET_KEY."""
+    return _not_the_shared_secret(name, value, secret_key, forbidden_name="SECRET_KEY")
+
+
 # Signing key for per-call voice worker tokens; empty turns the tokens off.
-VOICE_CALL_TOKEN_KEY = _not_the_shared_secret(
+# Stripped once at settings load so whitespace-only values are consistently off.
+VOICE_CALL_TOKEN_KEY = _not_django_secret_key(
     "VOICE_CALL_TOKEN_KEY",
-    os.getenv("VOICE_CALL_TOKEN_KEY", ""),
-    INTERNAL_API_SECRET,
+    _not_the_shared_secret(
+        "VOICE_CALL_TOKEN_KEY",
+        os.getenv("VOICE_CALL_TOKEN_KEY", "").strip(),
+        INTERNAL_API_SECRET,
+    ),
+    SECRET_KEY,
 )
 # Earlier VOICE_CALL_TOKEN_KEY values (comma-separated) that still verify.
 VOICE_CALL_TOKEN_KEY_FALLBACKS = [
-    _not_the_shared_secret("VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET)
+    _not_django_secret_key(
+        "VOICE_CALL_TOKEN_KEY_FALLBACKS",
+        _not_the_shared_secret(
+            "VOICE_CALL_TOKEN_KEY_FALLBACKS", key, INTERNAL_API_SECRET
+        ),
+        SECRET_KEY,
+    )
     for key in _split_env("VOICE_CALL_TOKEN_KEY_FALLBACKS")
 ]
 # Accepted by the LiveKit phone-resolution route only; empty disables it.
 VOICE_PHONE_RESOLUTION_SECRET = _not_the_shared_secret(
     "VOICE_PHONE_RESOLUTION_SECRET",
-    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", ""),
+    os.getenv("VOICE_PHONE_RESOLUTION_SECRET", "").strip(),
     INTERNAL_API_SECRET,
 )
 
@@ -1184,6 +1221,20 @@ def _voice_worker_credential(legacy_on: bool, token_key: str) -> bool:
     return legacy_on
 
 
+def _voice_phone_resolution_credential(legacy_on: bool, phone_secret: str) -> bool:
+    """The phone-resolution legacy switch may be off only while
+    VOICE_PHONE_RESOLUTION_SECRET is set."""
+
+    from django.core.exceptions import ImproperlyConfigured
+
+    if not legacy_on and not phone_secret.strip():
+        raise ImproperlyConfigured(
+            "VOICE_PHONE_RESOLUTION_LEGACY_SECRET can be false only while "
+            "VOICE_PHONE_RESOLUTION_SECRET is set"
+        )
+    return legacy_on
+
+
 # Whether the LiveKit worker's call routes still accept INTERNAL_API_SECRET.
 VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
     _voice_switch(
@@ -1193,9 +1244,12 @@ VOICE_INTERNAL_LEGACY_SECRET = _voice_worker_credential(
     VOICE_CALL_TOKEN_KEY,
 )
 # Whether LiveKit phone resolution still accepts INTERNAL_API_SECRET.
-VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_switch(
-    "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
-    os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
+VOICE_PHONE_RESOLUTION_LEGACY_SECRET = _voice_phone_resolution_credential(
+    _voice_switch(
+        "VOICE_PHONE_RESOLUTION_LEGACY_SECRET",
+        os.getenv("VOICE_PHONE_RESOLUTION_LEGACY_SECRET", "true"),
+    ),
+    VOICE_PHONE_RESOLUTION_SECRET,
 )
 # Calculate in shadow mode until replay and managed source flows qualify writes.
 ERROR_FEED_ESCALATION_MODE = (
@@ -1382,6 +1436,17 @@ ALK_HOSTED_AUTHORING_TIMEOUT = _HOSTED_LIFETIMES.authoring_timeout_seconds
 # never shorten fresh authoring; two hours is the hosted default, lowered only to fit a
 # provider limit below it.
 ALK_HOSTED_SANDBOX_TTL_SECONDS = _HOSTED_LIFETIMES.sandbox_ttl_seconds
+# Platform-wide concurrent hosted E2B sandbox admission cap across all backend and worker
+# processes (backed by shared Redis ZSET leases). Default 80 leaves headroom on a 100-slot
+# E2B plan; set 0 explicitly to disable platform-side admission limiting.
+_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW = os.getenv(
+    "ALK_HOSTED_SANDBOX_MAX_CONCURRENT", ""
+).strip()
+ALK_HOSTED_SANDBOX_MAX_CONCURRENT = (
+    max(0, int(_ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW))
+    if _ALK_HOSTED_SANDBOX_MAX_CONCURRENT_RAW
+    else 80
+)
 # Conversational sandboxes are replaceable warm caches. Their persistent ADK session and
 # workspace checkpoint survive deletion; this is the idle window after the user's latest
 # message before a post-run chat sandbox is reclaimed, and only trades cost against latency.
@@ -1687,6 +1752,60 @@ if RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT > 100:
     raise ImproperlyConfigured(
         "RL_TEST_EVALUATION_MIN_COVERAGE_PERCENT must not exceed 100"
     )
+
+
+def _sandbox_int_range(name: str, default: int, *, minimum: int, maximum: int) -> int:
+    from django.core.exceptions import ImproperlyConfigured
+
+    value = os.getenv(name, "").strip()
+    if not value:
+        return default
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"{name} must be a whole number between {minimum} and {maximum}, not {value!r}"
+        ) from exc
+    if number < minimum or number > maximum:
+        raise ImproperlyConfigured(
+            f"{name} must be between {minimum} and {maximum}, not {value!r}"
+        )
+    return number
+
+
+HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT = _rl_positive_int(
+    "HOSTED_SANDBOX_PROVIDER_CONCURRENT_LIMIT", 100
+)
+HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT = _sandbox_int_range(
+    "HOSTED_SANDBOX_PLATFORM_HEADROOM_PERCENT", 10, minimum=0, maximum=50
+)
+HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_JOBS_PER_ORG_DEFAULT", 5
+)
+HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS", 5
+)
+HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS", 15
+)
+if HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS < HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS:
+    from django.core.exceptions import ImproperlyConfigured
+
+    raise ImproperlyConfigured(
+        "HOSTED_SANDBOX_WAIT_POLL_MAX_SECONDS must be >= HOSTED_SANDBOX_WAIT_POLL_MIN_SECONDS"
+    )
+HOSTED_SANDBOX_MAX_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_MAX_WAIT_SECONDS", 900
+)
+HOSTED_SANDBOX_ALERT_QUEUE_LENGTH = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_QUEUE_LENGTH", 20
+)
+HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_OLDEST_WAIT_SECONDS", 600
+)
+HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS = _rl_positive_int(
+    "HOSTED_SANDBOX_ALERT_COOLDOWN_SECONDS", 900
+)
 # Off until the isolation probes pass: P1 for hosted_agent, P2 for policy_only on an
 # organization's own environment. policy_only on a ready release is never gated.
 RL_TEST_EVALUATION_HOSTED_AGENT = _rl_flag("RL_TEST_EVALUATION_HOSTED_AGENT", False)
@@ -2005,17 +2124,27 @@ _is_local = _IS_LOCAL
 _ssl = "http://" if _is_local else "https://"
 ssl = _ssl  # exported — used by accounts.utils, accounts.views.workspace_management
 
+
+def _resolve_base_url(environ, *, cloud_deployment, is_local) -> str:
+    default = (
+        "https://api.futureagi.com"
+        if is_cloud_env(cloud_deployment) and not is_local
+        else "http://localhost:8000"
+    )
+    raw = environ.get("BASE_URL")
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if cleaned:
+            return cleaned
+    return default
+
+
 # Only Future AGI Cloud defaults to its public API. A self-hosted install
 # defaults to its own, whatever its ENV_TYPE: WEBSOCKET_ENDPOINT and the
 # gateway's futureagi-eval guardrail derive from BASE_URL, and both authenticate
 # with the org's system API key and secret.
-BASE_URL = os.getenv(
-    "BASE_URL",
-    (
-        "https://api.futureagi.com"
-        if is_cloud_env(CLOUD_DEPLOYMENT) and not _is_local
-        else "http://localhost:8000"
-    ),
+BASE_URL = _resolve_base_url(
+    os.environ, cloud_deployment=CLOUD_DEPLOYMENT, is_local=_is_local
 )
 
 
@@ -2788,3 +2917,15 @@ _validate_skills_limits()
 # created identities default to protected production. Admin opt-in is audited.
 # System keys retain published reads/unprotected pushes, but never inherit the
 # authenticator's synthetic user's private drafts/jobs or protected privileges.
+
+# The browser's refresh-token cookie: see tfc/settings/refresh_cookie.py.
+from . import refresh_cookie as _refresh_cookie  # noqa: E402
+
+MIDDLEWARE = _refresh_cookie.with_refresh_cookie_middleware(MIDDLEWARE)
+# One header more than the fixed-length tuple above, hence the ignore.
+CORS_ALLOW_HEADERS = _refresh_cookie.with_token_transport_header(CORS_ALLOW_HEADERS)  # type: ignore[assignment]
+(
+    FI_REFRESH_COOKIE_SAMESITE,
+    FI_REFRESH_COOKIE_DOMAIN,
+    FI_REFRESH_COOKIE_PATH,
+) = _refresh_cookie.refresh_cookie_options()

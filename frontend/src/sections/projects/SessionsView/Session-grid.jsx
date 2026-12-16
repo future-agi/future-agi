@@ -65,6 +65,7 @@ import {
   OBSERVE_GRID_MAX_BLOCKS_IN_CACHE,
   OBSERVE_GRID_MAX_CONCURRENT_REQUESTS,
 } from "src/config/runtime_limits";
+import { endObserveListTimers } from "../LLMTracing/observeActionTimers";
 
 const getSessionGridThemeParams = (theme) => ({
   columnBorder: false,
@@ -722,7 +723,10 @@ const SessionGrid = React.forwardRef(
               finishRequest();
             } finally {
               // A promise settling alone does not release AG Grid's slot.
-              if (!continuationPending) finishRequest();
+              if (!continuationPending) {
+                finishRequest();
+                endObserveListTimers(pageLoadSucceeded ? "ok" : "error");
+              }
               if (counted) {
                 activeListReadsRef.current = Math.max(
                   0,

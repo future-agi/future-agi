@@ -117,7 +117,8 @@ func main() {
 
 	// Resolve provider API keys from secret managers (if any use secret URIs).
 	if err := secretspkg.ResolveProviderSecrets(cfg); err != nil {
-		slog.Error("failed to resolve secrets", "error", models.RedactCredentials(err.Error()))
+		models.AddConfigSecrets(cfg.ProviderCredentials()...)
+		slog.Error("failed to resolve secrets", "error", models.RedactSecrets(err.Error()))
 		os.Exit(1)
 	}
 	// Configured provider credentials are removed from every error text the
@@ -265,9 +266,11 @@ func main() {
 	}
 
 	// Create RBAC plugin.
+	var rbacPlugin *rbacplugin.Plugin
 	if cfg.RBAC.Enabled {
 		rbacStore := rbac.NewStore(cfg.RBAC)
-		plugins = append(plugins, rbacplugin.New(rbacStore, true))
+		rbacPlugin = rbacplugin.New(rbacStore, true)
+		plugins = append(plugins, rbacPlugin)
 		slog.Info("rbac enabled",
 			"roles", len(cfg.RBAC.Roles),
 			"teams", len(cfg.RBAC.Teams),
@@ -402,6 +405,11 @@ func main() {
 		cachePlugin.SetTenantStore(tenantStore)
 		if guardrailPlugin != nil {
 			cachePlugin.SetKeyPolicySelection(guardrailPlugin)
+		}
+		if rbacPlugin != nil {
+			cachePlugin.SetHitPermissionChecker(func(ctx context.Context, rc *models.RequestContext, servedModel, servedProvider string) bool {
+				return rbacPlugin.CheckHop(ctx, rc, servedProvider, servedModel) == nil
+			})
 		}
 
 		if cfg.Cache.Semantic.Enabled {

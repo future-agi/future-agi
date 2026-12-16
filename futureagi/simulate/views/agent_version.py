@@ -11,6 +11,11 @@ from model_hub.selectors.error_localizer import (
     list_error_localizer_tasks_for_call_executions,
 )
 from simulate.models import AgentDefinition, AgentVersion, CallExecution
+from simulate.models.agent_version import AgentVersionRestoreError
+from simulate.serializers.requests.agent_definition import (
+    stored_livekit_url,
+    validate_livekit_url_value,
+)
 from simulate.serializers.requests.agent_version import (
     AgentVersionCreateRequestSerializer,
 )
@@ -35,7 +40,7 @@ from simulate.services.agent_definition import (
     validate_agent_knowledge_base,
 )
 from simulate.services.agent_overview import version_list_context
-from simulate.services.harness_agent_versions import connected_agent
+from simulate.services.harness_agent_versions import connected_agent, environment_owned
 from simulate.services.hosted_harness import HostedHarnessError
 from simulate.services.types.agent_definition import ProviderCredentialsInput
 from simulate.services.voice_binding import CURRENT
@@ -52,6 +57,7 @@ from simulate.utils.eval_summary import (
     _get_eval_config_for_agent_version,
 )
 from simulate.utils.recording_visibility import recordings_kept_context
+from simulate.utils.safe_errors import AgentOperation, unexpected_error_response
 from simulate.utils.test_execution_utils import visible_transcripts_prefetch
 from tfc.routers import primary_required
 from tfc.utils.api_contracts import validated_request
@@ -65,6 +71,7 @@ from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
 from tracer.services.observability_switch import (
+    ObservabilityProjectError,
     ObservabilityRefused,
     agent_is_source,
     observability_is_on,
@@ -80,9 +87,21 @@ def _error_response(message, status_code, *, code=None):
     )
 
 
+def _managed_by_environment(agent):
+    # Its environment decides which version is in use; a change here would move or
+    # rewrite the environment's checked version.
+    if not environment_owned(agent.id):
+        return None
+    return _error_response(
+        "An environment manages this agent; change it from there",
+        status.HTTP_409_CONFLICT,
+        code="managed_by_environment",
+    )
+
+
 def _agents_page_only(agent):
     if not connected_agent(agent.id):
-        return None
+        return _managed_by_environment(agent)
     return Response(
         build_error_envelope(
             "This agent's versions are managed on its agent page",
@@ -148,10 +167,7 @@ class AgentVersionListView(APIView):
         except NotFound:
             raise
         except Exception as e:
-            return _error_response(
-                f"Failed to retrieve agent versions: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.LIST_VERSIONS, e)
 
 
 class CreateAgentVersionView(APIView):
@@ -185,6 +201,29 @@ class CreateAgentVersionView(APIView):
                 if refused is not None:
                     return refused
                 validated = dict(request.validated_data)
+                if "livekit_url" in validated:
+                    cleaned_url = str(validated.get("livekit_url") or "").strip()
+                    if cleaned_url:
+                        is_unchanged = cleaned_url == stored_livekit_url(agent)
+                        try:
+                            validated["livekit_url"] = validate_livekit_url_value(
+                                cleaned_url,
+                                allow_legacy_schemes=is_unchanged,
+                            )
+                        except serializers.ValidationError as exc:
+                            messages = (
+                                [str(item) for item in exc.detail]
+                                if isinstance(exc.detail, list)
+                                else [str(exc.detail)]
+                            )
+                            return Response(
+                                build_error_envelope(
+                                    "Invalid data for agent update",
+                                    status_code=status.HTTP_400_BAD_REQUEST,
+                                    details={"livekit_url": messages},
+                                ),
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
                 commit_message = validated.get("commit_message", "")
                 observability_enabled = validated.get("observability_enabled")
                 source = writer_source(
@@ -285,11 +324,15 @@ class CreateAgentVersionView(APIView):
             return _error_response(
                 error.message, status.HTTP_400_BAD_REQUEST, code=error.code
             )
-        except Exception as e:
+        except ObservabilityProjectError:
+            # The switch logs the reason itself; the client gets fixed text.
             return _error_response(
-                f"Failed to create agent version: {str(e)}",
+                "Failed to create agent version: "
+                "observability project could not be created",
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+        except Exception as e:
+            return unexpected_error_response(AgentOperation.CREATE_VERSION, e)
 
 
 class AgentVersionDetailView(APIView):
@@ -333,10 +376,7 @@ class AgentVersionDetailView(APIView):
         except AgentVersion.DoesNotExist:
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return _error_response(
-                f"Failed to retrieve agent version: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.GET_VERSION, e)
 
 
 class ActivateAgentVersionView(APIView):
@@ -388,10 +428,7 @@ class ActivateAgentVersionView(APIView):
         except AgentVersion.DoesNotExist:
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except Exception as e:
-            return _error_response(
-                f"Failed to activate agent version: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.ACTIVATE_VERSION, e)
 
 
 class RestoreAgentVersionView(APIView):
@@ -408,6 +445,7 @@ class RestoreAgentVersionView(APIView):
             200: AgentVersionRestoreResponseSerializer,
             400: ApiErrorWithDetailsResponseSerializer,
             404: ApiErrorWithDetailsResponseSerializer,
+            409: ApiErrorWithDetailsResponseSerializer,
             500: ApiErrorWithDetailsResponseSerializer,
         },
         reject_unknown_fields=True,
@@ -420,6 +458,9 @@ class RestoreAgentVersionView(APIView):
         try:
             with transaction.atomic():
                 agent, workspace = lock_request_agent(request, agent_id)
+                refused = _managed_by_environment(agent)
+                if refused is not None:
+                    return refused
                 version = AgentVersion.objects.get(
                     id=version_id, agent_definition=agent
                 )
@@ -446,13 +487,10 @@ class RestoreAgentVersionView(APIView):
             return _error_response("Agent version not found", status.HTTP_404_NOT_FOUND)
         except HostedHarnessError as e:
             return _error_response(e.message, e.status_code, code=e.code)
-        except ValueError as e:
+        except AgentVersionRestoreError as e:
             return _error_response(str(e), status.HTTP_400_BAD_REQUEST)
         except Exception as e:
-            return _error_response(
-                f"Failed to restore agent version: {str(e)}",
-                status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return unexpected_error_response(AgentOperation.RESTORE_VERSION, e)
 
 
 class AgentVersionEvalSummaryView(APIView):

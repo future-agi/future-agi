@@ -209,6 +209,10 @@ func (h *Handlers) TextCompletion(w http.ResponseWriter, r *http.Request) {
 		h.handleCompletionStream(ctx, w, rc, provider)
 	} else if native, ok := provider.(nativeTextCompletionProvider); ok {
 		rc.GuardrailInspectionOnly = true
+		// The cache key is built from ToChatRequest, which drops echo and
+		// best_of (logprobs and suffix get their own partitions), so a cached
+		// answer could not be served losslessly to a request that sets them.
+		rc.Flags.CacheBypass = req.Echo || req.BestOf != nil
 		if messages, inspectable := textInputMessages(req.Prompt); inspectable {
 			selected := *rc.Request
 			selected.Messages = messages
@@ -270,6 +274,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 	if req.Logprobs != nil {
 		rc.Metadata["cache_native_logprobs"] = strconv.Itoa(*req.Logprobs)
 	}
+	// The suffix is a second user message of rc.Request (requestview.Completion),
+	// which the cache keeps apart from a chat request's.
+	if req.Suffix != "" {
+		rc.Metadata["cache_native_suffix"] = "1"
+	}
 
 	providerCall := func(ctx context.Context, rc *models.RequestContext) error {
 		var resp *models.CompletionResponse
@@ -309,6 +318,11 @@ func (h *Handlers) handleCompletionNative(ctx context.Context, w http.ResponseWr
 		return
 	}
 	h.recordAccountPoolOutcome(rc, nil)
+
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 
 	// A cache hit skips providerCall, so only the canonical answer exists.
 	// Convert it after pipelineErr so an output check can still withhold it,
@@ -390,6 +404,11 @@ func (h *Handlers) handleCompletionNonStream(ctx context.Context, w http.Respons
 		return
 	}
 	h.recordAccountPoolOutcome(rc, nil)
+
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 
 	if rc.Response == nil {
 		models.WriteError(w, models.ErrInternal("no response from provider"))
@@ -671,6 +690,7 @@ func (h *Handlers) handleCompletionStream(ctx context.Context, w http.ResponseWr
 		if cutErr != nil {
 			rc.AddError(cutErr)
 		}
+		markClientCancelled(ctx, rc)
 		usage := finalizeStream(true)
 		if refuseHeld() {
 			return

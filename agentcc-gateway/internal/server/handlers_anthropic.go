@@ -28,6 +28,7 @@ import (
 	"github.com/futureagi/agentcc-gateway/internal/tenant"
 	"github.com/futureagi/agentcc-gateway/internal/toolview"
 	"github.com/futureagi/agentcc-gateway/internal/translation"
+	anthropictrans "github.com/futureagi/agentcc-gateway/internal/translation/anthropic"
 )
 
 // MappingRestorer is satisfied by translators that can restore truncated tool
@@ -255,15 +256,16 @@ func (h *Handlers) AnthropicMessages(w http.ResponseWriter, r *http.Request) {
 		w.Write(errBody)
 		return
 	}
+	canonicalReq.TranslatedFrom = "anthropic"
+	canonicalReq.Model = upstreamModel
+	canonicalReq.Stream = isStream
+	drops = anthropictrans.ApplyGemini4Thinking(body, upstreamModel, canonicalReq, drops)
 	rc.TranslationDrops = drops
 	if len(drops) > 0 {
 		joined := strings.Join(drops, ",")
 		rc.Metadata["translation_drops"] = joined
 		w.Header().Set("x-agentcc-translation-drops", joined)
 	}
-	canonicalReq.TranslatedFrom = "anthropic"
-	canonicalReq.Model = upstreamModel
-	canonicalReq.Stream = isStream
 
 	// Every routed request is judged by the eligibility engine as chat's
 	// route is (resolveRoute), on the translated request, whoever's key it
@@ -363,7 +365,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 	// cannot create a managed hold or generation. Refuse a credit-funded route
 	// before the pipeline instead of returning a count for a different model.
 	if credentialType(rc) == models.CredentialManaged {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 			"count_tokens is not supported for a Future AGI credits route; use /v1/messages for usage")
 		return
@@ -415,7 +417,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
-			h.setAgentccHeaders(w, rc)
+			h.setAgentccErrorHeaders(w, rc)
 			writeAnthropicErrorFromError(w, failure)
 			return
 		}
@@ -438,7 +440,7 @@ func (h *Handlers) AnthropicCountTokens(w http.ResponseWriter, r *http.Request) 
 		writeAnthropicErrorFromError(w, apiErr)
 		return
 	}
-	h.setAgentccHeaders(w, rc)
+	h.setAgentccErrorHeaders(w, rc)
 	anthropicfmt.WriteError(w, http.StatusNotImplemented, "not_supported_error",
 		fmt.Sprintf("count_tokens is not supported for provider %q (api_format is not anthropic). "+
 			"Use /v1/messages — token counts are in the response usage block.", rc.Provider))
@@ -513,7 +515,7 @@ func (h *Handlers) handleAnthropicNonStream(ctx context.Context, w http.Response
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolStatusOutcome(rc, statusCode, failure)
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, failure)
 		return
 	}
@@ -634,16 +636,20 @@ func applyAnthropicUsage(rc *models.RequestContext, respBody []byte) {
 // writeAnthropicShortCircuit renders a plugin-produced response in Anthropic
 // wire format.
 func (h *Handlers) writeAnthropicShortCircuit(w http.ResponseWriter, rc *models.RequestContext) {
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	translator, ok := translation.InboundFor("anthropic")
 	if !ok || rc.Response == nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error",
 			"request was answered internally but the response could not be formatted")
 		return
 	}
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		anthropicfmt.WriteError(w, http.StatusInternalServerError, "api_error",
 			"failed to format response: "+err.Error())
 		return
@@ -764,8 +770,12 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 	// Process, and a streamed one that skipped it would be missing from the log
 	// and the trace.
 	if statusCode >= http.StatusMultipleChoices {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
-		h.setAgentccHeaders(w, rc)
+		errBody, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			errBody = withheldErrorBody
+		}
+		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, nativeStreamOpenFailure(rc, statusCode, errBody))
 		finalize(false)
 		return
@@ -899,6 +909,7 @@ func (h *Handlers) handleAnthropicStream(ctx context.Context, w http.ResponseWri
 			if cut != nil {
 				rc.AddError(cut)
 			}
+			markClientCancelled(ctx, rc)
 			finalize(true)
 			if cut != nil {
 				endCutAnthropicStream(w, flusher, held, rc, cut)
@@ -991,12 +1002,16 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 				Message: models.RedactCredentials(err.Error()),
 			}
 		}
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		writeAnthropicErrorFromError(w, apiErr)
 		return
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
 	}
@@ -1006,7 +1021,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "no response from provider",
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)
@@ -1052,7 +1067,7 @@ func (h *Handlers) handleAnthropicNonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "failed to format response: " + marshalErr.Error(),
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)

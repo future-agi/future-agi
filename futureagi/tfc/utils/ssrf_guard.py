@@ -17,7 +17,7 @@ import ssl
 import threading
 import time
 import urllib.request
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
@@ -28,6 +28,9 @@ import httpcore
 import httpx
 import urllib3
 
+from tfc.utils.path_redaction import redact_url_for_label, redact_urls_in_text
+from tfc.utils.redaction import http_client_span_url_scope
+
 _MAX_REDIRECTS = 5
 # Redirects are only followed for these, without a body. Other methods must
 # pass follow_redirects=False and get any 3xx back as the response.
@@ -35,6 +38,10 @@ _REDIRECTABLE_METHODS = frozenset({"HEAD", "GET"})
 _METHODS = _REDIRECTABLE_METHODS | {"POST", "PUT", "PATCH", "DELETE", "OPTIONS"}
 _DEFAULT_TIMEOUT_SECONDS = 5
 _DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024
+_SPAN_PATH_MAX_LEN = 40
+_HTTP_CONNECTION_POOL_CLS = urllib3.HTTPConnectionPool
+# Checked addresses dialled at most per connection, in their checked order.
+MAX_CONNECT_CANDIDATES = 4
 _monotonic = time.monotonic
 
 
@@ -102,6 +109,16 @@ _CGNAT_NETWORK = ipaddress.ip_network("100.64.0.0/10")
 # fec0::/10 is IPv6 site-local (deprecated by RFC 3879, still routed inside some
 # networks). Not covered by ipaddress.is_private/is_reserved either.
 _IPV6_SITE_LOCAL_NETWORK = ipaddress.ip_network("fec0::/10")
+# IPv6 special ranges kept non-public across Python versions (RFC 9637
+# 3fff::/20 is absent from Python 3.11's ipaddress tables).
+_IPV6_SPECIAL_PRIVATE_NETWORKS = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "fe00::/9",
+        "2001:db8::/32",
+        "3fff::/20",
+    )
+)
 # Metadata endpoints by name, for callers that refuse them before any lookup.
 METADATA_HOSTNAMES = frozenset(
     {
@@ -203,6 +220,7 @@ def classify_ip(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> IPCl
         or ip.is_reserved
         or ip in _CGNAT_NETWORK
         or ip in _IPV6_SITE_LOCAL_NETWORK
+        or any(ip in net for net in _IPV6_SPECIAL_PRIVATE_NETWORKS)
     ):
         return IPClass.PRIVATE
     return IPClass.PUBLIC
@@ -225,6 +243,20 @@ def _validated_ips(host: str, ips: Iterable[str], allow_private: bool) -> list[s
     return resolved_ips
 
 
+class CheckedAddress(str):
+    """An address to dial first; ``addresses`` holds every checked answer, so a
+    caller whose TCP connection fails can dial the next without a new lookup."""
+
+    addresses: tuple[str, ...] = ()
+
+
+def checked_addresses(address: str) -> tuple[str, ...]:
+    """Every checked address to try for ``address``, in dialling order."""
+    if isinstance(address, CheckedAddress) and address.addresses:
+        return address.addresses
+    return (address,)
+
+
 def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
     """Resolve `host` and validate every A/AAAA record. Returns one pinned IP.
     ``allow_private`` also lets private/LAN addresses through, never the others."""
@@ -234,7 +266,12 @@ def _resolve_pinned_ip(host: str, allow_private: bool = False) -> str:
         raise SsrfBlocked("Cannot encode the URL host for lookup.") from None
     except socket.gaierror as e:
         raise HostNotResolved(f"Cannot resolve URL host '{host}': {e}") from None
-    return _validated_ips(host, (str(info[4][0]) for info in infos), allow_private)[0]
+    resolved_ips = _validated_ips(
+        host, (str(info[4][0]) for info in infos), allow_private
+    )
+    pinned = CheckedAddress(resolved_ips[0])
+    pinned.addresses = tuple(resolved_ips)
+    return pinned
 
 
 def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
@@ -249,16 +286,23 @@ def assert_url_host_public(url: str, *, deadline: float | None = None) -> None:
     lookup as safe_fetch's does; past it, TimeoutError is raised. None keeps
     the unbounded lookup.
     """
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        _ = parsed.port
+    except ValueError:
+        raise SsrfBlocked("Invalid URL.") from None
     if parsed.scheme not in ("http", "https"):
         raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
-    if not parsed.hostname:
+    if not host:
         raise SsrfBlocked("Invalid URL: missing host.")
+    if host.rstrip(".").lower() in METADATA_HOSTNAMES:
+        raise SsrfBlocked("URL host resolves to a private/internal address.")
     # Both resolve and reject every A/AAAA record.
     if deadline is None:
-        _resolve_pinned_ip(parsed.hostname)
+        _resolve_pinned_ip(host)
     else:
-        _resolve_before_deadline(parsed.hostname, deadline)
+        _resolve_before_deadline(host, deadline)
 
 
 # getaddrinfo has no timeout API. Bound the caller's wait and the number of
@@ -435,8 +479,113 @@ def _open_pinned_pool(scheme, pinned_ip, host, port, timeout, ca_cert_data=None)
     )
 
 
+def _current_otel_span() -> Any:
+    try:
+        from opentelemetry import trace
+    except ImportError:
+        return None
+    return trace.get_current_span()
+
+
+def _span_url_already_sanitized(attrs: Any, url: str) -> bool:
+    """Return True when the span's URL attribute no longer carries the raw path."""
+    if not isinstance(attrs, Mapping):
+        return False
+    try:
+        raw_path = urlsplit(url).path
+    except ValueError:
+        return False
+    if not raw_path or raw_path == "/":
+        return False
+    for key in ("http.url", "url.full"):
+        current = attrs.get(key)
+        if isinstance(current, str) and current:
+            return raw_path not in current
+    return False
+
+
+def _redact_client_span(span: Any, method: str, url: str) -> None:
+    """Redact URL attributes and span name on an active urllib3 client span.
+
+    Scoping redaction to the active span avoids installing a global
+    ``URLLib3Instrumentor`` ``url_filter`` that would alter URLs before
+    query-based tracing exclusions run, while still masking credentials,
+    tokens, and signature query parameters on every hop (including redirects).
+    """
+    if span is None or not span.is_recording():
+        return
+    if _span_url_already_sanitized(getattr(span, "attributes", None), url):
+        # Scope-aware instrumentation (http_client_span_url_scope) already
+        # rewrote the span to a stricter path shape; never loosen it.
+        return
+    redacted_url = redact_url_for_label(url)
+    try:
+        parts = urlsplit(redacted_url)
+    except ValueError:
+        host = "unknown"
+        redacted_path = "/"
+    else:
+        host = parts.netloc or "unknown"
+        redacted_path = parts.path or "/"
+    span_path = (
+        redacted_path[: _SPAN_PATH_MAX_LEN - 3] + "..."
+        if len(redacted_path) > _SPAN_PATH_MAX_LEN
+        else redacted_path
+    )
+    span.update_name(f"{method} {host}{span_path}")
+
+    attrs = getattr(span, "attributes", None)
+    if not isinstance(attrs, Mapping):
+        span.set_attribute("http.url", redacted_url)
+        return
+    if "http.url" in attrs:
+        span.set_attribute("http.url", redacted_url)
+    if "url.full" in attrs:
+        span.set_attribute("url.full", redacted_url)
+    if "http.target" in attrs:
+        span.set_attribute("http.target", redacted_path)
+    if "url.path" in attrs:
+        span.set_attribute("url.path", redacted_path)
+    if "url.query" in attrs:
+        span.set_attribute("url.query", "")
+
+
+def _install_span_redaction(pool: Any, method: str, url: str, parent: Any) -> None:
+    """Hook the pinned pool so the child urllib3 span is redacted before I/O."""
+    if not isinstance(pool, _HTTP_CONNECTION_POOL_CLS):
+        return
+    redacted = False
+
+    def _redact_once() -> None:
+        nonlocal redacted
+        if redacted:
+            return
+        span = _current_otel_span()
+        if span is None or span is parent or not span.is_recording():
+            return
+        redacted = True
+        _redact_client_span(span, method, url)
+
+    orig_is_same_host = pool.is_same_host
+
+    def _wrapped_is_same_host(*args: Any, **kwargs: Any) -> bool:
+        _redact_once()
+        return bool(orig_is_same_host(*args, **kwargs))
+
+    orig_get_timeout = pool._get_timeout
+
+    def _wrapped_get_timeout(*args: Any, **kwargs: Any) -> Any:
+        _redact_once()
+        return orig_get_timeout(*args, **kwargs)
+
+    # Typed Any so the instance-level overrides are plain attribute writes.
+    hooked: Any = pool
+    hooked.is_same_host = _wrapped_is_same_host
+    hooked._get_timeout = _wrapped_get_timeout
+
+
 def _exchange(
-    open_pool: Callable[[], Any],
+    open_pool: Callable[[], Any] | Sequence[Callable[[], Any]],
     scheme: str,
     url: str,
     method: str,
@@ -444,30 +593,48 @@ def _exchange(
     headers: dict,
     body: bytes | None,
     max_bytes: int,
-    allowed_content_encodings: Collection[str] | None,
+    allowed_content_encodings: Collection[str | None] | Collection[str] | None,
     deadline: float | None,
     truncate_at_max_bytes: bool = False,
 ) -> SsrfResponse:
-    pool = open_pool()
+    pool_factories: Sequence[Callable[[], Any]] = (
+        (open_pool,) if callable(open_pool) else tuple(open_pool)
+    )
+    pool = None
     response = None
+    body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
     try:
-        if deadline is not None:
-            _remaining(deadline)
-            pool.ConnectionCls = (
-                _DeadlineHTTPSConnection
-                if scheme == "https"
-                else _DeadlineHTTPConnection
-            )
-            pool.conn_kw["deadline"] = deadline
-        body_kwargs: dict[str, Any] = {} if body is None else {"body": body}
-        response = pool.request(
-            method,
-            path,
-            headers=headers,
-            redirect=False,
-            preload_content=False,
-            **body_kwargs,
-        )
+        for attempt, factory in enumerate(pool_factories, start=1):
+            if pool is not None:
+                pool.close()
+            pool = factory()
+            if deadline is not None:
+                _remaining(deadline)
+                pool.ConnectionCls = (
+                    _DeadlineHTTPSConnection
+                    if scheme == "https"
+                    else _DeadlineHTTPConnection
+                )
+                pool.conn_kw["deadline"] = deadline
+            _install_span_redaction(pool, method, url, _current_otel_span())
+            try:
+                response = pool.request(
+                    method,
+                    path,
+                    headers=headers,
+                    redirect=False,
+                    preload_content=False,
+                    **body_kwargs,
+                )
+                break
+            except urllib3.exceptions.NewConnectionError:
+                # No TCP connection, so nothing was sent: dial the next
+                # checked address, only within an overall deadline.
+                if attempt == len(pool_factories) or deadline is None:
+                    raise
+                _remaining(deadline)
+        if response is None:
+            raise ValueError("Cannot access URL.")
         if deadline is not None:
             _remaining(deadline)
         encoding = response.headers.get("Content-Encoding", "").strip().lower()
@@ -499,12 +666,14 @@ def _exchange(
     except urllib3.exceptions.HTTPError as e:
         if deadline is not None:
             _remaining(deadline)
-        raise ValueError(f"Cannot access URL: {e}") from None
+        safe_error = redact_urls_in_text(str(e), raw_url=url, raw_path=path)
+        raise ValueError(f"Cannot access URL: {safe_error}") from None
     finally:
         if response is not None:
             response.close()
             response.release_conn()
-        pool.close()
+        if pool is not None:
+            pool.close()
 
 
 def safe_fetch(
@@ -561,7 +730,10 @@ def safe_fetch(
         )
     current_url = url
     caller_headers = headers or {}
-    origin_host = urlparse(url).hostname
+    try:
+        origin_host = urlparse(url).hostname
+    except ValueError:
+        raise SsrfBlocked("Invalid URL.") from None
     for _ in range(_MAX_REDIRECTS):
         if deadline is not None:
             _remaining(deadline)
@@ -572,17 +744,23 @@ def safe_fetch(
             raise SsrfBlocked("Invalid URL characters.")
         if allowed_urls is not None and current_url not in allowed_urls:
             raise SsrfBlocked("URL is outside the allowed resource set.")
-        parsed = urlparse(current_url)
+        try:
+            parsed = urlparse(current_url)
+            host = parsed.hostname
+            raw_port = parsed.port
+        except ValueError:
+            raise SsrfBlocked("Invalid URL.") from None
         if parsed.username is not None or parsed.password is not None:
             raise SsrfBlocked("URL credentials are not allowed.")
         if allowed_schemes is not None and parsed.scheme not in allowed_schemes:
             raise SsrfBlocked("URL scheme is not allowed.")
         if parsed.scheme not in ("http", "https"):
             raise SsrfBlocked(f"Unsupported URL scheme: '{parsed.scheme}'.")
-        host = parsed.hostname
         if not host:
             raise SsrfBlocked("Invalid URL: missing host.")
-        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        if host.rstrip(".").lower() in METADATA_HOSTNAMES:
+            raise SsrfBlocked("URL host resolves to a private/internal address.")
+        port = raw_port or (443 if parsed.scheme == "https" else 80)
         if allowed_hosts is not None and host not in allowed_hosts:
             raise SsrfBlocked("URL host is not allowed.")
         if allowed_ports is not None and port not in allowed_ports:
@@ -617,20 +795,37 @@ def safe_fetch(
         # The CA bundle is passed only when there is one, so fakes of
         # _open_pinned_pool that predate it keep working.
         options = {"ca_cert_data": ca_cert_data} if ca_cert_data else {}
-        pool_args = (parsed.scheme, pinned_ip, host, port, timeout)
-        answer = _exchange(
-            partial(_open_pinned_pool, *pool_args, **options),
-            parsed.scheme,
-            current_url,
-            method,
-            path,
-            {"Host": host_header, **hop_headers},
-            body,
-            max_bytes,
-            allowed_content_encodings,
-            deadline,
-            truncate_at_max_bytes=truncate_at_max_bytes,
+        candidates = (
+            (pinned_ip,)
+            if deadline is None
+            else checked_addresses(pinned_ip)[:MAX_CONNECT_CANDIDATES]
         )
+        open_pools = [
+            partial(
+                _open_pinned_pool,
+                parsed.scheme,
+                candidate,
+                host,
+                port,
+                timeout,
+                **options,
+            )
+            for candidate in candidates
+        ]
+        with http_client_span_url_scope(redact_path=True, host_override=host_header):
+            answer = _exchange(
+                open_pools,
+                parsed.scheme,
+                current_url,
+                method,
+                path,
+                {"Host": host_header, **hop_headers},
+                body,
+                max_bytes,
+                allowed_content_encodings,
+                deadline,
+                truncate_at_max_bytes=truncate_at_max_bytes,
+            )
         if answer.status_code in (301, 302, 303, 307, 308) and follow_redirects:
             location = answer.headers.get("Location")
             if not location:

@@ -423,7 +423,7 @@ class Checks(unittest.TestCase):
         answer = {"runs": green()}
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required):
+            def check_runs(self, sha, required, own=None):
                 reads.append(sha)
                 return answer["runs"]
 
@@ -452,7 +452,7 @@ class Checks(unittest.TestCase):
         reads = []
 
         class Counting(train.GitHub):
-            def check_runs(self, sha, required):
+            def check_runs(self, sha, required, own=None):
                 reads.append(sha)
                 return green()
 
@@ -981,6 +981,71 @@ class ChecksOverGraphQL(unittest.TestCase):
                     states = train.check_states(runs[head], req)
                     self.assertEqual(states[name], "missing")
 
+    @staticmethod
+    def fork_payload(nodes, with_ids, state="SUCCESS"):
+        for node in nodes:
+            del node["_check_runs"]
+            commit = node["commits"]["nodes"][0]["commit"]
+            commit["oid"] = node["headRefOid"]
+            commit["statusCheckRollup"] = {"state": state}
+            if with_ids:
+                commit["statusCheckRollup"]["id"] = "SCR_" + node["headRefOid"]
+        return data(nodes)
+
+    def test_a_fork_pull_requests_own_suites_supply_its_required_checks(self):
+        # #7510 criterion 3: the checks of the pull request being judged
+        # count. A fork's own runs come from suites with the fork as head.
+        for with_ids in (True, False):
+            for suites, head_repo, expected in (
+                ("fork/r", {"nameWithOwner": "Fork/R"}, "success"),
+                ("other/r", {"nameWithOwner": "fork/r"}, "missing"),  # another fork
+                ("fork/r", None, "missing"),  # the fork's repository is gone
+            ):
+                with self.subTest(graphql=with_ids, suites=suites, head=head_repo):
+                    gh = FixtureChecks()
+                    node = pr_node(1, isCrossRepository=True, headRepository=head_repo)
+                    payload = self.fork_payload([node], with_ids)
+                    gh.by_sha[sha(1)] = ([dict(attempt(r["context"]), repo=suites) for r in REQUIRED], [])
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    out = train.plan(payload, REQUIRED, cfg())
+                    checks = out["_members"][1]["checks"]
+                    self.assertEqual(set(checks.values()), {expected}, checks)
+                    if expected == "success":
+                        self.assertEqual(out["excluded"][1], "fork: goes alone")
+                    else:
+                        self.assertIn("checks not green", out["excluded"][1])
+
+    def test_a_forks_suites_never_count_for_another_pull_request_on_its_commit(self):
+        for with_ids in (True, False):
+            with self.subTest(graphql=with_ids):
+                gh = FixtureChecks()
+                fork = pr_node(1, isCrossRepository=True, headRepository={"nameWithOwner": "fork/r"})
+                base = pr_node(2, head=sha(1))
+                gh.by_sha[sha(1)] = ([dict(attempt(r["context"]), repo="fork/r") for r in REQUIRED], [])
+                for _ in range(2):  # the second tick reads the green fork from the cache
+                    for node in (fork, base):
+                        node["_check_runs"] = None
+                    payload = self.fork_payload([fork, base], with_ids)
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    out = train.plan(payload, REQUIRED, cfg())
+                    self.assertEqual(set(out["_members"][1]["checks"].values()), {"success"})
+                    self.assertEqual(set(out["_members"][2]["checks"].values()), {"missing"})
+                self.assertEqual(set(gh.check_cache), {(sha(1), "fork/r")})
+
+    def test_a_fork_pull_requests_own_red_check_is_not_discounted(self):
+        for with_ids in (True, False):
+            for red_repo, expected in (("fork/r", "FAILURE"), ("other/r", "SUCCESS")):
+                with self.subTest(graphql=with_ids, red=red_repo):
+                    gh = FixtureChecks()
+                    node = pr_node(1, isCrossRepository=True, headRepository={"nameWithOwner": "fork/r"})
+                    payload = self.fork_payload([node], with_ids, state="FAILURE")
+                    own = [dict(attempt(r["context"]), repo="fork/r") for r in REQUIRED]
+                    red = dict(attempt("Frontend Lint", "FAILURE", suite=9), repo=red_repo)
+                    gh.by_sha[sha(1)] = ([*own, red], [])
+                    gh.attach_checks(payload, REQUIRED, cfg())
+                    self.assertEqual(train.rollup_state(node), expected)
+                    self.assertEqual(set(train.check_states(node["_check_runs"], REQUIRED).values()), {"success"})
+
     def test_a_fork_failure_does_not_clear_other_aggregate_blockers(self):
         foreign = {**run("other", "FAILURE"), "checkSuite": {"id": "fork"}}
         suites = {"fork": False}
@@ -990,7 +1055,7 @@ class ChecksOverGraphQL(unittest.TestCase):
             ({"__typename": "StatusContext", "state": "ERROR"}, "FAILURE"),
         ):
             with self.subTest(context=ctx):
-                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites)
+                state = train.scoped_rollup_state("FAILURE", [foreign, ctx], suites.get)
                 self.assertEqual(state, expected)
 
     def test_small_batches_page_each_head(self):
@@ -7484,6 +7549,76 @@ class RiskyBatchCapConfigTests(unittest.TestCase):
         mig_batches = [b for b in batches if any(m["number"] == 200 for m in b)]
         self.assertEqual(len(mig_batches), 1)
         self.assertLessEqual(len(mig_batches[0]), train.MIGRATION_BATCH_CAP)
+
+
+
+class PathDisjointLanes(unittest.TestCase):
+    """Pure agentcc-gateway/ and fi-collector/ PRs partition into fast lanes."""
+
+    def test_pr_lane_classifies_gateway_and_collector_and_respects_cache_busters(self):
+        self.assertEqual(
+            train.pr_lane({"files": ("agentcc-gateway/internal/proxy/handler.go",)}),
+            "gateway",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("fi-collector/pkg/auth/pgresolver.go",)}),
+            "collector",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("frontend/src/App.jsx",)}),
+            "frontend",
+        )
+        self.assertEqual(
+            train.pr_lane(
+                {"files": ("agentcc-gateway/internal/proxy/handler.go", "futureagi/a.py")}
+            ),
+            "backend",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("agentcc-gateway/Dockerfile",)}),
+            "cache_buster",
+        )
+        self.assertEqual(
+            train.pr_lane({"files": ("fi-collector/Dockerfile",)}),
+            "cache_buster",
+        )
+
+    def test_plan_batches_keeps_gateway_collector_frontend_and_backend_disjoint(self):
+        eligible = [
+            {"number": 1, "files": ("agentcc-gateway/a.go",)},
+            {"number": 2, "files": ("frontend/src/a.jsx",)},
+            {"number": 3, "files": ("fi-collector/pkg/a.go",)},
+            {"number": 4, "files": ("agentcc-gateway/b.go",)},
+            {"number": 5, "files": ("frontend/src/b.jsx",)},
+            {"number": 6, "files": ("fi-collector/pkg/b.go",)},
+            {"number": 7, "files": ("futureagi/a.py",)},
+            {"number": 8, "files": ("futureagi/b.py",)},
+        ]
+        batches = train.plan_batches(eligible, slots=4, max_batch=4, min_batch=2)
+        grouped = [[m["number"] for m in b] for b in batches]
+        self.assertEqual(grouped, [[1, 4], [2, 5], [3, 6], [7, 8]])
+
+    def test_plan_batches_rescues_overdue_gateway_pr_across_lanes(self):
+        eligible = [
+            {"number": 10, "files": ("agentcc-gateway/only.go",)},
+            {"number": 11, "files": ("futureagi/a.py",)},
+            {"number": 12, "files": ("futureagi/b.py",)},
+        ]
+        batches = train.plan_batches(
+            eligible, slots=1, max_batch=3, min_batch=2, overdue={10}
+        )
+        self.assertEqual(len(batches), 1)
+        self.assertIn(10, [m["number"] for m in batches[0]])
+
+        eligible_donor = eligible + [{"number": 13, "files": ("futureagi/c.py",)}]
+        batches_donor = train.plan_batches(
+            eligible_donor, slots=2, max_batch=3, min_batch=2, overdue={10}
+        )
+        self.assertEqual(len(batches_donor), 2)
+        self.assertTrue(
+            any(10 in [m["number"] for m in b] for b in batches_donor)
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -74,30 +74,34 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
   // Three seeded environments (three container execs) plus three UI_READY navigations and actions.
   test.setTimeout(360_000);
 
-  // 1. Aborted request -> inline alert -> Try again resends and unlocks Validate.
+  // 1. Aborted request -> inline alert -> Try again resends and clears the error.
   await test.step('aborted decisions POST shows inline alert and recovers on Try again', async () => {
-    const { environmentId, changeCount } = await seedPendingReview(actor);
+    const { environmentId } = await seedPendingReview(actor);
     const decisionsPattern = `**/harness-environments/${environmentId}/drafts/review/decisions/`;
     await page.route(decisionsPattern, (route) => route.abort('failed'), { times: 1 });
 
     await page.goto(`/dashboard/simulate/environments/${environmentId}?reviewChanges=1`);
     const drawer = page.getByRole('dialog', { name: 'Review changes' });
     await expect(drawer).toBeVisible({ timeout: UI_READY });
-    await expect(drawer.getByText(`0 of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
+    const validateBtn = drawer.getByRole('button', { name: /^Validate/ });
+    await expect(validateBtn).toBeVisible({ timeout: UI_READY });
 
-    await drawer.getByRole('button', { name: 'Accept all' }).click();
+    await validateBtn.click();
     await expect(drawer.getByRole('alert')).toContainText(NETWORK_ERROR_COPY, { timeout: UI_READY });
-    await expect(drawer.getByText(`0 of ${changeCount} decided`)).toBeVisible();
-    await expect(drawer.getByRole('button', { name: /^Validate/ })).toHaveAttribute('aria-disabled', 'true');
 
+    const retryOk = page.waitForResponse(
+      (res) => res.url().includes('/drafts/review/decisions/') && res.request().method() === 'POST' && res.ok(),
+      { timeout: UI_READY },
+    );
     await drawer.getByRole('button', { name: 'Try again' }).click();
-    await expect(drawer.getByText(`${changeCount} of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
-    await expect(drawer.getByRole('button', { name: 'Validate' })).not.toHaveAttribute('aria-disabled');
+    await retryOk;
+    await expect(drawer.getByRole('alert')).toBeHidden({ timeout: UI_READY });
+    await expect(validateBtn).not.toHaveAttribute('aria-disabled');
   });
 
   // 2. Server commits but proxy returns 504 with no CORS headers -> Retry checks server first, no second POST.
   await test.step('504 without CORS after server commit recovers on Try again without a second POST', async () => {
-    const { environmentId, changeCount } = await seedPendingReview(actor);
+    const { environmentId } = await seedPendingReview(actor);
     const decisionsPattern = `**/harness-environments/${environmentId}/drafts/review/decisions/`;
     let decisionPosts = 0;
 
@@ -116,19 +120,19 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
     const drawer = page.getByRole('dialog', { name: 'Review changes' });
     await expect(drawer).toBeVisible({ timeout: UI_READY });
 
-    await drawer.getByRole('button', { name: 'Accept all' }).click();
+    await drawer.getByRole('button', { name: /^Validate/ }).click();
     await expect(drawer.getByRole('alert')).toBeVisible({ timeout: UI_READY });
 
     await drawer.getByRole('button', { name: 'Try again' }).click();
-    await expect(drawer.getByText(`${changeCount} of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
+    await expect(drawer.getByRole('alert')).toBeHidden({ timeout: UI_READY });
     await page.waitForLoadState('networkidle');
     expect(decisionPosts).toBe(1);
     await page.unroute(decisionsPattern);
   });
 
   // 3. Double-click guard -> button disables immediately so exactly one POST is sent.
-  await test.step('double-clicking Accept all sends only one decisions POST', async () => {
-    const { environmentId, changeCount } = await seedPendingReview(actor);
+  await test.step('double-clicking Validate sends only one decisions POST', async () => {
+    const { environmentId } = await seedPendingReview(actor);
     const decisionsPattern = `**/harness-environments/${environmentId}/drafts/review/decisions/`;
     let decisionPosts = 0;
     let releaseFirst: () => void = () => {};
@@ -144,15 +148,14 @@ test('SIM-E2E-100: Accept all shows an inline error on network failure, recovers
     const drawer = page.getByRole('dialog', { name: 'Review changes' });
     await expect(drawer).toBeVisible({ timeout: UI_READY });
 
-    const acceptAll = drawer.getByRole('button', { name: 'Accept all' });
+    const validateBtn = drawer.getByRole('button', { name: /^Validate/ });
     const firstResponse = page.waitForResponse(
       (res) => res.url().includes('/drafts/review/decisions/') && res.request().method() === 'POST',
     );
-    await acceptAll.dblclick();
-    await expect(drawer.getByRole('button', { name: 'Accepting…' })).toBeDisabled();
+    await validateBtn.dblclick();
+    await expect(validateBtn).toBeDisabled();
     releaseFirst();
     await firstResponse;
-    await expect(drawer.getByText(`${changeCount} of ${changeCount} decided`)).toBeVisible({ timeout: UI_READY });
     // Wait for any queued second mutation in the TanStack scope to flush before asserting count.
     await page.waitForLoadState('networkidle');
     expect(decisionPosts).toBe(1);

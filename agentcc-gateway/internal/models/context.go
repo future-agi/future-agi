@@ -377,6 +377,12 @@ type RequestFlags struct {
 	// NoSpend marks a call that cannot spend, such as a delete. Budget and
 	// credit limits do not refuse it: a key out of budget can still clean up.
 	NoSpend bool
+	// CacheBypass is set by a handler whose wire response cannot be rebuilt
+	// from a cached entry: the cache key does not cover the option that
+	// shapes it (native /v1/completions echo and best_of). The response cache
+	// neither looks up nor stores such a request, so it never gets edge cache
+	// headers either.
+	CacheBypass bool
 	// AnswerRefused is set when a guardrail refused an answer it was given:
 	// an output check withheld it, or the streaming checker stopped it. The
 	// refusal's error is on Errors, but whoever answered did not fail, so
@@ -1044,6 +1050,13 @@ func (rc *RequestContext) LoggedError(err error) string {
 // error text the gateway records that is not an error value.
 func (rc *RequestContext) RedactForLog(message string) string {
 	return RedactSecrets(message, rc.secretsForLog()...)
+}
+
+// ProviderSecrets returns a copy of the provider credentials recorded on this
+// request so closures that outlive the request context (such as background
+// response refreshers) can still redact them from upstream responses.
+func (rc *RequestContext) ProviderSecrets() []string {
+	return rc.secretsForLog()
 }
 
 func (rc *RequestContext) secretsForLog() []string {

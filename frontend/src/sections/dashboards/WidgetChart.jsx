@@ -29,6 +29,7 @@ import {
   getChartMarkerSizes,
   isAbsentChartPoint,
   isDistributionQuery,
+  buildHorizontalBarRows,
   getSeriesScalar,
   getSuggestedUnitConfig,
   getUnitRendering,
@@ -190,6 +191,13 @@ export default function WidgetChart({
     () => JSON.stringify(queryConfig || {}),
     [queryConfig],
   );
+  const queryStructureSignature = useMemo(
+    () =>
+      JSON.stringify(
+        queryConfig ? { ...queryConfig, time_range: undefined } : {},
+      ),
+    [queryConfig],
+  );
   // Mutation data can be pre-seeded by a caller/query cache on first mount.
   // Subsequent responses are accepted only through the exactness gate below.
   const initialSnapshot = getDashboardSnapshot(
@@ -198,6 +206,34 @@ export default function WidgetChart({
   );
   const [lastRenderableSnapshot, setLastRenderableSnapshot] =
     useState(initialSnapshot);
+  const [lastRequestIdentity, setLastRequestIdentity] = useState(() => ({
+    signature: querySignature,
+    structureSignature: queryStructureSignature,
+    refreshRequestId,
+  }));
+  if (
+    lastRequestIdentity.signature !== querySignature ||
+    lastRequestIdentity.refreshRequestId !== refreshRequestId
+  ) {
+    const isRelativeManualRefresh =
+      refreshRequestId > lastRequestIdentity.refreshRequestId &&
+      queryStructureSignature === lastRequestIdentity.structureSignature;
+    if (
+      isRelativeManualRefresh &&
+      lastRenderableSnapshot &&
+      lastRenderableSnapshot.signature === lastRequestIdentity.signature
+    ) {
+      setLastRenderableSnapshot({
+        ...lastRenderableSnapshot,
+        signature: querySignature,
+      });
+    }
+    setLastRequestIdentity({
+      signature: querySignature,
+      structureSignature: queryStructureSignature,
+      refreshRequestId,
+    });
+  }
   const [latestOutcome, setLatestOutcome] = useState(() => ({
     signature: querySignature,
     unavailable: Boolean(queryMutation.data && !initialSnapshot),
@@ -1123,24 +1159,16 @@ export default function WidgetChart({
       </Box>
     );
   }
-  // Bar chart — horizontal bar table
+  // Bar / Stacked Bar chart — shared horizontal bar builder
   if (isHorizontal) {
-    const barRows = chartSeries.map((s) => {
-      // Same aggregation-aware value the metric card, table and pie use, so
-      // one widget cannot read differently per chart type.
-      const value = getSeriesScalar(s.data, s.aggregation);
-      return {
-        value,
-        numericValue: value == null ? 0 : value,
-      };
+    const { rows: barRows, maxVal } = buildHorizontalBarRows(chartSeries, {
+      stacked: isStacked,
     });
-    const maxVal = Math.max(
-      ...barRows.map((row) => Math.abs(row.numericValue)),
-      1,
-    );
     return (
       <Box
         ref={containerRef}
+        data-testid="horizontal-bar-chart"
+        data-stacked={String(isStacked)}
         sx={{
           width: "100%",
           height: "100%",
@@ -1225,16 +1253,14 @@ export default function WidgetChart({
         </Box>
         {/* Bar rows */}
         <Box sx={{ flex: 1, overflow: "auto", px: 2 }}>
-          {barRows.map((row, i) => {
-            const val = row.numericValue;
-            const color = colorFor(chartSeries[i]?.name);
-            const pct = maxVal > 0 ? (Math.abs(val) / maxVal) * 100 : 0;
-            const name = chartSeries[i]?.name || "";
+          {barRows.map((row) => {
+            const name = row.label || "";
             const shortName =
               name.length > 20 ? name.slice(0, 18) + "..." : name;
             return (
               <Box
-                key={i}
+                key={row.key}
+                data-testid="horizontal-bar-row"
                 sx={{
                   display: "flex",
                   alignItems: "center",
@@ -1276,17 +1302,41 @@ export default function WidgetChart({
                       bgcolor: "background.neutral",
                       borderRadius: "4px",
                       overflow: "hidden",
+                      display: "flex",
                     }}
                   >
-                    <Box
-                      sx={{
-                        height: "100%",
-                        width: `${Math.max(pct, 1)}%`,
-                        bgcolor: color,
-                        borderRadius: "4px",
-                        transition: "width 0.4s ease",
-                      }}
-                    />
+                    {row.segments.map((seg, segIdx) => {
+                      const pct =
+                        maxVal > 0
+                          ? (Math.abs(seg.numericValue) / maxVal) * 100
+                          : 0;
+                      const segWidth = isStacked
+                        ? pct
+                        : Math.max(pct, 1);
+                      return (
+                        <Box
+                          key={seg.key}
+                          data-testid="horizontal-bar-segment"
+                          title={
+                            isStacked
+                              ? `${seg.name}: ${seg.value == null ? "—" : formatVal(seg.value)}`
+                              : undefined
+                          }
+                          sx={{
+                            height: "100%",
+                            width: `${segWidth}%`,
+                            bgcolor: colorFor(seg.colorKey),
+                            borderRadius: isStacked
+                              ? segIdx === 0 && row.segments.length === 1
+                                ? "4px"
+                                : 0
+                              : "4px",
+                            transition: "width 0.4s ease",
+                            flexShrink: 0,
+                          }}
+                        />
+                      );
+                    })}
                   </Box>
                   <Typography
                     variant="body2"
@@ -1300,7 +1350,7 @@ export default function WidgetChart({
                       flexShrink: 0,
                     }}
                   >
-                    {row.value == null ? "—" : formatVal(row.value)}
+                    {row.total == null ? "—" : formatVal(row.total)}
                   </Typography>
                 </Box>
               </Box>

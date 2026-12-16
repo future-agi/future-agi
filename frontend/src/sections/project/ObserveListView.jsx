@@ -3,7 +3,9 @@ import { Alert, Box, Button, Chip, Typography, useTheme } from "@mui/material";
 import { alpha } from "@mui/material/styles";
 import { formatDistanceToNow, differenceInHours } from "date-fns";
 import React, {
+  useContext,
   useEffect,
+  useRef,
   forwardRef,
   useCallback,
   useImperativeHandle,
@@ -11,6 +13,8 @@ import React, {
   useState,
 } from "react";
 import { useNavigate } from "react-router";
+import { AuthContext } from "src/auth/context/jwt/auth-context";
+import { PERMISSIONS, RolePermission } from "src/utils/rolePermissionMapping";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useDebounce } from "src/hooks/use-debounce";
 import { useSdkUrls } from "src/hooks/useSdkUrls";
@@ -85,6 +89,12 @@ const ObserveListView = forwardRef(
     const navigate = useNavigate();
     const theme = useTheme();
     const sdkUrls = useSdkUrls();
+    const role = useContext(AuthContext)?.role;
+    const canEditProject = role
+      ? Boolean(
+          RolePermission.OBSERVABILITY[PERMISSIONS.CREATE_EDIT_PROJECT][role],
+        )
+      : true;
 
     const [page, setPage] = useState(OBSERVE_PROJECTS_DEFAULT_VIEW.page);
     const [pageSize, setPageSize] = useState(
@@ -98,6 +108,13 @@ const ObserveListView = forwardRef(
     }));
 
     const debouncedSearch = useDebounce(searchQuery.trim(), 500);
+    const prevSearchRef = useRef(debouncedSearch);
+    useEffect(() => {
+      if (prevSearchRef.current !== debouncedSearch) {
+        prevSearchRef.current = debouncedSearch;
+        setPage(0);
+      }
+    }, [debouncedSearch]);
 
     const sortBy = sorting[0]
       ? SORT_FIELD_MAP[sorting[0].id] || "updated_at"
@@ -231,6 +248,7 @@ const ObserveListView = forwardRef(
               variant="list"
               listRefreshFailed={isError}
               onRetryList={() => refetch()}
+              readOnly={!canEditProject}
             />
           ),
         },
@@ -279,7 +297,7 @@ const ObserveListView = forwardRef(
           },
         },
       ],
-      [theme, isError, refetch],
+      [canEditProject, theme, isError, refetch],
     );
 
     /* Nothing traced yet — not a search or filter that matched nothing. */

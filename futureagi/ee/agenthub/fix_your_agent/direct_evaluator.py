@@ -12,8 +12,13 @@ import asyncio
 import threading
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from evaluations.engine.refusals import MODEL_CALL_FAILED, input_too_large_refusal
+from evaluations.engine.refusals import (
+    INPUT_TOO_LARGE_NOT_SENT,
+    MODEL_CALL_FAILED,
+    input_too_large_refusal,
+)
 from tfc.utils.evaluation_denials import EvaluationDenied
+from tfc.utils.optimiser_errors import error_log_fields, neutral_provider_error_reason
 
 import structlog
 import litellm
@@ -36,6 +41,82 @@ class ExecutionModelCallFailed(Exception):
     """
 
     code = MODEL_CALL_FAILED
+
+
+JUDGE_UNAVAILABLE = "judge_unavailable"
+
+
+class JudgeUnavailableError(Exception):
+    """The organization's judge could not run, so no verdict was produced.
+
+    Raised instead of falling back to unbilled platform environment
+    credentials when the organization's judge credential is missing or the
+    runner call fails.
+    """
+
+    code = JUDGE_UNAVAILABLE
+
+
+def _is_missing_credential_error(exc: BaseException) -> bool:
+    """Whether *exc* indicates missing or unusable organization credentials."""
+    from agentic_eval.core_evals.run_prompt.litellm_models import (
+        MissingProviderKeyError,
+    )
+    from model_hub.utils.custom_model_credentials import CustomModelCredentialError
+
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending and len(seen) < 20:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, (MissingProviderKeyError, CustomModelCredentialError)):
+            return True
+        if getattr(current, "code", None) in {
+            "JEV_KEY_MISSING",
+            "DECISION_KEY_MISSING",
+        }:
+            return True
+        if isinstance(current, ValueError) and "no api key" in str(current).lower():
+            return True
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+    return False
+
+
+def _is_rejected_credential_error(exc: BaseException) -> bool:
+    """Whether *exc* indicates the provider rejected the organization's key."""
+    from model_hub.services.provider_key_auth import ProviderKeyRejectedError
+
+    auth_errors = (
+        ProviderKeyRejectedError,
+        litellm.AuthenticationError,
+        litellm.PermissionDeniedError,
+    )
+    seen: set[int] = set()
+    pending: list[BaseException] = [exc]
+    while pending and len(seen) < 20:
+        current = pending.pop(0)
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, auth_errors):
+            return True
+        for linked in (current.__cause__, current.__context__):
+            if linked is not None:
+                pending.append(linked)
+    return False
+
+
+def _judge_unavailable_reason(exc: BaseException, organization: object) -> str:
+    """Fixed, neutral reason when the organization's judge cannot run."""
+    if organization is None or _is_missing_credential_error(exc):
+        return "Judge unavailable: organization judge credential is missing"
+    if _is_rejected_credential_error(exc):
+        return "Judge unavailable: organization judge credential failed"
+    return "Judge unavailable: organization judge call failed"
 
 
 def _not_measured_reason(entry: dict[str, Any]) -> str:
@@ -92,6 +173,8 @@ class DirectEvaluator:
         eval_source: str = "dataset_optimization",
         template_variables: Optional[Set[str]] = None,
         max_parallel_evals: int = 5,
+        api_key: str | dict | None = None,
+        api_key_provider: str | None = None,
     ):
         self.user_eval_configs = user_eval_configs or []
         self.execution_model = execution_model
@@ -101,6 +184,8 @@ class DirectEvaluator:
         self.eval_source = eval_source
         self.template_variables = template_variables
         self.max_parallel_evals = max_parallel_evals
+        self.api_key = api_key
+        self.api_key_provider = api_key_provider
 
         logger.info(
             "DirectEvaluator initialized",
@@ -157,15 +242,23 @@ class DirectEvaluator:
                 return await self._evaluate_single_input_impl(idx, input_data)
             except EvaluationDenied:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - external eval boundary
                 # A refused input is not measured; scoring it 0.0 would steer
                 # the optimiser with a grade nobody gave, and raising it would
                 # fail the whole pass into a retry that grades every row again.
                 refused = input_too_large_refusal(e)
                 if refused:
                     return self._row_not_measured(input_data, refused)
-                logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
-                return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
+                reason = neutral_provider_error_reason(e, default="evaluation failed")
+                logger.error(
+                    "Evaluation failed for input",
+                    input_idx=idx,
+                    **error_log_fields(e),
+                )
+                return EvaluationResult(
+                    score=0.0,
+                    reason=f"Evaluation failed: {reason}",
+                )
 
     async def _evaluate_single_input_impl(
         self, idx: int, input_data: Dict[str, Any]
@@ -235,6 +328,7 @@ class DirectEvaluator:
             # None and is listed in not_measured with that position.
             eval_scores: list[tuple[float | None, str]] = []
             not_measured = []
+            not_measured_codes: list[str] = []
             for position, eval_config in enumerate(self.user_eval_configs):
                 try:
                     score, reason = await loop.run_in_executor(
@@ -248,7 +342,16 @@ class DirectEvaluator:
                     eval_scores.append((score, reason))
                 except EvaluationDenied:
                     raise
-                except Exception as e:
+                except JudgeUnavailableError as unavailable:
+                    entry = {
+                        "eval": self._eval_name(eval_config),
+                        "reason": str(unavailable),
+                        "position": position,
+                    }
+                    not_measured.append(entry)
+                    not_measured_codes.append(unavailable.code)
+                    eval_scores.append((None, _not_measured_reason(entry)))
+                except Exception as e:  # noqa: BLE001 - eval boundary
                     refused = input_too_large_refusal(e)
                     if refused:
                         entry = {
@@ -257,10 +360,14 @@ class DirectEvaluator:
                             "position": position,
                         }
                         not_measured.append(entry)
+                        not_measured_codes.append(INPUT_TOO_LARGE_NOT_SENT)
                         eval_scores.append((None, _not_measured_reason(entry)))
                         continue
-                    logger.warning(f"Eval failed: {e}", exc_info=True)
-                    eval_scores.append((0.0, str(e)))
+                    reason = neutral_provider_error_reason(
+                        e, default="evaluation failed"
+                    )
+                    logger.warning("Eval failed", **error_log_fields(e))
+                    eval_scores.append((0.0, reason))
 
             metadata = {
                 "input": input_vars,
@@ -273,9 +380,14 @@ class DirectEvaluator:
 
             scores_only = [s for s, _ in eval_scores if s is not None]
             if not_measured and not scores_only:
-                # Every configured eval was refused: this row says nothing
-                # about the prompt. It is not measured, not scored, and the
-                # rest of the pass goes on.
+                # Every configured eval was refused or had no judge available:
+                # this row says nothing about the prompt. It is not measured,
+                # not scored, and the rest of the pass goes on.
+                if (
+                    len(set(not_measured_codes)) == 1
+                    and not_measured_codes[0] != INPUT_TOO_LARGE_NOT_SENT
+                ):
+                    metadata["not_measured_code"] = not_measured_codes[0]
                 return EvaluationResult(
                     score=0.0,
                     reason="; ".join(r for _, r in eval_scores),
@@ -315,12 +427,17 @@ class DirectEvaluator:
 
         except EvaluationDenied:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - external eval boundary
             refused = input_too_large_refusal(e)
             if refused:
                 return self._row_not_measured(input_data, refused)
-            logger.error(f"Evaluation failed for input {idx}: {e}", exc_info=True)
-            return EvaluationResult(score=0.0, reason=f"Evaluation failed: {e}")
+            reason = neutral_provider_error_reason(e, default="evaluation failed")
+            logger.error(
+                "Evaluation failed for input",
+                input_idx=idx,
+                **error_log_fields(e),
+            )
+            return EvaluationResult(score=0.0, reason=f"Evaluation failed: {reason}")
 
     def _row_not_measured(self, input_data, refused) -> EvaluationResult:
         """A row not measured as a whole: every eval keeps its place, unmeasured.
@@ -403,6 +520,28 @@ class DirectEvaluator:
 
         return result
 
+    def _build_execution_call_kwargs(self) -> dict[str, Any]:
+        """Build model and workspace credential kwargs for execution calls."""
+        api_key = self.api_key
+        provider = self.api_key_provider
+        if api_key is None and self.organization is not None:
+            from simulate.utils.llm import get_credentials_for_model
+
+            api_key, provider = get_credentials_for_model(
+                model_name=self.execution_model,
+                organization_id=self.organization.id,
+                workspace_id=self.workspace.id if self.workspace else None,
+            )
+        if api_key is None:
+            return {"model": self.execution_model}
+        if provider:
+            from simulate.utils.llm import litellm_credential_kwargs
+
+            return litellm_credential_kwargs(self.execution_model, api_key, provider)
+        if isinstance(api_key, str):
+            return {"model": self.execution_model, "api_key": api_key}
+        raise ValueError("Execution model credentials require a known provider")
+
     async def _call_llm_async(self, prompt: str) -> str:
         logger.info(
             f"DirectEvaluator._call_llm_async called",
@@ -410,13 +549,14 @@ class DirectEvaluator:
             prompt_len=len(prompt),
         )
         try:
+            call_kwargs = self._build_execution_call_kwargs()
             response = await litellm.acompletion(
                 temperature=0.1,
                 seed=47,
-                model=self.execution_model,
                 messages=[{"role": "user", "content": prompt}],
                 # Reasoning models reject a fixed temperature or seed.
                 drop_params=True,
+                **call_kwargs,
             )
             output = response.choices[0].message.content
             logger.info(
@@ -427,11 +567,15 @@ class DirectEvaluator:
         except EvaluationDenied:
             raise
         except Exception as e:
-            logger.error(f"LLM call failed: {e}", exc_info=True)
-            # Error text must never be graded as if the model had said it.
-            raise ExecutionModelCallFailed(
-                f"model call failed: {type(e).__name__}: {e}"
-            ) from e
+            reason = neutral_provider_error_reason(e)
+            logger.error(
+                "LLM call failed",
+                model=self.execution_model,
+                **error_log_fields(e),
+            )
+            # Error text must never be graded as if the model had said it,
+            # and provider exception text must not reach row reasons or steps.
+            raise ExecutionModelCallFailed(f"model call failed: {reason}") from e
 
     def _run_eval_with_config(
         self,
@@ -554,9 +698,7 @@ class DirectEvaluator:
         try:
             logger.info(
                 "Calling run_eval_func",
-                config=config,
-                mappings_keys=list(updated_mapping.keys()),
-                mappings_preview={k: str(v)[:100] for k, v in updated_mapping.items()},
+                mapping_count=len(updated_mapping),
                 template_id=str(eval_template.id)
                 if hasattr(eval_template, "id")
                 else None,
@@ -574,14 +716,9 @@ class DirectEvaluator:
                 **run_kwargs,
             )
 
-            # DEBUG: Log the full eval result
             logger.info(
                 "run_eval_func returned",
                 eval_result_type=type(eval_result).__name__,
-                eval_result=eval_result,
-                eval_result_keys=list(eval_result.keys())
-                if isinstance(eval_result, dict)
-                else None,
             )
 
             # Extract score from result
@@ -600,19 +737,22 @@ class DirectEvaluator:
                 logger.warning(
                     "eval_result is not a dict",
                     eval_result_type=type(eval_result).__name__,
-                    eval_result=eval_result,
                 )
                 return 0.0, f"Unexpected result type: {type(eval_result)}"
 
         except EvaluationDenied:
             raise
         except Exception as e:
-            # The fallback would only run the refused eval again.
             if input_too_large_refusal(e):
                 raise
-            logger.warning(f"run_eval_func failed: {e}", exc_info=True)
-            # Fallback: direct eval class instantiation
-            return self._run_eval_direct(eval_template, updated_mapping)
+            logger.warning(
+                "judge_unavailable",
+                error_type=type(e).__name__,
+                template_name=getattr(eval_template, "name", None),
+            )
+            raise JudgeUnavailableError(
+                _judge_unavailable_reason(e, self.organization)
+            ) from None
 
     def _run_eval_direct(
         self, eval_template, mapping: Dict[str, Any]
@@ -654,5 +794,5 @@ class DirectEvaluator:
         except Exception as e:
             if input_too_large_refusal(e):
                 raise
-            logger.error(f"Direct eval failed: {e}", exc_info=True)
-            return 0.0, str(e)
+            logger.error("Direct eval failed", **error_log_fields(e))
+            return 0.0, neutral_provider_error_reason(e, default="evaluation failed")

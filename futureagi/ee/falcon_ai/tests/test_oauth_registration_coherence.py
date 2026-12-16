@@ -44,6 +44,9 @@ def callback_for(stale):
     request = APIRequestFactory().get(
         "/callback/", {"code": "test-code", "state": stale.oauth_state}
     )
+    request.COOKIES[views_connectors.oauth_browser_cookie_name()] = (
+        views_connectors.bind_oauth_browser(stale.pk, stale.oauth_state)
+    )
     # Model a callback whose lookup completed before the replacement committed.
     with patch.object(MCPConnector.objects, "get", return_value=stale):
         return views_connectors.MCPConnectorOAuthCallbackView.as_view()(

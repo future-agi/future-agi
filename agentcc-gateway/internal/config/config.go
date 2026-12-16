@@ -17,6 +17,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1013,15 +1014,19 @@ type KeyGuardrailOverride struct {
 }
 
 type ServerConfig struct {
-	Port                  int           `yaml:"port" json:"port"`
-	Host                  string        `yaml:"host" json:"host"`
-	ReadHeaderTimeout     time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
-	ReadTimeout           time.Duration `yaml:"read_timeout" json:"read_timeout"`
-	WriteTimeout          time.Duration `yaml:"write_timeout" json:"write_timeout"`
-	IdleTimeout           time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
-	ShutdownTimeout       time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
-	MaxRequestBodySize    int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
-	MaxHeaderBytes        int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	Port               int           `yaml:"port" json:"port"`
+	Host               string        `yaml:"host" json:"host"`
+	ReadHeaderTimeout  time.Duration `yaml:"read_header_timeout" json:"read_header_timeout"`
+	ReadTimeout        time.Duration `yaml:"read_timeout" json:"read_timeout"`
+	WriteTimeout       time.Duration `yaml:"write_timeout" json:"write_timeout"`
+	IdleTimeout        time.Duration `yaml:"idle_timeout" json:"idle_timeout"`
+	ShutdownTimeout    time.Duration `yaml:"shutdown_timeout" json:"shutdown_timeout"`
+	MaxRequestBodySize int64         `yaml:"max_request_body_size" json:"max_request_body_size"`
+	MaxHeaderBytes     int           `yaml:"max_header_bytes" json:"max_header_bytes"`
+	// MaxInFlight caps concurrent data-plane requests; past it the gateway
+	// answers 503 with Retry-After: 1 before any auth or quota Redis work.
+	// Defaults to DefaultMaxInFlight(); 0 or less turns the gate off.
+	// AGENTCC_MAX_IN_FLIGHT overrides it.
 	MaxInFlight           int           `yaml:"max_in_flight" json:"max_in_flight"`
 	DefaultRequestTimeout time.Duration `yaml:"default_request_timeout" json:"default_request_timeout"`
 
@@ -1727,6 +1732,10 @@ type AdminConfig struct {
 	PreviousToken               string `yaml:"previous_token" json:"-"`
 	TriggerAdminTokenSHA256     string `yaml:"trigger_admin_token_sha256" json:"-"`
 	TriggerAdminTokenSHA256Next string `yaml:"trigger_admin_token_sha256_next" json:"-"`
+	// ListenAddr binds admin routes (/-/*) to a dedicated internal listener
+	// when non-empty (for example "127.0.0.1:8081" or ":8081"). When empty,
+	// admin routes are mounted on the main gateway listener.
+	ListenAddr string `yaml:"listen_addr" json:"listen_addr,omitempty"`
 	// AllowInsecureToken lets the gateway start with an empty, short, default
 	// or placeholder admin token. Set only from AGENTCC_ALLOW_INSECURE_ADMIN_TOKEN,
 	// never from a config file. Local development only.
@@ -1890,6 +1899,14 @@ func DefaultConfig() *Config {
 	return cfg
 }
 
+// DefaultMaxInFlight is the admission gate's default: 64 concurrent requests
+// per usable CPU, and never fewer than 512. Without a gate, a burst past a few
+// thousand concurrent requests piles up on the Redis pool, and the auth and
+// quota lookups that time out there fail requests for valid keys.
+func DefaultMaxInFlight() int {
+	return max(runtime.GOMAXPROCS(0)*64, 512)
+}
+
 // loadDefaults contains only defaults compatible with an existing deployment.
 func loadDefaults() *Config {
 	return &Config{
@@ -1904,6 +1921,7 @@ func loadDefaults() *Config {
 			ShutdownTimeout:       30 * time.Second,
 			MaxRequestBodySize:    50 * 1024 * 1024, // 50MB
 			MaxHeaderBytes:        1 << 20,          // 1MB (matches Go's default)
+			MaxInFlight:           DefaultMaxInFlight(),
 			DefaultRequestTimeout: 60 * time.Second,
 			// Unset: Load reads it as WriteTimeout, whatever that is set to.
 			MaxRequestTimeout: 0,
@@ -2427,6 +2445,7 @@ func loadFromEnv(cfg *Config) {
 		cfg.MCP.Vendors.K2RuntimeURL = v
 	}
 	envInt("AGENTCC_PORT", &cfg.Server.Port)
+	envInt("AGENTCC_MAX_IN_FLIGHT", &cfg.Server.MaxInFlight)
 	if v := os.Getenv("AGENTCC_HOST"); v != "" {
 		cfg.Server.Host = v
 	}
@@ -2445,6 +2464,11 @@ func loadFromEnv(cfg *Config) {
 	}
 	if v, ok := os.LookupEnv("AGENTCC_TRIGGER_ADMIN_TOKEN_SHA256_NEXT"); ok {
 		cfg.Admin.TriggerAdminTokenSHA256Next = v
+	}
+	if v, ok := os.LookupEnv("AGENTCC_ADMIN_LISTEN_ADDR"); ok {
+		cfg.Admin.ListenAddr = strings.TrimSpace(v)
+	} else {
+		cfg.Admin.ListenAddr = strings.TrimSpace(cfg.Admin.ListenAddr)
 	}
 	if v := os.Getenv(EnvAllowInsecureAdminToken); v != "" {
 		if allow, err := strconv.ParseBool(strings.ToLower(strings.TrimSpace(v))); err == nil {
@@ -2657,6 +2681,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("server.port must be between 1 and 65535, got %d", c.Server.Port)
 	}
 	if err := c.Server.validateListeners(); err != nil {
+		return err
+	}
+	if err := c.validateAdmin(); err != nil {
 		return err
 	}
 	if err := c.Server.SecurityHeaders.validate(); err != nil {
@@ -3480,6 +3507,30 @@ func validateLicenseRSAPublicKey(raw string) error {
 	}
 	if _, ok := parsed.(*rsa.PublicKey); !ok {
 		return fmt.Errorf("public key is not RSA")
+	}
+	return nil
+}
+
+func (c *Config) validateAdmin() error {
+	addr := strings.TrimSpace(c.Admin.ListenAddr)
+	if addr == "" {
+		return nil
+	}
+	_, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("admin.listen_addr %q must be a valid host:port address: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("admin.listen_addr %q port must be between 0 and 65535", addr)
+	}
+	if port > 0 {
+		if c.Server.HTTPOn() && port == c.Server.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.port %d: the admin and public HTTP listeners need distinct ports", addr, c.Server.Port)
+		}
+		if c.Server.TLS.Enabled && port == c.Server.TLS.Port {
+			return fmt.Errorf("admin.listen_addr %q uses server.tls.port %d: the admin and HTTPS listeners need distinct ports", addr, c.Server.TLS.Port)
+		}
 	}
 	return nil
 }

@@ -49,6 +49,7 @@ from simulate.services.harness_agent_versions import (
     stamp_requested_at,
     stored_choices,
     stored_version_values,
+    trigger_label,
     uploaded_fingerprint,
     values_made_by_environment,
     version_credential_names,
@@ -451,6 +452,10 @@ def version_at_head(
         _restart_stalled_check(existing)
         return existing, False
     first_new = next_version_number(definition.id)
+    new_digest = _code_digest(definition, at_head, head_sha)
+    unchanged = new_digest is not None and new_digest == _parent_code_digest(
+        definition, parent, runtime
+    )
     version = create_agent_version(
         definition,
         parent=parent,
@@ -458,8 +463,69 @@ def version_at_head(
         source=at_head,
         trigger=trigger,
         user=user,
+        commit_message_override=(
+            f"{trigger_label(trigger)}: No code changes from v{parent.version_number}"
+            if unchanged
+            else None
+        ),
     )
-    return version, version.version_number >= first_new
+    created = version.version_number >= first_new
+    if created:
+        _record_code_digest(
+            version, new_digest, parent.version_number if unchanged else None
+        )
+    return version, created
+
+
+def _code_digest(
+    definition: AgentDefinition, source: Mapping[str, Any], commit_sha: str
+) -> str | None:
+    from simulate.services.github_code_digest import code_digest
+
+    return code_digest(
+        organization_id=definition.organization_id,
+        workspace_id=definition.workspace_id,
+        source=source,
+        commit_sha=commit_sha,
+    )
+
+
+def _parent_code_digest(
+    definition: AgentDefinition,
+    parent: AgentVersion,
+    runtime: HarnessAgentVersionRuntime,
+) -> str | None:
+    stored = (runtime.agent_payload or {}).get("code_digest")
+    if stored:
+        return str(stored)
+    source = _github_source(runtime)
+    found = _code_digest(definition, source, str(source.get("commit_sha") or ""))
+    if found:
+        _record_code_digest(parent, found, None, keep_mark=True)
+    return found
+
+
+def _record_code_digest(
+    version: AgentVersion,
+    digest: str | None,
+    unchanged_from: int | None,
+    *,
+    keep_mark: bool = False,
+) -> None:
+    runtime = HarnessAgentVersionRuntime.no_workspace_objects.filter(
+        agent_version_id=version.id
+    ).first()
+    if runtime is None:
+        return
+    payload = dict(runtime.agent_payload or {})
+    if digest:
+        payload["code_digest"] = digest
+    if not keep_mark:
+        payload.pop("no_code_changes_from", None)
+        if unchanged_from is not None:
+            payload["no_code_changes_from"] = unchanged_from
+    runtime.agent_payload = payload
+    runtime.save(update_fields=["agent_payload", "updated_at"])
 
 
 def provider_sync(
@@ -1248,6 +1314,7 @@ def move_version(
                         def_update_fields.append("observability_provider")
                 elif target_id != current_target:
                     obs_row.poll_state = {}
+                    obs_row.mark_poll_start()
                     obs_row.last_fetched_at = None
                     obs_row.save(
                         update_fields=["poll_state", "last_fetched_at", "updated_at"]
@@ -1623,14 +1690,23 @@ def build_preflight(
 
         ready = runtime.preflight_status in (Status.PASSED, Status.LEGACY)
         reader = (
-            reading_environment(version.id, organization_id=version.organization_id)
+            reading_environment(
+                version.id,
+                organization_id=version.organization_id,
+                workspace_id=version.workspace_id,
+            )
             if ready
             else None
         )
         if reader is not None:
             version_status = "in_progress"
+            where = (
+                f'the environment "{reader["name"]}"'
+                if reader["name"]
+                else "another environment in your organization"
+            )
             version_message = (
-                f'{label} is still being read for the environment "{reader["name"]}".'
+                f"{label} is still being read for {where}."
                 " Wait for the read to finish before building."
             )
         elif ready:

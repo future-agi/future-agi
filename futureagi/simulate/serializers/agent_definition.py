@@ -12,6 +12,7 @@ from simulate.serializers.requests.agent_definition import (
     validate_agent_edit_changes,
     validate_connect_fields,
     validate_livekit_url_value,
+    validate_storable_json_text,
 )
 from simulate.serializers.websocket_fields import (
     WebsocketHeadersField,
@@ -161,6 +162,14 @@ def _merged_websocket(data, instance: AgentDefinition) -> WebsocketFields:
         raise serializers.ValidationError(error.message, code=error.code) from error
 
 
+def _validate_credential_input(value):
+    from simulate.credential_validation import STORED_PREFIX_ERROR, has_encrypted_prefix
+
+    if has_encrypted_prefix(value):
+        raise serializers.ValidationError(STORED_PREFIX_ERROR)
+    return value
+
+
 class AgentDefinitionOperationSerializer(serializers.Serializer):
     """Serializer for operations on agent definition apart from CRUD"""
 
@@ -179,6 +188,9 @@ class AgentDefinitionOperationSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_null=True)
     prompt = serializers.CharField(required=False, allow_null=True)
     commit_message = serializers.CharField(required=False, allow_null=True)
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
 
 
 class AgentDefinitionSerializer(serializers.ModelSerializer):
@@ -338,6 +350,15 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("Agent name is required")
         return value
 
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)
+
     def validate_language(self, value):
         """Ensure language is a valid choice"""
         valid_languages = [
@@ -368,6 +389,12 @@ class AgentDefinitionSerializer(serializers.ModelSerializer):
         if value is not None and not isinstance(value, dict):
             raise serializers.ValidationError("websocket_headers must be a dictionary")
         return value
+
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
 
     def validate_inbound(self, value):
         if value:  # inbound True → no extra checks
@@ -732,6 +759,12 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             )
         return super().to_internal_value(data)
 
+    def validate_model_details(self, value):
+        return validate_storable_json_text(value, field_name="model_details")
+
+    def validate_livekit_config_json(self, value):
+        return validate_storable_json_text(value, field_name="livekit_config_json")
+
     @primary_required
     @transaction.atomic
     def update(self, instance, validated_data):
@@ -756,3 +789,12 @@ class AgentDefinitionUpdateSerializer(serializers.ModelSerializer):
             )
         data.pop("livekit_api_secret", None)
         return data
+
+    def validate_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_key(self, value):
+        return _validate_credential_input(value)
+
+    def validate_livekit_api_secret(self, value):
+        return _validate_credential_input(value)

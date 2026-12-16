@@ -233,7 +233,12 @@ def test_secrets_are_mounted_where_eval_code_cannot_read_them() -> None:
         assert target == "/data" or target.startswith(f"{SECRETS_DIR}/"), target
     gateway = _programs()["gateway"]
     assert gateway["user"] == "appuser"
-    assert _programs()["sandbox"]["user"] == "sandbox"
+    sandbox = _programs()["sandbox"]
+    assert "user" not in sandbox
+    assert (
+        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
+        in sandbox["command"]
+    )
     assert "--config %(ENV_AGENTCC_CONFIG_FILE)s" in gateway["command"]
     assert (
         'GOOGLE_APPLICATION_CREDENTIALS="%(ENV_STANDALONE_VERTEX_CREDENTIALS)s"'
@@ -381,7 +386,11 @@ def test_supervisor_runs_the_contracted_processes() -> None:
     for attribute in ("OrgId", "ProjectId", "RunType", "Status"):
         assert f"EvalTask{attribute}=Keyword" in programs["temporal"]["command"]
     sandbox = programs["sandbox"]
-    assert sandbox["user"] == "sandbox"
+    assert "user" not in sandbox
+    assert (
+        "/usr/bin/setpriv --reuid=sandbox --regid=sandbox --clear-groups -- "
+        in sandbox["command"]
+    )
     assert sandbox["command"].startswith("/usr/bin/env -i ")
     # No user site-packages an eval could plant code in for the server.
     assert "PYTHONNOUSERSITE=1" in sandbox["command"]
@@ -391,6 +400,13 @@ def test_supervisor_runs_the_contracted_processes() -> None:
         'CODE_EXECUTOR_EGRESS_PORTS="%(ENV_CODE_EXECUTOR_EGRESS_PORTS)s"'
         in sandbox["command"]
     )
+    # Its bearer token comes from the file bin/start writes, never from the
+    # command line.
+    assert (
+        "CODE_EXECUTOR_API_TOKEN_FILE=/run/futureagi/code-executor-token"
+        in sandbox["command"]
+    )
+    assert "CODE_EXECUTOR_API_TOKEN=" not in sandbox["command"]
     assert "HOME=/tmp" not in sandbox["command"]
     assert programs["bootstrap"]["autorestart"] == "unexpected"
     # The API stops first: its worker drains while everything it calls
@@ -456,6 +472,61 @@ def test_start_makes_a_webhook_secret_only_when_none_is_set(
         assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
 
 
+@pytest.mark.parametrize("configured", ["", "from-dot-env"])
+def test_start_makes_a_code_executor_token_only_when_none_is_set(
+    tmp_path, configured
+) -> None:
+    import subprocess
+
+    section = _start_section('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then', "\nfi\n")
+    script = tmp_path / "token.sh"
+    script.write_text(
+        f'set -euo pipefail\n{section}\nprintf %s "$CODE_EXECUTOR_API_TOKEN"\n',
+        encoding="utf-8",
+    )
+    env = {
+        "PATH": os.environ["PATH"],
+        "CODE_EXECUTOR_API_TOKEN": configured,
+        "COMPOSE_PROFILES": "sandbox",
+    }
+    result = subprocess.run(
+        ["bash", str(script)], env=env, capture_output=True, text=True, check=True
+    )
+    if configured:
+        assert result.stdout == configured
+        assert result.stderr == ""
+    else:
+        assert re.fullmatch(r"[0-9a-f]{64}", result.stdout)
+        # The nsjail sandbox is another container: it cannot get this one.
+        assert "needs CODE_EXECUTOR_API_TOKEN in .env" in result.stderr
+
+
+def test_start_hands_the_sandbox_its_token_in_a_private_file() -> None:
+    start = (STANDALONE / "bin" / "start").read_text(encoding="utf-8")
+    write = start.index("> /run/futureagi/code-executor-token")
+    # After the directory is made afresh, after the token is settled, before
+    # supervisord starts the sandbox; owner-only, owned by its user.
+    assert start.index("install -d -m 0755 /run/futureagi") < write
+    assert start.index('if [ -z "${CODE_EXECUTOR_API_TOKEN:-}" ]; then') < write
+    assert write < start.index("exec supervisord")
+    assert "umask 077" in start[start.rindex("(", 0, write) : write]
+    assert "chown sandbox:sandbox /run/futureagi/code-executor-token" in start
+
+
+def test_code_evals_share_one_executor_token() -> None:
+    """The app or backends send the token code-executor checks, from .env."""
+    token = "${CODE_EXECUTOR_API_TOKEN:-}"
+    standalone = _compose(STANDALONE_COMPOSE)["services"]
+    assert standalone["app"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    assert (
+        standalone["code-executor"]["environment"]["CODE_EXECUTOR_API_TOKEN"] == token
+    )
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    assert distributed["x-backend-env"]["CODE_EXECUTOR_API_TOKEN"] == token
+    executor = distributed["services"]["code-executor"]["environment"]
+    assert executor["CODE_EXECUTOR_API_TOKEN"] == token
+
+
 def test_supervisor_keeps_secrets_off_command_lines_and_out_of_tmp() -> None:
     conf = (STANDALONE / "supervisord.conf").read_text(encoding="utf-8")
     programs = _programs()
@@ -500,14 +571,14 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
         "FRONTEND_IMAGE",
         "FI_COLLECTOR_IMAGE",
         "AGENTCC_GATEWAY_IMAGE",
-        "TEMPORAL_IMAGE",
+        "TEMPORAL_GO_IMAGE",
         "MINIO_IMAGE",
     ):
         assert f"ARG {arg}=" in dockerfile
     assert "ARG BACKEND_IMAGE=futureagi/future-agi:latest" in dockerfile
     assert "\nFROM ${BACKEND_IMAGE}\n" in dockerfile
     # Third-party binaries that run as root are pinned by digest.
-    for arg in ("TEMPORAL_IMAGE", "MINIO_IMAGE"):
+    for arg in ("TEMPORAL_GO_IMAGE", "MINIO_IMAGE"):
         assert re.search(rf"^ARG {arg}=\S+@sha256:[0-9a-f]{{64}}$", dockerfile, re.M)
     # RLIMIT_NPROC counts a uid across the host: not postgres's 999.
     assert "useradd --system --uid 18060 " in dockerfile
@@ -525,6 +596,37 @@ def test_standalone_image_builds_from_its_own_directory() -> None:
             assert source.rstrip("/") not in ignored, source
     for script in ("start", "after-bootstrap", "bootstrap.py"):
         assert (STANDALONE / "bin" / script).stat().st_mode & 0o111, script
+
+
+def test_standalone_temporal_is_built_with_a_patched_toolchain() -> None:
+    """OME-1935: the bundled `temporal` binary runs as root. The upstream
+    temporalio/temporal images are built with a Go release and x/net that
+    govulncheck -mode=binary reports as fixable, so the binary is built here
+    from a sha256-pinned source archive with Go >= 1.26.12 and x/net >= 0.64.0."""
+    dockerfile = (STANDALONE / "Dockerfile").read_text(encoding="utf-8")
+    assert not re.search(r"^(?:ARG \w+=|FROM )temporalio/temporal:", dockerfile, re.M)
+    go_image = re.search(
+        r"^ARG TEMPORAL_GO_IMAGE=golang:(\d+)\.(\d+)\.(\d+)-alpine@sha256:[0-9a-f]{64}$",
+        dockerfile,
+        re.M,
+    )
+    assert go_image, "TEMPORAL_GO_IMAGE must name a full Go release and a digest"
+    assert tuple(int(part) for part in go_image.groups()) >= (1, 26, 12)
+    assert re.search(r"^ARG TEMPORAL_CLI_COMMIT=[0-9a-f]{40}$", dockerfile, re.M)
+    assert re.search(r"^ARG TEMPORAL_CLI_SHA256=[0-9a-f]{64}$", dockerfile, re.M)
+    xnet = re.search(
+        r"^ARG TEMPORAL_XNET_VERSION=v(\d+)\.(\d+)\.(\d+)$", dockerfile, re.M
+    )
+    assert xnet and tuple(int(part) for part in xnet.groups()) >= (0, 64, 0)
+    stage = dockerfile.split("FROM ${TEMPORAL_GO_IMAGE} AS temporal\n", 1)[1]
+    stage = stage.split("\nFROM ", 1)[0]
+    assert "sha256sum -c -" in stage
+    assert 'go get "golang.org/x/net@${TEMPORAL_XNET_VERSION}"' in stage
+    assert "GOTOOLCHAIN=local" in stage  # never silently swap the pinned Go
+    assert (
+        "COPY --from=temporal /usr/local/bin/temporal /usr/local/bin/temporal"
+        in dockerfile
+    )
 
 
 def test_the_standalone_image_reports_its_version_to_telemetry() -> None:
@@ -895,6 +997,7 @@ def test_app_urls_have_working_defaults_in_both_setups() -> None:
 # one setup's backend environment reaches the other.
 STANDALONE_OWN_BACKEND_ENV = {
     # Services inside the app container, on loopback.
+    "AGENTCC_ADMIN_URL": "the gateway runs in the app container",
     "AGENTCC_GATEWAY_INTERNAL_URL": "the gateway runs in the app container",
     "AGENTCC_INTERNAL_URL": "the gateway runs in the app container",
     "ALK_RUNNER_API_URL": "the API runs in the app container",
@@ -910,6 +1013,8 @@ STANDALONE_OWN_BACKEND_ENV = {
     "TEMPORAL_NAMESPACE": "the in-container Temporal serves the default one",
     "WEBSOCKET_ENDPOINT": "the API runs in the app container",
     "CODE_EXECUTOR_URL": "bin/start points it at the nsjail executor when asked",
+    "AGENTCC_ADMIN_TOKEN": "bin/start generates a random token per start when unset",
+    "AGENTCC_INTERNAL_API_KEY": "bin/start generates a random key per start when unset",
     # Choices of the setup.
     "FI_CDC_MODE": "Standalone syncs through the outbox, Distributed through PeerDB",
     "CODE_EXECUTOR_LOCAL_FALLBACK": "the API process holds every secret and /data",
@@ -940,6 +1045,31 @@ def test_standalone_backend_env_matches_distributed_outside_its_own_keys() -> No
         f"{sorted(differing - set(STANDALONE_OWN_BACKEND_ENV))}; "
         f"listed but equal: {sorted(set(STANDALONE_OWN_BACKEND_ENV) - differing)}"
     )
+
+
+def test_gateway_admin_api_binds_to_internal_listener_by_default() -> None:
+    standalone = _compose(STANDALONE_COMPOSE)["services"]["app"]
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-127.0.0.1:8081}"
+    )
+    assert (
+        standalone["environment"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://127.0.0.1:8081}"
+    )
+    assert not any(":8081" in str(p) for p in standalone.get("ports", []))
+
+    distributed = _compose(DISTRIBUTED_COMPOSE)
+    gw = distributed["services"]["agentcc-gateway"]
+    assert (
+        gw["environment"]["AGENTCC_ADMIN_LISTEN_ADDR"]
+        == "${AGENTCC_ADMIN_LISTEN_ADDR-:8081}"
+    )
+    assert (
+        distributed["x-backend-env"]["AGENTCC_ADMIN_URL"]
+        == "${AGENTCC_ADMIN_URL:-http://agentcc-gateway:8081}"
+    )
+    assert not any(":8081" in str(p) for p in gw.get("ports", []))
 
 
 def test_every_distributed_backend_probes_the_collector_on_the_network() -> None:
@@ -1427,6 +1557,7 @@ def test_a_malformed_egress_port_list_stops_the_server(monkeypatch, setting) -> 
 def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, expected):
     seen = []
     monkeypatch.setattr(executor, "NSJAIL_AVAILABLE", False)
+    monkeypatch.setattr(executor, "API_TOKEN", "unit-test-token")
     monkeypatch.setattr(
         executor,
         "_execute_python_fallback",
@@ -1434,6 +1565,10 @@ def test_execute_clamps_the_requested_timeout(executor, monkeypatch, timeout, ex
     )
 
     class Request:
+        @staticmethod
+        def get_header(name):
+            return "Bearer unit-test-token" if name == "Authorization" else None
+
         class bounded_stream:
             @staticmethod
             def read():

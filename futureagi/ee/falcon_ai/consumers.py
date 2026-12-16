@@ -1,6 +1,11 @@
 import asyncio
+import base64
+import threading
 import time
 import uuid
+import weakref
+from collections.abc import Awaitable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, cast
 from urllib.parse import parse_qs
 
@@ -23,6 +28,7 @@ from ee.usage.services.emitter import emit
 from ee.usage.services.metering import check_usage
 from sockets.membership import (
     MEMBERSHIP_CLOSE_CODE,
+    TOKEN_REVOKED_CLOSE_CODE,
     MembershipSocketGuard,
     user_socket_group,
 )
@@ -43,6 +49,133 @@ logger = structlog.get_logger(__name__)
 # cluster-analysis step. Each is sent only once the run's access check
 # (FalconAIConsumer._run_may_continue) passes; otherwise the run stops.
 _RUN_STEP_FRAMES = frozenset({"tool_call_start", "rca_step_start"})
+# Frames that deliver tool output, widgets, or synthesis to the client.
+# Each requires live session and workspace access before delivery or buffering.
+_RUN_DELIVERY_FRAMES = frozenset(
+    {
+        "tool_call_result",
+        "rca_step_result",
+        "widget_render",
+        "completion",
+        "rca_synthesis",
+    }
+)
+
+# Attachment limits for one chat message.
+MAX_ATTACHMENTS_PER_MESSAGE = 10
+MAX_IMAGES_PER_MESSAGE = 10
+MAX_IMAGE_BYTES_PER_MESSAGE = 20 * 1024 * 1024
+# Seconds one image read may take once started, and the whole attachment load.
+ATTACHMENT_READ_TIMEOUT_SECONDS = 10
+ATTACHMENT_LOAD_DEADLINE_SECONDS = 20
+_ATTACHMENT_READ_CHUNK_BYTES = 64 * 1024
+# Bounded global pool plus per-organization and per-socket concurrency caps so
+# slow reads for one socket or organization cannot exhaust the pool for others.
+ATTACHMENT_READ_MAX_WORKERS = 16
+MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG = 4
+MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET = 2
+_ATTACHMENT_READ_EXECUTOR = ThreadPoolExecutor(
+    max_workers=ATTACHMENT_READ_MAX_WORKERS, thread_name_prefix="falcon-attachment"
+)
+_ORG_ATTACHMENT_SEMAPHORES: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, weakref.WeakValueDictionary[str, asyncio.Semaphore]
+] = weakref.WeakKeyDictionary()
+
+
+def _get_org_attachment_semaphore(
+    loop: asyncio.AbstractEventLoop, org_key: str
+) -> asyncio.Semaphore:
+    by_org = _ORG_ATTACHMENT_SEMAPHORES.get(loop)
+    if by_org is None:
+        by_org = weakref.WeakValueDictionary()
+        _ORG_ATTACHMENT_SEMAPHORES[loop] = by_org
+    sem = by_org.get(org_key)
+    if sem is None:
+        sem = asyncio.Semaphore(MAX_CONCURRENT_ATTACHMENT_READS_PER_ORG)
+        by_org[org_key] = sem
+    return sem
+
+
+# Transport limits for the storage client attachment reads use, so a read the
+# chat has given up on frees its thread soon. The socket read timeout is
+# ATTACHMENT_READ_TIMEOUT_SECONDS. The retry ignores a Retry-After header: a
+# storage server asking for minutes would otherwise hold one of the few read
+# threads for that long. The image is noted as not loaded and the next message
+# reads it again.
+ATTACHMENT_STORAGE_CONNECT_TIMEOUT_SECONDS = 3
+ATTACHMENT_STORAGE_RETRIES = 1
+_attachment_storage_client = None
+_attachment_storage_client_lock = threading.Lock()
+
+
+def _get_attachment_storage_client():
+    """The storage client for attachment reads, built once per process.
+
+    Same backend, endpoint and credentials as the shared storage client, with
+    short timeouts and one retry. The shared client is left unchanged.
+    """
+    global _attachment_storage_client  # noqa: PLW0603 - one client per process, built once under the lock
+    with _attachment_storage_client_lock:
+        if _attachment_storage_client is None:
+            import urllib3
+
+            from tfc.utils import storage_client
+
+            http_client = storage_client.storage_http_client(
+                timeout=urllib3.Timeout(
+                    connect=ATTACHMENT_STORAGE_CONNECT_TIMEOUT_SECONDS,
+                    read=ATTACHMENT_READ_TIMEOUT_SECONDS,
+                ),
+                retries=urllib3.Retry(
+                    total=ATTACHMENT_STORAGE_RETRIES,
+                    backoff_factor=0.2,
+                    status_forcelist=[500, 502, 503, 504],
+                    respect_retry_after_header=False,
+                ),
+            )
+            _attachment_storage_client = storage_client.build_storage_client(
+                http_client
+            )
+        return _attachment_storage_client
+
+
+class AttachmentTooLarge(Exception):
+    """The stored object is larger than its recorded upload size."""
+
+
+def _normalize_file_ids(raw_file_ids):
+    """Attachment ids from a chat frame as (ids, error).
+
+    The ids are a list of at most MAX_ATTACHMENTS_PER_MESSAGE UUID strings;
+    repeats are dropped. Anything else gives an error message instead.
+    """
+    if raw_file_ids is None:
+        return [], None
+    if not isinstance(raw_file_ids, list):
+        return None, "Invalid attachments"
+    if len(raw_file_ids) > MAX_ATTACHMENTS_PER_MESSAGE:
+        return (
+            None,
+            f"At most {MAX_ATTACHMENTS_PER_MESSAGE} files can be attached "
+            "to one message",
+        )
+    file_ids = []
+    for raw_id in raw_file_ids:
+        if not isinstance(raw_id, str):
+            return None, "Invalid attachments"
+        try:
+            file_id = str(uuid.UUID(raw_id))
+        except ValueError:
+            return None, "Invalid attachments"
+        if file_id not in file_ids:
+            file_ids.append(file_id)
+    return file_ids, None
+
+
+def _mark_started(started):
+    if not started.done():
+        started.set_result(None)
+
 
 # Close codes for a refused connection. A refusal is delivered after accepting
 # the handshake: a browser reports a close before acceptance as a dropped
@@ -65,6 +198,16 @@ UNEXPECTED_ERROR_CLOSE_CODE = 1011
 CHECK_UNAVAILABLE_CLOSE_CODE = 1013
 
 _INVALID_FRAME_ERROR = {"type": "error", "data": {"error": "Invalid message"}}
+
+
+# Same-worker active run registry: conversation_id -> (owner_user_id, task).
+# Enables instant owner-verified Stop after reconnect even when the original
+# WebSocket has disconnected and exited its ASGI message loop.
+_ACTIVE_CONVERSATION_RUNS: dict[str, tuple[str, asyncio.Task[Any]]] = {}
+
+
+def _conversation_group_name(conversation_id: Any) -> str:
+    return f"falcon_conv_{conversation_id}"
 
 
 class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
@@ -90,6 +233,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         self._rate_limit = 10  # max messages per window
         self._rate_window = 60  # seconds
         self.user_group_name = None
+        self._watched_conversation_groups: set[str] = set()
+        self._last_delivered_seq: dict[str, int] = {}
+        self._reconnected_conversation_id: str | None = None
         # Set once a close has been sent, so the error guard does not send a
         # second one.
         self._close_sent = False
@@ -317,7 +463,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             if not await self._chat_access_allowed():
                 await self._refuse_workspace_unavailable(content)
                 return
-            await self._handle_stop()
+            await self._handle_stop(content)
         elif msg_type == "feedback":
             if not await self._write_destination_available(content):
                 return
@@ -433,6 +579,19 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             await self._refuse_workspace_unavailable(content)
             return
         conversation_id = content.get("conversation_id")
+        # The attachment list is checked in memory before any DB lookup or storage read.
+        file_ids, file_ids_error = _normalize_file_ids(content.get("file_ids", []))
+        if file_ids_error:
+            await self.send_json(
+                {
+                    "type": "error",
+                    "data": {
+                        "error": file_ids_error,
+                        "conversation_id": conversation_id,
+                    },
+                }
+            )
+            return
         # Recovery can reconnect to a new landing while a client still names
         # the old chat. Authorize that target before skills, files or URL work.
         if conversation_id and not await self._owns_conversation(conversation_id):
@@ -448,7 +607,6 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             context_page = raw_context or ""
             context_info = {"page": context_page}
         skill_id = content.get("skill_id")
-        file_ids = content.get("file_ids", [])
 
         # Parse inline slash command: "/skill-slug rest of message"
         if not skill_id and message_content.startswith("/"):
@@ -479,7 +637,13 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     # An unresolved slug silently downgrades the turn to a plain
                     # chat, so a skill that failed to seed looks like a feature
                     # that quietly does nothing. Debug hides that in prod.
-                    logger.warning("unknown_slash_command", slug=slug)
+                    # Never log the raw token after "/": it is user-controlled
+                    # input and can carry URL credentials or tokens.
+                    logger.warning(
+                        "unknown_slash_command",
+                        slug="[REDACTED]",
+                        slug_len=len(slug),
+                    )
 
         # Every error below carries conversation_id: clients route inbound frames
         # by it, so an untagged error matches no handler and is dropped. The run
@@ -519,10 +683,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
             return
 
-        # Load attached file contents — kept separate from visible message
+        # Load attached file contents — kept separate from visible message.
+        # Include previously attached files from this authorized conversation
+        # (rechecking current file access) so follow-up turns do not lose
+        # attachment content when the composer clears staged uploads.
         file_context = ""
         file_images = []
         files_metadata = []
+        prior_file_ids = await self._load_conversation_prior_file_ids(
+            conversation_id, exclude_ids=file_ids
+        )
         if file_ids:
             file_data = await self._load_file_contents(file_ids)
             file_context = (
@@ -531,7 +701,36 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             file_images = (
                 file_data.get("images", []) if isinstance(file_data, dict) else []
             )
+            file_notices = (
+                file_data.get("file_notices", {}) if isinstance(file_data, dict) else {}
+            )
             files_metadata = await self._get_files_metadata(file_ids)
+            if file_notices:
+                files_metadata = self._apply_file_notices(files_metadata, file_notices)
+                # The chip on screen is the browser's own copy of the
+                # attachment, so send the flags now; otherwise "Could not
+                # load" / "Skipped" only shows after a reload. No message_id:
+                # the client would take it for the reply's id.
+                await self.send_json(
+                    {
+                        "type": "file_notices",
+                        "data": {
+                            "conversation_id": conversation_id,
+                            "files": file_notices,
+                        },
+                    }
+                )
+        if prior_file_ids:
+            prior_file_data = await self._load_file_contents(
+                prior_file_ids, include_images=False, prior=True
+            )
+            prior_text = (
+                prior_file_data.get("text", "")
+                if isinstance(prior_file_data, dict)
+                else prior_file_data
+            )
+            if prior_text:
+                file_context = "\n\n".join(filter(None, [prior_text, file_context]))
 
         # Fetch URLs from message
         url_context = ""
@@ -553,6 +752,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if user_message is None:
             await self._refuse_workspace_unavailable(content)
             return
+
+        pending_ids = getattr(self, "_pending_user_message_ids", None)
+        if pending_ids is None:
+            pending_ids = {}
+            self._pending_user_message_ids = pending_ids
+        pending_ids[str(conversation_id)] = getattr(user_message, "id", None)
 
         # Launch agent loop — pass full context + file context + images
         self._start_agent_run(
@@ -616,10 +821,110 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if self._agent_task is task:
             self._agent_task = None
 
-    async def _handle_stop(self):
+    async def _join_conversation_group(self, conversation_id):
+        group_name = _conversation_group_name(conversation_id)
+        if (
+            self.channel_layer is not None
+            and getattr(self, "channel_name", None)
+            and group_name not in self._watched_conversation_groups
+        ):
+            await self.channel_layer.group_add(group_name, self.channel_name)
+            self._watched_conversation_groups.add(group_name)
+        return group_name
+
+    async def falcon_stream_event(self, message):
+        """Deliver a live stream event broadcast from another socket's active run."""
+        if message.get("sender_channel") == getattr(self, "channel_name", None):
+            return
+        if (
+            self.user is None
+            or str(self.user.id) != message.get("owner_user_id")
+            or self._access_refused()
+            or self._socket_closed()
+        ):
+            return
+        event = message.get("event")
+        if not isinstance(event, dict):
+            return
+        conv_id = str(message.get("conversation_id") or "")
+        seq = event.get("seq")
+        if isinstance(seq, int) and seq > 0 and conv_id:
+            if seq <= self._last_delivered_seq.get(conv_id, 0):
+                return
+            self._last_delivered_seq[conv_id] = seq
+        await self.send_json(event)
+
+    async def falcon_run_stopped(self, message):
+        """Deliver cancellation acknowledgement once a stopped run finishes cleanup."""
+        if message.get("skip_channel") == getattr(self, "channel_name", None):
+            return
+        if (
+            self.user is None
+            or str(self.user.id) != message.get("owner_user_id")
+            or self._access_refused()
+            or self._socket_closed()
+        ):
+            return
+        conv_id = message.get("conversation_id")
+        payload: dict[str, Any] = {"type": "stopped"}
+        if conv_id:
+            payload["data"] = {"conversation_id": str(conv_id)}
+        await self.send_json(payload)
+
+    async def _handle_stop(self, content=None):
+        requested_conv_id = (
+            (content or {}).get("conversation_id")
+            if isinstance(content, dict)
+            else None
+        )
         if self._agent_task and not self._agent_task.done():
-            await self._cancel_agent_task()
-            await self.send_json({"type": "stopped"})
+            conv_id = getattr(self._agent_task, "_run_source_id", None)
+            if not requested_conv_id or str(conv_id) == str(requested_conv_id):
+                await self._cancel_agent_task()
+                payload: dict[str, Any] = {"type": "stopped"}
+                if conv_id:
+                    payload["data"] = {"conversation_id": str(conv_id)}
+                await self.send_json(payload)
+                return
+
+        target_conv_id = requested_conv_id or self._reconnected_conversation_id
+        if not target_conv_id or self._explicit_workspace_unavailable:
+            return
+        if not await self._ensure_workspace():
+            return
+        if not await self._owns_conversation(target_conv_id):
+            return
+        if await self._close_if_workspace_unavailable():
+            return
+
+        if self.user is None:
+            return
+        conv_key = str(target_conv_id)
+        owner_id = str(self.user.id)
+        entry = _ACTIVE_CONVERSATION_RUNS.get(conv_key)
+        if entry is not None:
+            run_owner_id, run_task = entry
+            if run_owner_id == owner_id and not run_task.done():
+                run_task._stop_requester_channel = getattr(  # type: ignore[attr-defined]
+                    self, "channel_name", None
+                )
+                await self._cancel_agent_task(run_task)
+                await self.send_json(
+                    {"type": "stopped", "data": {"conversation_id": conv_key}}
+                )
+                return
+
+        # Cross-worker fallback: signal stop via Redis and join the conversation
+        # group so the remote run's cancellation cleanup delivers ``stopped``.
+        stream_buffer = StreamBuffer(conv_key)
+        status = await database_sync_to_async(stream_buffer.get_status)()
+        if status == "running":
+            await self._join_conversation_group(conv_key)
+            await database_sync_to_async(stream_buffer.request_stop)()
+        else:
+            await self.send_json(
+                {"type": "stopped", "data": {"conversation_id": conv_key}}
+            )
 
     @staticmethod
     def _request_agent_cancel(task, *, access_ended=False):
@@ -711,8 +1016,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             user_id=str(self.user.id) if self.user else None,
             workspace_id=str(self.workspace.id) if self.workspace else None,
         )
-        await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
-        await self._stop_all_agent_runs()
+        try:
+            if not self._close_sent:
+                await self.close(code=WORKSPACE_ACCESS_CLOSE_CODE)
+        finally:
+            await self._stop_all_agent_runs()
         return False
 
     def _access_refused(self) -> bool:
@@ -759,11 +1067,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return
         rows: list[QuerySet[Any]] = []
         token: QuerySet[Any] | None = None
-        if getattr(self, "scope", {}).get("auth_scope") is not None:
-            # The ASGI scope is untyped; the lookup takes whatever id it carries.
-            auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
-            if auth_token_id is not None:
-                token = AuthToken.objects.filter(pk=auth_token_id)
+        scope = getattr(self, "scope", {}) or {}
+        # The ASGI scope is untyped; the lookup takes whatever id it carries.
+        auth_token_id: Any = scope.get("auth_token_id")
+        if auth_token_id is not None:
+            token = AuthToken.objects.filter(pk=auth_token_id)
+            if scope.get("auth_scope") is not None:
                 idp_id = token.values_list("origin_idp_id", flat=True).first()
                 rows.append(SAMLMetadataModel.no_workspace_objects.filter(pk=idp_id))
         org_id = self.organization_id or (
@@ -880,6 +1189,23 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         may hold.
         """
 
+        revoked_token_ids = event.get("revoked_token_ids")
+        if revoked_token_ids is not None:
+            token_id = self.scope.get("auth_token_id")
+            if token_id is not None and str(token_id) in revoked_token_ids:
+                # Logout retired this token before the notice was sent: the
+                # guard's recheck marks the sign-in refused, closes the socket
+                # and stops its runs, which outlive a plain disconnect.
+                self._guard.expire()
+                await self._guard.ensure_token_live()
+                if not self._access_refused():
+                    # The recheck could not confirm it; the notice is enough.
+                    if not self._socket_closed():
+                        await self.close(code=TOKEN_REVOKED_CLOSE_CODE)
+                    self._detached_access_ended = True
+                    await self._stop_all_agent_runs()
+            return
+
         organization_id = event.get("organization_id")
         self._guard.expire()
         # Membership first for this socket's organization: a removal that
@@ -946,6 +1272,12 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         if await self._close_if_workspace_unavailable():
             return
 
+        raw_last_seq = content.get("last_seq", 0)
+        try:
+            last_seq = max(0, int(raw_last_seq))
+        except (TypeError, ValueError):
+            last_seq = 0
+
         stream_buffer = StreamBuffer(conversation_id)
         status = await database_sync_to_async(stream_buffer.get_status)()
 
@@ -956,8 +1288,32 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
             return
 
-        # Get all buffered events for replay
-        events = await database_sync_to_async(stream_buffer.get_all_events)()
+        conv_key = str(conversation_id)
+        if status == "running":
+            # Subscribe before reading the snapshot so live events emitted
+            # during replay are never lost; sequence numbers deduplicate overlap.
+            await self._join_conversation_group(conv_key)
+            self._reconnected_conversation_id = conv_key
+
+        # Get buffered events strictly after last_seq for replay
+        events = None
+        if last_seq > 0:
+            get_after = getattr(stream_buffer, "get_events_after", None)
+            if callable(get_after):
+                candidate = await database_sync_to_async(get_after)(last_seq)
+                if isinstance(candidate, (list, tuple)):
+                    events = list(candidate)
+        if events is None:
+            all_events = await database_sync_to_async(stream_buffer.get_all_events)()
+            events = list(all_events[last_seq:])
+        max_seq = last_seq
+        for event in events:
+            seq = event.get("seq")
+            if isinstance(seq, int) and seq > max_seq:
+                max_seq = seq
+        self._last_delivered_seq[conv_key] = max(
+            self._last_delivered_seq.get(conv_key, 0), max_seq
+        )
 
         await self.send_json(
             {
@@ -966,7 +1322,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             }
         )
 
-        # Replay every event — the frontend handlers (text_delta, tool_call_start, etc.)
+        # Replay every unseen event — the frontend handlers (text_delta, tool_call_start, etc.)
         # work identically for replayed events
         for event in events:
             if self._access_refused():
@@ -989,23 +1345,48 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         context_info=None,
         file_images=None,
         skill_id=None,
+        user_message_id=None,
     ):
         # A cluster-analysis run bills its spend from its worker thread, under
         # this conversation (see ee.agenthub.cluster_rca.falcon_bridge).
+        conv_key = str(conversation_id)
+        if user_message_id is None:
+            pending_ids = getattr(self, "_pending_user_message_ids", None)
+            if isinstance(pending_ids, dict):
+                user_message_id = pending_ids.pop(conv_key, None)
         run_task: Any = asyncio.current_task()
         if run_task is not None:
-            run_task._run_source_id = str(conversation_id)
+            run_task._run_source_id = conv_key
+            if self.user is not None:
+                _ACTIVE_CONVERSATION_RUNS[conv_key] = (str(self.user.id), run_task)
 
         # Set up Redis stream buffer for reconnection support
         stream_buffer = StreamBuffer(conversation_id)
         await database_sync_to_async(stream_buffer.clear)()
         await database_sync_to_async(stream_buffer.set_status)("running")
+        conv_group = _conversation_group_name(conv_key)
+        local_seq = 0
+
+        async def _watch_remote_stop():
+            while True:
+                await asyncio.sleep(0.25)
+                if (
+                    await database_sync_to_async(stream_buffer.is_stop_requested)()
+                    is True
+                ):
+                    self._request_agent_cancel(run_task)
+                    return
+
+        stop_watcher = asyncio.create_task(_watch_remote_stop())
 
         async def buffered_send(event):
-            """Send to WebSocket AND buffer in Redis for reconnection."""
-            if isinstance(event, dict) and event.get("type") in _RUN_STEP_FRAMES:
-                # The tool batch or step starts once this frame is sent,
-                # whether or not it is delivered: check the run's access first.
+            """Send to WebSocket, buffer in Redis, and fan out to reconnected watchers."""
+            nonlocal local_seq
+            if isinstance(event, dict) and event.get("type") in (
+                _RUN_STEP_FRAMES | _RUN_DELIVERY_FRAMES
+            ):
+                # Re-check session and workspace access before starting a step
+                # or delivering tool results, widgets, or synthesis frames.
                 await self._stop_run_unless_allowed()
             # Tag every event with conversation_id so frontend can filter
             if (
@@ -1013,12 +1394,44 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 and "data" in event
                 and isinstance(event["data"], dict)
             ):
-                event["data"]["conversation_id"] = str(conversation_id)
+                event["data"]["conversation_id"] = conv_key
+            local_seq += 1
+            if isinstance(event, dict):
+                event["seq"] = local_seq
+            seq = await database_sync_to_async(stream_buffer.append_event)(event)
+            if (
+                isinstance(seq, int)
+                and not isinstance(seq, bool)
+                and seq > 0
+                and isinstance(event, dict)
+            ):
+                event["seq"] = seq
+                local_seq = seq
             await self.send_json(event)
-            await database_sync_to_async(stream_buffer.append_event)(event)
+            if self.channel_layer is not None and self.user is not None:
+                try:
+                    await self.channel_layer.group_send(
+                        conv_group,
+                        {
+                            "type": "falcon_stream_event",
+                            "conversation_id": conv_key,
+                            "event": event,
+                            "sender_channel": getattr(self, "channel_name", None),
+                            "owner_user_id": str(self.user.id),
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "falcon_ai_stream_broadcast_failed",
+                        conversation_id=conv_key,
+                        error_type=type(exc).__name__,
+                    )
 
         async def live_only_send(event):
             """Send to this WebSocket only; never buffered for replay."""
+            # One-time credentials and live-only output require live access right
+            # before delivery so revoking access after issuance withholds them.
+            await self._stop_run_unless_allowed()
             if (
                 isinstance(event, dict)
                 and "data" in event
@@ -1080,6 +1493,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     Q(organization=self.organization)
                     | Q(organization__isnull=True, is_builtin=True),
                     id=skill_id,
+                    is_active=True,
                 )
                 # Same workspace scope as the skills REST endpoints.
                 if self.workspace:
@@ -1114,7 +1528,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
             else:
                 conversation, history = await self._get_run_conversation_and_history(
-                    conversation_id
+                    conversation_id, user_message_id=user_message_id
                 )
             if conversation is None:
                 await self.send_json(
@@ -1129,12 +1543,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 await database_sync_to_async(stream_buffer.set_status)("error")
                 return
 
+            async def _recheck_usage():
+                return await database_sync_to_async(check_usage)(
+                    self.organization_id, BillingEventType.FALCON_AI_CHAT
+                )
+
             # Create AgentLoop instance. Each tool call re-checks the socket's
             # workspace: it can be deleted, or access lost, during a turn.
             agent = AgentLoop(
                 tool_context=tool_context,
                 conversation=conversation,
                 workspace_check=self._workspace_still_allowed,
+                usage_check=_recheck_usage,
             )
 
             # Pre-check usage before the LLM call
@@ -1252,8 +1672,37 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     await save_task
                 elif not self._run_was_refused() and (result or turn["content"]):
                     await save_answer(turn)
-                await bill_once(turn)
+                while True:
+                    try:
+                        await bill_once(turn)
+                        break
+                    except asyncio.CancelledError:
+                        if usage_task is not None and usage_task.done():
+                            break
             await database_sync_to_async(stream_buffer.set_status)("cancelled")
+            if (
+                not self._run_was_refused()
+                and self.channel_layer is not None
+                and self.user is not None
+            ):
+                try:
+                    await self.channel_layer.group_send(
+                        conv_group,
+                        {
+                            "type": "falcon_run_stopped",
+                            "conversation_id": conv_key,
+                            "owner_user_id": str(self.user.id),
+                            "skip_channel": getattr(
+                                run_task, "_stop_requester_channel", None
+                            ),
+                        },
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "falcon_ai_stop_broadcast_failed",
+                        conversation_id=conv_key,
+                        error_type=type(exc).__name__,
+                    )
             if (
                 self._run_was_refused()
                 and not self._access_refused()
@@ -1262,24 +1711,63 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 delivered = await self._deliver_json(
                     {"type": "cancelled", "data": {"conversation_id": conversation_id}}
                 )
-                if not (delivered or self._access_refused() or self._socket_closed()):
+                if not (
+                    delivered
+                    or self._access_refused()
+                    or self._socket_closed()
+                    or self._close_sent
+                ):
                     await self.close(code=CHECK_UNAVAILABLE_CLOSE_CODE)
             return
         except Exception as e:
             logger.exception("falcon_ai_agent_error", error=str(e))
+            if agent is not None:
+                reported_in = int(getattr(agent, "total_input_tokens", 0) or 0)
+                reported_out = int(getattr(agent, "total_output_tokens", 0) or 0)
+                reported_cost = float(
+                    getattr(getattr(agent, "llm_client", None), "_gateway_cost", 0.0)
+                    or 0.0
+                )
+                if reported_in > 0 or reported_out > 0 or reported_cost > 0:
+                    failed_turn = {
+                        "id": getattr(agent, "assistant_message_id", None)
+                        or str(uuid.uuid4()),
+                        "model_used": getattr(agent, "model_used", ""),
+                        "input_tokens": reported_in,
+                        "output_tokens": reported_out,
+                    }
+                    try:
+                        await bill_once(failed_turn)
+                    except Exception:  # noqa: BLE001
+                        logger.warning(
+                            "falcon_ai_failed_turn_usage_emit_error",
+                            conversation_id=conversation_id,
+                        )
             await database_sync_to_async(stream_buffer.set_status)("error")
             try:
-                await self.send_json(
+                await buffered_send(
                     {
                         "type": "error",
                         "data": {
-                            "error": f"Agent error: {str(e)}",
+                            "error": (
+                                "An internal error occurred and the response could not be completed. "
+                                "Any text shown is partial. Please retry."
+                            ),
                             "conversation_id": conversation_id,
                         },
                     }
                 )
             except Exception:
                 pass
+        finally:
+            stop_watcher.cancel()
+            try:
+                await stop_watcher
+            except asyncio.CancelledError:
+                pass
+            active_entry = _ACTIVE_CONVERSATION_RUNS.get(conv_key)
+            if active_entry is not None and active_entry[1] is run_task:
+                _ACTIVE_CONVERSATION_RUNS.pop(conv_key, None)
 
     async def disconnect(self, close_code):
         self._guard.stop()
@@ -1305,6 +1793,18 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                     "falcon_ai_ws_group_discard_failed",
                     error_type=type(exc).__name__,
                 )
+        for group_name in list(self._watched_conversation_groups):
+            self._watched_conversation_groups.discard(group_name)
+            if self.channel_layer is not None and getattr(self, "channel_name", None):
+                try:
+                    await self.channel_layer.group_discard(
+                        group_name, self.channel_name
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "falcon_ai_conv_group_discard_failed",
+                        error_type=type(exc).__name__,
+                    )
 
     async def _emit_turn_usage(self, result, conversation_id, agent):
         """Emit the AI credit usage event for a finished turn."""
@@ -1327,7 +1827,7 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
 
     async def _deliver_json(self, content, close=False) -> bool:
-        if self._workspace_closed:
+        if self._access_refused():
             return False
         if not await self._ensure_live(inbound=False):
             return False
@@ -1471,10 +1971,33 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             return False
         if not organization_membership_is_active(user.id, org_id):
             return False
-        if getattr(self, "scope", {}).get("auth_scope") is not None:
+        scope = getattr(self, "scope", {}) or {}
+        if scope.get("auth_scope") is not None:
             if not self._saml_sign_in_valid_now():
                 return False
+        elif scope.get("auth_token_id") is not None:
+            if not self._ordinary_sign_in_valid_now():
+                return False
         return self._workspace_allowed_now()
+
+    def _ordinary_sign_in_valid_now(self) -> bool:
+        """Whether a non-SAML socket's AuthToken row is still active for this user."""
+        from accounts.models.auth_token import AuthToken
+
+        user = self.user
+        if user is None:
+            return False
+        auth_token_id: Any = getattr(self, "scope", {}).get("auth_token_id")
+        if auth_token_id is None:
+            return True
+        try:
+            return AuthToken.objects.filter(
+                id=auth_token_id,
+                user_id=user.id,
+                is_active=True,
+            ).exists()
+        except (TypeError, ValueError):
+            return False
 
     def _saml_sign_in_valid_now(self) -> bool:
         """Whether the socket's SAML credential still passes the socket's rules."""
@@ -1570,6 +2093,27 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             files=files_metadata or [],
         )
         message.save()
+        if files_metadata:
+            from ee.falcon_ai.models import FalconFile
+
+            attached_ids = [
+                entry["id"]
+                for entry in files_metadata
+                if isinstance(entry, dict) and entry.get("id")
+            ]
+            if attached_ids:
+                file_filters = {
+                    "id__in": attached_ids,
+                    "user": self.user,
+                    "organization": conversation.organization,
+                    "conversation__isnull": True,
+                }
+                if self.workspace is not None:
+                    file_filters["workspace"] = self.workspace
+                FalconFile.objects.filter(**file_filters).update(
+                    conversation=conversation,
+                    message=message,
+                )
         return message
 
     @database_sync_to_async
@@ -1587,7 +2131,9 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         filters = self._conversation_filters(conversation_id)
         try:
             with transaction.atomic():
-                conversation = Conversation.no_workspace_objects.get(**filters)
+                # Locked so a rename cannot land between this read and the save.
+                locked = Conversation.no_workspace_objects.select_for_update()
+                conversation = locked.get(**filters)
                 # Held until the answer commits: a change to the user's access
                 # either committed before the read below or waits for it.
                 self._lock_run_access_rows()
@@ -1607,6 +2153,11 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
                 )
                 message.save()
                 updates = dict(pending_updates or {})
+                if "title" in updates and conversation.title != "New conversation":
+                    # A rename made during the reply wins; the caller reads
+                    # pending_updates to announce the title, so drop it there too.
+                    updates.pop("title")
+                    pending_updates.pop("title", None)
                 if mode:
                     updates["mode"] = mode
                 if updates:
@@ -1626,14 +2177,16 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
         return self._get_chat_conversation(conversation_id) is not None
 
     @database_sync_to_async
-    def _get_conversation_and_history(self, conversation_id):
+    def _get_conversation_and_history(self, conversation_id, user_message_id=None):
         conversation = self._get_chat_conversation(conversation_id)
         if conversation is None:
             return None, []
-        return self._conversation_and_recent_messages(conversation)
+        return self._conversation_and_recent_messages(
+            conversation, user_message_id=user_message_id
+        )
 
     @database_sync_to_async
-    def _get_run_conversation_and_history(self, conversation_id):
+    def _get_run_conversation_and_history(self, conversation_id, user_message_id=None):
         from ee.falcon_ai.models import Conversation
 
         try:
@@ -1642,19 +2195,73 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             )
         except (Conversation.DoesNotExist, ValidationError, ValueError, TypeError):
             return None, []
-        return self._conversation_and_recent_messages(conversation)
+        return self._conversation_and_recent_messages(
+            conversation, user_message_id=user_message_id
+        )
 
     @staticmethod
-    def _conversation_and_recent_messages(conversation):
-        # Get recent messages for context (last 30), include tool_calls
-        # so the agent remembers what tools it used in previous turns
+    def _conversation_and_recent_messages(conversation, user_message_id=None):
+        # Get recent messages for context (last 30), include tool_calls and
+        # attachment metadata so the agent remembers prior tools and files.
+        prior_messages = conversation.messages.all()
+        if user_message_id is not None:
+            # The agent appends the current message with its attachment context.
+            prior_messages = prior_messages.exclude(id=user_message_id)
         messages = list(
-            conversation.messages.order_by("-created_at").values(
-                "role", "content", "tool_calls"
+            prior_messages.order_by("-created_at", "-id").values(
+                "role", "content", "tool_calls", "files"
             )[:30]
         )
         messages.reverse()  # Present the recent window in chronological order.
         return conversation, messages
+
+    def _authorized_falcon_files(self, file_ids):
+        """Return FalconFile rows the current user may access in this org/workspace."""
+        from ee.falcon_ai.models import FalconFile
+
+        org_id = getattr(self, "organization_id", None) or getattr(
+            getattr(self, "organization", None), "id", None
+        )
+        if not file_ids or org_id is None:
+            return FalconFile.objects.none()
+
+        qs = FalconFile.objects.select_related("workspace").filter(
+            id__in=file_ids,
+            user=self.user,
+            organization_id=org_id,
+        )
+        ws_id = getattr(self, "workspace_id", None) or getattr(
+            getattr(self, "workspace", None), "id", None
+        )
+        if ws_id is not None:
+            qs = qs.filter(workspace_id=ws_id)
+        return qs
+
+    @database_sync_to_async
+    def _load_conversation_prior_file_ids(self, conversation_id, exclude_ids=None):
+        """Collect file IDs referenced by earlier messages in this authorized conversation."""
+        if not conversation_id:
+            return []
+        conversation = self._get_chat_conversation(conversation_id)
+        if conversation is None:
+            return []
+        excluded = {str(fid) for fid in (exclude_ids or [])}
+        seen = set()
+        ordered_ids = []
+        recent_files = (
+            conversation.messages.filter(role="user")
+            .order_by("-created_at")
+            .values_list("files", flat=True)[:30]
+        )
+        for files_list in recent_files:
+            if not isinstance(files_list, list):
+                continue
+            for entry in files_list:
+                fid = entry.get("id") if isinstance(entry, dict) else None
+                if fid and str(fid) not in excluded and str(fid) not in seen:
+                    seen.add(str(fid))
+                    ordered_ids.append(str(fid))
+        return ordered_ids
 
     @database_sync_to_async
     def _update_conversation_tokens(self, conversation_id, turn_tokens):
@@ -1666,122 +2273,303 @@ class FalconAIConsumer(MemberSocketMixin, AsyncJsonWebsocketConsumer):
             conversation.total_tokens = F("total_tokens") + turn_tokens
             conversation.save(update_fields=["total_tokens"])
 
+    def _file_filters(self, file_ids):
+        """Lookup filters for uploads this socket may attach.
+
+        Same scope as a conversation: the socket's user and organization, and
+        the socket's workspace when one was resolved. Any other id is skipped
+        exactly like an unknown one.
+        """
+        filters = {
+            "id__in": file_ids,
+            "user": self.user,
+            "organization": self.organization,
+        }
+        if self.workspace:
+            filters["workspace"] = self.workspace
+        return filters
+
+    @staticmethod
+    def _apply_file_notices(files_metadata, file_notices):
+        """Attach per-file user-facing notice flags (skipped / load_error) to metadata."""
+        if not file_notices:
+            return files_metadata
+        return [
+            {**entry, **file_notices[entry["id"]]}
+            if entry.get("id") in file_notices
+            else entry
+            for entry in files_metadata
+        ]
+
     @database_sync_to_async
     def _get_files_metadata(self, file_ids):
         """Get file metadata for storing on messages (not content, just display info)."""
-        from ee.falcon_ai.models import FalconFile
+        files = [
+            f
+            for f in self._authorized_falcon_files(file_ids)
+            if f.workspace is None or self.user.can_access_workspace(f.workspace)
+        ]
+        return [
+            {
+                "id": str(f.id),
+                "name": f.name,
+                "size": f.size,
+                "content_type": f.content_type,
+                "url": f"/falcon-ai/files/{f.id}/",
+            }
+            for f in files
+        ]
+
+    @staticmethod
+    def _log_unreadable_attachment(falcon_file, exc):
+        logger.warning(
+            "falcon_attachment_unreadable",
+            file_id=str(falcon_file.id),
+            error_type=type(exc).__name__,
+        )
+
+    @staticmethod
+    def _read_attachment(falcon_file, max_bytes, deadline=None):
+        """The uploaded object as base64 text, or None when it cannot be read.
+
+        Reads with the attachment storage client by the stored object key. The
+        stored URL is the browser-facing one, which the server may not reach.
+        At most max_bytes are read; a larger object counts as unreadable. When
+        deadline (a time.monotonic() value) has passed, the read stops before
+        the next request or chunk, so a slow body cannot keep the thread past
+        its time; the socket timeout bounds the step in progress. Runs on the
+        attachment executor and writes no shared state.
+        """
         from tfc.settings.settings import UPLOAD_BUCKET_NAME
-        from tfc.utils import storage_client
+        from tfc.utils.redaction import http_client_span_url_scope
 
-        files = FalconFile.objects.filter(id__in=file_ids, user=self.user)
-        result = []
-        for f in files:
-            url = f.storage_url
-            if f.storage_key and f.storage_key.startswith(
-                storage_client.PRIVATE_PREFIXES
-            ):
-                from minio.error import MinioException
+        def check_deadline():
+            if deadline is not None and time.monotonic() >= deadline:
+                raise TimeoutError("attachment read deadline passed")
 
+        response = None
+        try:
+            check_deadline()
+            # The object key is in the request path; keep it out of spans.
+            with http_client_span_url_scope(redact_path=True):
+                response = _get_attachment_storage_client().get_object(
+                    UPLOAD_BUCKET_NAME, falcon_file.storage_key
+                )
+            chunks = []
+            total = 0
+            while True:
+                check_deadline()
+                chunk = response.read(
+                    min(_ATTACHMENT_READ_CHUNK_BYTES, max_bytes + 1 - total)
+                )
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > max_bytes:
+                    raise AttachmentTooLarge()
+            return base64.b64encode(b"".join(chunks)).decode("utf-8")
+        except Exception as exc:  # noqa: BLE001 - any read failure is noted as an unreadable attachment
+            FalconAIConsumer._log_unreadable_attachment(falcon_file, exc)
+            return None
+        finally:
+            if response is not None:
+                # Cleanup must not turn a finished read into a failed turn.
                 try:
-                    url = storage_client.get_presigned_object_url(
-                        UPLOAD_BUCKET_NAME,
-                        f.storage_key,
-                        response_headers={
-                            "response-content-disposition": f'attachment; filename="{f.name}"',
-                            "response-content-type": f.content_type
-                            or "application/octet-stream",
-                        },
+                    response.close()
+                    response.release_conn()
+                except Exception as exc:  # noqa: BLE001 - cleanup must not fail the turn
+                    logger.debug(
+                        "falcon_attachment_cleanup_failed",
+                        file_id=str(falcon_file.id),
+                        error_type=type(exc).__name__,
                     )
-                except (MinioException, OSError, RuntimeError, ValueError):
-                    logger.warning(
-                        "falcon_file_presign_failed",
-                        storage_key=f.storage_key,
-                        exc_info=True,
-                    )
-                    url = f.storage_url
-            result.append(
-                {
-                    "id": str(f.id),
-                    "name": f.name,
-                    "size": f.size,
-                    "content_type": f.content_type,
-                    "url": url,
-                }
+
+    def _get_socket_attachment_semaphore(
+        self, loop: asyncio.AbstractEventLoop
+    ) -> asyncio.Semaphore:
+        sem_map: (
+            weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]
+            | None
+        ) = getattr(self, "_socket_attachment_semaphores", None)
+        if sem_map is None:
+            sem_map = weakref.WeakKeyDictionary()
+            self._socket_attachment_semaphores = sem_map
+        sem = sem_map.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(MAX_CONCURRENT_ATTACHMENT_READS_PER_SOCKET)
+            sem_map[loop] = sem
+        return sem
+
+    async def _await_attachment_read(self, falcon_file, deadline):
+        """The image as base64 text, or None when the read fails or runs late.
+
+        The read gets ATTACHMENT_READ_TIMEOUT_SECONDS once it starts, within
+        the batch deadline. A read not started by the deadline never runs; one
+        still running when its time is up finishes in the background, closes
+        its response, and its result is discarded.
+        """
+        loop = asyncio.get_running_loop()
+        socket_sem = self._get_socket_attachment_semaphore(loop)
+        try:
+            await asyncio.wait_for(
+                socket_sem.acquire(), max(0.0, deadline - loop.time())
             )
-        return result
+        except TimeoutError as exc:
+            self._log_unreadable_attachment(falcon_file, exc)
+            return None
+
+        org = getattr(self, "organization", None)
+        org_key = str(
+            getattr(org, "id", None)
+            or getattr(falcon_file, "organization_id", "default")
+        )
+        org_sem = _get_org_attachment_semaphore(loop, org_key)
+        try:
+            await asyncio.wait_for(org_sem.acquire(), max(0.0, deadline - loop.time()))
+        except TimeoutError as exc:
+            socket_sem.release()
+            self._log_unreadable_attachment(falcon_file, exc)
+            return None
+        except BaseException:
+            socket_sem.release()
+            raise
+
+        started = loop.create_future()
+
+        def read():
+            try:
+                loop.call_soon_threadsafe(_mark_started, started)
+            except RuntimeError:
+                # The waiting loop is gone; nobody will use this result.
+                return None
+            return self._read_attachment(
+                falcon_file,
+                falcon_file.size,
+                deadline=time.monotonic() + ATTACHMENT_READ_TIMEOUT_SECONDS,
+            )
+
+        def _release_slots(_done_future):
+            def _release():
+                org_sem.release()
+                socket_sem.release()
+
+            try:
+                loop.call_soon_threadsafe(_release)
+            except RuntimeError:
+                pass
+
+        try:
+            future = _ATTACHMENT_READ_EXECUTOR.submit(read)
+        except BaseException:
+            org_sem.release()
+            socket_sem.release()
+            raise
+        future.add_done_callback(_release_slots)
+        try:
+            await asyncio.wait_for(started, max(0.0, deadline - loop.time()))
+            timeout = min(
+                ATTACHMENT_READ_TIMEOUT_SECONDS, max(0.0, deadline - loop.time())
+            )
+            return await asyncio.wait_for(asyncio.wrap_future(future), timeout)
+        except TimeoutError as exc:
+            future.cancel()
+            self._log_unreadable_attachment(falcon_file, exc)
+            return None
 
     @database_sync_to_async
-    def _load_file_contents(self, file_ids):
+    def _get_attached_files(self, file_ids):
+        """The attached uploads this socket may use."""
+        return [
+            f
+            for f in self._authorized_falcon_files(file_ids)
+            if f.workspace is None or self.user.can_access_workspace(f.workspace)
+        ]
+
+    async def _load_file_contents(self, file_ids, include_images=True, prior=False):
         """Load attached file contents for inclusion in LLM context.
 
         Returns a dict with 'text' (str) and 'images' (list of image content blocks).
+        The lookup runs on the database executor. Images are read on the
+        attachment executor within the per-message caps and deadlines.
         """
-        import base64
-
-        from ee.falcon_ai.models import FalconFile
-
         if not file_ids:
             return {"text": "", "images": []}
 
-        files = FalconFile.objects.filter(
-            id__in=file_ids,
-            user=self.user,
+        files = await self._get_attached_files(file_ids)
+
+        # Pick the images to read, in order, within the per-message caps.
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + ATTACHMENT_LOAD_DEADLINE_SECONDS
+        reads: dict[uuid.UUID, Awaitable[str | None]] = {}
+        over_limit = set()
+        image_bytes = 0
+        if include_images:
+            for f in files:
+                if f.text_content or not (f.content_type or "").startswith("image/"):
+                    continue
+                if (
+                    len(reads) >= MAX_IMAGES_PER_MESSAGE
+                    or image_bytes + f.size > MAX_IMAGE_BYTES_PER_MESSAGE
+                ):
+                    over_limit.add(f.id)
+                    continue
+                image_bytes += f.size
+                reads[f.id] = self._await_attachment_read(f, deadline)
+        encoded = (
+            dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
+            if reads
+            else {}
         )
 
         text_parts = []
         images = []
+        file_notices: dict[str, dict[str, bool]] = {}
+        label = (
+            "Previously attached file in this conversation"
+            if prior
+            else "Attached file"
+        )
 
         for f in files:
             if f.text_content:
                 text_parts.append(
-                    f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)]\n"
+                    f"[{label}: {f.name} ({f.content_type}, {f.size} bytes)]\n"
                     f"```\n{f.text_content[:20000]}\n```"
                 )
-            elif f.content_type and f.content_type.startswith("image/"):
-                # Read private image via authenticated storage client and convert to base64
-                try:
-                    img_bytes = None
-                    if f.storage_key:
-                        from tfc.settings.settings import UPLOAD_BUCKET_NAME
-                        from tfc.utils import storage_client
-
-                        client = storage_client.get_storage_client()
-                        obj = client.get_object(UPLOAD_BUCKET_NAME, f.storage_key)
-                        try:
-                            img_bytes = obj.read()
-                        finally:
-                            obj.close()
-                            obj.release_conn()
-                    else:
-                        import httpx
-
-                        resp = httpx.get(f.storage_url, timeout=10)
-                        if resp.status_code == 200:
-                            img_bytes = resp.content
-                    if img_bytes:
-                        img_b64 = base64.b64encode(img_bytes).decode("utf-8")
-                        images.append(
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": f.content_type,
-                                    "data": img_b64,
-                                },
-                            }
-                        )
-                        text_parts.append(f"[Attached image: {f.name}]")
-                except Exception:
-                    text_parts.append(
-                        f"[Attached image: {f.name} — could not load for vision]"
+            elif f.id in over_limit:
+                file_notices[str(f.id)] = {"skipped": True}
+                text_parts.append(
+                    f"[Attachment {f.name} skipped: over the attachment limit "
+                    "for one message]"
+                )
+            elif f.id in encoded:
+                img_b64 = encoded[f.id]
+                if img_b64 is None:
+                    file_notices[str(f.id)] = {"load_error": True}
+                    text_parts.append(f"[Attachment {f.name} could not be loaded]")
+                else:
+                    images.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": f.content_type,
+                                "data": img_b64,
+                            },
+                        }
                     )
+                    text_parts.append(f"[Attached image: {f.name}]")
             else:
                 text_parts.append(
-                    f"[Attached file: {f.name} ({f.content_type}, {f.size} bytes)] "
-                    f"— Binary file, content not readable as text. URL: {f.storage_url}"
+                    f"[{label}: {f.name} ({f.content_type}, {f.size} bytes)] "
+                    f"— Binary file, content not readable as text. URL: /falcon-ai/files/{f.id}/"
                 )
 
-        return {"text": "\n\n".join(text_parts), "images": images}
+        result: dict[str, object] = {"text": "\n\n".join(text_parts), "images": images}
+        if file_notices:
+            result["file_notices"] = file_notices
+        return result
 
     @database_sync_to_async
     def _update_conversation_mode(self, conversation_id, mode):

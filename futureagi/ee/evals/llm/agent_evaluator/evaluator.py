@@ -21,6 +21,7 @@ import os
 import re
 import time
 import uuid
+from contextlib import aclosing
 from datetime import UTC, datetime
 from io import BytesIO
 from typing import Any
@@ -52,6 +53,7 @@ from agentic_eval.core_evals.fi_utils.evals_result import EvalResult
 from agentic_eval.core_evals.fi_utils.exceptions import (
     EvalConfigError,
     MediaNotAccessibleError,
+    UpstreamUnavailableError,
 )
 from ee.evals.llm.agent_evaluator.context import EvalLLMClient
 from ee.evals.llm.agent_evaluator.context.budget import PER_MESSAGE_CHARS_CAP
@@ -87,6 +89,29 @@ from model_hub.utils.ground_truth_retrieval import GT_CALIBRATION_INSTRUCTION
 # the longest accepted Retry-After. HTTP timeouts bound inactivity, so the
 # worker also owns a cancellable wall-clock deadline for the whole agent run.
 AGENT_RUN_TIMEOUT_SECONDS = 2 * MANAGED_STREAM_TIMEOUT_SECONDS + MAX_RETRY_AFTER_SECONDS
+
+# Wall-clock budget for one Protect check, all gateway attempts included.
+# Guardrails sit in a request path, so they fail fast instead of stacking
+# client, SDK and gateway retries. Override with PROTECT_TIMEOUT_SECONDS.
+DEFAULT_PROTECT_TIMEOUT_SECONDS = 20.0
+
+
+def _protect_timeout_seconds() -> float:
+    """The configured Protect budget, or the default for an unusable value."""
+    from django.conf import settings
+    from django.core.exceptions import ImproperlyConfigured
+
+    try:
+        raw = getattr(settings, "PROTECT_TIMEOUT_SECONDS", None)
+    except ImproperlyConfigured:
+        raw = None
+    try:
+        value = float(raw) if raw is not None else DEFAULT_PROTECT_TIMEOUT_SECONDS
+    except (TypeError, ValueError):
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    if not math.isfinite(value) or value <= 0:
+        return DEFAULT_PROTECT_TIMEOUT_SECONDS
+    return value
 
 
 def _extract_gateway_diagnostics(exc: BaseException | None) -> dict:
@@ -476,6 +501,8 @@ def _build_openai_media_blocks(
     from urllib.request import Request as _Request
     from urllib.request import urlopen as _urlopen
 
+    from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
+
     media_types = url_media_types or {}
     blocks: list = []
     for img_url in image_urls:
@@ -520,9 +547,9 @@ def _build_openai_media_blocks(
             logger.warning(
                 "media_download_failed",
                 key=key,
-                url=url[:200],
+                url=redact_media_url(url),
                 media_type=url_type,
-                error=str(dl_err),
+                error=redact_media_error(dl_err, raw_url=url),
             )
             raise MediaNotAccessibleError(key=key) from dl_err
     return blocks
@@ -602,6 +629,66 @@ _RENDER_PDF_URL_RE = re.compile(
     r"^https?://\S+\.pdf(\?\S*)?$",
     re.IGNORECASE,
 )
+
+
+def _is_numeric_stat(value: object) -> bool:
+    """Return True only for real numeric stat values (excluding booleans)."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _format_root_quick_stats(root: str, data: object) -> str:
+    """Format quick trace/session summary lines for system prompt scaffolding.
+
+    Dataset rows and other non-trace/session roots are never treated as
+    trace/session metadata, so user column values (for example a column named
+    ``span_count``) cannot be interpolated into system instructions.
+    """
+    if not isinstance(data, dict) or root not in ("trace", "session"):
+        return ""
+    if root == "trace":
+        span_count = data.get("span_count")
+        if (
+            not isinstance(span_count, (int, float))
+            or isinstance(span_count, bool)
+            or span_count <= 0
+        ):
+            return ""
+        raw_errors = data.get("error_count", 0)
+        error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+        raw_latency = data.get("total_latency_ms", 0)
+        latency = raw_latency if _is_numeric_stat(raw_latency) else 0
+        out = f"  Spans: {span_count}, Errors: {error_count}, Latency: {latency}ms\n"
+        spans_list = data.get("spans")
+        if isinstance(spans_list, list) and spans_list:
+            type_counts: dict[str, int] = {}
+            for sp in spans_list:
+                if isinstance(sp, dict):
+                    obs_type = sp.get("observation_type", "?")
+                    if isinstance(obs_type, str):
+                        type_counts[obs_type] = type_counts.get(obs_type, 0) + 1
+            if type_counts:
+                out += f"  Span types: {json.dumps(type_counts)}\n"
+        return out
+
+    trace_count = data.get("trace_count")
+    if (
+        not isinstance(trace_count, (int, float))
+        or isinstance(trace_count, bool)
+        or trace_count <= 0
+    ):
+        return ""
+    raw_total_spans = data.get("total_spans", 0)
+    total_spans = raw_total_spans if _is_numeric_stat(raw_total_spans) else 0
+    raw_errors = data.get("error_count", 0)
+    error_count = raw_errors if _is_numeric_stat(raw_errors) else 0
+    raw_duration = data.get("duration_seconds")
+    duration = raw_duration if _is_numeric_stat(raw_duration) else "?"
+    return (
+        f"  Traces: {trace_count}, "
+        f"Total spans: {total_spans}, "
+        f"Errors: {error_count}, "
+        f"Duration: {duration}s\n"
+    )
 
 
 class AgentEvaluator:
@@ -802,6 +889,7 @@ class AgentEvaluator:
         agent_mode: str = "agent",
         tools: dict | None = None,
         knowledge_bases: list | None = None,
+        kb_binding: dict | None = None,
         data_injection: dict | None = None,
         summary: dict | None = None,
         # Context (set by eval_runner)
@@ -834,6 +922,7 @@ class AgentEvaluator:
         self.agent_mode = agent_mode
         self.tools_config = tools or {}
         self.knowledge_bases = knowledge_bases or []
+        self.kb_binding = kb_binding
         self.data_injection = data_injection or {}
         self.summary_config = summary or {"type": "concise"}
         self.organization_id = organization_id
@@ -1273,8 +1362,6 @@ class AgentEvaluator:
             # but _render_prompt's per-root pointer is still there and
             # now points at a tool that's actually wired.
             if _loaded_roots_info:
-                import json as _json_disc
-
                 _loaded_root_names = {r for r, _ in _loaded_roots_info}
 
                 # Context definitions — only for loaded roots. Strings live
@@ -1299,31 +1386,8 @@ class AgentEvaluator:
                         if _hosted
                         else f"**{_root}**:\n"
                     )
-                    # Add quick stats if trace/session shaped
-                    if isinstance(_rd, dict):
-                        if _rd.get("span_count"):
-                            tool_scaffolding += (
-                                f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Latency: {_rd.get('total_latency_ms', 0)}ms\n"
-                            )
-                            # Show span type breakdown if spans loaded
-                            _spans_list = _rd.get("spans", [])
-                            if _spans_list:
-                                _type_counts = {}
-                                for _sp in _spans_list:
-                                    _t = _sp.get("observation_type", "?")
-                                    _type_counts[_t] = _type_counts.get(_t, 0) + 1
-                                tool_scaffolding += (
-                                    f"  Span types: {_json_disc.dumps(_type_counts)}\n"
-                                )
-                        elif _rd.get("trace_count"):
-                            tool_scaffolding += (
-                                f"  Traces: {_rd['trace_count']}, "
-                                f"Total spans: {_rd.get('total_spans', 0)}, "
-                                f"Errors: {_rd.get('error_count', 0)}, "
-                                f"Duration: {_rd.get('duration_seconds', '?')}s\n"
-                            )
+                    # Add quick stats only for trusted trace/session roots with numeric metadata
+                    tool_scaffolding += _format_root_quick_stats(_root, _rd)
 
                 # Action menu + per-root traversal recipes. Strings live in
                 # module-level EXPLORE_TRACE_ACTIONS_MENU + TRAVERSAL_BY_ROOT.
@@ -1407,15 +1471,25 @@ class AgentEvaluator:
                         else f"**{_root}**:\n"
                     )
                     if isinstance(_rd, dict):
-                        if _root == "trace" and _rd.get("span_count"):
+                        if (
+                            _root == "trace"
+                            and _is_numeric_stat(_rd.get("span_count"))
+                            and _rd["span_count"] > 0
+                        ):
+                            _exp_err = _rd.get("error_count", 0)
+                            _exp_err = _exp_err if _is_numeric_stat(_exp_err) else 0
                             tool_scaffolding += (
                                 f"  Spans: {_rd['span_count']}, "
-                                f"Errors: {_rd.get('error_count', 0)}\n"
+                                f"Errors: {_exp_err}\n"
                                 f"  Path: iterate `trace_context.spans[N]` (each has "
                                 f"`id`, `name`, `observation_type`, `status`) → "
                                 f'`span_detail` query="<id>" for input/output.\n'
                             )
-                        elif _root == "session" and _rd.get("trace_count"):
+                        elif (
+                            _root == "session"
+                            and _is_numeric_stat(_rd.get("trace_count"))
+                            and _rd["trace_count"] > 0
+                        ):
                             tool_scaffolding += (
                                 f"  Traces: {_rd['trace_count']}, "
                                 f"Spans: {_rd.get('total_spans', 0)}\n"
@@ -1506,6 +1580,16 @@ class AgentEvaluator:
             )
             self.agent_mode = "auto"
 
+        # A nested evaluation can replace the instance's current ID and flags.
+        eval_id = self._current_eval_id
+        has_context = _has_trace_data or self._has_context_data
+
+        def clear_eval_context():
+            if has_context:
+                from ai_tools.tools.web.trace_explorer import clear_context_data
+
+                clear_context_data(eval_id)
+
         # 2b. Protect fast path — single gateway call, no agent loop.
         call_type = kwargs.get("call_type", "")
         if self._is_protect or call_type in ("protect", "protect_flash"):
@@ -1526,6 +1610,8 @@ class AgentEvaluator:
                     **e.diagnostics,
                 )
                 raise
+            finally:
+                clear_eval_context()
 
         # 3. Run the agent loop
         logger.info(
@@ -1536,6 +1622,10 @@ class AgentEvaluator:
             has_trace_data=_has_trace_data,
             has_context_data=self._has_context_data,
             image_url_count=len(image_urls) if image_urls else 0,
+        )
+
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            MissingProviderKeyError,
         )
 
         try:
@@ -1556,6 +1646,14 @@ class AgentEvaluator:
                 agent_result, int((time.time() - start_time) * 1000)
             )
         except (MediaNotAccessibleError, EvalConfigError):
+            raise
+        except MissingProviderKeyError as exc:
+            logger.warning(
+                "agent_eval_missing_provider_key",
+                provider=exc.provider,
+                model=self._effective_model or self._model,
+                eval_id=self._current_eval_id,
+            )
             raise
         except ManagedGatewayRequiredError:
             # Managed-only model on a deployment without the gateway: a clean
@@ -1586,14 +1684,20 @@ class AgentEvaluator:
             )
             raise
         except Exception as e:
-            err_msg = str(e).strip() or type(e).__name__
-            logger.exception(
+            from tfc.utils.safe_traceback import sanitized_exception_traceback
+
+            diagnostics = _extract_gateway_diagnostics(e)
+            logger.error(
                 "agent_evaluator_error",
-                error=err_msg,
                 error_type=type(e).__name__,
                 eval_id=self._current_eval_id,
                 model=self._model,
-                **_extract_gateway_diagnostics(e),
+                exception_traceback=sanitized_exception_traceback(e),
+                **{
+                    k: v
+                    for k, v in diagnostics.items()
+                    if k in {"upstream_status_code", "gateway_request_id"}
+                },
             )
             # Preserve the specific generic message raised from inner
             # paths (USER_FACING_EVAL_FAILED). Re-wrapping here would
@@ -1602,14 +1706,7 @@ class AgentEvaluator:
                 raise
             raise ValueError(USER_FACING_EVAL_FAILED) from e
         finally:
-            # Clean up any context data from the store. The legacy
-            # clear_trace_data wrapper routes to clear_context_data, which
-            # removes every root for this eval_id — covers both the
-            # legacy row-context path and the new auto-context roots.
-            if _has_trace_data or self._has_context_data:
-                from ai_tools.tools.web.trace_explorer import clear_trace_data
-
-                clear_trace_data(self._current_eval_id)
+            clear_eval_context()
 
     def _run_protect(
         self,
@@ -1669,25 +1766,49 @@ class AgentEvaluator:
         )
 
         # Single LLM call using the resolved alias
-        from agentic_eval.core.llm.llm import LLM
+        from agentic_eval.core.llm.llm import (
+            LLM,
+            GatewayDeadlineExceeded,
+            GatewayTransportError,
+        )
 
+        # The budget starts before the client is built: resolving the
+        # gateway client can itself fetch a service token.
+        timeout_seconds = _protect_timeout_seconds()
+        deadline_monotonic = time.monotonic() + timeout_seconds
         llm = LLM(
             provider="protect" if not is_flash else "protect_flash",
             model_name=alias,
             temperature=0.0,
             max_tokens=protect_max_tokens,
         )
-        response = llm._try_gateway_completion(
-            {
-                "model": alias,
-                "messages": messages,
-                "temperature": 0.0,
-                "max_tokens": protect_max_tokens,
-                "stream": False,
-            }
-        )
+        try:
+            response = llm._try_gateway_completion(
+                {
+                    "model": alias,
+                    "messages": messages,
+                    "temperature": 0.0,
+                    "max_tokens": protect_max_tokens,
+                    "stream": False,
+                },
+                deadline_monotonic=deadline_monotonic,
+                raise_on_transport_failure=True,
+            )
+        except GatewayDeadlineExceeded as exc:
+            raise GradingError(
+                "upstream_timeout", timeout_seconds=timeout_seconds
+            ) from exc
+        except GatewayTransportError as exc:
+            # Only a transport outage (connection, timeout, gateway 5xx after
+            # the retries) is retryable upstream unavailability.
+            raise UpstreamUnavailableError(
+                "Protect evaluation failed: gateway unreachable "
+                "(connection, timeout or 5xx)."
+            ) from exc
 
         if response is None:
+            # No gateway client, a skipped gateway, or a 4xx/auth error: a
+            # configuration fault, kept on the server-error path.
             raise ValueError(
                 "Protect evaluation failed: gateway unavailable or returned no response."
             )
@@ -1936,9 +2057,8 @@ class AgentEvaluator:
 
         # Bedrock first: explicit `bedrock/…` ids AND bare cross-region
         # inference-profile ids (`us.` / `eu.` / `apac.` / `global.` prefix,
-        # e.g. `us.anthropic.claude-…`). Bedrock authenticates with SigV4 and
-        # needs no API key — the one provider that works with zero user setup,
-        # so its ids must never fall through to None.
+        # e.g. `us.anthropic.claude-…`). Direct calls resolve saved workspace
+        # or organization AWS Bedrock credentials before inference.
         if name.startswith("bedrock/") or name.startswith(
             ("us.", "eu.", "apac.", "global.")
         ):
@@ -1951,6 +2071,143 @@ class AgentEvaluator:
         if base.startswith(("gpt", "o1", "o3", "o4", "chatgpt")):
             return "openai"
         return None
+
+    def _resolve_direct_provider_client_kwargs(
+        self, provider: str, model: str
+    ) -> tuple[str, dict[str, Any]]:
+        """Resolve saved workspace/org provider credentials for direct evals.
+
+        Workspace credentials take precedence over organization-level fallback
+        via ``LiteLLMModelManager.get_provider_api_key``. Never uses process
+        environment keys or ambient AWS identities; raises
+        ``MissingProviderKeyError`` or ``InvalidProviderKeyError`` before
+        constructing the LLM client when no usable credential is saved.
+        """
+        from agentic_eval.core_evals.run_prompt.litellm_models import (
+            InvalidProviderKeyError,
+            LiteLLMModelManager,
+            MissingProviderKeyError,
+        )
+        from model_hub.utils.custom_model_credentials import (
+            API_KEY_REQUIRED,
+            AWS_CREDENTIALS_REQUIRED,
+            VERTEX_CREDENTIALS_REQUIRED,
+            has_aws_credentials,
+            is_filled_secret,
+            normalize_saved_key_config,
+            service_account_info,
+            vertex_location,
+        )
+
+        if not self.organization_id:
+            raise MissingProviderKeyError(provider)
+
+        manager = LiteLLMModelManager(model)
+        lookup_provider = provider
+        if provider == "vertex_ai":
+            try:
+                raw_creds = manager.get_provider_api_key(
+                    self.organization_id, "vertex_ai", self.workspace_id
+                )
+            except MissingProviderKeyError as exc:
+                is_explicit_vertex = model.lower().startswith("vertex_ai/")
+                if isinstance(exc, InvalidProviderKeyError) or is_explicit_vertex:
+                    raise
+                try:
+                    raw_creds = manager.get_provider_api_key(
+                        self.organization_id, "gemini", self.workspace_id
+                    )
+                    lookup_provider = "gemini"
+                except MissingProviderKeyError as gemini_exc:
+                    if isinstance(gemini_exc, InvalidProviderKeyError):
+                        raise
+                    raise exc from None
+        else:
+            raw_creds = manager.get_provider_api_key(
+                self.organization_id, provider, self.workspace_id
+            )
+
+        creds = normalize_saved_key_config(raw_creds)
+        native_model = model
+        for prefix in ("openai/", "anthropic/", "bedrock/", "vertex_ai/", "gemini/"):
+            if native_model.lower().startswith(prefix):
+                native_model = native_model[len(prefix) :]
+                break
+
+        if provider == "bedrock":
+            if not isinstance(creds, dict) or not has_aws_credentials(creds):
+                raise InvalidProviderKeyError("bedrock", AWS_CREDENTIALS_REQUIRED)
+            return native_model, {
+                "bedrock_region": str(creds["aws_region_name"]).strip(),
+                "aws_access_key_id": str(creds["aws_access_key_id"]).strip(),
+                "aws_secret_access_key": str(creds["aws_secret_access_key"]).strip(),
+                "aws_session_token": (
+                    str(creds["aws_session_token"]).strip()
+                    if is_filled_secret(creds.get("aws_session_token"))
+                    else None
+                ),
+                "require_explicit_credentials": True,
+            }
+
+        if provider == "vertex_ai":
+            if lookup_provider == "gemini":
+                if isinstance(creds, str):
+                    api_key = creds.strip()
+                elif isinstance(creds, dict):
+                    api_key = str(creds.get("api_key") or "").strip()
+                else:
+                    api_key = ""
+                if not api_key:
+                    raise InvalidProviderKeyError("gemini", API_KEY_REQUIRED)
+                gemini_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+                return native_model, {
+                    "api_key": api_key,
+                    "api_url": gemini_url,
+                    "require_explicit_credentials": True,
+                }
+            sa_info = service_account_info(creds)
+            if sa_info is None:
+                raise InvalidProviderKeyError("vertex_ai", VERTEX_CREDENTIALS_REQUIRED)
+            loc = vertex_location(creds)
+            loc_str = str(loc).strip() if loc else "us-central1"
+            from ee.falcon_ai.llm_client import _vertex_openai_base_url
+
+            try:
+                vertex_url = _vertex_openai_base_url(
+                    str(sa_info["project_id"]), loc_str
+                )
+            except ValueError:
+                raise InvalidProviderKeyError(
+                    "vertex_ai", VERTEX_CREDENTIALS_REQUIRED
+                ) from None
+            vertex_model = (
+                native_model if "/" in native_model else f"google/{native_model}"
+            )
+            return vertex_model, {
+                "api_url": vertex_url,
+                "vertex_credentials": sa_info,
+                "vertex_location": loc_str,
+                "require_explicit_credentials": True,
+            }
+
+        default_url = (
+            "https://api.anthropic.com"
+            if provider == "anthropic"
+            else "https://api.openai.com"
+        )
+        if isinstance(creds, str):
+            api_key = creds.strip()
+        elif isinstance(creds, dict):
+            api_key = str(creds.get("api_key") or "").strip()
+        else:
+            api_key = ""
+        if not api_key:
+            raise InvalidProviderKeyError(provider, API_KEY_REQUIRED)
+        return native_model, {
+            "api_key": api_key,
+            "api_url": default_url,
+            "require_explicit_credentials": True,
+        }
 
     def _resolve_multimodal_override(self, media_type: str) -> dict:
         """Resolve the LLM override for audio/PDF inputs.
@@ -2313,16 +2570,22 @@ class AgentEvaluator:
             _default = agent.llm_client
             _provider = None if _default.use_managed_gateway else _default.provider
             _model = _default.model
+            _client_kwargs: dict[str, Any] = {}
             if _default.use_managed_gateway and not self._managed_ai_available():
                 # Self-hosted without cloud/license can't reach the managed
                 # gateway (activation would fail). Route the eval's own
-                # model through its native provider with the user's keys.
+                # model through its native provider with the org/workspace's
+                # saved provider credentials.
                 derived = self._provider_for_user_model(
                     self._effective_model or self._model
                 )
                 if derived is not None:
+                    raw_model = str(self._effective_model or self._model or "")
                     _provider = derived
-                    _model = self._effective_model or self._model
+                    resolved = self._resolve_direct_provider_client_kwargs(
+                        derived, raw_model
+                    )
+                    _model, _client_kwargs = resolved
                     logger.info(
                         "agent_eval_managed_unavailable_direct_provider",
                         provider=_provider,
@@ -2334,6 +2597,7 @@ class AgentEvaluator:
                 model=_model,
                 max_tokens=_default.max_tokens,
                 temperature=_default.temperature,
+                **_client_kwargs,
             )
             # Preserve any response_format set externally before this point
             agent.llm_client.response_format = getattr(
@@ -2383,12 +2647,10 @@ class AgentEvaluator:
             kb_ids = _coerce_kb_ids(self.knowledge_bases)
             if self.knowledge_base_id and self.knowledge_base_id not in kb_ids:
                 kb_ids.append(self.knowledge_base_id)
-            if kb_ids:
-                kb_tool = tool_registry.get("search_knowledge_base")
-                if kb_tool:
-                    eval_tools.append(kb_tool)
-            # Stash the list on the evaluator so the system prompt knows about it.
-            self._effective_kb_ids = kb_ids
+            bound_kb_tool, effective_kb_ids = self._build_bound_kb_tool(kb_ids)
+            if bound_kb_tool is not None:
+                eval_tools.append(bound_kb_tool)
+            self._effective_kb_ids = effective_kb_ids
         else:
             self._effective_kb_ids = []
 
@@ -2697,16 +2959,21 @@ class AgentEvaluator:
                 # Keep the configured response schema on the recovery call.
                 # It is the last attempt even if its transport fails.
                 final_text = ""
-                async for chunk in agent.llm_client.stream_completion(
-                    clean_messages, tools=None
-                ):
-                    usage = chunk.get("usage") or {}
-                    agent.total_input_tokens += usage.get("prompt_tokens", 0)
-                    agent.total_output_tokens += usage.get("completion_tokens", 0)
-                    for choice in chunk.get("choices", []) or []:
-                        final_text += (choice.get("delta") or {}).get("content") or ""
-                        if choice.get("finish_reason"):
-                            agent_result["finish_reason"] = choice["finish_reason"]
+                # Close the stream in this task, not later from the loop's
+                # async-generator finalizer, so a cancelled call's tracing
+                # context is detached in the context that attached it.
+                async with aclosing(
+                    agent.llm_client.stream_completion(clean_messages, tools=None)
+                ) as stream:
+                    async for chunk in stream:
+                        usage = chunk.get("usage") or {}
+                        agent.total_input_tokens += usage.get("prompt_tokens", 0)
+                        agent.total_output_tokens += usage.get("completion_tokens", 0)
+                        for choice in chunk.get("choices", []) or []:
+                            delta = choice.get("delta") or {}
+                            final_text += delta.get("content") or ""
+                            if choice.get("finish_reason"):
+                                agent_result["finish_reason"] = choice["finish_reason"]
                 agent_result["content"] = final_text
                 agent_result["input_tokens"] = agent.total_input_tokens
                 agent_result["output_tokens"] = agent.total_output_tokens
@@ -2857,40 +3124,161 @@ class AgentEvaluator:
 
         return result
 
-    def _build_tool_context(self):
-        """Build a ToolContext from stored org/workspace IDs."""
+    @staticmethod
+    def build_kb_binding(caller, kb_ids: list[str]) -> dict | None:
+        """Create a trusted KB binding at selection/enqueue time for ``caller``."""
+        from ai_tools.tools.web.kb_search import kb_visible_to_context
+        from tfc.utils.base_viewset import workspace_read_allowed
+
+        if caller is None:
+            return None
+        user = getattr(caller, "user", None)
+        org = getattr(caller, "organization", None)
+        workspace = getattr(caller, "workspace", None)
+        if user is None or org is None:
+            return None
+        if getattr(user, "is_authenticated", False) is not True:
+            return None
+        can_access_org = getattr(user, "can_access_organization", None)
+        if not callable(can_access_org) or not can_access_org(org):
+            return None
+        if workspace is not None:
+            can_access_ws = getattr(user, "can_access_workspace", None)
+            if not callable(can_access_ws) or not can_access_ws(workspace):
+                return None
+        if not workspace_read_allowed(caller, org):
+            return None
+        approved = [
+            str(kb_id)
+            for kb_id in _coerce_kb_ids(kb_ids)
+            if kb_visible_to_context(str(kb_id), caller)
+        ]
+        if not approved:
+            return None
+        return {
+            "actor_id": str(user.id),
+            "organization_id": str(org.id),
+            "workspace_id": str(workspace.id) if workspace is not None else None,
+            "approved_kb_ids": approved,
+        }
+
+    def _resolve_bound_kb_context(self, binding: dict):
+        """Re-validate a trusted KB binding against live actor, org, and workspace."""
         from accounts.models import User
         from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
+        from ai_tools.base import ToolContext
+        from tfc.utils.base_viewset import workspace_read_allowed
+
+        actor_id = binding.get("actor_id")
+        org_id = binding.get("organization_id")
+        ws_id = binding.get("workspace_id")
+        if not actor_id or not org_id:
+            return None
+        if self.organization_id and str(self.organization_id) != str(org_id):
+            return None
+        try:
+            org = Organization.objects.get(id=org_id)
+        except (Organization.DoesNotExist, ValueError, TypeError):
+            return None
+        actor = User.objects.filter(id=actor_id, is_active=True).first()
+        if actor is None or not actor.can_access_organization(org):
+            return None
+        workspace = None
+        if ws_id is not None:
+            workspace = Workspace.no_workspace_objects.filter(
+                id=ws_id, organization=org, is_active=True
+            ).first()
+            if workspace is None or not actor.can_access_workspace(workspace):
+                return None
+        ctx = ToolContext(user=actor, organization=org, workspace=workspace)
+        if not workspace_read_allowed(ctx, org):
+            return None
+        return ctx
+
+    def _build_bound_kb_tool(self, requested_kb_ids: list[str]):
+        """Build a restricted KB tool bound to re-validated approved KB IDs."""
+        from ai_tools.base import BaseTool, ToolResult
+        from ai_tools.registry import registry as tool_registry
+        from ai_tools.tools.web.kb_search import KBSearchInput, kb_visible_to_context
+
+        if not requested_kb_ids or not isinstance(self.kb_binding, dict):
+            return None, []
+        approved_raw = self.kb_binding.get("approved_kb_ids") or []
+        approved_set = {str(kid) for kid in approved_raw if kid}
+        effective_ids = [kid for kid in requested_kb_ids if kid in approved_set]
+        if not effective_ids:
+            return None, []
+        bound_ctx = self._resolve_bound_kb_context(self.kb_binding)
+        if bound_ctx is None:
+            return None, []
+        visible_ids = [
+            kid for kid in effective_ids if kb_visible_to_context(kid, bound_ctx)
+        ]
+        if not visible_ids:
+            return None, []
+        base_kb_tool = tool_registry.get("search_knowledge_base")
+        if base_kb_tool is None:
+            return None, []
+        delegate_kb_tool: BaseTool = base_kb_tool
+        allowed_ids = frozenset(visible_ids)
+        evaluator_ref = self
+        binding_snapshot = dict(self.kb_binding)
+
+        class _BoundKBSearchTool(BaseTool):
+            name = "search_knowledge_base"
+            description = getattr(
+                delegate_kb_tool, "description", "Search an authorized knowledge base."
+            )
+            category = getattr(delegate_kb_tool, "category", "web")
+            input_model = KBSearchInput
+
+            def execute(self, params, context) -> ToolResult:
+                kb_id = str(getattr(params, "kb_id", ""))
+                if kb_id not in allowed_ids:
+                    return ToolResult.permission_denied(
+                        f"Knowledge base '{kb_id}' is not authorized for this evaluation."
+                    )
+                live_ctx = evaluator_ref._resolve_bound_kb_context(binding_snapshot)
+                if live_ctx is None or not kb_visible_to_context(kb_id, live_ctx):
+                    return ToolResult.permission_denied(
+                        f"Knowledge base '{kb_id}' is not accessible."
+                    )
+                return delegate_kb_tool.execute(params, live_ctx)
+
+        return _BoundKBSearchTool(), visible_ids
+
+    def _build_tool_context(self):
+        """Build a fail-closed ToolContext from stored org/workspace/user IDs."""
+        from accounts.models import User
+        from accounts.models.organization import Organization
+        from accounts.models.workspace import Workspace
         from ai_tools.base import ToolContext
 
-        org = None
-        workspace = None
+        if not self.organization_id:
+            return ToolContext(user=None, organization=None, workspace=None)
+
+        try:
+            org = Organization.objects.get(id=self.organization_id)
+        except (Organization.DoesNotExist, ValueError, TypeError):
+            return ToolContext(user=None, organization=None, workspace=None)
+
         user = None
-
-        if self.organization_id:
-            try:
-                org = Organization.objects.get(id=self.organization_id)
-            except Organization.DoesNotExist:
-                pass
-
-        if self.workspace_id and org:
-            try:
-                from accounts.models.workspace import Workspace
-
-                workspace = Workspace.objects.get(
-                    id=self.workspace_id, organization=org
-                )
-            except Exception:
-                pass
-
         if self.user_id:
-            try:
-                user = User.objects.get(id=self.user_id)
-            except User.DoesNotExist:
-                pass
-        elif org:
-            # Fallback to first user in org
-            user = User.objects.filter(organization=org).first()
+            candidate = User.objects.filter(id=self.user_id, is_active=True).first()
+            if candidate is None or not candidate.can_access_organization(org):
+                return ToolContext(user=None, organization=None, workspace=None)
+            user = candidate
+
+        workspace = None
+        if self.workspace_id:
+            if user is None:
+                return ToolContext(user=None, organization=None, workspace=None)
+            workspace = Workspace.no_workspace_objects.filter(
+                id=self.workspace_id, organization=org, is_active=True
+            ).first()
+            if workspace is None or not user.can_access_workspace(workspace):
+                return ToolContext(user=None, organization=None, workspace=None)
 
         return ToolContext(user=user, organization=org, workspace=workspace)
 

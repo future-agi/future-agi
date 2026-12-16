@@ -13,6 +13,18 @@ from agentcc.models import AgentccAPIKey, AgentccRequestLog, AgentccSession
 
 logger = structlog.get_logger(__name__)
 
+
+CLIENT_CANCELLED_STATUS_CODE = 499
+
+
+def _entry_is_error(entry: dict) -> bool:
+    """Client cancellations (HTTP 499) are not upstream or gateway errors."""
+    status_code = int(entry.get("status_code", 0) or 0)
+    if status_code == CLIENT_CANCELLED_STATUS_CODE:
+        return False
+    return bool(entry.get("is_error", False)) or status_code >= 400
+
+
 # The codes the gateway sets on a request a budget refused.
 BUDGET_ERROR_CODES = frozenset({"budget_exceeded", "org_budget_exceeded"})
 
@@ -96,10 +108,7 @@ def _dispatch_webhook_events(org, logs):
         if not isinstance(entry, dict):
             continue
 
-        is_error = (
-            bool(entry.get("is_error", False))
-            or int(entry.get("status_code", 0)) >= 400
-        )
+        is_error = _entry_is_error(entry)
 
         base_payload = {
             "request_id": entry.get("request_id", ""),
@@ -377,6 +386,11 @@ def _compute_cost(entry):
 
         try:
             result = calculate_total_cost(model, token_usage)
+            # Do not store generic default fallback estimates (such as the
+            # $15/1M character TTS default) as a known request cost; leave
+            # unpriced requests at 0 so they stay marked unpriced.
+            if result.get("pricing_source") == "default":
+                continue
             total = result.get("total_cost", 0)
             if total:
                 return total
@@ -671,8 +685,7 @@ def _ingest_org_logs(org, logs):
                 cost=_compute_cost(entry),
                 status_code=int(entry.get("status_code", 0)),
                 is_stream=bool(entry.get("is_stream", False)),
-                is_error=bool(entry.get("is_error", False))
-                or int(entry.get("status_code", 0)) >= 400,
+                is_error=_entry_is_error(entry),
                 error_message=entry.get("error_message", ""),
                 cache_hit=is_cache_hit,
                 fallback_used=bool(entry.get("fallback_used", False)),
@@ -822,6 +835,7 @@ def _ingest_org_logs(org, logs):
         AgentccAPIKey.no_workspace_objects.filter(
             organization=org,
             gateway_key_id__in=api_key_ids,
+            status=AgentccAPIKey.ACTIVE,
         ).update(last_used_at=now)
 
     return len(objects)
@@ -891,15 +905,18 @@ def _group_by_org(logs):
         )
     key_ids = {_entry_key_id(entry) for entry in entries} - {""}
     key_orgs: dict[str, dict[str, Organization]] = {}
-    # The orgs of every live (not deleted) key with each id. Live ids are
-    # unique, so more than one org for an id is ambiguous and never used.
-    for api_key in AgentccAPIKey.no_workspace_objects.filter(
-        gateway_key_id__in=key_ids
-    ).select_related("organization"):
-        if api_key.organization:
-            key_orgs.setdefault(api_key.gateway_key_id, {})[
-                str(api_key.organization_id)
-            ] = api_key.organization
+    # The orgs of every live active (non-revoked, non-expired, non-deleted) key
+    # with each id. Live ids are unique, so more than one org for an id is
+    # ambiguous and never used.
+    if key_ids:
+        for api_key in AgentccAPIKey.no_workspace_objects.filter(
+            gateway_key_id__in=key_ids,
+            status=AgentccAPIKey.ACTIVE,
+        ).select_related("organization"):
+            if api_key.organization:
+                key_orgs.setdefault(api_key.gateway_key_id, {})[
+                    str(api_key.organization_id)
+                ] = api_key.organization
 
     metadata_org_ids = {
         _metadata_org_id(entry)
@@ -927,32 +944,25 @@ def _group_by_org(logs):
         reason = None
         if owners and len(owners) > 1:
             reason = "ambiguous_key"
+        elif owners and not claims:
+            # Every gateway entry for a live key must stamp the key's org.
+            reason = "missing_org_claim"
         elif owners and claims - set(owners):
             reason = "key_org_mismatch"
-        elif owners and not claims and COUNTER_KEY_ID.fullmatch(str(key_id)):
-            # Config-file and older gateway ids are counters another gateway
-            # key can share: only a stamp could prove the owner.
-            reason = "key_only_counter_id"
+        elif not owners and len(claims) > 1:
+            reason = "conflicting_org_claims"
         if reason:
             # The key's org is not provably the entry's own: store nothing.
             quarantined += 1
             logger.warning(
                 "log_ingestion_owner_conflict",
                 request_id=str(entry.get("request_id") or ""),
-                gateway_key_id=str(key_id),
+                gateway_key_id=str(key_id or ""),
                 reason=reason,
             )
             continue
         if owners:
             org: Organization | None = next(iter(owners.values()))
-            if not claims:
-                # Nothing on the entry confirms the key's org: stored, counted.
-                key_only += 1
-                logger.warning(
-                    "log_ingestion_attributed_key_only",
-                    request_id=str(entry.get("request_id") or ""),
-                    gateway_key_id=str(key_id),
-                )
         else:
             org = metadata_orgs.get(_metadata_org_id(entry))
         if org is None:
@@ -967,7 +977,9 @@ def _org_claims(entry):
     metadata = entry.get("metadata")
     if not isinstance(metadata, dict):
         return set()
-    return {str(metadata.get(name) or "") for name in ("org_id", "key_org_id")} - {""}
+    return {
+        str(metadata.get(name) or "").strip() for name in ("org_id", "key_org_id")
+    } - {""}
 
 
 def _entry_key_id(entry):
@@ -975,14 +987,15 @@ def _entry_key_id(entry):
 
     The key the gateway authenticated (``auth_key_id``) comes first, then
     ``api_key_id``; a field that is absent or empty text is passed over. Only
-    text is a key id: any other value in the first field set, even 0 or an
-    empty list, marks the entry malformed rather than falling through.
+    NUL-free text is a key id: any non-string or NUL-containing value in the
+    first field set, even 0 or an empty list, marks the entry malformed rather
+    than falling through.
     """
     for field in ("auth_key_id", "api_key_id"):
         key_id = entry.get(field)
         if key_id is None or key_id == "":
             continue
-        return key_id if isinstance(key_id, str) else None
+        return key_id if isinstance(key_id, str) and "\x00" not in key_id else None
     return ""
 
 

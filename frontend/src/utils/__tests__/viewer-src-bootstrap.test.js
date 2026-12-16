@@ -33,9 +33,19 @@ function sentryOptions(hooks = {}) {
       init(value) {
         options = value;
       },
-      browserTracingIntegration: (value) => ({ name: "Tracing", ...value }),
+      reactRouterV6BrowserTracingIntegration: (value) => ({
+        name: "Tracing",
+        ...value,
+      }),
+      spotlightBrowserIntegration: () => ({ name: "Spotlight" }),
       makeFetchTransport: (value) => value,
     },
+    React: { useEffect() {} },
+    useLocation() {},
+    useNavigationType() {},
+    createRoutesFromChildren() {},
+    matchRoutes() {},
+    SENTRY_SPOTLIGHT_ENABLED: false,
     SENTRY_DSN: "",
     CURRENT_ENVIRONMENT: "local",
     HOST_API: "https://api.invalid",
@@ -387,8 +397,11 @@ describe("addresses the document preview does not record", () => {
     const count = linkEvents.closedPreviewCount();
     expect(linkEvents.notePreviewedDocument(dataUrl)).toBeUndefined();
     expect(linkEvents.closedPreviewCount()).toBe(count);
-    expect(options.beforeSendSpan({ description: dataUrl })).toEqual({
+    expect(linkEvents.withoutDocumentAddresses({ description: dataUrl })).toEqual({
       description: dataUrl,
+    });
+    expect(options.beforeSendSpan({ description: dataUrl })).toEqual({
+      description: marker,
     });
   });
 
@@ -573,18 +586,19 @@ describe("core click breadcrumbs inside a replay block", () => {
     expect(breadcrumb.message).not.toContain("aria-label");
   });
 
-  it("keeps a click outside any block as it is", () => {
+  it("keeps a click outside any block except element titles", () => {
     const button = document.createElement("button");
+    button.setAttribute("type", "button");
     button.setAttribute("title", "Download file");
     document.body.append(button);
     const message = htmlTreeAsString(button);
     const breadcrumb = { category: "ui.click", message };
-    expect(
-      sentryOptions().beforeBreadcrumb(breadcrumb, {
-        event: { target: button },
-      }),
-    ).toEqual(breadcrumb);
     expect(message).toContain('[title="Download file"]');
+    const result = sentryOptions().beforeBreadcrumb(breadcrumb, {
+      event: { target: button },
+    });
+    expect(result.message).not.toContain("Download file");
+    expect(result.message).toContain('button[type="button"]');
   });
 });
 

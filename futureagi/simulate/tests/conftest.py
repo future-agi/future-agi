@@ -32,6 +32,13 @@ def temporal_test_server_options():
 
 
 @pytest.fixture(autouse=True)
+def _no_github_code_digest(monkeypatch):
+    monkeypatch.setattr(
+        "simulate.services.agent_versions._code_digest", lambda *args, **kwargs: None
+    )
+
+
+@pytest.fixture(autouse=True)
 def _allow_fix_my_agent_in_simulate_tests(monkeypatch):
     """Allow FIX_MY_AGENT through tfc.ee_gating for simulate unit tests.
 
@@ -185,6 +192,16 @@ def source_review_tasks_inline(request, monkeypatch):
         tasks.accept_environment_source_review,
     ):
         monkeypatch.setattr(task, "apply_async", run_inline(task))
+
+
+@pytest.fixture(autouse=True)
+def _clear_sandbox_provider_cooldown():
+    """Prevent provider rate-limit cooldown written in one test from leaking into the next."""
+    from simulate.services import sandbox_admission
+
+    sandbox_admission.clear_provider_cooldown()
+    yield
+    sandbox_admission.clear_provider_cooldown()
 
 
 @pytest.fixture

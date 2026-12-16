@@ -229,7 +229,7 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 						"Re-register with api_format=\"google\".", rc.Provider))
 			} else {
 				// countTokens — 501 for non-native backends per spec.
-				h.setAgentccHeaders(w, rc)
+				h.setAgentccErrorHeaders(w, rc)
 				genaifmt.WriteError(w, http.StatusNotImplemented, "UNIMPLEMENTED",
 					fmt.Sprintf("countTokens is not supported for provider %q (api_format is not google). "+
 						"Token counts are in the usageMetadata block of generateContent responses.", rc.Provider))
@@ -277,7 +277,6 @@ func (h *Handlers) GenAIHandler(w http.ResponseWriter, r *http.Request) {
 		passThrough := toolview.Gemini(body, model, action == "streamGenerateContent")
 		rc.PassThrough = passThrough
 		if grErr == nil && grReq != nil {
-			rc.GuardrailRequest = grReq
 			rc.SelectedGuardrailRequest = grReq
 		}
 		if grErr != nil || !completeNativeInput("google", body) {
@@ -428,7 +427,7 @@ func (h *Handlers) handleGenAINonStream(ctx context.Context, w http.ResponseWrit
 
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(rc, failure)
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
@@ -558,12 +557,16 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// Process, and a streamed one that skipped it would be missing from the log
 	// and the trace.
 	if statusCode >= http.StatusMultipleChoices {
-		errBody, _ := io.ReadAll(io.LimitReader(stream, 1024*1024))
+		errBody, truncated := readBoundedErrorBody(stream, 1024*1024)
+		if truncated {
+			logUpstreamErrorWithheld(rc, statusCode)
+			errBody = withheldErrorBody
+		}
 		failure := nativeStreamOpenFailure(rc, statusCode, errBody)
 		if failure != nil {
 			rc.AddError(failure)
 		}
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		finalize(false)
 		return
@@ -598,6 +601,7 @@ func (h *Handlers) handleGenAIStream(ctx context.Context, w http.ResponseWriter,
 	// so the request is logged as the failure it was. Nothing is reported to
 	// a client that left.
 	fail := func(err error) {
+		markClientCancelled(ctx, rc)
 		apiErr := genaiStreamEndError(ctx, streamCallCtx, rc, err)
 		if apiErr != nil {
 			rc.AddError(apiErr)
@@ -728,16 +732,20 @@ func applyGenAIStreamUsage(rc *models.RequestContext, usage *genaifmt.StreamUsag
 
 // writeGenAIShortCircuit renders a plugin-produced response in GenAI format.
 func (h *Handlers) writeGenAIShortCircuit(w http.ResponseWriter, rc *models.RequestContext) {
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	translator, ok := translation.InboundFor("google")
 	if !ok || rc.Response == nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL",
 			"request was answered internally but the response could not be formatted")
 		return
 	}
 	out, err := translator.ResponseFromCanonical(rc.Response)
 	if err != nil {
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		genaifmt.WriteError(w, http.StatusInternalServerError, "INTERNAL",
 			"failed to format response: "+err.Error())
 		return
@@ -784,7 +792,7 @@ func (h *Handlers) handleGenAINativeOnly(ctx context.Context, w http.ResponseWri
 	}
 	if failure := withheldNativeFailure(rc, statusCode, respBody); failure != nil {
 		h.recordAccountPoolOutcome(rc, failure)
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		writeGenAIErrorFromError(w, failure)
 		return
 	}
@@ -849,13 +857,13 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 		if errors.As(err, &apiErr) {
 			if meta, ok := apiErr.Metadata.(map[string]any); ok {
 				if _, attributed := meta["provider"]; attributed {
-					h.setAgentccHeaders(w, rc)
+					h.setAgentccErrorHeaders(w, rc)
 					writeGenAIErrorFromError(w, apiErr)
 					return
 				}
 			}
 			status, body, ct := translator.ErrorFromCanonical(apiErr)
-			h.setAgentccHeaders(w, rc)
+			h.setAgentccErrorHeaders(w, rc)
 			models.SetRetryAfter(w, apiErr)
 			w.Header().Set("Content-Type", ct)
 			w.WriteHeader(status)
@@ -867,7 +875,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: err.Error(),
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(body)
@@ -875,6 +883,10 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 	}
 
 	// A plugin answered instead of the provider — a cache hit.
+	if isConditionalCacheHit(rc) {
+		h.writeConditionalCacheHit(w, rc)
+		return
+	}
 	if canonicalResp == nil {
 		canonicalResp = rc.Response
 	}
@@ -884,7 +896,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "no response from provider",
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)
@@ -912,7 +924,7 @@ func (h *Handlers) handleGenAINonStreamViaCanonical(
 			Type:    models.ErrTypeServer,
 			Message: "failed to format response: " + marshalErr.Error(),
 		})
-		h.setAgentccHeaders(w, rc)
+		h.setAgentccErrorHeaders(w, rc)
 		w.Header().Set("Content-Type", ct)
 		w.WriteHeader(status)
 		w.Write(errBody)
@@ -1090,6 +1102,7 @@ func (h *Handlers) handleGenAIStreamViaCanonical(
 	for {
 		select {
 		case <-ctx.Done():
+			markClientCancelled(ctx, rc)
 			fail(genaiStreamEndError(ctx, ctx, rc, ctx.Err()), true)
 			return
 

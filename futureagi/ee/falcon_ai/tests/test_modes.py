@@ -72,7 +72,8 @@ def test_general_mode_mixes_catalog_and_native_tools():
     # ALL_CATEGORIES and general chat must not offer it.
     assert "render_widget" not in names
     assert registry.get("render_widget") is not None
-    assert {"list_users", "create_api_key", "create_workspace"} <= names
+    assert {"list_users", "list_api_keys", "create_workspace"} <= names
+    assert "create_api_key" not in names
     assert {"explore_trace_legacy", "read_trace_span", "analyze_error_cluster"} <= names
     # Nothing left from the retired proxy tools
     assert not {"add_columns", "get_cost_breakdown", "list_alert_monitors"} & names
@@ -110,6 +111,18 @@ def test_skill_tool_names_are_loaded():
 
     names = _names(load_tools_for_mode("prompts", active_skill=Skill()))
     assert {"evaluate_with_agent", "get_dashboard"} <= names
+
+
+def test_skill_render_widget_is_offered_only_in_imagine_mode():
+    class Skill:
+        tool_names = ["render_widget", "get_dashboard"]
+
+    general = _names(load_tools_for_mode("general", active_skill=Skill()))
+    imagine = _names(load_tools_for_mode("imagine", active_skill=Skill()))
+
+    assert "render_widget" not in general
+    assert "get_dashboard" in general
+    assert "render_widget" in imagine
 
 
 def test_simulation_can_actually_be_executed():
@@ -202,8 +215,14 @@ def test_epoch_tools_follow_the_plan_entitlement(monkeypatch, entitled):
         "list_skills",
         "list_datasets",
     } <= names
-    # One check per load, for the caller's organization.
-    assert checked == [("fix_my_agent", str(organization.id))]
+    # One check per relevant feature per load, for the caller's organization.
+    org_id = str(organization.id)
+    assert set(checked) == {
+        ("error_feed", org_id),
+        ("fix_my_agent", org_id),
+        ("optimization", org_id),
+    }
+    assert len(checked) == len(set(checked))
 
 
 def test_entitled_tools_are_hidden_without_an_organization(monkeypatch):
@@ -267,3 +286,8 @@ def test_usage_tools_follow_cloud_availability(monkeypatch, cloud_available):
     skill = next(s for s in load_builtin_skills() if s["slug"] == "analyze-costs")
     assert all(target.get(name) for name in skill["tool_names"])
     assert "get_usage_overview" not in skill["instructions"]
+
+
+def test_datasets_mode_offers_eval_template_tools():
+    names = _names(load_tools_for_mode("datasets"))
+    assert {"create_eval_template", "get_eval_template"} <= names

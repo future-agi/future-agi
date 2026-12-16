@@ -1,14 +1,11 @@
+import ast
 import base64
 import json
 import re
-import time
 import traceback
 import uuid
-from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextvars import ContextVar
 from dataclasses import dataclass, field
-from functools import update_wrapper
 from typing import Any
 
 import chevron
@@ -21,22 +18,6 @@ from django.db.models import Q
 from django.http import Http404
 from drf_yasg import openapi
 from drf_yasg.utils import swagger_auto_schema
-from jinja2 import Environment, nodes, pass_environment, pass_eval_context
-from jinja2.compiler import CodeGenerator, Frame, optimizeconst
-from jinja2.filters import (
-    do_center,
-    do_format,
-    do_indent,
-    do_join,
-    do_replace,
-    do_truncate,
-    do_wordwrap,
-    make_attrgetter,
-)
-from jinja2.nodes import EvalContext
-from jinja2.runtime import Context
-from jinja2.sandbox import SandboxedEnvironment, SandboxedFormatter
-from markupsafe import EscapeFormatter, Markup, soft_str
 from rest_framework import viewsets
 from rest_framework.generics import CreateAPIView
 from rest_framework.permissions import IsAuthenticated
@@ -53,25 +34,7 @@ from agentic_eval.core.utils.jinja_utils import (
     render_variables,
     replace_placeholders_literally,
 )
-from model_hub.serializers.decision_models import (
-    DecisionModelGroupSerializer,
-    ModelListQuerySerializer,
-    ModelListResponseSerializer,
-)
-from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
-from model_hub.utils.custom_model_credentials import (
-    API_KEY_REQUIRED,
-    DISALLOWED_CREDENTIAL_FIELDS,
-    custom_model_credential_error,
-    disallowed_credential_fields,
-    is_secret_reference,
-    plain_key_credential_error,
-)
-
-logger = structlog.get_logger(__name__)
-
-# (available_models always available)
-from agentic_eval.core_evals.run_prompt.litellm_models import (  # noqa: E402
+from agentic_eval.core_evals.run_prompt.litellm_models import (
     LiteLLMModelManager,
     MissingProviderKeyError,
     UnavailableModelError,
@@ -81,7 +44,7 @@ from agentic_eval.core_evals.run_prompt.litellm_response import RunPrompt
 from agentic_eval.core_evals.run_prompt.other_services.manager import (
     get_model_parameters,
 )
-from model_hub.models.api_key import ApiKey, mask_key  # noqa: E402
+from model_hub.models.api_key import ApiKey, mask_key
 from model_hub.models.choices import (
     CellStatus,
     LiteLlmModelProvider,
@@ -105,6 +68,11 @@ from model_hub.serializers.contracts import (
     RunPromptForRowsRequestSerializer,
     RunPromptOptionsResponseSerializer,
 )
+from model_hub.serializers.decision_models import (
+    DecisionModelGroupSerializer,
+    ModelListQuerySerializer,
+    ModelListResponseSerializer,
+)
 from model_hub.serializers.develop_dataset_contracts import (
     DevelopDatasetMessageResponseSerializer,
     RunPromptColumnPreviewResponseSerializer,
@@ -124,9 +92,31 @@ from model_hub.services.column_service import (
     create_run_prompt_column,
     update_column_for_rerun,
 )
+from model_hub.services.provider_key_auth import cleared_auth_state, replaces_saved_key
+from model_hub.utils.bounded_template_render import (
+    DEFAULT_RENDER_TIMEOUT_SECONDS,
+    NonSerializableContextError,
+    render_jinja_bounded,
+)
+from model_hub.utils.column_concurrency import bounded_concurrency
+from model_hub.utils.custom_model_credentials import (
+    API_KEY_REQUIRED,
+    DISALLOWED_CREDENTIAL_FIELDS,
+    custom_model_credential_error,
+    disallowed_credential_fields,
+    is_secret_reference,
+    plain_key_credential_error,
+)
 from model_hub.utils.llm_providers import is_model_in_catalog
 from model_hub.utils.model_provider_update import (
     one_time_model_providers_update,
+)
+from model_hub.utils.prompt_sandbox import (
+    DEFAULT_MAX_JINJA_RENDER_CHARS,
+    JsonStr,
+    PromptRenderLimitError,
+    PromptSandbox,
+    render_in_sandbox,
 )
 from model_hub.utils.utils import (
     get_model_mode,
@@ -141,7 +131,7 @@ from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
 from tfc.telemetry import wrap_for_thread
 from tfc.temporal import temporal_activity
 from tfc.utils.api_contracts import validated_request
-from tfc.utils.base_viewset import no_workspace_q, workspace_q  # noqa: E402
+from tfc.utils.base_viewset import no_workspace_q, workspace_q
 from tfc.utils.error_codes import (
     UsageLimitDeclined,
     get_error_for_api_status,
@@ -158,6 +148,8 @@ from tfc.utils.storage import (
     convert_image_from_url_to_base64,
     detect_audio_format,
 )
+
+logger = structlog.get_logger(__name__)
 
 try:
     from ee.usage.utils.usage_entries import log_and_deduct_cost_for_api_request
@@ -467,10 +459,10 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     )
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
-        legacy_items = [
-            {**item, "source": item.get("source") or "model_hub"}
-            for item in self.get_serializer(queryset, many=True).data
-        ]
+        legacy_items = list(self.get_serializer(queryset, many=True).data)
+        for item in legacy_items:
+            if isinstance(item, dict):
+                item.setdefault("source", "model_hub")
         gateway_items = self._gateway_byok_entries(
             item.get("provider") for item in legacy_items
         )
@@ -750,393 +742,9 @@ TEMPLATE_FORMAT_MUSTACHE = "mustache"
 TEMPLATE_FORMAT_JINJA2 = "jinja2"
 DEFAULT_TEMPLATE_FORMAT = TEMPLATE_FORMAT_JINJA2
 
-_MAX_JINJA_RENDER_CHARS = 1_000_000
-_MAX_JINJA_RANGE = 10_000
-_MAX_JINJA_LOOP_ITERATIONS = 50_000
-_MAX_JINJA_RENDER_SECONDS = 2.0
-
-# Values whose size grows with "+" and "*" in a template.
-_SIZED_VALUE_TYPES = (str, list, tuple)
-# The part of a printf-style conversion after "%" and any "(key)":
-# flags, width, precision, length modifier and conversion character.
-_PRINTF_CONVERSION = re.compile(
-    r"[-+ #0]*(\*|[0-9]+)?(?:\.(\*|[0-9]*))?[hlL]?(.?)", re.DOTALL
-)
-_FORMAT_SPEC_NUMBER = re.compile(r"\d+")
-
-
-@dataclass
-class _JinjaRenderBudget:
-    deadline: float
-    max_iterations: int
-    iterations: int = 0
-
-    def step(self) -> None:
-        self.iterations += 1
-        if self.iterations > self.max_iterations:
-            raise PromptRenderLimitError(
-                f"Prompt exceeds {_MAX_JINJA_LOOP_ITERATIONS} loop iterations."
-            )
-        if time.monotonic() > self.deadline:
-            raise PromptRenderLimitError(
-                f"Prompt rendering exceeded {_MAX_JINJA_RENDER_SECONDS:g}s time budget."
-            )
-
-
-_active_render_budget: ContextVar[_JinjaRenderBudget | None] = ContextVar(
-    "_active_render_budget", default=None
-)
-
-
-class PromptRenderLimitError(ValueError):
-    def __init__(self, message: str | None = None) -> None:
-        super().__init__(
-            message or f"Prompt exceeds {_MAX_JINJA_RENDER_CHARS} characters."
-        )
-
-
-def _check_render_budget() -> None:
-    budget = _active_render_budget.get()
-    if budget is not None:
-        budget.step()
-
-
-def _bounded_range(*args: Any) -> Iterable[int]:
-    rng = range(*args)
-    if len(rng) > _MAX_JINJA_RANGE:
-        raise PromptRenderLimitError(
-            f"Prompt range exceeds maximum length of {_MAX_JINJA_RANGE}."
-        )
-    _check_render_budget()
-
-    def _iter_bounded() -> Iterable[int]:
-        for value in rng:
-            _check_render_budget()
-            yield value
-
-    return _iter_bounded()
-
-
-def _check_render_size(size: int) -> None:
-    if size > _MAX_JINJA_RENDER_CHARS:
-        raise PromptRenderLimitError()
-
-
-def _check_render_size_text(digits: str) -> None:
-    """Check a width or precision written as digits in a format string."""
-    digits = digits.lstrip("0")
-    if len(digits) > len(str(_MAX_JINJA_RENDER_CHARS)):
-        raise PromptRenderLimitError()
-    _check_render_size(int(digits or "0"))
-
-
-def _check_printf_widths(template: str, values: Any) -> None:
-    """Keep printf-style widths and precisions within the render limit."""
-    args = values if isinstance(values, tuple) else (values,)
-    arg_index = 0
-    start = template.find("%")
-    while start >= 0:
-        position = start + 1
-        if template.startswith("(", position):
-            # Mapping key: skip to its matching close parenthesis.
-            depth = 0
-            while position < len(template):
-                if template[position] == "(":
-                    depth += 1
-                elif template[position] == ")":
-                    depth -= 1
-                position += 1
-                if not depth:
-                    break
-        match = _PRINTF_CONVERSION.match(template, position)
-        if match is None:
-            return
-        width, precision, conversion = match.groups()
-        for size in (width, precision):
-            if size == "*":
-                star_value = args[arg_index] if arg_index < len(args) else None
-                if isinstance(star_value, int):
-                    _check_render_size(abs(star_value))
-                arg_index += 1
-            elif size:
-                _check_render_size_text(size)
-        if conversion != "%":
-            arg_index += 1
-        start = template.find("%", match.end())
-
-
-def _bounded_format_filter(value: Any, *args: Any, **kwargs: Any) -> str:
-    _check_printf_widths(soft_str(value), kwargs or args)
-    return do_format(value, *args, **kwargs)
-
-
-class _BoundedFormatter(SandboxedFormatter):
-    """Sandboxed str.format with widths and precisions within the limit."""
-
-    def format_field(self, value: Any, format_spec: str) -> Any:
-        for digits in _FORMAT_SPEC_NUMBER.findall(str(format_spec)):
-            _check_render_size_text(digits)
-        return super().format_field(value, format_spec)
-
-
-class _BoundedEscapeFormatter(_BoundedFormatter, EscapeFormatter):
-    pass
-
-
-def _text_size(value: Any) -> int:
-    return len(value) if isinstance(value, str) else len(soft_str(value))
-
-
-def _measured_size(value: Any) -> int:
-    """Text size of a value, counting the items of containers recursively.
-
-    A string counts its length. A number counts its digits. A JSON cell counts
-    the text it was stored with, which is what it prints. A container counts
-    its leaves, each at least one, so a container of empty containers still
-    grows with its element count. Measuring stops as soon as the total passes
-    the render limit, so the measure itself stays bounded. Any other object
-    counts one; its text form is not built.
-    """
-    limit = _MAX_JINJA_RENDER_CHARS
-    total = 0
-    steps = 0
-    stack: list[tuple[Any, bool]] = [(value, True)]
-    while stack:
-        item, top = stack.pop()
-        steps += 1
-        if total > limit or steps > 2 * limit + 2:
-            return limit + 1
-        if isinstance(item, str):
-            total += len(item) if top else max(1, len(item))
-        elif isinstance(item, int):
-            bits = item.bit_length()
-            # Exact text length for ordinary numbers; an upper bound for long ones.
-            total += len(str(item)) if bits <= 64 else bits * 30103 // 100000 + 2
-        elif isinstance(item, (list, tuple, set, frozenset)):
-            if item:
-                stack.extend((child, False) for child in item)
-            elif not top:
-                total += 1
-        elif isinstance(item, JsonStr):
-            # A JSON cell is printed as the text it was stored with.
-            size = _text_size(item._raw)
-            total += size if top else max(1, size)
-        elif isinstance(item, dict):
-            if item:
-                for key, child in item.items():
-                    stack.append((key, False))
-                    stack.append((child, False))
-            elif not top:
-                total += 1
-        elif not top:
-            total += 1
-    return total
-
-
-def _check_width(width: Any) -> None:
-    if isinstance(width, int):
-        _check_render_size(width)
-
-
-@pass_eval_context
-def _bounded_replace(
-    eval_ctx: EvalContext, s: Any, old: Any, new: Any, count: Any = None
-) -> Any:
-    text, target, other = soft_str(s), soft_str(old), soft_str(new)
-    matches = text.count(target) if target else len(text) + 1
-    if isinstance(count, int) and count >= 0:
-        matches = min(matches, count)
-    # Escaping can lengthen each character up to six times.
-    scale = 6 if eval_ctx.autoescape or eval_ctx.volatile else 1
-    growth = matches * max(0, len(other) - len(target))
-    _check_render_size(scale * (len(text) + growth))
-    return do_replace(eval_ctx, s, old, new, count)
-
-
-def _bounded_center(value: Any, width: Any = 80) -> str:
-    _check_width(width)
-    return do_center(value, width)
-
-
-def _bounded_indent(s: Any, width: Any = 4, *args: Any, **kwargs: Any) -> Any:
-    text = soft_str(s)
-    pad = width if isinstance(width, int) else _text_size(width)
-    _check_render_size(len(text) + max(pad, 0) * (text.count("\n") + 1))
-    return do_indent(s, width, *args, **kwargs)
-
-
-@pass_environment
-def _bounded_wordwrap(
-    environment: Environment,
-    s: Any,
-    width: Any = 79,
-    break_long_words: bool = True,
-    wrapstring: Any = None,
-    break_on_hyphens: bool = True,
-) -> str:
-    _check_width(width)
-    text = soft_str(s)
-    separator = environment.newline_sequence if wrapstring is None else wrapstring
-    step = width if isinstance(width, int) and width > 0 else 1
-    lines = len(text) // step + text.count("\n") + 1
-    _check_render_size(len(text) + lines * _text_size(separator))
-    return do_wordwrap(
-        environment, s, width, break_long_words, wrapstring, break_on_hyphens
-    )
-
-
-@pass_environment
-def _bounded_truncate(
-    environment: Environment,
-    s: Any,
-    length: Any = 255,
-    killwords: bool = False,
-    end: Any = "...",
-    leeway: Any = None,
-) -> str:
-    _check_width(length)
-    _check_render_size(_text_size(end))
-    return do_truncate(environment, s, length, killwords, end, leeway)
-
-
-@pass_eval_context
-def _bounded_join(
-    eval_ctx: EvalContext, value: Any, d: Any = "", attribute: Any = None
-) -> Any:
-    getter: Callable[[Any], Any] = (
-        (lambda item: item)
-        if attribute is None
-        else make_attrgetter(eval_ctx.environment, attribute)
-    )
-    separator = _text_size(d)
-    items: list[Any] = []
-    total = 0
-    for item in value:
-        items.append(item)
-        total += _measured_size(getter(item)) + separator
-        _check_render_size(total)
-    return do_join(eval_ctx, items, d, attribute)
-
-
-class _BoundedCodeGenerator(CodeGenerator):
-    """Checks the size of "~" joins, printed values, and per-render loop budgets."""
-
-    def blockvisit(self, nodes_list: Iterable[nodes.Node], frame: Frame) -> None:
-        if frame.loop_frame:
-            self.writeline("environment.check_render_budget()")
-        super().blockvisit(nodes_list, frame)
-
-    def _output_child_pre(
-        self,
-        node: nodes.Expr,
-        frame: Frame,
-        finalize: CodeGenerator._FinalizeInfo,
-    ) -> None:
-        if frame.eval_ctx.volatile:
-            convert = "(escape if context.eval_ctx.autoescape else str)"
-        elif frame.eval_ctx.autoescape:
-            convert = "escape"
-        else:
-            convert = "str"
-        self.write(f"environment.bounded_text({convert}, ")
-        if finalize.src is not None:
-            self.write(finalize.src)
-
-    @optimizeconst
-    def visit_Concat(self, node: nodes.Concat, frame: Frame) -> None:
-        if frame.eval_ctx.volatile:
-            join = "(markup_join if context.eval_ctx.volatile else str_join)"
-        elif frame.eval_ctx.autoescape:
-            join = "markup_join"
-        else:
-            join = "str_join"
-        self.write(f"environment.bounded_join({join}, (")
-        for part in node.nodes:
-            self.visit(part, frame)
-            self.write(", ")
-        self.write("))")
-
-
-class _PromptSandbox(SandboxedEnvironment):
-    """Sandbox that keeps values built by a template within the render limit."""
-
-    intercepted_binops = frozenset({"*", "+", "%"})
-    code_generator_class = _BoundedCodeGenerator
-
-    def __init__(self, *args: Any, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.filters["format"] = _bounded_format_filter
-        self.filters["replace"] = _bounded_replace
-        self.filters["center"] = _bounded_center
-        self.filters["indent"] = _bounded_indent
-        self.filters["wordwrap"] = _bounded_wordwrap
-        self.filters["truncate"] = _bounded_truncate
-        self.filters["join"] = _bounded_join
-        self.globals["range"] = _bounded_range
-        # Compiled templates join every captured body (set blocks, filter
-        # blocks, macro and caller bodies) with environment.concat.
-        self.concat = self._bounded_concat  # type: ignore[method-assign]
-
-    def check_render_budget(self) -> None:
-        _check_render_budget()
-
-    def _bounded_concat(self, parts: Iterable[str]) -> str:
-        collected: list[str] = []
-        total = 0
-        for part in parts:
-            collected.append(part)
-            total += len(part)
-            _check_render_size(total)
-        return "".join(collected)
-
-    def bounded_join(
-        self, join: Callable[[Iterable[Any]], Any], parts: tuple[Any, ...]
-    ) -> Any:
-        _check_render_size(sum(_measured_size(part) for part in parts))
-        return join(parts)
-
-    def bounded_text(self, convert: Callable[[Any], str], value: Any) -> str:
-        _check_render_size(_measured_size(value))
-        return convert(value)
-
-    def call_binop(self, context: Context, operator: str, left: Any, right: Any) -> Any:
-        if operator == "*":
-            value, count = left, right
-            if isinstance(right, _SIZED_VALUE_TYPES):
-                value, count = right, left
-            if isinstance(value, _SIZED_VALUE_TYPES) and isinstance(count, int):
-                _check_render_size(_measured_size(value) * count)
-        elif operator == "+":
-            if all(isinstance(side, _SIZED_VALUE_TYPES) for side in (left, right)):
-                _check_render_size(_measured_size(left) + _measured_size(right))
-        elif operator == "%" and isinstance(left, str):
-            _check_printf_widths(left, right)
-        elif operator == "%" and isinstance(left, (bytes, bytearray)):
-            # latin-1 maps each byte to one character, so positions match.
-            _check_printf_widths(left.decode("latin-1"), right)
-        return super().call_binop(context, operator, left, right)
-
-    def wrap_str_format(self, value: Any) -> Callable[..., str] | None:
-        if super().wrap_str_format(value) is None:
-            return None
-        template: str = value.__self__
-        formatter = (
-            _BoundedEscapeFormatter(self, escape=template.escape)
-            if isinstance(template, Markup)
-            else _BoundedFormatter(self)
-        )
-        is_format_map = value.__name__ == "format_map"
-
-        def wrapper(*args: Any, **kwargs: Any) -> str:
-            if not is_format_map:
-                return type(template)(formatter.vformat(template, args, kwargs))
-            if kwargs or len(args) != 1:
-                raise TypeError("format_map() takes exactly one argument")
-            return type(template)(formatter.vformat(template, (), args[0]))
-
-        return update_wrapper(wrapper, value)
-
-
+_MAX_JINJA_RENDER_CHARS = DEFAULT_MAX_JINJA_RENDER_CHARS
+_MAX_JINJA_RENDER_SECONDS = DEFAULT_RENDER_TIMEOUT_SECONDS
+_PromptSandbox = PromptSandbox
 _jinja2_env = _PromptSandbox()
 
 
@@ -1235,29 +843,28 @@ def render_template(
             )
             rendered = replace_placeholders_literally(processed, safe_ctx, bindings)
             if len(rendered) > _MAX_JINJA_RENDER_CHARS:
-                raise PromptRenderLimitError() from None
+                raise PromptRenderLimitError(_MAX_JINJA_RENDER_CHARS) from None
             return rendered
-        remaining = _MAX_JINJA_RENDER_CHARS
-        chunks = []
-        budget_token = _active_render_budget.set(
-            _JinjaRenderBudget(
-                deadline=time.monotonic() + _MAX_JINJA_RENDER_SECONDS,
-                max_iterations=_MAX_JINJA_LOOP_ITERATIONS,
-            )
+        vars_dict = render_variables(safe_ctx, bindings, _jinja2_env)
+        timeout_override = (
+            _MAX_JINJA_RENDER_SECONDS
+            if _MAX_JINJA_RENDER_SECONDS != DEFAULT_RENDER_TIMEOUT_SECONDS
+            else None
         )
         try:
-            for chunk in _jinja2_env.from_string(processed).generate(
-                **render_variables(safe_ctx, bindings, _jinja2_env)
-            ):
-                _check_render_budget()
-                if len(chunk) > remaining:
-                    raise PromptRenderLimitError()
-                if chunk:
-                    remaining -= len(chunk)
-                    chunks.append(chunk)
-        finally:
-            _active_render_budget.reset(budget_token)
-        return "".join(chunks)
+            return render_jinja_bounded(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
+            )
+        except NonSerializableContextError:
+            return render_in_sandbox(
+                processed,
+                vars_dict,
+                max_render_chars=_MAX_JINJA_RENDER_CHARS,
+                timeout_seconds=timeout_override,
+            )
 
     else:
         raise ValueError(
@@ -1266,16 +873,21 @@ def render_template(
         )
 
 
-class JsonStr(dict):
-    """Dict subclass that renders as its original JSON string via str()/Jinja.
-    Allows {{col.key}} via dict attribute access while {{col}} outputs the raw JSON."""
+def _is_list_literal(value: str) -> bool:
+    """True when ``value`` is written as a JSON or Python list.
 
-    def __init__(self, data, raw):
-        super().__init__(data)
-        self._raw = raw
-
-    def __str__(self):
-        return self._raw
+    Text that only the tolerant JSON repair turns into a list, such as
+    "{{ 7*7 }}", is not a list literal.
+    """
+    text = value.strip()
+    try:
+        return isinstance(json.loads(text), list)
+    except (TypeError, ValueError, RecursionError):
+        pass
+    try:
+        return isinstance(ast.literal_eval(text), list)
+    except (TypeError, ValueError, SyntaxError, MemoryError, RecursionError):
+        return False
 
 
 def populate_placeholders(
@@ -1327,9 +939,12 @@ def populate_placeholders(
                             is_valid
                             and isinstance(parsed_json, list)
                             and template_format in ("jinja", "jinja2")
+                            and _is_list_literal(cell_value)
                         ):
                             # Only parse lists for Jinja mode ({% for %} iteration).
                             # Mustache/default mode keeps the raw JSON string.
+                            # Only text written as a list becomes one: repaired
+                            # text such as "{{ 7*7 }}" stays as the user wrote it.
                             cell_value = parsed_json
 
                     # Create nested objects
@@ -1917,7 +1532,7 @@ class LitellmAPIView(CreateAPIView):
                 output_format=validated_data.get("output_format"),
                 dataset=dataset,
                 workspace=dataset.workspace,
-                concurrency=validated_data.get("concurrency"),
+                concurrency=bounded_concurrency(validated_data.get("concurrency")),
                 run_prompt_config=validated_data.get("run_prompt_config"),
                 status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
             )
@@ -2047,7 +1662,7 @@ class RunPrompts:
             wrapped_process_row = wrap_for_thread(self.process_row)
 
             with ThreadPoolExecutor(
-                max_workers=self.run_prompt_model.concurrency
+                max_workers=bounded_concurrency(self.run_prompt_model.concurrency)
             ) as executor:
                 futures = [
                     executor.submit(wrapped_process_row, row, column) for row in rows
@@ -2645,7 +2260,7 @@ class AddRunPromptColumnView(APIView):
                     ),  # Default to string if not specified
                     dataset=dataset,
                     run_prompt_config=run_prompt_config,
-                    concurrency=config.get("concurrency", 5),
+                    concurrency=bounded_concurrency(config.get("concurrency", 5)),
                     status=StatusType.NOT_STARTED.value,  # Start with NOT_STARTED
                 )
                 column_order = dataset.column_order
@@ -2991,8 +2606,8 @@ class EditRunPromptColumnView(APIView):
                 run_prompter.output_format = config.get(
                     "output_format", run_prompter.output_format
                 )
-                run_prompter.concurrency = config.get(
-                    "concurrency", run_prompter.concurrency
+                run_prompter.concurrency = bounded_concurrency(
+                    config.get("concurrency", run_prompter.concurrency)
                 )
                 run_prompter.status = (
                     StatusType.RUNNING.value
@@ -3067,7 +2682,13 @@ class RetrieveRunPromptColumnConfigView(APIView):
     def get(self, request):
         try:
             # Get the column and verify it's a run prompt column
-            column_id = request.query_params.get("column_id")
+            raw_column_id = request.query_params.get("column_id")
+            if raw_column_id is None or not str(raw_column_id).strip():
+                return self._gm.bad_request("column_id is required.")
+            try:
+                column_id = uuid.UUID(str(raw_column_id).strip())
+            except (ValueError, AttributeError, TypeError):
+                return self._gm.bad_request("column_id must be a valid UUID.")
             column = _request_column_queryset(request).filter(id=column_id).first()
             if not column:
                 return self._gm.not_found(
@@ -3171,15 +2792,17 @@ class RetrieveRunPromptOptionsView(APIView):
                 assert isinstance(model, dict)
                 available_models.append(model.copy())
 
-            # Get provider status across native ApiKeys and AI Gateway BYOK credentials
+            # Get provider status using workspace-first, organization-second precedence
+            # across native ApiKeys and AI Gateway BYOK credentials
             from model_hub.services.gateway_provider_keys import (
                 get_gateway_provider_names,
             )
 
             providers = LiteLlmModelProvider.get_choices()
             existing_keys = set(
-                ApiKey.objects.filter(organization=organization).values_list(
-                    "provider", flat=True
+                LiteLLMModelManager.get_available_providers(
+                    organization_id,
+                    workspace_id=workspace_id,
                 )
             )
             existing_keys.update(
@@ -3374,15 +2997,12 @@ class LiteLLMModelListView(APIView):
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
-        # Optimization: Fetch all ApiKeys for the org and build a set of providers with valid keys/configs
-        # Do this early to avoid unnecessary model processing if we need to filter by availability
-        valid_providers = set(
-            ApiKey.objects.filter(organization=organization)
-            .filter(
-                Q(key__regex=r"^(?!\s*$).+")
-                | Q(config_json__regex=r"^(?!(\s*|{}|null)$).+")
-            )
-            .values_list("provider", flat=True)
+        # Use the same workspace-first, organization-second precedence as preview
+        # execution to compute provider availability without reading key material.
+        workspace = getattr(request, "workspace", None)
+        valid_providers = LiteLLMModelManager.get_available_providers(
+            organization.id,
+            workspace_id=getattr(workspace, "id", None),
         )
 
         valid_providers.update(

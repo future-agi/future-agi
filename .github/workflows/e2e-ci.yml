@@ -74,9 +74,13 @@ env:
   # exactly once. Raise it only with measurements: each leg pays the fixed cost
   # of building, pulling and booting a stack before its first test (11 to 15
   # minutes; the boot alone took 7 to 11, most of it the database migrate).
-  # Measured at 6 legs on three queue runs (27 Nov 2026): Distributed suite
-  # steps took 700 to 1,170 s and set the queue's wall time; Standalone legs
-  # finished 5 to 10 minutes earlier, so Standalone stays at 6.
+  # Raised from 8 Distributed and 6 Standalone legs to 14 and 10 (#10251).
+  # Three queue runs each way (13 and 14 Dec 2026): the slowest Distributed
+  # leg fell from 1,160-1,184 s to 906-936 s (its suite step from 876-908 s
+  # to 581-610 s), and the slowest Standalone leg from 1,087-1,142 s to
+  # 736-766 s. Every leg of a run started within two minutes, so the extra
+  # legs did not wait for runners; each still pays the fixed cost, about ten
+  # more legs per run. e2e/README.md (Shards) states the same counts.
   E2E_SHARDS: "14"
   E2E_STANDALONE_SHARDS: "10"
   SKILL_PAIR_UV_VERSION: "0.11.33"
@@ -1082,6 +1086,9 @@ jobs:
       # One failing leg must not cancel the others: a labelled PR runs both
       # stacks, and every shard's result is part of the report job's proof.
       fail-fast: false
+      # Cap per-PR shard fan-out via vars.PR_MATRIX_MAX_PARALLEL without dropping
+      # legs or capping merge-group, push, dispatch, base=main, or release-PR runs.
+      max-parallel: ${{ fromJSON(github.event_name == 'pull_request' && github.base_ref != 'main' && !startsWith(github.head_ref, 'release-please--') && vars.PR_MATRIX_MAX_PARALLEL != '' && vars.PR_MATRIX_MAX_PARALLEL != '0' && vars.PR_MATRIX_MAX_PARALLEL || '256') }}
       # One leg per stack and shard, each stack with its own shard count
       # (E2E_SHARDS, E2E_STANDALONE_SHARDS). Each shard builds the images from
       # the registry cache, boots its own stack and runs its share of the spec

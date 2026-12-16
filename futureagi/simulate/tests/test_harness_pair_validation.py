@@ -1,6 +1,7 @@
 import json
 import re
 import uuid
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -33,6 +34,7 @@ from simulate.services.hosted_harness import (
     record_cleanup,
 )
 from simulate.tests.harness_validation import running_validations, settle_validations
+from simulate.tests.sandbox_reads import Oversized, reading_exec
 from simulate.tests.test_harness_affected_scenarios import PROVED
 from simulate.tests.test_harness_agent_versions import (
     _a1,
@@ -437,12 +439,8 @@ def _exit(gateway, monkeypatch, code, files=None):
         "inspect",
         lambda _: {"exit_code": code, "logs": "", "process_logs": ""},
     )
-    files = files or {}
-    monkeypatch.setattr(
-        gateway.client.sandbox.fs,
-        "download_file",
-        lambda path, timeout=None: files[path],
-    )
+    process = gateway.client.sandbox.process
+    monkeypatch.setattr(process, "exec", reading_exec(files or {}, process.exec))
     monkeypatch.setattr(
         gateway,
         "_delete_and_record",
@@ -1170,6 +1168,58 @@ class TestNewerChoiceWins:
 
 
 class TestRetriedMoves:
+    @pytest.mark.parametrize(
+        ("configured", "error"),
+        [
+            ("", "public_base_url_missing"),
+            ("http://platform.example", "public_base_url_invalid"),
+            ("https://platform.example/", None),
+        ],
+    )
+    def test_nudge_revalidation_checks_the_callback_url(
+        self,
+        user,
+        workspace,
+        storage,
+        settings,
+        django_capture_on_commit_callbacks,
+        configured,
+        error,
+    ):
+        environment, a1, a2 = _with_a2(user, workspace, storage, "pv-nudge-url")
+        move_agent_default(environment, a2.id, expected_default_id=a1.id, user=user)
+        first = _move_job(environment, a2)
+        # The previous check settled, but the worker stopped before retrying the move.
+        with patch.object(validation, "_finish_move"):
+            assert _end(first, state="failed", code="sandbox_disappeared") == "retry"
+
+        settings.HARNESS_PUBLIC_BASE_URL = configured
+        with (
+            patch(START_WORKFLOW) as start,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            rebuild.check_nudges(environment.id)
+
+        retry = (
+            HostedHarnessJob.no_workspace_objects.filter(
+                environment=environment, agent_version=a2
+            )
+            .exclude(id=first.id)
+            .get()
+        )
+        if error:
+            start.assert_not_called()
+            assert retry.state == "failed"
+            assert retry.terminal_at is not None
+            assert retry.failure["code"] == error
+            assert "callback URL" in retry.failure["message"]
+        else:
+            start.assert_called_once()
+            assert start.call_args.args[:2] == (
+                str(retry.id),
+                "https://platform.example",
+            )
+
     def test_an_infrastructure_ending_validates_the_move_once_more(
         self, user, workspace, storage
     ):
@@ -2481,9 +2531,9 @@ class TestFailureRecord:
         )
         files = {assembly.FAILURE_RECORD_PATH: json.dumps(record).encode()}
         monkeypatch.setattr(
-            gateway.client.sandbox.fs,
-            "download_file",
-            lambda path, timeout=None: files[path],
+            gateway.client.sandbox.process,
+            "exec",
+            reading_exec(files, gateway.client.sandbox.process.exec),
         )
         monkeypatch.setattr(
             gateway,
@@ -2506,14 +2556,28 @@ class TestFailureRecord:
         assert assembly.reported_excerpt(failure).startswith(assembly.REPORTED_PREFIX)
 
     def test_an_unreadable_record_is_none(self):
-        class Files:
-            def download_file(self, path, timeout=None):
-                return b'{"domain": "ours"}'
-
         class Sandbox:
-            fs = Files()
+            process = SimpleNamespace(
+                exec=reading_exec({assembly.FAILURE_RECORD_PATH: b'{"domain": "ours"}'})
+            )
 
         assert assembly.failure_record(Sandbox()) is None
+
+    def test_a_record_reads_as_before_and_an_oversized_one_is_none(self):
+        record = _recorded("world", process="world-db", message="seed failed")
+        reads = []
+
+        def _sandbox(body):
+            files = {assembly.FAILURE_RECORD_PATH: body}
+            return SimpleNamespace(
+                process=SimpleNamespace(exec=reading_exec(files, reads=reads))
+            )
+
+        assert assembly.failure_record(_sandbox(json.dumps(record).encode())) == record
+        assert assembly.failure_record(_sandbox(Oversized(200 * 1024 * 1024))) is None
+        assert {(one.kind, one.count) for one in reads} == {
+            ("head", assembly._FAILURE_RECORD_MAX_BYTES + 1)
+        }
 
     def test_a_failed_pairing_shows_alks_line_and_never_the_agents_output(
         self, user, workspace, storage
