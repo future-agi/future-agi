@@ -510,6 +510,50 @@ def test_a_running_ask_whose_job_started_late_still_holds_its_place(
 
 
 @pytest.mark.django_db
+def test_a_repeated_launch_with_the_same_key_returns_the_first_ask_at_the_running_cap(
+    organization, workspace, user, selection, gate_passes, queued
+):
+    """At the running-ask cap, repeating a launch with the same launch_key returns
+    the original ask instead of failing with too_many_running."""
+    limit = engine.MAX_RUNNING_ASKS_PER_ORG
+    key = "repeat-at-cap-key"
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        first = launch_ask(
+            selection,
+            [_question()],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            launch_key=key,
+        )
+    for _ in range(limit - 1):
+        _launch(selection, organization, workspace, user)
+
+    # A brand-new launch without that key is refused at the cap.
+    with pytest.raises(LaunchRefused) as refused:
+        _launch(selection, organization, workspace, user)
+    assert refused.value.code == "too_many_running"
+
+    # Repeating the first launch with the same key returns the first ask,
+    # creates no extra SimulateAsk row, and queues no extra job.
+    with TestCase.captureOnCommitCallbacks(execute=True):
+        repeated = launch_ask(
+            selection,
+            [_question()],
+            organization=organization,
+            workspace_id=workspace.id,
+            asked_by=user,
+            accepted_credits=None,
+            launch_key=key,
+        )
+
+    assert repeated.id == first.id
+    assert SimulateAsk.objects.filter(organization=organization).count() == limit
+    assert queued.call_count == limit
+
+
+@pytest.mark.django_db
 def test_a_question_that_reads_audio_is_refused_for_a_decision_model():
     with pytest.raises(LaunchRefused) as refused:
         typed_question("q1", "Was the caller angry?", kinds=(Kind.AUDIO,))
