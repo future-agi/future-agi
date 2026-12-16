@@ -89,10 +89,15 @@ func TestOrgGuardrailConfigErrorNeverFailsOpen(t *testing.T) {
 	})
 
 	t.Run("provider timeout still admits under fail_open=true", func(t *testing.T) {
+		release := make(chan struct{})
 		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			<-r.Context().Done()
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
 		}))
 		defer slow.Close()
+		defer close(release)
 
 		check := webhook.NewConfigFileRule("slow-webhook", map[string]interface{}{
 			"url": slow.URL,
