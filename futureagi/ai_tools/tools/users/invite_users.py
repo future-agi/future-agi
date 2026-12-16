@@ -86,12 +86,15 @@ def _sqlstate(error):
     return None
 
 
-def _locked_account_for_address(address, organization):
+def _locked_account_for_address(address, organization, *, inviter_id=None):
     """Resolve only an unambiguous account this organization may act on, under lock.
 
     Scoped to accounts homed in ``organization`` or holding an active
     membership here, locking only the ``User`` row so rows belonging to other
-    organizations are never read or locked.
+    organizations are never read or locked. When ``inviter_id`` is provided,
+    lock the inviter account together with matching target accounts in one
+    pk-ordered query so account locking always precedes OrganizationInvite and
+    OrganizationMembership locks.
     """
     from django.db.models import Q
 
@@ -102,12 +105,22 @@ def _locked_account_for_address(address, organization):
     active_members = OrganizationMembership.no_workspace_objects.filter(
         organization_id=organization.pk, is_active=True
     ).values("user_id")
-    matches = User.objects.filter(
-        Q(organization_id=organization.pk) | Q(id__in=active_members),
-        email__iexact=address,
+    in_org_q = (Q(organization_id=organization.pk) | Q(id__in=active_members)) & Q(
+        email__iexact=address
     )
-    locking = matches.select_for_update(of=("self",), no_key=True).order_by("pk")
-    candidates = list(locking)
+    matches = User.objects.filter(in_org_q)
+    lock_q = in_org_q
+    if inviter_id is not None:
+        lock_q = in_org_q | Q(pk=inviter_id)
+    locking = (
+        User.objects.filter(lock_q)
+        .select_for_update(of=("self",), no_key=True)
+        .order_by("pk")
+    )
+    locked_rows = list(locking)
+    candidates = [
+        user for user in locked_rows if (user.email or "").lower() == address.lower()
+    ]
     # Row locks do not cover a new spelling committed during the locking
     # query, so read the matches again from the database that took the locks.
     locked_ids = {user.pk for user in candidates}
@@ -200,6 +213,7 @@ class InviteUsersTool(BaseTool):
             OrganizationInvite,
         )
         from accounts.models.organization_membership import OrganizationMembership
+        from accounts.models.user import User
         from accounts.models.workspace import (
             OrganizationRoles,
             Workspace,
@@ -328,8 +342,28 @@ class InviteUsersTool(BaseTool):
                     # User row is created; only the pending invite is written.
                     # A unique-key failure or a deadlock rolls back this
                     # attempt, the invite it wrote included, and the address
-                    # is tried once more from the top (below).
-                    found_user = _locked_account_for_address(address, org)
+                    # is tried once more from the top (below). When the
+                    # unique-key failure came from such a member create, that
+                    # request has committed, so the lookup finds the account
+                    # and takes it first. After a deadlock it may not have
+                    # yet, and some conflicts last, so that retry can fail in
+                    # turn; then the address is reported as conflicting.
+                    # Re-check the inviter's account status inside the transaction.
+                    if not User.objects.filter(pk=inviter.pk, is_active=True).exists():
+                        raise _AddressRefused(
+                            "You do not have permission to invite users. "
+                            "Only Owner or Admin roles can invite."
+                        )
+                    found_user = _locked_account_for_address(
+                        address, org, inviter_id=inviter.pk
+                    )
+                    # As on the Members page, a deactivated account gets no
+                    # invite: it is refused under its account lock, before
+                    # anything is written for the address.
+                    if found_user is not None and found_user.is_deactivated:
+                        raise _AddressRefused(
+                            get_error_message("CANNOT_INVITE_ADDRESS")
+                        )
 
                     # Then the pending invite. One is found whatever the case
                     # of its address, as invite lookups elsewhere match it;
@@ -391,17 +425,34 @@ class InviteUsersTool(BaseTool):
                         target_user = found_user
                         status = "existing"
 
-                        # After the account and the pending invite, its
-                        # membership rows here and then its workspace seats
-                        # here are read locked, so a role change, removal or
-                        # seat change running at the same time waits, or is
-                        # seen, before the levels below are worked out from
-                        # them.
-                        membership_rows = list(
+                        from accounts.services.member_role_service import (
+                            locked_org_level,
+                        )
+
+                        all_locked_memberships = list(
                             OrganizationMembership._base_manager.select_for_update()
-                            .filter(user=target_user, organization=org)
+                            .filter(
+                                user_id__in=[inviter.pk, target_user.pk],
+                                organization=org,
+                            )
                             .order_by("id")
                         )
+                        inviter_level = locked_org_level(
+                            inviter, org, all_locked_memberships
+                        )
+                        if inviter_level < Level.ADMIN or (
+                            is_org_role
+                            and not can_invite_at_level(inviter_level, org_level)
+                        ):
+                            raise _AddressRefused(
+                                "You do not have permission to invite users at this role."
+                            )
+
+                        membership_rows = [
+                            row
+                            for row in all_locked_memberships
+                            if row.user_id == target_user.pk
+                        ]
                         seat_rows = list(
                             WorkspaceMembership._base_manager.select_for_update(
                                 of=("self",)
@@ -409,13 +460,6 @@ class InviteUsersTool(BaseTool):
                             .filter(user=target_user, workspace__organization=org)
                             .order_by("id")
                         )
-
-                        if target_user.is_deactivated:
-                            # As on the Members page, a deactivated account comes
-                            # back only through Reactivate.
-                            raise _AddressRefused(
-                                get_error_message("CANNOT_INVITE_ADDRESS")
-                            )
 
                         # An inactive, not deleted membership row here is either
                         # waiting or removed. It is waiting when an invite for
@@ -554,7 +598,7 @@ class InviteUsersTool(BaseTool):
                     invite.refresh_expiration()
                     if target_user is not None:
                         if target_user.is_active:
-                            invite.accept(target_user)
+                            invite.accept(target_user, restore_removed=True)
                         else:
                             # As a Members page resend does (its invite create
                             # does not refresh the expiry): a fresh expiry

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "rocketreach"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/rocketreach/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Api-Key"
+      secret: true
+      label: "RocketReach API key"
+      help: "API credential from your RocketReach developer settings."
+      helpUrl: "https://rocketreach.co/api/docs/"
+  verify:
+    tool: "list_person_lookups"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://rocketreach.co/api/docs/"
+    format: "openapi-3"
+    sha256: "b10663f3f19f91b7e8037047b5e12aa54862dd4ebca1e50a3297405c4f885d5a"
+    licence: "Vendor API specification at rocketreach.co"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://rocketreach.co/api/docs/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

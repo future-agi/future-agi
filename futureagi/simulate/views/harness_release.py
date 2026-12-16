@@ -15,6 +15,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from accounts.authentication import viewer_denied
+from simulate.constants.harness_environment import FIT_PROGRESS_ID_CHARS
 from simulate.models import HostedHarnessJob
 from simulate.serializers.harness_job import HarnessJobReadSerializer
 from simulate.serializers.harness_release import (
@@ -33,6 +34,7 @@ from simulate.serializers.harness_release import (
     HarnessHostedAgentResponseSerializer,
     HarnessReleaseAgentRequestSerializer,
     HarnessReleaseCustomizeRequestSerializer,
+    HarnessReleaseFitProgressSerializer,
     HarnessReleaseFitRequestSerializer,
     HarnessReleaseFitResponseSerializer,
     HarnessReleaseListResponseSerializer,
@@ -42,7 +44,12 @@ from simulate.services.harness_catalogue import (
     list_catalogue,
     record_catalogue_interest,
 )
-from simulate.services.harness_fit import adaptation_design, release_fit
+from simulate.services.harness_fit import (
+    FitProgress,
+    adaptation_design,
+    fit_progress,
+    release_fit,
+)
 from simulate.services.harness_provider import (
     HostedHarnessProvider,
     request_organization,
@@ -214,21 +221,52 @@ class HarnessReleaseViewSet(viewsets.ViewSet):
         if organization is None:
             return _no_organization()
         data = request.validated_data
+        progress = FitProgress.for_request(
+            organization, data.get("progress_id") or None
+        )
         try:
+            from simulate.services.ready_agent_reading import (
+                ensure_ready_agent_contract,
+            )
+
+            suite = visible_suite(organization, data["suite_id"])
+            version = organization_agent_version(
+                organization,
+                request_workspace(request),
+                data["agent_version_id"],
+                for_adaptation=True,
+            )
+            ensure_ready_agent_contract(version, retry=data.get("retry_reading", False))
             return Response(
                 release_fit(
-                    visible_suite(organization, data["suite_id"]),
-                    organization_agent_version(
-                        organization,
-                        request_workspace(request),
-                        data["agent_version_id"],
-                        for_adaptation=True,
-                    ),
+                    suite,
+                    version,
                     data.get("pairing"),
+                    progress=progress,
                 )
             )
         except HostedHarnessError as exc:
+            progress.failed(exc.message)
             return Response(exc.as_dict(), status=exc.status_code)
+
+    @validated_request(
+        responses={200: HarnessReleaseFitProgressSerializer},
+    )
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path=rf"fit/progress/(?P<progress_id>{FIT_PROGRESS_ID_CHARS})",
+    )
+    def fit_progress(self, request, progress_id=None):
+        """Where a fit asked with this `progress_id` has got, step by step, while it runs: the
+        step under way, how many are finished, and the step that failed and why. Every step is
+        pending until the fit starts."""
+        organization = request_organization(request)
+        if organization is None:
+            return _no_organization()
+        return Response(
+            fit_progress(organization, progress_id) or FitProgress.silent().state()
+        )
 
     @viewer_denied("customize a ready environment")
     @validated_request(
@@ -293,7 +331,9 @@ class HarnessAdaptationViewSet(viewsets.ViewSet):
         if job is None:
             return _adaptation_not_found()
         try:
-            return Response(adaptation_design(job))
+            from simulate.services.harness_failure_attribution import viewer_audience
+
+            return Response(adaptation_design(job, audience=viewer_audience(request)))
         except HostedHarnessError as exc:
             return Response(exc.as_dict(), status=exc.status_code)
 

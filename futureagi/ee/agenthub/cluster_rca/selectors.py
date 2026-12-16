@@ -207,14 +207,15 @@ def list_omega_attributions_for_cluster(
 
 def resolve_cluster_context(cluster_ref: str, project_id: str) -> dict | None:
     """[explicit] Resolve a cluster ref (UUID or CharField label) to
-    ``{uuid, label, project_id}`` or ``None``. ``project_id`` is REQUIRED and
-    enforced on BOTH branches (by id and by label), so a foreign-tenant cluster
-    can't resolve and have the agent adopt that project."""
+    ``{uuid, label, project_id, source, eval_config_id}`` or ``None``.
+    ``project_id`` is REQUIRED and enforced on BOTH branches (by id and by
+    label), so a foreign-tenant cluster can't resolve and have the agent adopt
+    that project."""
     ref = str(cluster_ref)
     qs = (
         _visible_clusters()
         .filter(project_id=project_id)
-        .only("id", "cluster_id", "project_id")
+        .only("id", "cluster_id", "project_id", "source", "eval_config_id")
     )
     try:
         uuid.UUID(ref)
@@ -227,6 +228,8 @@ def resolve_cluster_context(cluster_ref: str, project_id: str) -> dict | None:
         "uuid": str(row.id),
         "label": row.cluster_id,
         "project_id": str(row.project_id),
+        "source": row.source,
+        "eval_config_id": str(row.eval_config_id) if row.eval_config_id else None,
     }
 
 
@@ -518,7 +521,8 @@ def trace_eval_results(project_id: str, trace_uuid: str) -> list[EvalLogger]:
 
 def get_eval_result_for_read(scope_q: Q, eval_uuid: str) -> EvalLogger | None:
     """[transitive] One eval row for ``read(eval_result)`` — the ``scope_q`` is the
-    project guard (membership in this cluster's evidence). ``None`` if absent.
+    project guard (membership in this cluster's evidence on this project's spans,
+    see the agent's _project_eval_scope_q). ``None`` if absent.
     select_related('custom_eval_config')."""
     return (
         EvalLogger.objects.filter(scope_q)

@@ -1,0 +1,59 @@
+schema: "connector-manifest/v1#provider"
+app: "signoz-cloud"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/signoz-cloud/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "SIGNOZ-API-KEY"
+      secret: true
+      label: "SigNoz API key"
+      help: "API credential from your SigNoz developer settings."
+      helpUrl: "https://signoz.io/docs/api/"
+  verify:
+    tool: "list_signoz_rules"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://signoz.io/docs/api/"
+    format: "openapi-3"
+    sha256: "897f94b8376caf23488e144b75b651ce50eb592b55550f651a15fd95a9b48bcb"
+    licence: "Vendor API specification at signoz.io"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://signoz.io/docs/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

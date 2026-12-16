@@ -1,0 +1,32 @@
+schema: "connector-manifest/v1#app"
+id: "octopus-deploy"
+version: "1.0.0"
+name: "Octopus Deploy"
+description: "Orchestrate Octopus Deploy releases, multi-tenant deployments, deployment targets, and runbooks."
+vendor:
+  name: "Octopus Deploy"
+  domains:
+    - "octopus.com"
+    - "octopus.app"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "continuous-delivery"
+  - "release-management"
+  - "devops"
+tags:
+  - "octopus"
+  - "releases"
+  - "runbooks"
+  - "tenants"
+docsUrl: "https://octopus.com/docs/octopus-rest-api"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://octopus.com/docs/octopus-rest-api"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

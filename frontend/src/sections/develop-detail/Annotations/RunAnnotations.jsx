@@ -1,4 +1,5 @@
-import { Box, Drawer, IconButton } from "@mui/material";
+import SideDrawer from "src/components/side-drawer";
+import { Box, IconButton } from "@mui/material";
 import {
   useInfiniteQuery,
   useMutation,
@@ -21,7 +22,6 @@ import { trackEvent, Events } from "src/utils/Mixpanel";
 import { useDevelopDatasetList } from "src/api/develop/develop-detail";
 import logger from "src/utils/logger";
 import { useRunAnnotationsStore } from "../states";
-import { coveredDrawerSx, useDrawerCovered } from "src/hooks/use-drawer-stack";
 
 const RunAnnotationsForm = ({ onClose, setRenderAnnotationTable }) => {
   const { dataset } = useParams();
@@ -382,13 +382,10 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
   const onClose = () => {
     setOpenRunAnnotations(false);
   };
-
-  const covered = useDrawerCovered(openRunAnnotations);
   return (
-    <Drawer
-      anchor="right"
+    <SideDrawer
+      size="md"
       open={openRunAnnotations}
-      sx={coveredDrawerSx(covered)}
       variant="persistent"
       PaperProps={{
         sx: {
@@ -397,7 +394,6 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
           zIndex: 2,
           borderRadius: "8px",
           backgroundColor: "background.paper",
-          width: "640px",
         },
       }}
       ModalProps={{
@@ -416,7 +412,7 @@ const RunAnnotations = ({ setRenderAnnotationTable }) => {
         onClose={onClose}
         setRenderAnnotationTable={setRenderAnnotationTable}
       />
-    </Drawer>
+    </SideDrawer>
   );
 };
 
