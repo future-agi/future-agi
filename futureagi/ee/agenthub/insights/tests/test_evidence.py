@@ -2344,14 +2344,12 @@ class TestMediaFetch:
                 key, project_id=PROJECT, organization_id=ORG
             )
 
-        # Uploads and audio under the organization; recordings under the
-        # project, at every depth a writer uses.
+        # Uploads and audio under the organization; rehosted 5-segment
+        # recordings under the project.
         for key in (
             f"tempcust/{ORG}/0b6f.png",
             f"tempaudio/{ORG}/0b6f.mp3",
             f"call-recordings/{PROJECT}/vapi/call-1/stereo.wav",
-            f"call-recordings/{PROJECT}/call-1/stereo.wav",
-            f"call-recordings/{PROJECT}/stereo.wav",
         ):
             assert in_scope(key), key
         for key in (
@@ -2360,6 +2358,9 @@ class TestMediaFetch:
             "tempcust/0b6f.png",
             f"tempcust/{ORG}",
             f"tempaudio/{OTHER_ORG}/0b6f.mp3",
+            # Unrecognised call-recordings shapes even with the run's project id.
+            f"call-recordings/{PROJECT}/call-1/stereo.wav",
+            f"call-recordings/{PROJECT}/stereo.wav",
             # Another project's recording, at every depth.
             f"call-recordings/{OTHER_PROJECT}/vapi/call-1/stereo.wav",
             f"call-recordings/{OTHER_PROJECT}/call-1/stereo.wav",

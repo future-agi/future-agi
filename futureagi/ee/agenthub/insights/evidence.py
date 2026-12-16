@@ -3492,24 +3492,43 @@ def own_storage_in_scope(
     key = str(object_key or "")
     target_project = str(project_id or "").strip()
     if organization_id is not None:
-        if _uuid_text(target_project) is None:
+        canonical_project = _uuid_text(target_project)
+        if canonical_project is None:
             return False
-        if own_storage_key_in_scope(
-            key, organization_id=organization_id, project_id=target_project
+        if (
+            ".." in key
+            or "%" in key
+            or "\\" in key
+            or "?" in key
+            or "#" in key
+            or "\x00" in key
         ):
-            return True
-        if legacy_call_project_resolver is not None:
-            parts = key.split("/")
-            if (
-                len(parts) == _LEGACY_RECORDING_PARTS
-                and parts[0] == "call-recordings"
-                and all(parts)
-                and _LEGACY_RECORDING_FILENAME.fullmatch(parts[2])
-            ):
-                return _legacy_recording_in_scope(
-                    parts[1], target_project, legacy_call_project_resolver
+            return False
+        parts = key.split("/")
+        if parts[0] == "call-recordings":
+            if not all(parts):
+                return False
+            if len(parts) == _REHOSTED_RECORDING_PARTS:
+                return (
+                    _uuid_text(organization_id) is not None
+                    and parts[1] != _UNKNOWN_PROJECT_SEGMENT
+                    and parts[1] == canonical_project
                 )
-        return False
+            if len(parts) == _LEGACY_RECORDING_PARTS:
+                if not _LEGACY_RECORDING_FILENAME.fullmatch(parts[2]):
+                    return False
+                if (
+                    legacy_call_project_resolver is None
+                    and _uuid_text(organization_id) is None
+                ):
+                    return False
+                return _legacy_recording_in_scope(
+                    parts[1], canonical_project, legacy_call_project_resolver
+                )
+            return False
+        return own_storage_key_in_scope(
+            key, organization_id=organization_id, project_id=canonical_project
+        )
 
     if (
         not target_project
