@@ -24,13 +24,7 @@ export const snippetValues = (lock) => ({
 // Endpoint fact agree.
 
 export const SNIPPETS = {
-  install: () =>
-    [
-      `pip install "agent-learning-kit[trainer-trl] @ git+https://github.com/future-agi/agent-learning-kit.git@dev"`,
-      "",
-      "# After the next agent-learning-kit release:",
-      `# pip install "agent-learning-kit[trainer-trl]"`,
-    ].join("\n"),
+  install: () => `pip install "agent-learning-kit[trainer-trl]>=0.3.9"`,
   // The kit calls prod unless FI_BASE_URL says otherwise.
   keys: ({ apiKey, secretKey }) =>
     [
