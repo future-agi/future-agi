@@ -20,19 +20,25 @@ from rest_framework.test import APIClient, APIRequestFactory
 
 from accounts import api_secrets
 from accounts.authentication import APIKeyAuthentication, LangfuseBasicAuthentication
+from accounts.management.commands.seal_org_api_keys import seal_columns_present
 from accounts.models.user import OrgApiKey
 from accounts.services.org_api_key_secret import (
     ENCRYPTED_SECRET_PREFIX,
     SECRET_HASH_PREFIX,
+    can_seal_secrets,
     decrypt_secret_key,
     encrypt_secret_key,
+    has_api_secret_pepper,
     hash_org_api_secret,
     verify_org_api_secret_hash,
 )
 from agentcc.services.config_push import _inject_fi_credentials
 from integrations.services.credentials import EncryptionKeyNotConfigured
 from mcp_server import mcp_app
-from tfc.management.commands.reconcile_oss_upgrade_data import reconcile_all
+from tfc.management.commands.reconcile_oss_upgrade_data import (
+    reconcile_all,
+    reconcile_org_api_keys,
+)
 from tracer.services.collector_ingest import (
     get_or_create_export_credentials,
     resolve_system_emit_credentials,
@@ -703,3 +709,111 @@ class TestOrgApiKeyBackfillAndRollbackCommand:
         sealed = reconcile_all(phase="post-rollout")
         assert sealed["org_api_keys"]["status"] == "sealed"
         _assert_row_sealed(key.id, legacy_secret)
+
+    def test_local_env_without_pepper_never_derives_secret_key_hash_and_stays_plaintext(
+        self, monkeypatch, user, organization, workspace
+    ):
+        monkeypatch.setenv("ENV_TYPE", "local")
+        with override_settings(
+            ENV_TYPE="local",
+            API_SECRET_PEPPER="",
+            API_SECRET_PEPPERS_RETIRED="",
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+        ):
+            with pytest.raises(api_secrets.ApiSecretConfigError):
+                api_secrets.peppers()
+            assert not has_api_secret_pepper()
+            assert not can_seal_secrets()
+            assert not verify_org_api_secret_hash(GOLDEN_CURRENT_HASH, GOLDEN_SECRET)
+
+            created = OrgApiKey.no_workspace_objects.create(
+                name="local-no-pepper-created",
+                organization=organization,
+                workspace=workspace,
+                user=user,
+                type="user",
+                secret_key=GOLDEN_SECRET,
+            )
+            raw_secret, raw_hash, raw_hint = _raw_secret_row(created.id)
+            assert raw_secret == GOLDEN_SECRET
+            assert not raw_secret.startswith(ENCRYPTED_SECRET_PREFIX)
+            assert raw_hash is None
+            assert raw_hint == api_secrets.secret_hint(GOLDEN_SECRET)
+
+            created.name = "local-no-pepper-saved"
+            created.save()
+            assert _raw_secret_row(created.id) == (
+                GOLDEN_SECRET,
+                None,
+                api_secrets.secret_hint(GOLDEN_SECRET),
+            )
+            _assert_rest_auth_works(created.api_key, GOLDEN_SECRET, user.id)
+            ctx = mcp_app._authenticate_and_set_context(created.api_key, GOLDEN_SECRET)
+            assert ctx is not None and ctx.user.id == user.id
+
+        with override_settings(
+            ENV_TYPE="local",
+            API_SECRET_PEPPER=GOLDEN_PEPPER,
+            API_SECRET_PEPPERS_RETIRED="",
+            INTEGRATION_ENCRYPTION_KEY_EPHEMERAL=False,
+        ):
+            assert has_api_secret_pepper()
+            assert can_seal_secrets()
+            reloaded = OrgApiKey.no_workspace_objects.get(id=created.id)
+            reloaded.save()
+            _, explicit_hash, explicit_hint = _assert_row_sealed(
+                created.id, GOLDEN_SECRET
+            )
+            assert explicit_hash == GOLDEN_CURRENT_HASH
+            assert explicit_hint == api_secrets.secret_hint(GOLDEN_SECRET)
+            _assert_rest_auth_works(created.api_key, GOLDEN_SECRET, user.id)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_reverse_migrate_accounts_0043_skips_reconcile_cleanly_in_all_phase(
+    monkeypatch, user, organization, workspace
+):
+    key = OrgApiKey.no_workspace_objects.create(
+        name="reverse-migrate-key",
+        organization=organization,
+        workspace=workspace,
+        user=user,
+        type="user",
+    )
+    plain = key.secret_key
+    _assert_row_sealed(key.id, plain)
+
+    call_command("seal_org_api_keys", "--reverse")
+    assert _raw_secret_row(key.id)[0] == plain
+
+    monkeypatch.setenv("FI_UPGRADE_RECONCILE_PHASE", "all")
+    monkeypatch.setenv("FI_SKIP_CH25_MIGRATION", "1")
+    try:
+        call_command(
+            "migrate",
+            "accounts",
+            "0043_merge_0041_authtoken_refresh_family_and_0042",
+            verbosity=0,
+        )
+        assert not seal_columns_present()
+        skipped = reconcile_org_api_keys()
+        assert skipped == {
+            "sealed": 0,
+            "updated": 0,
+            "status": "skipped_schema_not_migrated",
+        }
+        with connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT secret_key FROM accounts_orgapikey WHERE id = %s",
+                [key.id],
+            )
+            assert cursor.fetchone()[0] == plain
+    finally:
+        call_command(
+            "migrate",
+            "accounts",
+            "0044_orgapikey_seal_secret_key",
+            verbosity=0,
+        )
+        key.delete()
+        assert seal_columns_present()

@@ -215,6 +215,19 @@ run that was killed (see below) and then stops with exit 0.
 cannot start on the migrated data, restore the backup taken before the
 update. Only the most recent update can be rolled back.
 
+**Before rolling back a release that sealed `OrgApiKey.secret_key` at rest:**
+previous releases compare `secret_key = <plaintext>` in SQL in both Django and
+`fi-collector`. Before running `./bin/update rollback --yes` (or reversing
+`accounts` migration `0044_orgapikey_seal_secret_key`), first stop the new
+release's application, worker and collector writers (for example
+`docker compose stop`) so no new sealed keys or default-phase post-migrate
+`reconcile_oss_upgrade_data` runs reseal rows, then run
+`python manage.py seal_org_api_keys --reverse` while
+`INTEGRATION_ENCRYPTION_KEY` is still present to restore plaintext
+`secret_key` values (and optionally
+`python manage.py migrate accounts 0043_merge_0041_authtoken_refresh_family_and_0042`
+while still on the new image) before rolling back.
+
 ## When something fails
 
 | Exit | Meaning | What to do |

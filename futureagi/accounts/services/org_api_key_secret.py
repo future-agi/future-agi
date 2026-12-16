@@ -298,6 +298,8 @@ def verify_org_api_secret_hash(stored_hash: Any, presented: str) -> bool:
     if not _is_valid_hash_shape(stored_hash):
         _dummy_hmac_work(presented)
         return False
+    if not has_api_secret_pepper():
+        return False
     return api_secrets.verify_secret(stored_hash, "", presented).ok
 
 

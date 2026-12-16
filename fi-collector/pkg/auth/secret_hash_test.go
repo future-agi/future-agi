@@ -2,6 +2,10 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -144,5 +148,172 @@ func TestPGResolverValidateKeyWithSealedAndLegacyRows(t *testing.T) {
 		if err != nil || res != nil {
 			t.Fatalf("state=%v damaged enc:: without hash must fail closed, got (%+v, %v)", state, res, err)
 		}
+	}
+
+	emptyMatcher, err := newSecretMatcher("", "")
+	if err != nil {
+		t.Fatalf("newSecretMatcher empty: %v", err)
+	}
+	for _, state := range []columnState{columnsUnknown, columnsPresent} {
+		resolver := routingResolver(pool, state)
+		resolver.matcher = emptyMatcher
+
+		res, err := resolver.ValidateKey(ctx, legacyAPI, legacyPlain)
+		if err != nil || res == nil || res.OrgID != orgID || res.WorkspaceID != wsID {
+			t.Fatalf("empty pepper state=%v unhashed plaintext ValidateKey = (%+v, %v)", state, res, err)
+		}
+		res, err = resolver.ValidateKey(ctx, sealedAPI, goldenSecret)
+		if err != nil || res != nil {
+			t.Fatalf("empty pepper state=%v hashed row must fail closed, got (%+v, %v)", state, res, err)
+		}
+	}
+}
+
+func TestVerifyOrgApiSecret_LocalNoPepperVsExplicitPepper(t *testing.T) {
+	const localPlain = "local-plain-secret-0123456789abcdef"
+
+	// Unset peppers (ENV_TYPE=local without FI_API_SECRET_PEPPER): Django writes
+	// no secret_key_hash and leaves plaintext, which Go accepts.
+	ok, err := verifyOrgApiSecret("", "", localPlain, "", localPlain)
+	if err != nil || !ok {
+		t.Fatalf("expected unhashed local plaintext with empty peppers to verify, ok=%v err=%v", ok, err)
+	}
+	ok, err = verifyOrgApiSecret("", "", localPlain, "", localPlain+"x")
+	if err != nil || ok {
+		t.Fatalf("expected wrong secret on unhashed local plaintext to fail, ok=%v err=%v", ok, err)
+	}
+	// When the collector has no matching pepper id for a valid hash and the
+	// row still holds unsealed plaintext, fall back to constant-time plaintext
+	// comparison; wrong secrets and sealed enc:: rows still fail closed.
+	ok, err = verifyOrgApiSecret("", "", localPlain, goldenCurrentHash, localPlain)
+	if err != nil || !ok {
+		t.Fatalf("expected unsealed plaintext fallback with empty peppers to verify, ok=%v err=%v", ok, err)
+	}
+	ok, err = verifyOrgApiSecret(goldenRetiredPepper, "", localPlain, goldenCurrentHash, localPlain)
+	if err != nil || !ok {
+		t.Fatalf("expected unsealed plaintext fallback with non-matching pepper id to verify, ok=%v err=%v", ok, err)
+	}
+	ok, err = verifyOrgApiSecret("", "", localPlain, goldenCurrentHash, localPlain+"x")
+	if err != nil || ok {
+		t.Fatalf("expected wrong secret on plaintext fallback to fail, ok=%v err=%v", ok, err)
+	}
+	ok, err = verifyOrgApiSecret("", "", "enc::gAAAAopaque", goldenCurrentHash, goldenSecret)
+	if err != nil || ok {
+		t.Fatalf("expected sealed row with unknown pepper id to fail closed, ok=%v err=%v", ok, err)
+	}
+	// When the collector DOES have a matching pepper id, only the hash verifies
+	// (stale plaintext in secret_key is ignored).
+	ok, err = verifyOrgApiSecret(goldenPepper, "", "stale-plain", goldenCurrentHash, "stale-plain")
+	if err != nil || ok {
+		t.Fatalf("expected matching pepper id to ignore stale plaintext, ok=%v err=%v", ok, err)
+	}
+	// Explicit matching pepper verifies the sealed/hashed row.
+	ok, err = verifyOrgApiSecret(goldenPepper, "", "enc::gAAAAopaque", goldenCurrentHash, goldenSecret)
+	if err != nil || !ok {
+		t.Fatalf("expected explicit matching pepper to verify, ok=%v err=%v", ok, err)
+	}
+}
+
+func findDjangoTestPython(t *testing.T) string {
+	t.Helper()
+	wd, err := os.Getwd() // .../fi-collector/pkg/auth
+	if err != nil {
+		return ""
+	}
+	candidate := filepath.Join(wd, "..", "..", "..", "futureagi", ".venv", "bin", "python")
+	if abs, err := filepath.Abs(candidate); err == nil {
+		if _, err := os.Stat(abs); err == nil {
+			return abs
+		}
+	}
+	return ""
+}
+
+func TestCrossSide_DjangoApiSecretsAndCollectorParity(t *testing.T) {
+	py := findDjangoTestPython(t)
+	if py == "" {
+		t.Skip("futureagi venv python not found — skipping live Python-to-Go parity check")
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	backendDir := filepath.Clean(filepath.Join(wd, "..", "..", "..", "futureagi"))
+
+	const pyScript = `
+import json, os, sys
+from types import SimpleNamespace
+from cryptography.fernet import Fernet
+
+os.environ["DJANGO_SETTINGS_MODULE"] = "tfc.settings.settings"
+os.environ["ENV_TYPE"] = sys.argv[1]
+os.environ["FI_API_SECRET_PEPPER"] = sys.argv[2]
+os.environ["FI_API_SECRET_PEPPERS_RETIRED"] = ""
+os.environ["INTEGRATION_ENCRYPTION_KEY"] = Fernet.generate_key().decode("ascii")
+os.environ["INTEGRATION_ENCRYPTION_KEY_EPHEMERAL"] = "false"
+
+import django
+django.setup()
+from django.conf import settings
+settings.ENV_TYPE = sys.argv[1]
+settings.API_SECRET_PEPPER = sys.argv[2]
+settings.API_SECRET_PEPPERS_RETIRED = ""
+settings.INTEGRATION_ENCRYPTION_KEY_EPHEMERAL = False
+
+from accounts.services.org_api_key_secret import encrypt_secret_key, sync_secret_key_hash_and_hint
+obj = SimpleNamespace(secret_key=sys.argv[3], secret_key_hash=None, secret_key_hint=None)
+sync_secret_key_hash_and_hint(obj)
+stored_secret = encrypt_secret_key(obj.secret_key)
+print("CROSS_SIDE_JSON:" + json.dumps({"secret": stored_secret or "", "hash": obj.secret_key_hash or ""}))
+`
+
+	runPyCase := func(envType, pepper, secret string) (string, string) {
+		t.Helper()
+		cmd := exec.Command(py, "-c", pyScript, envType, pepper, secret)
+		cmd.Dir = backendDir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("python helper (%s, pepper_set=%v) failed: %v\n%s", envType, pepper != "", err, string(out))
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			if payload, ok := strings.CutPrefix(strings.TrimSpace(line), "CROSS_SIDE_JSON:"); ok {
+				var res struct {
+					Secret string `json:"secret"`
+					Hash   string `json:"hash"`
+				}
+				if err := json.Unmarshal([]byte(payload), &res); err != nil {
+					t.Fatalf("decode python json %q: %v", payload, err)
+				}
+				return res.Secret, res.Hash
+			}
+		}
+		t.Fatalf("missing CROSS_SIDE_JSON marker in python output: %q", string(out))
+		return "", ""
+	}
+
+	const crossSecret = "cross-side-secret-value-0123456789abcdef"
+
+	// 1. ENV_TYPE=local without FI_API_SECRET_PEPPER: Django keeps plaintext and
+	// writes no hash, so collector with empty peppers accepts it.
+	localSecret, localHash := runPyCase("local", "", crossSecret)
+	if localSecret != crossSecret || localHash != "" {
+		t.Fatalf("ENV_TYPE=local without pepper must leave plaintext and empty hash, got secret=%q hash=%q", localSecret, localHash)
+	}
+	if ok, err := verifyOrgApiSecret("", "", localSecret, localHash, crossSecret); err != nil || !ok {
+		t.Fatalf("collector empty pepper failed on Django local no-pepper row: ok=%v err=%v", ok, err)
+	}
+
+	// 2. ENV_TYPE=local with explicit FI_API_SECRET_PEPPER: Django seals secret
+	// and writes hmac-sha256$, which collector verifies under the same pepper
+	// and rejects under empty/wrong peppers.
+	sealedSecret, sealedHash := runPyCase("local", goldenPepper, crossSecret)
+	if !strings.HasPrefix(sealedSecret, encryptedSecretPrefix) || !strings.HasPrefix(sealedHash, "hmac-sha256$") {
+		t.Fatalf("ENV_TYPE=local with explicit pepper must seal and hash, got secret=%q hash=%q", sealedSecret, sealedHash)
+	}
+	if ok, err := verifyOrgApiSecret(goldenPepper, "", sealedSecret, sealedHash, crossSecret); err != nil || !ok {
+		t.Fatalf("collector matching pepper failed on Django sealed row: ok=%v err=%v", ok, err)
+	}
+	if ok, err := verifyOrgApiSecret("", "", sealedSecret, sealedHash, crossSecret); err != nil || ok {
+		t.Fatalf("collector empty pepper must fail closed on sealed/hashed row, ok=%v err=%v", ok, err)
 	}
 }

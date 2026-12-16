@@ -24,6 +24,27 @@ from integrations.services.credentials import EncryptionKeyNotConfigured
 DEFAULT_BATCH_SIZE = 500
 
 
+def seal_columns_present(*, using: str = DEFAULT_DB_ALIAS) -> bool:
+    """Return True when migration 0044 columns exist on accounts_orgapikey."""
+    conn = connections[using]
+    table = OrgApiKey._meta.db_table
+    with conn.cursor() as cursor:
+        if table not in conn.introspection.table_names(cursor):
+            return False
+        columns = {
+            col.name for col in conn.introspection.get_table_description(cursor, table)
+        }
+    return {"secret_key", "secret_key_hash", "secret_key_hint"}.issubset(columns)
+
+
+def _require_seal_columns(using: str) -> None:
+    if not seal_columns_present(using=using):
+        raise CommandError(
+            "accounts_orgapikey is missing secret_key_hash/secret_key_hint; "
+            "apply accounts migration 0044_orgapikey_seal_secret_key first."
+        )
+
+
 def _raw_rows_qs(using: str):
     return OrgApiKey._base_manager.using(using).annotate(
         _raw_secret_key=Cast("secret_key", models.TextField())
@@ -268,6 +289,7 @@ class Command(BaseCommand):
         using = options.get("database") or DEFAULT_DB_ALIAS
         batch_size = int(options.get("batch_size") or DEFAULT_BATCH_SIZE)
         if options.get("status") or options.get("dry_run"):
+            _require_seal_columns(using)
             summary = inspect_status(using=using, batch_size=batch_size)
             self.stdout.write(json.dumps(summary, sort_keys=True))
             return
@@ -281,6 +303,7 @@ class Command(BaseCommand):
                         "restore previous INTEGRATION_ENCRYPTION_KEY before rolling back."
                     )
                 return
+            _require_seal_columns(using)
             summary = run_backfill(batch_size=batch_size, using=using)
             self.stdout.write(json.dumps(summary, sort_keys=True))
             if summary["undecryptable"] > 0:

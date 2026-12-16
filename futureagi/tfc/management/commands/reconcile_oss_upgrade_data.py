@@ -382,12 +382,20 @@ def reconcile_org_api_keys(*, using: str = DEFAULT_DB_ALIAS) -> dict[str, Any]:
     from accounts.management.commands.seal_org_api_keys import (
         inspect_status,
         run_backfill,
+        seal_columns_present,
     )
     from accounts.services.org_api_key_secret import (
         has_api_secret_pepper,
         has_persistent_encryption_key,
     )
     from integrations.services.credentials import EncryptionKeyNotConfigured
+
+    if not seal_columns_present(using=using):
+        return {
+            "sealed": 0,
+            "updated": 0,
+            "status": "skipped_schema_not_migrated",
+        }
 
     status_counts = inspect_status(using=using)
     if (

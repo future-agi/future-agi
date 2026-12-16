@@ -136,7 +136,13 @@ func (m *secretMatcher) verify(rowSecret, rowSecretHash, presented string) bool 
 			candidate = make([]byte, len(absentSecretDigest))
 		}
 		match := subtle.ConstantTimeCompare(candidate, target) == 1
-		return match && parsedOK && knownOK && len(key) > 0
+		if parsedOK && knownOK && len(key) > 0 {
+			return match
+		}
+		if parsedOK && !knownOK && rowSecret != "" && !strings.HasPrefix(rowSecret, encryptedSecretPrefix) {
+			return subtle.ConstantTimeCompare([]byte(rowSecret), []byte(presented)) == 1
+		}
+		return false
 	}
 
 	m.dummyVerify(presented)
