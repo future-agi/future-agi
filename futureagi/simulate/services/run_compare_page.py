@@ -11,7 +11,7 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -250,21 +250,39 @@ def _read_compare_facts(
     }
 
 
-def _counts(outcomes: list[str]) -> tuple[int, int]:
-    """``(passed, decided)``: the calls that passed, and those that passed or failed."""
-    passed = outcomes.count("passed")
-    return passed, passed + outcomes.count("failed")
+def _counts(rows: Iterable[dict[str, Any]]) -> tuple[int, int, int]:
+    """Count passed, decided and undecided trials for a scenario's movement."""
+    passed = failed = undecided = 0
+    for row in rows:
+        outcome = row["result_outcome"]
+        if outcome == "passed":
+            passed += 1
+        elif outcome == "failed":
+            failed += 1
+        elif outcome in ("inconclusive", "no_score") or (
+            outcome == "error"
+            and row["result_failure_domain"] not in (None, "", "agent")
+        ):
+            # The receipt's failure domain distinguishes a sealed trial from
+            # an unrun error. A sealed agent failure already reads as failed.
+            undecided += 1
+    return passed, passed + failed, undecided
 
 
-def _movement(baseline: tuple[int, int], candidates: list[tuple[int, int]]) -> str:
+def _movement(
+    baseline: tuple[int, int, int], candidates: list[tuple[int, int, int]]
+) -> str:
     """The row's movement: each candidate's verdict against the baseline.
 
     A side with no passed or failed call has nothing to compare, as before.
     """
+    base_passed, base_decided, base_undecided = baseline
     verdicts = {
-        run_compare.verdict(*candidate, *baseline)[0]
-        for candidate in candidates
-        if candidate[1] and baseline[1]
+        run_compare.verdict(
+            passed, decided, base_passed, base_decided, undecided, base_undecided
+        )[0]
+        for passed, decided, undecided in candidates
+        if decided and base_decided
     }
     worse = run_compare.REGRESSED in verdicts
     better = run_compare.IMPROVED in verdicts
@@ -736,8 +754,13 @@ def build_compare_page(
             for run_id, ids in entry["calls"].items()
         }
         entry["movement"] = _movement(
-            _counts([outcome for _, outcome in outcomes[baseline.id]]),
-            [_counts([outcome for _, outcome in outcomes[one.id]]) for one in judged],
+            _counts(
+                values[baseline.id][call_id] for call_id in entry["calls"][baseline.id]
+            ),
+            [
+                _counts(values[one.id][call_id] for call_id in entry["calls"][one.id])
+                for one in judged
+            ],
         )
         # Outcomes that differ, not trial counts: a rate moved, or a trial
         # ended unlike the baseline's.
