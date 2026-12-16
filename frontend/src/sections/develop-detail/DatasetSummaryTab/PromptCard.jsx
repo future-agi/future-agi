@@ -15,6 +15,12 @@ import PromptCardLoading from "./Loaders/PromptCardLoading";
 import { scopeParams, validateSummaryResponse } from "./summaryApi";
 import SummaryReadError from "./SummaryReadError";
 
+const isMissingSummaryMetric = (raw) =>
+  raw === null ||
+  raw === undefined ||
+  raw === "" ||
+  (typeof raw === "number" && !Number.isFinite(raw));
+
 const headerData = [
   {
     id: "1",
@@ -159,22 +165,20 @@ const PromptCard = ({
                     fontWeight={"fontWeightSemiBold"}
                   >
                     {(() => {
-                      const primary = data?.[item?.valueKey];
+                      const raw = data?.[item?.valueKey];
                       const usingLegacy =
-                        primary == null && Boolean(item?.legacyValueKey);
-                      const raw = usingLegacy
-                        ? data?.[item.legacyValueKey]
-                        : primary;
-                      const isMissing =
-                        raw === null ||
-                        raw === undefined ||
-                        raw === "" ||
-                        (typeof raw === "number" && !Number.isFinite(raw));
-                      if (isMissing) return "unknown";
-                      const unit = usingLegacy
-                        ? item.legacyUnit ?? item.unit
-                        : item.unit;
-                      return unit === "$" ? `$${raw}` : `${raw}${unit || ""}`;
+                        raw == null && Boolean(item?.legacyValueKey);
+                      if (usingLegacy) {
+                        const legacyRaw = data?.[item.legacyValueKey];
+                        if (isMissingSummaryMetric(legacyRaw)) return "unknown";
+                        const legacyUnit = item.legacyUnit ?? item.unit;
+                        return legacyUnit === "$"
+                          ? `$${legacyRaw}`
+                          : `${legacyRaw}${legacyUnit || ""}`;
+                      }
+                      const isMissing = isMissingSummaryMetric(raw);
+                      if (!isMissing && item.unit === "$") return `$${raw}`;
+                      return isMissing ? "unknown" : `${raw}${item.unit || ""}`;
                     })()}
                   </Typography>
                 </Box>

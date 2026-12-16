@@ -4,11 +4,15 @@ import React, { useState } from "react";
 import Iconify from "src/components/iconify";
 import PropTypes from "prop-types";
 import { useExecuteCodeStore } from "../../states";
-import {
-  RIGHT_DRAWER_CONTENT_FITS_PHONE,
-  rightDrawerLayer,
-} from "src/utils/drawerLayer";
 import { CODE_COLUMNS_DISABLED_REASON } from "./codeDisabled";
+
+const RIGHT_DRAWER_CONTENT_FITS_PHONE = {
+  "& .MuiDrawer-paper": {
+    maxWidth: { xs: "100vw", sm: "none" },
+    borderLeftWidth: { xs: 0, sm: "1px" },
+  },
+};
+
 // the capability contract: custom Python code is turned off. However this panel is opened
 // (the column menu, the Add column picker, a Conditional Node branch, or the
 // store set directly), it shows the reason and sends nothing: no config read,
@@ -81,7 +85,7 @@ const ExecuteCode = () => {
           height: "100vh",
           position: "fixed",
           // Below md above the app's top bar, so the title and Close show.
-          zIndex: (theme) => rightDrawerLayer(theme, 2),
+          zIndex: (theme) => ({ xs: theme.zIndex.appBar + 2, md: 2 }),
           borderRadius: "8px",
           backgroundColor: "background.paper",
         },
