@@ -785,8 +785,9 @@ class SetupCliTests(unittest.TestCase):
             root = Path(temp).resolve()
             (root / '.env').write_text('FUTURE_AGI_VERSION=latest\n')
             (root / 'docker-compose.yml').write_text('services: {}\n')
-            # A local manifest source: setup's signed-update probe reads only the GitHub release list.
-            (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=manifest.json\n')
+            # A self-hosted release origin (setup accepts only that or the GitHub latest-release URL): the
+            # signed-update probe reads only the GitHub release list, so this run makes no network request.
+            (root / 'update.conf').write_text('FUTURE_AGI_UPDATE_MANIFEST_URL=https://updates.example.invalid\n')
             binpath = root / 'bin'
             binpath.mkdir()
             for name, source in (('bash', '/bin/bash'), ('dirname', '/usr/bin/dirname')):
