@@ -87,7 +87,7 @@ def _strip_glued_own_bucket_hosts(text: str, buckets: tuple[str, ...]) -> str:
 
 
 def is_withheld_judge_media_reference(
-    url: str,
+    url: Any,
     *,
     own_storage_predicate: Callable[[str], bool] | None = None,
 ) -> bool:

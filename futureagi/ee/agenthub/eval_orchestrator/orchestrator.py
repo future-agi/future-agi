@@ -1732,7 +1732,7 @@ Respond with ONLY the JSON object, no markdown fences."""
             withhold_judge_text_references,
         )
 
-        content: list = []
+        content: list[dict[str, Any]] = []
 
         for i, item in enumerate(media, 1):
             media_type = item.get("type", "")
@@ -1741,6 +1741,7 @@ Respond with ONLY the JSON object, no markdown fences."""
                 continue
 
             withheld = is_withheld_judge_media_reference(url)
+            block: dict[str, Any]
             if media_type == "image":
                 block = (
                     {"type": "text", "text": WITHHELD_REFERENCE_PLACEHOLDER}
