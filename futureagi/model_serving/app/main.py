@@ -4,6 +4,7 @@ import time
 from contextlib import asynccontextmanager
 
 import structlog
+
 from app.utils.auth import (
     configured_api_token,
     is_authorized_bearer,
