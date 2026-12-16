@@ -47,6 +47,7 @@ import {
   LATENCIES,
   OUTCOMES,
   RANGES,
+  activeFilterCount,
   billingLabel,
   callOutcomeOf,
   formatMicros,
@@ -202,8 +203,15 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   const [searchParams] = useSearchParams();
   // Below 640px the rows are stacked cards and the filters fold away.
   const cards = useCardLayout();
+  const urlRangeRaw = searchParams.get("range") || "";
+  const urlRange = RANGES.some((r) => r.value === urlRangeRaw) ? urlRangeRaw : "";
+  const urlScopeRaw = searchParams.get("scope") || "";
+  const urlScope =
+    urlScopeRaw === "personal" || urlScopeRaw === "workspace" ? urlScopeRaw : "";
   const [filters, setFilters] = useState(() => ({
     ...EMPTY_FILTERS,
+    ...(urlRange ? { range: urlRange } : {}),
+    scope: urlScope,
     serverId: searchParams.get("server") || "",
     runId: searchParams.get("run") || "",
     connectorId: searchParams.get("connector_id") || "",
@@ -215,21 +223,26 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   const urlApiKeyId = searchParams.get("api_key_id") || "";
   useEffect(() => {
     setFilters((prev) => {
+      const nextRange = urlRange || prev.range;
       if (
         prev.connectorId === urlConnectorId &&
         prev.userId === urlUserId &&
-        prev.apiKeyId === urlApiKeyId
+        prev.apiKeyId === urlApiKeyId &&
+        prev.range === nextRange &&
+        prev.scope === urlScope
       ) {
         return prev;
       }
       return {
         ...prev,
+        range: nextRange,
+        scope: urlScope,
         connectorId: urlConnectorId,
         userId: urlUserId,
         apiKeyId: urlApiKeyId,
       };
     });
-  }, [urlConnectorId, urlUserId, urlApiKeyId]);
+  }, [urlConnectorId, urlUserId, urlApiKeyId, urlRange, urlScope]);
   // One anchor for the displayed query and its export; pagination keeps it.
   const [timeAnchor, setTimeAnchor] = useState(() => new Date());
   // A link may open one stored call (?call=<id>, from an approval card).
@@ -454,18 +467,17 @@ function EnabledToolCallsTab({ gatewayId, download }) {
   };
 
   const filtered = hasFilters(filters);
-  const activeFilters = Object.entries(filters).filter(
-    ([key, value]) => value && !(key === "range" && value === "all"),
-  ).length;
+  const activeFilters = activeFilterCount(filters);
   const moreActive = [
     "runId",
     "agentId",
     "apiKeyId",
+    "scope",
     "userId",
     "connectorId",
     "billingMode",
     "minLatency",
-  ].filter((key) => filters[key]).length;
+  ].filter((key) => filters[key] && !(key === "scope" && filters[key] === "all")).length;
   const open = rows.find((row) => row.id === openId) || null;
 
   let body;
@@ -643,6 +655,17 @@ function EnabledToolCallsTab({ gatewayId, download }) {
                 }))}
                 allLabel="All billing modes"
                 minWidth={160}
+              />
+              <FilterSelect
+                label="Scope"
+                value={filters.scope}
+                onChange={setFilter("scope")}
+                options={[
+                  { value: "personal", label: "Personal" },
+                  { value: "workspace", label: "Workspace" },
+                ]}
+                allLabel="All scopes"
+                minWidth={140}
               />
               <FilterSelect
                 label="Latency"

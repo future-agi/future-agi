@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import PropTypes from "prop-types";
 import { useSearchParams } from "react-router-dom";
 import Alert from "@mui/material/Alert";
@@ -152,7 +152,7 @@ function ScopePill({ scope }) {
 
 ScopePill.propTypes = { scope: PropTypes.string };
 
-function ByConnectorTable({ apps, onViewCallLogs }) {
+function ByConnectorTable({ apps, range, scope, onViewCallLogs }) {
   return (
     <TableContainer sx={{ overflowX: "auto" }} data-testid="mcp-analytics-top-apps">
       <Table size="small" sx={{ minWidth: 720 }}>
@@ -181,7 +181,8 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
             apps.map((app) => {
               const id = app.connector_id || app.id;
               const name = app.name || app.connector_name || id;
-              const href = buildMcpCallLogsHref({ connectorId: id });
+              const target = { connectorId: id, range, scope };
+              const href = buildMcpCallLogsHref(target);
               return (
                 <TableRow key={id} hover data-testid={`mcp-analytics-app-row-${id}`}>
                   <TableCell>
@@ -236,7 +237,7 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
                       onClick={(event) => {
                         if (onViewCallLogs) {
                           event.preventDefault();
-                          onViewCallLogs({ connectorId: id });
+                          onViewCallLogs(target);
                         }
                       }}
                       data-testid={`mcp-analytics-view-logs-connector-${id}`}
@@ -256,10 +257,12 @@ function ByConnectorTable({ apps, onViewCallLogs }) {
 
 ByConnectorTable.propTypes = {
   apps: PropTypes.arrayOf(PropTypes.object).isRequired,
+  range: PropTypes.string,
+  scope: PropTypes.string,
   onViewCallLogs: PropTypes.func,
 };
 
-function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
+function ActorAttributionTable({ rows, kind, connectorId, range, scope, onViewCallLogs }) {
   const labelHeader = kind === "user" ? "User" : "API Key";
 
   return (
@@ -308,6 +311,8 @@ function ActorAttributionTable({ rows, kind, connectorId, onViewCallLogs }) {
                 connectorId: connectorId || row.top_connector_id || undefined,
                 userId: kind === "user" ? row.user_id || row.id : undefined,
                 apiKeyId: kind === "api_key" ? row.api_key_id || row.id : undefined,
+                range,
+                scope,
               };
               const href = buildMcpCallLogsHref(filterTarget);
 
@@ -384,10 +389,12 @@ ActorAttributionTable.propTypes = {
   rows: PropTypes.arrayOf(PropTypes.object).isRequired,
   kind: PropTypes.oneOf(["user", "api_key"]).isRequired,
   connectorId: PropTypes.string,
+  range: PropTypes.string,
+  scope: PropTypes.string,
   onViewCallLogs: PropTypes.func,
 };
 
-function RecentCallsTable({ calls, onViewCallLogs }) {
+function RecentCallsTable({ calls, range, scope, onViewCallLogs }) {
   return (
     <TableContainer sx={{ overflowX: "auto" }} data-testid="mcp-analytics-table-recent">
       <Table size="small" sx={{ minWidth: 720 }}>
@@ -419,6 +426,8 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
               const target = {
                 connectorId: call.connector_id || call.server_id || undefined,
                 callId: call.id || undefined,
+                range,
+                scope,
               };
               const href = buildMcpCallLogsHref(target);
               return (
@@ -492,8 +501,29 @@ function RecentCallsTable({ calls, onViewCallLogs }) {
 
 RecentCallsTable.propTypes = {
   calls: PropTypes.arrayOf(PropTypes.object).isRequired,
+  range: PropTypes.string,
+  scope: PropTypes.string,
   onViewCallLogs: PropTypes.func,
 };
+
+const VALID_RANGE_IDS = new Set(MCP_ANALYTICS_RANGES.map((r) => r.id));
+const VALID_SCOPE_IDS = new Set(MCP_ANALYTICS_SCOPES.map((s) => s.id));
+const VALID_BREAKDOWNS = new Set(["connector", "user", "api_key", "recent"]);
+
+function readAnalyticsRange(sp) {
+  const v = sp.get("range");
+  return v && VALID_RANGE_IDS.has(v) ? v : "7d";
+}
+
+function readAnalyticsScope(sp) {
+  const v = sp.get("scope");
+  return v && VALID_SCOPE_IDS.has(v) ? v : "all";
+}
+
+function readAnalyticsBreakdown(sp) {
+  const v = sp.get("breakdown");
+  return v && VALID_BREAKDOWNS.has(v) ? v : "connector";
+}
 
 export default function McpAnalyticsDashboard({
   gatewayId,
@@ -502,9 +532,60 @@ export default function McpAnalyticsDashboard({
   onViewCallLogs,
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const [range, setRange] = useState("7d");
-  const [scope, setScope] = useState("all");
-  const [subTab, setSubTab] = useState("connector");
+  const [range, setRangeState] = useState(() => readAnalyticsRange(searchParams));
+  const [scope, setScopeState] = useState(() => readAnalyticsScope(searchParams));
+  const [subTab, setSubTabState] = useState(() => readAnalyticsBreakdown(searchParams));
+
+  useEffect(() => {
+    const nextRange = readAnalyticsRange(searchParams);
+    const nextScope = readAnalyticsScope(searchParams);
+    const nextTab = readAnalyticsBreakdown(searchParams);
+    setRangeState((prev) => (prev === nextRange ? prev : nextRange));
+    setScopeState((prev) => (prev === nextScope ? prev : nextScope));
+    setSubTabState((prev) => (prev === nextTab ? prev : nextTab));
+  }, [searchParams]);
+
+  const setRange = (nextRange) => {
+    const resolved = VALID_RANGE_IDS.has(nextRange) ? nextRange : "7d";
+    setRangeState(resolved);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (resolved && resolved !== "7d") next.set("range", resolved);
+        else next.delete("range");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const setScope = (nextScope) => {
+    const resolved = VALID_SCOPE_IDS.has(nextScope) ? nextScope : "all";
+    setScopeState(resolved);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (resolved && resolved !== "all") next.set("scope", resolved);
+        else next.delete("scope");
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  const setSubTab = (nextTab) => {
+    const resolved = VALID_BREAKDOWNS.has(nextTab) ? nextTab : "connector";
+    setSubTabState(resolved);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (resolved && resolved !== "connector") next.set("breakdown", resolved);
+        else next.delete("breakdown");
+        return next;
+      },
+      { replace: true },
+    );
+  };
 
   const connectorId =
     connectorIdProp !== undefined
@@ -620,11 +701,19 @@ export default function McpAnalyticsDashboard({
             size="small"
             variant="outlined"
             component={RouterLink}
-            href={buildMcpCallLogsHref({ connectorId: connectorId || undefined })}
+            href={buildMcpCallLogsHref({
+              connectorId: connectorId || undefined,
+              range,
+              scope,
+            })}
             onClick={(event) => {
               if (onViewCallLogs) {
                 event.preventDefault();
-                onViewCallLogs({ connectorId: connectorId || undefined });
+                onViewCallLogs({
+                  connectorId: connectorId || undefined,
+                  range,
+                  scope,
+                });
               }
             }}
             endIcon={<Iconify icon="solar:arrow-right-linear" width={15} />}
@@ -743,6 +832,8 @@ export default function McpAnalyticsDashboard({
               {subTab === "connector" && (
                 <ByConnectorTable
                   apps={data.apps || []}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
@@ -751,6 +842,8 @@ export default function McpAnalyticsDashboard({
                   kind="user"
                   rows={data.by_user || []}
                   connectorId={connectorId}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
@@ -759,12 +852,16 @@ export default function McpAnalyticsDashboard({
                   kind="api_key"
                   rows={data.by_api_key || []}
                   connectorId={connectorId}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}
               {subTab === "recent" && (
                 <RecentCallsTable
                   calls={data.recent_calls || []}
+                  range={range}
+                  scope={scope}
                   onViewCallLogs={onViewCallLogs}
                 />
               )}

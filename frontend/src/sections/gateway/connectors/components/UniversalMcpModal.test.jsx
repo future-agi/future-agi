@@ -72,9 +72,25 @@ describe("UniversalMcpModal", () => {
     );
 
     fireEvent.click(screen.getByTestId("universal-mcp-client-vscode"));
-    expect(screen.getByTestId("universal-mcp-snippet")).toHaveTextContent(
-      ".vscode/mcp.json",
-    );
+    const vscodeSnippet = screen.getByTestId("universal-mcp-snippet").textContent;
+    expect(vscodeSnippet).toContain(".vscode/mcp.json");
+    const parsedVscode = JSON.parse(vscodeSnippet.replace(/^\/\/[^\n]*\n/, ""));
+    expect(parsedVscode.inputs).toEqual([
+      expect.objectContaining({
+        id: "agentccApiKey",
+        type: "promptString",
+        password: true,
+      }),
+    ]);
+    expect(
+      parsedVscode.servers["future-agi-workspace"].headers.Authorization,
+    ).toBe("Bearer ${input:agentccApiKey}");
+
+    fireEvent.click(screen.getByTestId("universal-mcp-client-codex"));
+    const codexSnippet = screen.getByTestId("universal-mcp-snippet").textContent;
+    expect(codexSnippet).toContain("~/.codex/config.toml");
+    expect(codexSnippet).toContain("[mcp_servers.future-agi-workspace]");
+    expect(codexSnippet).toContain('bearer_token_env_var = "AGENTCC_API_KEY"');
   });
 
   it("unwraps snippetBaseUrl objects without rendering [object Object]", () => {

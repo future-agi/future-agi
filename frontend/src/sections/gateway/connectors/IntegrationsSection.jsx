@@ -580,6 +580,13 @@ export default function IntegrationsSection() {
     const explicitHub = params.get("hub");
     const explicitSub = params.get("sub") || "";
     if (explicitHub && HUB_TABS.some((t) => t.id === explicitHub)) {
+      if (
+        explicitHub === "calls" &&
+        !explicitSub &&
+        (params.has("call") || params.has("server") || params.has("run"))
+      ) {
+        return { hub: explicitHub, sub: "log" };
+      }
       return { hub: explicitHub, sub: explicitSub };
     }
     const legacyTab = params.get("tab");
@@ -601,11 +608,12 @@ export default function IntegrationsSection() {
       searchParams.has("hub") ||
       searchParams.has("tab") ||
       searchParams.has("slack") ||
-      searchParams.has("github")
+      searchParams.has("github") ||
+      action === "POP"
     ) {
       setHubState(fromParams);
     }
-  }, [searchParams, resolveHubFromSearch]);
+  }, [action, searchParams, resolveHubFromSearch]);
 
   const selectHub = useCallback(
     (nextHub, nextSub = "") => {
@@ -617,10 +625,19 @@ export default function IntegrationsSection() {
             ? "overview"
             : nextHub === "security"
               ? "guardrails"
-              : "");
+              : nextHub === "calls"
+                ? "analytics"
+                : "");
+      const pushForCallsSwitch =
+        nextHub === "calls" &&
+        activeHub === "calls" &&
+        resolvedSub !== (activeSub || "analytics");
       setHubState({ hub: nextHub, sub: resolvedSub });
       const params = new URLSearchParams(searchParams);
       params.delete("tab");
+      if (nextHub === "calls" && resolvedSub === "log") {
+        params.delete("breakdown");
+      }
       if (nextHub === "connectors" && resolvedSub === "marketplace") {
         params.delete("hub");
         params.delete("sub");
@@ -631,10 +648,18 @@ export default function IntegrationsSection() {
       }
       navigate(
         { pathname: location.pathname, search: params.toString(), hash: location.hash },
-        { replace: true, state: location.state },
+        { replace: !pushForCallsSwitch, state: location.state },
       );
     },
-    [navigate, searchParams, location.pathname, location.hash, location.state],
+    [
+      activeHub,
+      activeSub,
+      navigate,
+      searchParams,
+      location.pathname,
+      location.hash,
+      location.state,
+    ],
   );
 
   const openConnectorUsage = useCallback(
@@ -659,10 +684,11 @@ export default function IntegrationsSection() {
   );
 
   const openConnectorCallLogs = useCallback(
-    ({ connectorId, userId, apiKeyId, callId } = {}) => {
+    ({ connectorId, userId, apiKeyId, callId, range, scope } = {}) => {
       setHubState({ hub: "calls", sub: "log" });
       const params = new URLSearchParams(searchParams);
       params.delete("tab");
+      params.delete("breakdown");
       params.delete(APP_PARAM);
       params.set("hub", "calls");
       params.set("sub", "log");
@@ -674,6 +700,10 @@ export default function IntegrationsSection() {
       else params.delete("api_key_id");
       if (callId) params.set("call", String(callId));
       else params.delete("call");
+      if (range) params.set("range", String(range));
+      else params.delete("range");
+      if (scope && scope !== "all") params.set("scope", String(scope));
+      else params.delete("scope");
       navigate(
         { pathname: location.pathname, search: params.toString(), hash: location.hash },
         { replace: false, state: location.state },

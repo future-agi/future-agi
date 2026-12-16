@@ -127,6 +127,7 @@ import { RouterLink } from "src/routes/components";
 import { paths } from "src/routes/paths";
 import Iconify from "src/components/iconify";
 import DisconnectLosses from "./DisconnectLosses";
+import { useAffectedVirtualServerBundles } from "../hooks/useVirtualServerFate";
 import RemovalHoldNotice from "./RemovalHoldNotice";
 import {
   clearRemovalHold,
@@ -1590,6 +1591,11 @@ export default function AppDetailDrawer({
     ownRead,
     oauthSetup: oauthSetup.isError ? null : oauthSetup.data,
   });
+  const affectedBundles = useAffectedVirtualServerBundles(app, {
+    gatewayId,
+    enabled: Boolean(app && canManage && removalAction),
+    serverIds: removalAction?.serverIds,
+  });
   const reviewSignature = JSON.stringify(removalAction);
   const beginReview = () => {
     review.current = {
@@ -2675,6 +2681,8 @@ export default function AppDetailDrawer({
           open={Boolean(reviewed)}
           app={app}
           action={review.current?.action || removalAction}
+          gatewayId={gatewayId}
+          affectedBundles={affectedBundles}
           onClose={() => setConfirming(false)}
           onConfirm={disconnect}
         />

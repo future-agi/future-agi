@@ -580,9 +580,18 @@ function McpUnifiedHubRedirect() {
   const params = new URLSearchParams(search);
   const slug = String(pathTab || params.get("tab") || "overview").toLowerCase();
   const target = MCP_SLUG_TO_HUB[slug] || { hub: "mcp", sub: "overview" };
+  const requestedSub = params.get("sub");
+  const openCallsLog =
+    target.hub === "calls" &&
+    !target.sub &&
+    (requestedSub === "log" ||
+      params.has("call") ||
+      params.has("server") ||
+      params.has("run"));
+  const resolvedSub = openCallsLog ? "log" : target.sub;
   params.delete("tab");
   params.set("hub", target.hub);
-  if (target.sub) params.set("sub", target.sub);
+  if (resolvedSub) params.set("sub", resolvedSub);
   else params.delete("sub");
   return (
     <Navigate
