@@ -5,6 +5,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import AddPoolAccountDialog from "../AddPoolAccountDialog";
+import {
+  OAUTH_SUBSCRIPTION_PROVIDERS,
+  OFFICIAL_16_PROVIDERS,
+  isSupportedOmegaCliLoginCommand,
+} from "../providerBrands";
 
 const { mockPost } = vi.hoisted(() => ({
   mockPost: vi.fn(),
@@ -68,29 +73,34 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     expect(screen.queryByTestId("pool-api-key-input")).toBeNull();
   });
 
-  it("expands Terminal / CLI section with omega login command and submits CLI OAuth token", async () => {
-    renderDialog({ initialProvider: "openai" });
-    fireEvent.click(screen.getByTestId("toggle-cli-connect-btn"));
-    expect(screen.getByTestId("pool-cli-command")).toHaveTextContent(
-      "omega login codex",
-    );
+  it("hides Connect via Terminal / CLI when a provider has no supported CLI subscription handoff (OME-1519)", () => {
+    for (const providerId of ["openai", "google", "github", "devin", "meta", "custom"]) {
+      const view = renderDialog({ initialProvider: providerId });
+      expect(screen.queryByTestId("toggle-cli-connect-btn")).toBeNull();
+      expect(screen.queryByTestId("pool-cli-command")).toBeNull();
+      view.unmount();
+    }
+  });
 
-    fireEvent.change(screen.getByTestId("pool-oauth-access-token-input"), {
-      target: { value: "oa_setup_token_secret_123" },
-    });
-    fireEvent.click(screen.getByTestId("pool-submit-cli-token-btn"));
-
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalledWith(
-        "/agentcc/account-pools",
-        expect.objectContaining({
-          provider: "openai",
-          auth_type: "oauth",
-          oauth_access_token: "oa_setup_token_secret_123",
-        }),
-        expect.any(Object),
-      );
-    });
+  it("ensures every defined cliCommand across providerBrands maps to a supported Omega CLI vendor and flag set (OME-1519)", () => {
+    const allProviders = [
+      ...OFFICIAL_16_PROVIDERS,
+      ...OAUTH_SUBSCRIPTION_PROVIDERS,
+    ];
+    for (const provider of allProviders) {
+      if (provider.cliCommand != null) {
+        expect(
+          isSupportedOmegaCliLoginCommand(provider.cliCommand),
+          `${provider.id}: ${provider.cliCommand}`,
+        ).toBe(true);
+        expect(provider.cliCommand).not.toContain("--gateway");
+      }
+    }
+    expect(isSupportedOmegaCliLoginCommand("omega login google --gateway https://gw.example")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login github")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login devin")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login meta")).toBe(false);
+    expect(isSupportedOmegaCliLoginCommand("omega login google --oauth")).toBe(true);
   });
 
   it("saves Custom OAuth Client via /agentcc/account-pools/oauth/client-config and resets on provider switch", async () => {

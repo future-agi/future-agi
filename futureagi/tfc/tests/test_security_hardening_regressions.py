@@ -397,6 +397,8 @@ def test_monitor_delivery_credentials_encrypt_decrypt_and_mask():
             "id": "m1",
             "slack_webhook_url": secret,
             "webhook_url": "https://example.com/hook/tok-abcdef",
+            "pagerduty_routing_key": "pd-routing-key-secret-1234",
+            "dynatrace_api_token": "dt0c01.PUB.SECRETTOKEN9876",
         },
     ):
         rep = ser.to_representation(SimpleNamespace(id="m1"))
@@ -404,6 +406,10 @@ def test_monitor_delivery_credentials_encrypt_decrypt_and_mask():
     assert "SECRETVALUE" not in rep["slack_webhook_url"]
     assert "****" in rep["webhook_url"]
     assert "tok-abcdef" not in rep["webhook_url"]
+    assert "****" in rep["pagerduty_routing_key"]
+    assert "pd-routing-key-secret" not in rep["pagerduty_routing_key"]
+    assert "****" in rep["dynatrace_api_token"]
+    assert "SECRETTOKEN" not in rep["dynatrace_api_token"]
 
 
 # ---------------------------------------------------------------------------

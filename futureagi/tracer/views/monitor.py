@@ -826,6 +826,9 @@ class UserAlertMonitorView(BaseModelViewSetMixinWithUserOrg, ModelViewSet):
             slack_webhook_url=monitor.slack_webhook_url,
             slack_notes=monitor.slack_notes,
             webhook_url=monitor.webhook_url,
+            pagerduty_routing_key=monitor.pagerduty_routing_key,
+            dynatrace_environment_url=monitor.dynatrace_environment_url,
+            dynatrace_api_token=monitor.dynatrace_api_token,
             is_mute=False,
             filters=monitor.filters,
             logs=[

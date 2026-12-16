@@ -169,9 +169,9 @@ export default function AddPoolAccountDialog({
       (typeof window !== "undefined" ? window.location.origin : ""),
   ).replace(/\/+$/, "");
   const callbackUri = `${apiBase}/agentcc/account-pools/oauth/callback`;
-  const cliCommand =
-    selectedProviderMeta.cliCommand ||
-    `omega login ${selectedProviderMeta.id}`;
+  // Never fabricate `omega login <id>` when a provider has no supported CLI
+  // subscription-token handoff (OME-1519).
+  const cliCommand = selectedProviderMeta.cliCommand || null;
 
   const resetAndClose = () => {
     setErrorMsg("");
@@ -249,7 +249,7 @@ export default function AddPoolAccountDialog({
         setOauthSession(null);
         setShowClientConfig(true);
         setErrorMsg(
-          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below${cliCommand ? " or connect via Terminal / CLI" : ""}.`,
         );
         return;
       }
@@ -279,7 +279,7 @@ export default function AddPoolAccountDialog({
       setErrorMsg(
         extractPoolError(
           err,
-          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below or connect via Terminal / CLI.`,
+          `No workspace OAuth Client ID is configured for ${selectedProviderMeta.shortName} yet — add a Custom OAuth Client below${cliCommand ? " or connect via Terminal / CLI" : ""}.`,
         ),
       );
     }
@@ -677,7 +677,8 @@ export default function AddPoolAccountDialog({
 
           {/* Quiet Collapsible Secondary Options */}
           <Stack spacing={1}>
-            {/* Connect via Terminal / CLI */}
+            {/* Connect via Terminal / CLI (shown only when the provider has a supported CLI subscription handoff) */}
+            {cliCommand && (
             <Box
               sx={{
                 borderRadius: "8px",
@@ -801,6 +802,7 @@ export default function AddPoolAccountDialog({
                 </Stack>
               </Collapse>
             </Box>
+            )}
 
             {/* Custom OAuth Client */}
             <Box
