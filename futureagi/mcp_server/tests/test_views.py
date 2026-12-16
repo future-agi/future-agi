@@ -95,6 +95,26 @@ class TestMCPToolCallView:
         assert records.count() == 1
         assert records.first().response_status == "success"
 
+    def test_tool_call_keeps_a_search_phrase_out_of_usage_records(
+        self, auth_client, user, workspace
+    ):
+        phrase = "synthetic-stdio-search-phrase"
+        auth_client.post(
+            "/mcp/internal/tool-call/",
+            {
+                "tool_name": "list_skills",
+                "params": {"content_search": phrase, "page_size": 5},
+            },
+            format="json",
+        )
+
+        (record,) = MCPUsageRecord.objects.filter(tool_name="list_skills")
+        assert record.request_params == {
+            "content_search": "[Filtered]",
+            "page_size": 5,
+        }
+        assert phrase not in record.error_message
+
     def test_tool_call_list_datasets(self, auth_client):
         response = auth_client.post(
             "/mcp/internal/tool-call/",
