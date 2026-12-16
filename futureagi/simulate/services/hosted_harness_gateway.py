@@ -13295,9 +13295,35 @@ class HostedHarnessGateway:
                         removed = locked_inputs.pop(open_qid, None)
                         locked_meta["build_inputs"] = locked_inputs
                         if isinstance(removed, Mapping) and removed.get(
-                            "secret_ref_alias"
+                            "agent_version_id"
                         ):
-                            locked_meta.pop("pending_agent_version_id", None)
+                            remaining_ids = [
+                                str(entry["agent_version_id"])
+                                for entry in locked_inputs.values()
+                                if isinstance(entry, Mapping)
+                                and entry.get("agent_version_id")
+                            ]
+                            if not remaining_ids:
+                                locked_meta.pop("pending_agent_version_id", None)
+                            elif len(remaining_ids) == 1:
+                                locked_meta["pending_agent_version_id"] = remaining_ids[
+                                    0
+                                ]
+                            else:
+                                from simulate.models import AgentVersion
+
+                                latest_id = (
+                                    AgentVersion.no_workspace_objects.filter(
+                                        id__in=remaining_ids,
+                                        organization_id=locked.organization_id,
+                                    )
+                                    .order_by("-version_number", "-created_at")
+                                    .values_list("id", flat=True)
+                                    .first()
+                                )
+                                locked_meta["pending_agent_version_id"] = (
+                                    str(latest_id) if latest_id else remaining_ids[-1]
+                                )
                         locked.payload = {
                             **(locked.payload or {}),
                             "metadata": locked_meta,

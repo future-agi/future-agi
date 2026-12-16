@@ -1522,6 +1522,82 @@ class TestProviderConfigFailures:
 
         assert verdict.attribution == Attribution.PLATFORM_INTERNAL
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            (
+                "failed real-runtime validation: Error code: 40<redacted> - "
+                "{'error': {'message': 'Incorrect API key provided: sk-proj-***.', "
+                "'type': 'invalid_request_error', 'code': 'invalid_api_key'}}"
+            ),
+            "failed real-runtime validation: AuthenticationError: invalid_api_key",
+            "failed real-runtime validation: authentication_error: invalid x-api-key",
+        ],
+        ids=[
+            "agno-openai-401-redacted",
+            "invalid-api-key-code",
+            "anthropic-invalid-x-api-key",
+        ],
+    )
+    def test_llm_401_key_rejection_maps_to_credentials_rejected_unwaived(self, message):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=message,
+            agent_domain=True,
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "credentials_rejected"
+        assert verdict.fields == {}
+        assert verdict.evidence_source == "guest"
+
+        from simulate.services.harness_failure_attribution import (
+            _format_public_failure,
+        )
+
+        formatted = _format_public_failure(
+            attribution=verdict.attribution,
+            code=verdict.code,
+            fields=verdict.fields,
+            incident_ref=None,
+            charge_waived=False,
+        )
+        assert formatted["charge_waived"] is False
+        assert formatted["code"] == "credentials_rejected"
+
+    def test_mastra_quota_error_stays_agent_crashed_on_start(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=(
+                "failed real-runtime validation: You exceeded your current quota "
+                "(insufficient_quota / credit_balance_exhausted)"
+            ),
+            agent_domain=True,
+        )
+        assert verdict.attribution == Attribution.USER_ACTIONABLE
+        assert verdict.code == "agent_crashed_on_start"
+
+    def test_harness_owned_failure_beats_llm_401_text(self):
+        verdict = attribute(
+            exit_code=78,
+            platform_cause=None,
+            guest=_REPAIR_EXHAUSTED,
+            preflight_reason=None,
+            message=(
+                "failed real-runtime validation: world-door error: "
+                "Incorrect API key provided"
+            ),
+            harness_owned=True,
+            agent_domain=True,
+        )
+        assert verdict.attribution == Attribution.PLATFORM_INTERNAL
+        assert verdict.code == "internal_error"
+
 
 _AGENT_1_WORLD_DOOR_FAILURE = {
     "domain": "environment",

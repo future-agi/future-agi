@@ -424,6 +424,11 @@ _PROVIDER_REQUEST_RE = re.compile(
 _REJECTED_STATUS_RE = re.compile(
     r"\b(?:returned HTTP|http error|HTTP) (401|403)\b", re.IGNORECASE
 )
+# Provider API-key rejection wording in LLM SDK errors (matched on text, not "401",
+# because short-value redaction can turn "401" into "40<redacted>").
+_LLM_KEY_REJECTED_RE = re.compile(
+    r"Incorrect API key provided|\binvalid_api_key\b|invalid x-api-key", re.IGNORECASE
+)
 
 # Processes added and owned by ALK itself (from ALK bundle_v2.DOOR_PROCESSES).
 _HARNESS_OWNED_PROCESSES: frozenset[str] = frozenset(
@@ -522,6 +527,8 @@ def provider_config_failure(message: str) -> tuple[str, dict[str, Any]] | None:
             fields["options"] = [name for name in names if name]
         return public_code, validate_public_fields(fields)
     if _PROVIDER_REQUEST_RE.search(message) and _REJECTED_STATUS_RE.search(message):
+        return "credentials_rejected", {}
+    if _LLM_KEY_REJECTED_RE.search(message):
         return "credentials_rejected", {}
     return None
 
