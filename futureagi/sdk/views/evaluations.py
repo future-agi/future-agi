@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from accounts.authentication import APIKeyAuthentication
 from accounts.models import User, Workspace
+from accounts.models.organization_membership import OrganizationMembership
 from accounts.services.scope_selection import explicit_scope_id
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.fi_utils.exceptions import UpstreamUnavailableError
@@ -32,6 +33,7 @@ from model_hub.models.error_localizer_model import ErrorLocalizerStatus
 from model_hub.models.evals_metric import EvalTemplate
 from model_hub.models.evaluation import Evaluation
 from model_hub.models.evaluation import StatusChoices as EvaluationStatus
+from model_hub.utils.eval_template_visibility import visible_eval_template_q
 from sdk.serializers.contracts import (
     ConfigureEvaluationsRequestSerializer,
     SDKConfigureEvaluationsResponseSerializer,
@@ -169,37 +171,35 @@ class GetEvalStructureEvalIdView(APIView):
             # authenticated request (not the thread-local workspace context or
             # the user's saved preference) and only look up templates there.
             organization = getattr(request, "organization", None)
-            workspace = getattr(request, "workspace", None)
+            raw_workspace = getattr(request, "workspace", None)
             user = User.objects.filter(pk=request.user.pk, is_active=True).first()
-            workspace_pk: Any = getattr(workspace, "pk", None)
             organization_pk: Any = getattr(organization, "pk", None)
-            workspace = Workspace.no_workspace_objects.filter(
-                pk=workspace_pk,
-                organization_id=organization_pk,
-                is_active=True,
-            ).first()
             if (
                 user is None
-                or workspace is None
-                or not user.can_access_workspace(workspace)
+                or organization_pk is None
+                or not OrganizationMembership.no_workspace_objects.filter(
+                    user=user,
+                    organization_id=organization_pk,
+                    is_active=True,
+                ).exists()
             ):
                 raise EvalTemplate.DoesNotExist
 
-            in_workspace = Q(
-                organization_id=workspace.organization_id, workspace=workspace
-            )
-            if workspace.is_default:
-                # Older org-level rows (no workspace) belong to the default one.
-                in_workspace |= Q(
-                    organization_id=workspace.organization_id,
-                    workspace__isnull=True,
-                )
-            # Built-in system templates have neither organization nor workspace.
-            builtin = Q(
-                owner="system", organization__isnull=True, workspace__isnull=True
-            )
+            resolved_workspace: Workspace | None = None
+            if raw_workspace is not None:
+                workspace_pk: Any = getattr(raw_workspace, "pk", None)
+                candidate = Workspace.no_workspace_objects.filter(
+                    pk=workspace_pk,
+                    organization_id=organization_pk,
+                    is_active=True,
+                ).first()
+                if candidate is None or not user.can_access_workspace(candidate):
+                    raise EvalTemplate.DoesNotExist
+                resolved_workspace = candidate
+
             template = EvalTemplate.no_workspace_objects.filter(
-                in_workspace | builtin
+                visible_eval_template_q(organization_pk, resolved_workspace),
+                deleted=False,
             ).get(eval_id=eval_id)
             return self._gm.success_response(
                 {

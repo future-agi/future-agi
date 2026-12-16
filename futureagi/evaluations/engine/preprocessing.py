@@ -22,6 +22,7 @@ from agentic_eval.core.embeddings.serving_client import (
 )
 from tfc.utils.media_url_redaction import redact_media_error, redact_media_url
 from tfc.utils.ssrf_guard import safe_fetch
+from tfc.utils.storage_client import storage_endpoint_address
 
 logger = structlog.get_logger(__name__)
 
@@ -46,11 +47,14 @@ def _fetch_url_bytes(url):
     if not isinstance(url, str):
         return None
     stripped = url.strip()
-    if not stripped or not stripped.startswith(("http://", "https://")):
+    if not stripped or not stripped.lower().startswith(("http://", "https://")):
         return None
     try:
         response = safe_fetch(
-            stripped, method="GET", headers={"User-Agent": _BROWSER_UA}
+            stripped,
+            method="GET",
+            headers={"User-Agent": _BROWSER_UA},
+            refuse_address=storage_endpoint_address,
         )
         if response.status_code != 200:
             logger.warning(
@@ -283,6 +287,23 @@ def _preprocess_clip(inputs):
                 )
             resolved_images.append(resolved)
         image_list = resolved_images
+
+        resolved_texts = []
+        for txt in text_list:
+            if isinstance(txt, str) and txt.strip().lower().startswith(
+                ("http://", "https://")
+            ):
+                resolved_txt = _resolve_image_input_as_data_uri(txt)
+                if isinstance(
+                    resolved_txt, str
+                ) and resolved_txt.strip().lower().startswith(("http://", "https://")):
+                    raise ValueError(
+                        "Refused to forward unverified external URL to model serving"
+                    )
+                resolved_texts.append(resolved_txt)
+            else:
+                resolved_texts.append(txt)
+        text_list = resolved_texts
 
         # Both image and text go through the unified CLIP model
         # (`image_text_embedding` = openai/clip-vit-base-patch32). No

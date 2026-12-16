@@ -6,7 +6,7 @@ import logging
 import math
 import re
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -52,8 +52,10 @@ from simulate.services.harness_storage import (
 from simulate.services.hosted_harness import (
     HostedHarnessError,
     _resolve_scenario_modality,
+    accepts_late_run_ending,
     canonical_digest,
     canonical_json_bytes,
+    settle_late_run_delivery,
     update_execution_counts,
 )
 from simulate.services.hosted_harness_validation import (
@@ -132,8 +134,11 @@ _TERMINAL_STAGES = {"completed", "failed", "canceled"}
 _NEUTRAL_RECEIPT_STATUSES = frozenset({"completed", "pending_grade", "pending_grading"})
 _TRIAL_FAILURE_COPY = {
     "agent_exited_before_ready": "The agent stopped before it was ready.",
-    "target_agent_stalled": "The agent stopped responding during the trial.",
 }
+# Trial endings said in the customer copy registry's own words, as the call's error message says them.
+_REGISTRY_TRIAL_FAILURES = frozenset(
+    {"target_agent_stalled", "vapi_target_id_unavailable"}
+)
 
 
 def format_check_broken_message(failure: Mapping[str, Any] | None) -> str | None:
@@ -578,6 +583,8 @@ def ingest_result_receipt(
             allocation, body, recovered_artifact_ids=recovered_artifact_ids
         )
         update_execution_counts(attempt.job)
+        if attempt.cleanup_verified_at is not None:
+            settle_late_run_delivery(attempt)
         if replay_usage:
             transaction.on_commit(lambda: replay_harness_usage(attempt))
         job = attempt.job
@@ -1066,7 +1073,11 @@ def _store_event(
         rejection_code=rejection and rejection["code"],
         rejection_message=rejection and rejection["message"],
     )
-    if rejection is None and event["type"] == "stage_changed":
+    if (
+        rejection is None
+        and event["type"] == "stage_changed"
+        and attempt.cleanup_verified_at is None
+    ):
         attempt.job.current_stage = event["payload"]["to"]
         attempt.job.content_updated_at = timezone.now()
         attempt.job.save(
@@ -1157,6 +1168,15 @@ def _store_event(
         payload = event["payload"]
         from simulate.services.hosted_harness import platform_set_failure
 
+        attempt.terminal_event_received = True
+        if (
+            attempt.cleanup_verified_at is not None
+            and attempt.job.state != HostedHarnessJob.State.RETRY_WAIT
+            and not accepts_late_run_ending(attempt)
+        ):
+            # Keep the event on record without replacing a cancellation, a
+            # platform refusal, or the outcome of a non-call job.
+            return None, []
         kept = platform_set_failure(attempt)
         guest_failure_raw = payload.get("failure")
         if isinstance(guest_failure_raw, dict):
@@ -1169,7 +1189,11 @@ def _store_event(
         attempt.terminal_reason = payload.get("reason")
         attempt.terminal_failure = kept or guest_failure_raw
         attempt.terminal_event_received = True
-        attempt.state = HostedHarnessAttempt.State.FINALIZING
+        if attempt.cleanup_verified_at is None:
+            attempt.state = HostedHarnessAttempt.State.FINALIZING
+        else:
+            # Cleanup is already verified. There is no finalization left to poll.
+            settle_late_run_delivery(attempt, guest_ending=True)
         if attempt.terminal_stage == "failed" and isinstance(
             attempt.terminal_failure, dict
         ):
@@ -1514,45 +1538,8 @@ def _apply_receipt_to_call(
     else:
         recovered_artifact_ids = metadata.get("hosted_harness_recovered_artifact_ids")
     metadata["hosted_harness_receipt"] = _sanitize_receipt_for_storage(body)
-    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
     # The case this call ran, stored once for every reader (a receipt's `scenario_key` names the execution).
     metadata[SCENARIO_KEY] = metadata.get(SCENARIO_KEY) or case_key(allocation)
-    unverified = unverified_checks(job, metadata[SCENARIO_KEY])
-    if unverified:
-        metadata[UNVERIFIED_KEY] = unverified
-    else:
-        metadata.pop(UNVERIFIED_KEY, None)
-    graded = graded_receipt(body, unverified)
-    metadata["harness_evaluations"] = _receipt_evaluations(graded)
-    metadata["harness_outcome_status"] = receipt_outcome_status(graded)
-    coverage = _receipt_evaluation_coverage(graded)
-    metadata["harness_eval_coverage"] = coverage
-    check_broken_message = format_check_broken_message(body.get("failure"))
-    if check_broken_message is not None:
-        metadata["harness_grading_status"] = "failed"
-        metadata["harness_grading_error"] = check_broken_message
-    elif coverage["complete"]:
-        metadata["harness_grading_status"] = "completed"
-        metadata.pop("harness_grading_error", None)
-    else:
-        metadata["harness_grading_status"] = "failed"
-        failure = body.get("failure") or {}
-        ending = "This is a grading failure, not an agent failure."
-        if failure:
-            ending = "The trial ended before grading could finish."
-            code = failure.get("code")
-            if isinstance(code, str):
-                ending = _TRIAL_FAILURE_COPY.get(code, ending)
-        metadata["harness_grading_error"] = (
-            "Required evaluation coverage was incomplete "
-            f"({coverage['executed']}/{coverage['expected']} executed"
-            + (
-                f", {coverage['unmeasured']} not measured"
-                if coverage.get("unmeasured")
-                else ""
-            )
-            + f"). {ending}"
-        )
     chat_stored = False
     update_fields = [
         "status",
@@ -1745,6 +1732,54 @@ def _apply_receipt_to_call(
             del provider_data["livekit"]
         call.provider_call_data = provider_data
         update_fields.append("provider_call_data")
+    # Checks the case's proof never verified on these versions are graded unmeasured; the receipt stays as sealed.
+    # Read after the tool calls are stored: a call that captured some grades the checks that read only them.
+    unverified = (
+        unverified_checks(job, metadata[SCENARIO_KEY], calls_captured=True)
+        if has_stored_tool_calls_data(getattr(call, "provider_call_data", None))
+        else unverified_checks(job, metadata[SCENARIO_KEY])
+    )
+    if unverified:
+        metadata[UNVERIFIED_KEY] = unverified
+    else:
+        metadata.pop(UNVERIFIED_KEY, None)
+    graded = graded_receipt(body, unverified)
+    metadata["harness_evaluations"] = _receipt_evaluations(graded)
+    metadata["harness_outcome_status"] = receipt_outcome_status(graded)
+    coverage = _receipt_evaluation_coverage(graded)
+    metadata["harness_eval_coverage"] = coverage
+    check_broken_message = format_check_broken_message(body.get("failure"))
+    if check_broken_message is not None:
+        metadata["harness_grading_status"] = "failed"
+        metadata["harness_grading_error"] = check_broken_message
+    elif coverage["complete"]:
+        metadata["harness_grading_status"] = "completed"
+        metadata.pop("harness_grading_error", None)
+    else:
+        metadata["harness_grading_status"] = "failed"
+        failure = body.get("failure") or {}
+        ending = "This is a grading failure, not an agent failure."
+        if failure:
+            ending = "The trial ended before grading could finish."
+            code = failure.get("code")
+            if isinstance(code, str) and code in _REGISTRY_TRIAL_FAILURES:
+                from simulate.services.harness_failure_attribution import (
+                    receipt_failure_copy,
+                )
+
+                ending = receipt_failure_copy(code) or ending
+            elif isinstance(code, str):
+                ending = _TRIAL_FAILURE_COPY.get(code, ending)
+        metadata["harness_grading_error"] = (
+            "Required evaluation coverage was incomplete "
+            f"({coverage['executed']}/{coverage['expected']} executed"
+            + (
+                f", {coverage['unmeasured']} not measured"
+                if coverage.get("unmeasured")
+                else ""
+            )
+            + f"). {ending}"
+        )
     call.call_metadata = metadata
     call.surface_measurement_status = extract_surface_measurement_status(metadata)
     update_fields.append("surface_measurement_status")
@@ -2148,6 +2183,88 @@ def calls_seen(
     )
 
 
+def has_stored_tool_calls_data(provider_data: Any) -> bool:
+    """Whether a call's ``provider_call_data`` holds tool calls its run captured."""
+    if not isinstance(provider_data, Mapping):
+        return False
+    livekit_data = provider_data.get("livekit")
+    if not isinstance(livekit_data, Mapping):
+        return False
+    tool_calls = livekit_data.get("tool_calls")
+    return isinstance(tool_calls, (list, tuple)) and bool(tool_calls)
+
+
+def unverified_pair(
+    entries: Mapping[str, Mapping[str, Any]], seen: bool
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """Unverified checks per scenario key, two ways: for a call that captured no tool calls, where readiness says
+    whether the run sees them (``seen``), and for a call that captured some, which grades the checks that read only
+    them. The one place the rule is written: a run's grading, its plan's warning and Epoch all read it here."""
+    by_readiness = {
+        key: names
+        for key, entry in entries.items()
+        if (names := never_verified(entry, calls_seen=seen))
+    }
+    by_captured = (
+        by_readiness
+        if seen
+        else {
+            key: names
+            for key, entry in entries.items()
+            if (names := never_verified(entry, calls_seen=True))
+        }
+    )
+    return by_readiness, by_captured
+
+
+def unverified_checks_pair_for_versions(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    *,
+    agent_version_id: Any = None,
+) -> tuple[dict[str, list[str]], dict[str, list[str]]]:
+    """`unverified_pair` for the pair's current proofs, in one proof read."""
+    entries = case_proofs_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    return unverified_pair(
+        entries, calls_seen(suite_version_id, environment_version_id, entries)
+    )
+
+
+def unverified_checks_as_captured(
+    suite_version_id: Any,
+    environment_version_id: Any,
+    scenario_keys: Iterable[str],
+    with_calls: Collection[str],
+    *,
+    agent_version_id: Any = None,
+) -> tuple[dict[str, list[str]], dict[str, set[str]]]:
+    """Each scenario key's unverified checks as its calls read them (the keys in ``with_calls`` captured tool calls,
+    the rest follow readiness), and for each key in ``with_calls`` the names a stored list must drop: the checks
+    unverified only for a call that captured none."""
+    by_readiness, by_captured = unverified_checks_pair_for_versions(
+        suite_version_id,
+        environment_version_id,
+        scenario_keys,
+        agent_version_id=agent_version_id,
+    )
+    current = {
+        key: names
+        for key in {*by_readiness, *by_captured}
+        if (names := (by_captured if key in with_calls else by_readiness).get(key))
+    }
+    calls_only = {
+        key: set(by_readiness.get(key) or ()) - set(by_captured.get(key) or ())
+        for key in with_calls
+    }
+    return current, calls_only
+
+
 def unverified_checks_for_versions(
     suite_version_id: Any,
     environment_version_id: Any,
@@ -2155,20 +2272,14 @@ def unverified_checks_for_versions(
     *,
     agent_version_id: Any = None,
 ) -> dict[str, list[str]]:
-    """Current unverified checks (`never_verified`) per scenario key, from `case_proofs_for_versions`: one list for a
-    run's grading and for Epoch, so both read a trial the same way."""
-    entries = case_proofs_for_versions(
+    """Current unverified checks (`never_verified`) per scenario key for a call that captured no tool calls, from
+    `case_proofs_for_versions`."""
+    return unverified_checks_pair_for_versions(
         suite_version_id,
         environment_version_id,
         scenario_keys,
         agent_version_id=agent_version_id,
-    )
-    seen = calls_seen(suite_version_id, environment_version_id, entries)
-    return {
-        key: names
-        for key, entry in entries.items()
-        if (names := never_verified(entry, calls_seen=seen))
-    }
+    )[0]
 
 
 def unverified_checks_for_run(
@@ -2185,11 +2296,21 @@ def unverified_checks_for_run(
     )
 
 
-def unverified_checks(job: HostedHarnessJob, scenario_key: str) -> list[str]:
+def unverified_checks(
+    job: HostedHarnessJob, scenario_key: str, *, calls_captured: bool = False
+) -> list[str]:
     """The checks the case's proof on the run's suite and environment versions could not verify (`never_verified`): the
     run's agent version's own entry when it has one, else the case's entry; none without a proof. A proof plays the
-    reference, not the agent, so another version's still says which checks it could verify."""
-    return unverified_checks_for_run(job, [scenario_key]).get(scenario_key, [])
+    reference, not the agent, so another version's still says which checks it could verify. ``calls_captured`` says the
+    call captured tool calls, so its checks that read only them are graded whatever readiness reads."""
+    current, _ = unverified_checks_as_captured(
+        job.suite_version_id,
+        job.environment_version_id,
+        [scenario_key],
+        [scenario_key] if calls_captured else (),
+        agent_version_id=getattr(job, "agent_version_id", None),
+    )
+    return current.get(scenario_key, [])
 
 
 def _strip_proof_excused_marker(body: dict[str, Any]) -> dict[str, Any]:
@@ -2940,13 +3061,14 @@ def _ingest_hosted_visual_artifacts(
 def parse_hosted_tool_trace_rows(
     artifact: HostedHarnessArtifact,
 ) -> list[dict[str, Any]]:
-    """Read raw JSONL dict rows from a sealed tool_trace artifact."""
+    """Read tool calls from a sealed tool_trace, excluding the kit's stray_calls summary."""
     response = None
     try:
         response = get_storage_client().get_object(
             UPLOAD_BUCKET_NAME, artifact.object_key
         )
         raw = _decode_artifact_text(response.read(), field="tool trace artifact")
+        tool_name_keys = {"name", "tool", "tool_name"}
         rows: list[dict[str, Any]] = []
         for line in _jsonl_lines(raw):
             if not line.strip():
@@ -2955,8 +3077,11 @@ def parse_hosted_tool_trace_rows(
                 value = _load_artifact_json(line, field="tool trace artifact")
             except json.JSONDecodeError:
                 continue
-            if isinstance(value, dict):
-                rows.append(value)
+            if not isinstance(value, dict):
+                continue
+            if "stray_calls" in value and tool_name_keys.isdisjoint(value):
+                continue
+            rows.append(value)
         return rows
     finally:
         if response is not None:
