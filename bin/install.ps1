@@ -231,8 +231,8 @@ if (-not (Test-Path '.env')) {
 }
 
 # ---- telemetry and unsafe settings ----
-# Written before anything starts, so the first account's registration is
-# already the minimal opt-out one.
+# Written before anything starts, so nothing is sent, not even the first
+# account's registration.
 if ($NoTelemetry) {
   try {
     Set-EnvValue 'FUTURE_AGI_TELEMETRY_DISABLED' 'true'

@@ -351,7 +351,7 @@ Future AGI 使用开放接口，因此你可以继续使用现有的框架和模
 
 ### 遥测
 
-自托管实例<b>默认开启</b>部署遥测：先发送一次注册信息，其中包含<b>实例所有者、管理员和工作人员账号的电子邮件地址及邮箱域名</b>，之后定期发送使用次数统计。<b>绝不会发送追踪记录、提示词、模型生成结果、数据集或 API 密钥。</b> 要关闭遥测，请使用 `./bin/install --no-telemetry` 安装，或在 `.env` 中设置 `FUTURE_AGI_TELEMETRY_DISABLED=true`（使用 Helm 时设置 `config.telemetry=false`）。关闭遥测后，实例仍会发送一次不含电子邮件地址的注册信息；如需完全禁止发送，请屏蔽 `api.futureagi.com`。[遥测与出站连接](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)列出了实际发送的数据内容和所有出站连接。
+部署遥测<b>默认关闭</b>：自托管实例不会发送任何内容，连注册信息也不会发送。选择开启后（在 `.env` 中设置 `FUTURE_AGI_ANALYTICS=true` 和 `FUTURE_AGI_TELEMETRY_DISABLED=false`，或在 Helm 中设置 `config.telemetry=true`），会先发送一次注册信息，其中包含<b>实例所有者、管理员和工作人员账号的电子邮件地址及邮箱域名</b>，之后定期发送使用次数统计，并发送使用事件（首次启动、注册、新账号、登录、新 API 密钥，以及用户、API 密钥或智能体发起的每个 API 请求及其方法、路由、状态码和耗时），其中的 ID 均已假名化。<b>绝不会发送追踪记录、提示词、模型生成结果、数据集或 API 密钥。</b> 在 `.env` 中设置 `FUTURE_AGI_TELEMETRY_DISABLED=true` 或 `DO_NOT_TRACK=1`，或使用 `./bin/install --no-telemetry` 安装，都会让遥测保持关闭。[遥测与出站连接](https://docs.futureagi.com/docs/self-hosting/configuration/telemetry)列出了实际发送的数据内容和所有出站连接。
 
 ## 支持
 
