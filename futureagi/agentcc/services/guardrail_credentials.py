@@ -13,7 +13,6 @@ import structlog
 
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.models.org_config import AgentccOrgConfig
-from agentcc.serializers.guardrail_policy import ENCRYPTED_SENTINEL, SENSITIVE_KEYS
 from agentcc.services.config_push import (
     OrgConfigRejected,
     guardrail_check_items,
@@ -22,6 +21,7 @@ from agentcc.services.config_push import (
     org_guardrail_policies,
 )
 from agentcc.services.guardrail_env_refs import reject_guardrail_env_references
+from agentcc.services.outbound_settings import ENCRYPTED_SENTINEL, SENSITIVE_KEYS
 from integrations.services.credentials import CredentialManager
 
 logger = structlog.get_logger(__name__)

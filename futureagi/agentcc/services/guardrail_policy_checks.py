@@ -36,7 +36,6 @@ from rest_framework import serializers
 from agentcc.models.guardrail_policy import AgentccGuardrailPolicy
 from agentcc.serializers.guardrail_policy import (
     ENCRYPTED_SENTINEL,
-    SENSITIVE_KEYS,
     AgentccGuardrailPolicySerializer,
 )
 from agentcc.services.config_push import (
@@ -54,6 +53,7 @@ from agentcc.services.guardrail_credentials import (
 from agentcc.services.guardrail_env_refs import reject_rule_env_references
 from agentcc.services.guardrail_names import unique_check_index
 from agentcc.services.guardrail_sync import policy_guardrails
+from agentcc.services.outbound_settings import SENSITIVE_KEYS
 from integrations.services.credentials import CredentialManager
 
 # What a switch adds for a check the section does not hold yet, as the switch
