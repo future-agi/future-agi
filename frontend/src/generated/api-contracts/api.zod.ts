@@ -145140,6 +145140,12 @@ export const TracerFeedIssuesReadParams = zod.object({
 
 export const TracerFeedIssuesReadQueryParams = zod.object({
   project_id: zod.guid().optional(),
+  workspace_id: zod
+    .guid()
+    .optional()
+    .describe(
+      "Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace.",
+    ),
 });
 
 export const tracerFeedIssuesReadResponseStatusDefault = true;
@@ -145534,6 +145540,7 @@ export const TracerFeedIssuesOverviewListResponse = zod.object({
           model: zod.string().min(1),
           input_tokens: zod.number(),
           output_tokens: zod.number(),
+          cost: zod.number(),
         }),
         evidence: zod.object({
           input: zod.string().min(1),
@@ -145607,6 +145614,7 @@ export const TracerFeedIssuesRootCauseListResponse = zod.object({
   result: zod.object({
     status: zod.string().min(1),
     trace_id: zod.string().min(1),
+    code: zod.string().min(1).optional(),
     root_causes: zod.array(
       zod.object({
         rank: zod.number(),
@@ -156579,6 +156587,7 @@ export const TracerSharedReadResponse = zod.object({
               model: zod.string().min(1),
               input_tokens: zod.number(),
               output_tokens: zod.number(),
+              cost: zod.number(),
             }),
             evidence: zod.object({
               input: zod.string().min(1),

@@ -57551,6 +57551,13 @@ export const OPENAPI_CONTRACT = Object.freeze({
               format: "uuid",
             },
           },
+          workspace_id: {
+            required: false,
+            schema: {
+              type: "string",
+              format: "uuid",
+            },
+          },
         },
         responses: {
           200: {
@@ -151011,6 +151018,12 @@ export const OPENAPI_CONTRACT = Object.freeze({
           type: "string",
           minLength: 1,
         },
+        code: {
+          title: "Code",
+          type: "string",
+          minLength: 1,
+          "x-nullable": true,
+        },
         root_causes: {
           type: "array",
           items: {
@@ -224359,6 +224372,7 @@ export const OPENAPI_CONTRACT = Object.freeze({
         "model",
         "input_tokens",
         "output_tokens",
+        "cost",
       ],
       type: "object",
       properties: {
@@ -224391,6 +224405,11 @@ export const OPENAPI_CONTRACT = Object.freeze({
         output_tokens: {
           title: "Output tokens",
           type: "integer",
+          "x-nullable": true,
+        },
+        cost: {
+          title: "Cost",
+          type: "number",
           "x-nullable": true,
         },
       },

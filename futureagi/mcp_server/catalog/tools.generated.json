@@ -6438,6 +6438,11 @@
           "project_id": {
             "type": "string",
             "format": "uuid"
+          },
+          "workspace_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Workspace selector used by authentication for unpinned API keys. X-Workspace-Id takes precedence. Ignored for an active workspace-pinned key with current access; use a key scoped to the intended workspace."
           }
         },
         "additionalProperties": false,
@@ -6459,7 +6464,8 @@
             "cluster_id"
           ],
           "query": [
-            "project_id"
+            "project_id",
+            "workspace_id"
           ],
           "body": []
         }
