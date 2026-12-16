@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "first-advantage-mcp"
+version: "1.0.0"
+name: "First Advantage MCP"
+description: "Check enterprise background screening progress, digital identity, and drug tests via FADV MCP."
+vendor:
+  name: "First Advantage"
+  domains:
+    - "fadv.com"
+eeCategory: "productivity"
+group: "other"
+categories:
+  - "background-screening"
+  - "hr-compliance"
+  - "mcp"
+tags:
+  - "fadv"
+  - "employment-verify"
+  - "drug-test"
+  - "mcp"
+docsUrl: "https://developer.fadv.com/"
+defaultProvider: "vendor-mcp"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://developer.fadv.com/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

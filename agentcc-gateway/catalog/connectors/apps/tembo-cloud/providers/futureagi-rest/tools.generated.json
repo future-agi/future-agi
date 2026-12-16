@@ -1,0 +1,717 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://tembo.io/docs/tembo-cloud/api/",
+    "sha256": "dec936142b11a4c760a6652599628512b33ff352a0d2cff59a99f7e7fdea9526"
+  },
+  "tools": [
+    {
+      "name": "list_tembo_instances",
+      "title": "List Tembo Cloud tembo instances",
+      "description": "Retrieve a paginated list of tembo instances from Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Tembo organization ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tembo instances per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tembo_instance",
+      "title": "Get Tembo Cloud tembo instance",
+      "description": "Fetch full details for one Tembo Cloud tembo instance by instance_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Tembo organization ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Tembo Cloud tembo instance identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tembo_instance",
+      "title": "Create Tembo Cloud tembo instance",
+      "description": "Create a new tembo instance record in Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/instances"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Tembo organization ID"
+          },
+          "instance_name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "stack_type": {
+            "type": "string",
+            "description": "Standard, OLAP, MessageQueue, or VectorDB"
+          },
+          "cpu": {
+            "type": "string",
+            "description": "vCPU tier"
+          },
+          "memory": {
+            "type": "string",
+            "description": "Memory tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_name",
+          "stack_type",
+          "cpu",
+          "memory"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tembo_instance",
+      "title": "Update Tembo Cloud tembo instance",
+      "description": "Update fields on an existing Tembo Cloud tembo instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Tembo organization ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Tembo Cloud tembo instance identifier"
+          },
+          "instance_name": {
+            "type": "string",
+            "description": "Instance name"
+          },
+          "stack_type": {
+            "type": "string",
+            "description": "Standard, OLAP, MessageQueue, or VectorDB"
+          },
+          "cpu": {
+            "type": "string",
+            "description": "vCPU tier"
+          },
+          "memory": {
+            "type": "string",
+            "description": "Memory tier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tembo_instance",
+      "title": "Delete Tembo Cloud tembo instance",
+      "description": "Permanently delete a tembo instance from Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Tembo organization ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Tembo Cloud tembo instance identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tembo_extensions",
+      "title": "List Tembo Cloud tembo extensions",
+      "description": "Retrieve a paginated list of tembo extensions from Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/extensions"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tembo extensions per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_tembo_extension",
+      "title": "Update Tembo Cloud tembo extension",
+      "description": "Update fields on an existing Tembo Cloud tembo extension.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/extensions/{extension_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "extension_name": {
+            "type": "string",
+            "description": "Tembo Cloud tembo extension identifier"
+          },
+          "name": {
+            "type": "string",
+            "description": "PostgreSQL extension name"
+          },
+          "locations": {
+            "type": "array",
+            "description": "Database schema enablement",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id",
+          "extension_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tembo_secrets",
+      "title": "List Tembo Cloud tembo secrets",
+      "description": "Retrieve a paginated list of tembo secrets from Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/secrets"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tembo secrets per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tembo_secret",
+      "title": "Get Tembo Cloud tembo secret",
+      "description": "Fetch full details for one Tembo Cloud tembo secret by secret_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/secrets/{secret_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "secret_name": {
+            "type": "string",
+            "description": "Tembo Cloud tembo secret identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id",
+          "secret_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_tembo_app_services",
+      "title": "List Tembo Cloud tembo app services",
+      "description": "Retrieve a paginated list of tembo app services from Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum tembo app services per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_tembo_app_service",
+      "title": "Get Tembo Cloud tembo app service",
+      "description": "Fetch full details for one Tembo Cloud tembo app service by app_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/apps/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Tembo Cloud tembo app service identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_tembo_app_service",
+      "title": "Create Tembo Cloud tembo app service",
+      "description": "Create a new tembo app service record in Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/apps"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "type": {
+            "type": "string",
+            "description": "restapi, http, or mq-api"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Enable companion app"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id",
+          "type",
+          "enabled"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_tembo_app_service",
+      "title": "Delete Tembo Cloud tembo app service",
+      "description": "Permanently delete a tembo app service from Tembo Cloud.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/apps/{app_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          },
+          "app_name": {
+            "type": "string",
+            "description": "Tembo Cloud tembo app service identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id",
+          "app_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restart_tembo_instance",
+      "title": "Restart Tembo Postgres instance",
+      "description": "Perform a rolling restart of a Tembo Cloud PostgreSQL instance.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/restart"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "restore_tembo_pitr",
+      "title": "Restore Tembo instance via PITR",
+      "description": "Clone a Tembo Postgres instance to a prior recovery timestamp.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/api/v1/orgs/{org_id}/restore"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_name": {
+            "type": "string",
+            "description": "New instance name"
+          },
+          "restore_instance_id": {
+            "type": "string",
+            "description": "Source instance ID"
+          },
+          "recovery_target_time": {
+            "type": "string",
+            "description": "ISO timestamp"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_name",
+          "restore_instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_tembo_schema",
+      "title": "Inspect Tembo Postgres schema",
+      "description": "Retrieve databases, schemas, and installed extension versions.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/api/v1/orgs/{org_id}/instances/{instance_id}/schema"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "org_id": {
+            "type": "string",
+            "description": "Org ID"
+          },
+          "instance_id": {
+            "type": "string",
+            "description": "Instance ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.data-1.use1.tembo.io",
+        "required": [
+          "org_id",
+          "instance_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

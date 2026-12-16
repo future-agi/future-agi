@@ -1,0 +1,60 @@
+schema: "connector-manifest/v1#provider"
+app: "meistertask"
+id: "futureagi-rest"
+version: "1.0.0"
+kind: "rest"
+publisher: "futureagi"
+vendorStatus:
+  label: "unknown"
+transport:
+  kind: "http"
+  url: "https://{connectorsHost}/meistertask/mcp"
+  variant: "streamable"
+hosted: true
+trusted: false
+accountModes:
+  - "agent"
+auth:
+  kind: "api_key"
+  credentialParts:
+    - in: "header"
+      name: "Authorization"
+      prefix: "Bearer "
+      secret: true
+      label: "MeisterTask API key"
+      help: "API credential from your MeisterTask developer settings."
+      helpUrl: "https://developers.meistertask.com"
+  verify:
+    tool: "list_mt_projects"
+tools:
+  source: "operations"
+  defaultPosture: "ask"
+  generated: "tools.generated.json"
+pricing:
+  model: "vendor_plan"
+upstream:
+  spec:
+    url: "https://developers.meistertask.com"
+    format: "openapi-3"
+    sha256: "90329d1753372dfeadbd0515dec92f553cc43226935fa52bf77a6bf4760bdc0b"
+    licence: "Vendor API specification at meistertask.com"
+quality:
+  tier: "listed"
+  owner: "connectors"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "upstream.spec"
+    url: "https://developers.meistertask.com"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"
+x-gateway:
+  connectionEnablement:
+    schemaVersion: 1
+    enabled: true
+    operations:
+      - "connect"
+      - "list_tools"
+      - "invoke"

@@ -11,7 +11,7 @@ import { flowAnnotation } from '../../lib/flow-meta';
 // (docker-compose.distributed.yml AGENTCC_INTERNAL_URL / AGENTCC_INTERNAL_API_KEY); the key
 // is the same one harness/mock-llm.spec.ts authenticates with.
 const GATEWAY_INTERNAL_URL = 'http://agentcc-gateway:8080/v1';
-const GATEWAY_INTERNAL_KEY = 'local-dev-only-shared-secret-replace-me';
+const GATEWAY_INTERNAL_KEY = E2E.gatewayInternalKey;
 // One of the models the gateway maps to the mock provider (stack/gateway.e2e.yaml).
 const JUDGE_MODEL = 'gpt-4o-mini';
 // The only attribute lib/otlp.ts puts on a span, and only on the llm child —

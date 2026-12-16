@@ -1,0 +1,968 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://learn.microsoft.com/en-us/rest/api/aks/",
+    "sha256": "afbcec0869e7bc301fbbe7b1fb6708c61a62a23ea7071ba6aa3778e50784ca90"
+  },
+  "tools": [
+    {
+      "name": "list_aks_clusters",
+      "title": "List Azure Kubernetes Service aks clusters",
+      "description": "Retrieve a paginated list of aks clusters from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aks clusters per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aks_cluster",
+      "title": "Get Azure Kubernetes Service aks cluster",
+      "description": "Fetch full details for one Azure Kubernetes Service aks cluster by cluster_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks cluster identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aks_cluster",
+      "title": "Create Azure Kubernetes Service aks cluster",
+      "description": "Create a new aks cluster record in Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "dnsPrefix": {
+            "type": "string",
+            "description": "Cluster DNS prefix"
+          },
+          "kubernetesVersion": {
+            "type": "string",
+            "description": "Kubernetes version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "location",
+          "dnsPrefix"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aks_cluster",
+      "title": "Update Azure Kubernetes Service aks cluster",
+      "description": "Update fields on an existing Azure Kubernetes Service aks cluster.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks cluster identifier"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "dnsPrefix": {
+            "type": "string",
+            "description": "Cluster DNS prefix"
+          },
+          "kubernetesVersion": {
+            "type": "string",
+            "description": "Kubernetes version"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aks_cluster",
+      "title": "Delete Azure Kubernetes Service aks cluster",
+      "description": "Permanently delete a aks cluster from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks cluster identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aks_agent_pools",
+      "title": "List Azure Kubernetes Service aks agent pools",
+      "description": "Retrieve a paginated list of aks agent pools from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/agentPools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aks agent pools per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aks_agent_pool",
+      "title": "Get Azure Kubernetes Service aks agent pool",
+      "description": "Fetch full details for one Azure Kubernetes Service aks agent pool by agent_pool_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/agentPools/{agent_pool_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "agent_pool_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks agent pool identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name",
+          "agent_pool_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aks_agent_pool",
+      "title": "Create Azure Kubernetes Service aks agent pool",
+      "description": "Create a new aks agent pool record in Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/agentPools"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "vmSize": {
+            "type": "string",
+            "description": "Azure VM SKU"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Node count"
+          },
+          "mode": {
+            "type": "string",
+            "description": "System or User"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name",
+          "vmSize",
+          "count"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_aks_agent_pool",
+      "title": "Update Azure Kubernetes Service aks agent pool",
+      "description": "Update fields on an existing Azure Kubernetes Service aks agent pool.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/agentPools/{agent_pool_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "agent_pool_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks agent pool identifier"
+          },
+          "vmSize": {
+            "type": "string",
+            "description": "Azure VM SKU"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Node count"
+          },
+          "mode": {
+            "type": "string",
+            "description": "System or User"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name",
+          "agent_pool_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aks_agent_pool",
+      "title": "Delete Azure Kubernetes Service aks agent pool",
+      "description": "Permanently delete a aks agent pool from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/agentPools/{agent_pool_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "agent_pool_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks agent pool identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name",
+          "agent_pool_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aks_maintenance_cfgs",
+      "title": "List Azure Kubernetes Service aks maintenance cfgs",
+      "description": "Retrieve a paginated list of aks maintenance cfgs from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/maintenanceConfigurations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aks maintenance cfgs per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aks_maintenance_cfg",
+      "title": "Get Azure Kubernetes Service aks maintenance cfg",
+      "description": "Fetch full details for one Azure Kubernetes Service aks maintenance cfg by config_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/maintenanceConfigurations/{config_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "config_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks maintenance cfg identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name",
+          "config_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aks_maintenance_cfg",
+      "title": "Create Azure Kubernetes Service aks maintenance cfg",
+      "description": "Create a new aks maintenance cfg record in Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/maintenanceConfigurations"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "timeInWeek": {
+            "type": "array",
+            "description": "Weekly upgrade slots",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name",
+          "timeInWeek"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aks_maintenance_cfg",
+      "title": "Delete Azure Kubernetes Service aks maintenance cfg",
+      "description": "Permanently delete a aks maintenance cfg from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/maintenanceConfigurations/{config_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          },
+          "config_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks maintenance cfg identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name",
+          "config_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_aks_snapshots",
+      "title": "List Azure Kubernetes Service aks snapshots",
+      "description": "Retrieve a paginated list of aks snapshots from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum aks snapshots per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_aks_snapshot",
+      "title": "Get Azure Kubernetes Service aks snapshot",
+      "description": "Fetch full details for one Azure Kubernetes Service aks snapshot by snapshot_name.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/snapshots/{snapshot_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "snapshot_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks snapshot identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "snapshot_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_aks_snapshot",
+      "title": "Create Azure Kubernetes Service aks snapshot",
+      "description": "Create a new aks snapshot record in Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/snapshots"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "location": {
+            "type": "string",
+            "description": "Azure region"
+          },
+          "creationData": {
+            "type": "object",
+            "description": "Source node pool ID"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "location",
+          "creationData"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_aks_snapshot",
+      "title": "Delete Azure Kubernetes Service aks snapshot",
+      "description": "Permanently delete a aks snapshot from Azure Kubernetes Service.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/snapshots/{snapshot_name}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Azure subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group name"
+          },
+          "snapshot_name": {
+            "type": "string",
+            "description": "Azure Kubernetes Service aks snapshot identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "snapshot_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "fetch_aks_credentials",
+      "title": "Fetch AKS admin kubeconfig",
+      "description": "Retrieve cluster user or admin kubeconfig credentials for AKS.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/listClusterUserCredential"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "rotate_aks_certificates",
+      "title": "Rotate AKS cluster certificates",
+      "description": "Rotate TLS certificates on an Azure Kubernetes Service control plane.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/subscriptions/{subscription_id}/resourceGroups/{resource_group}/providers/Microsoft.ContainerService/managedClusters/{cluster_name}/rotateClusterCertificates"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "subscription_id": {
+            "type": "string",
+            "description": "Subscription UUID"
+          },
+          "resource_group": {
+            "type": "string",
+            "description": "Resource group"
+          },
+          "cluster_name": {
+            "type": "string",
+            "description": "AKS cluster name"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://management.azure.com",
+        "required": [
+          "subscription_id",
+          "resource_group",
+          "cluster_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}

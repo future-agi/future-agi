@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "qualys"
+version: "1.0.0"
+name: "Qualys VMDR"
+description: "Vulnerability management and response platform with TruRisk scoring and policy compliance."
+vendor:
+  name: "Qualys"
+  domains:
+    - "qualys.com"
+eeCategory: "developer"
+group: "other"
+categories:
+  - "vulnerability-mgmt"
+  - "security"
+  - "compliance"
+tags:
+  - "qualys"
+  - "vmdr"
+  - "tru-risk"
+  - "patch"
+docsUrl: "https://docs.qualys.com/en/vm/api/"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://docs.qualys.com/en/vm/api/"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

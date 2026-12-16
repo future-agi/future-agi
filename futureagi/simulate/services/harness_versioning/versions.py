@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
@@ -807,18 +807,26 @@ def add_members(
     )
 
 
-def suite_cases(suite_version: HarnessSuiteVersion) -> list[tuple[str, Any, Any]]:
-    """Each case of a suite version as ``(key, scenario row id, content)``.
+def suite_cases(
+    suite_version: HarnessSuiteVersion, keys: Iterable[str] | None = None
+) -> list[tuple[str, Any, Any]]:
+    """Each case of a suite version as ``(key, scenario row id, content)``; given ``keys``, only those cases
+    are read, so one case of a large suite never loads the rest.
 
     A candidate is paired with identity rows only when Save promotes it, so until then its cases are its own
     documents, under the keys that pairing will give them and with no row. Writes nothing.
     """
+    wanted = None if keys is None else set(keys)
+    rows = HarnessSuiteMember.no_workspace_objects.filter(suite_version=suite_version)
     members = list(
-        HarnessSuiteMember.no_workspace_objects.filter(
-            suite_version=suite_version
-        ).values_list("scenario_key", "scenario_id", "content")
+        (rows if wanted is None else rows.filter(scenario_key__in=wanted)).values_list(
+            "scenario_key", "scenario_id", "content"
+        )
     )
     if members or suite_version.status != VersionStatus.CANDIDATE:
+        return members
+    if wanted is not None and rows.exists():
+        # A candidate that has members keeps them, even when none is one of these keys.
         return members
     from simulate.services.harness_scenarios import plan_pairs
 
@@ -830,6 +838,7 @@ def suite_cases(suite_version: HarnessSuiteVersion) -> list[tuple[str, Any, Any]
     return [
         (planned.key, None, _member_content(planned.doc))
         for planned in plan_pairs(suite_version.job, documents, exact=True)
+        if wanted is None or planned.key in wanted
     ]
 
 
@@ -1569,16 +1578,19 @@ def _recorded_against(
     )
 
 
-def _kept_agent_matches(kept: Mapping[str, Any], job: HostedHarnessJob) -> bool:
+def _kept_agent_matches(
+    kept: Mapping[str, Any], job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> bool:
     from simulate.services.harness_versioning.assembly import same_bundle_agent
 
-    agent_version_id = kept.get("agent_version_id")
+    kept_agent_id = kept.get("agent_version_id")
     # An entry kept before agents were named is the current agent's: an agent move
     # names every such entry first (``_name_kept_pairs``).
-    if not agent_version_id:
+    if not kept_agent_id:
         return True
+    target_id = agent_version_id or job.agent_version_id
     # An agent with the same bundle key replays the same sealed bundle.
-    return same_bundle_agent(agent_version_id, job.agent_version_id, job)
+    return same_bundle_agent(kept_agent_id, target_id, job)
 
 
 def _name_kept_pairs(metadata: dict[str, Any], agent_version_id: Any) -> None:
@@ -1637,6 +1649,25 @@ def _remember_pair(
     metadata["default_pairs"] = dict(newest[-DEFAULT_PAIRS_KEPT:])
 
 
+def pair_default_since(job: HostedHarnessJob, pair: DefaultPair) -> datetime | None:
+    """When the job's pair log (``_remember_pair``) last stamped ``pair``; None when the log
+    has no entry for it or its time is unreadable."""
+    metadata = (job.payload or {}).get("metadata") or {}
+    pairs = metadata.get("default_pairs") if isinstance(metadata, dict) else None
+    entry = (
+        pairs.get(_pair_name(pair.environment, pair.suite))
+        if isinstance(pairs, dict)
+        else None
+    )
+    if not isinstance(entry, dict) or not entry.get("at"):
+        return None
+    try:
+        at = datetime.fromisoformat(str(entry["at"]))
+    except ValueError:
+        return None
+    return at if at.tzinfo is not None else None
+
+
 def _rollback_unavailable(piece: str) -> HostedHarnessError:
     return HostedHarnessError(
         "rollback_unavailable",
@@ -1646,16 +1677,19 @@ def _rollback_unavailable(piece: str) -> HostedHarnessError:
     )
 
 
-def _default_runtime(job: HostedHarnessJob) -> HarnessAgentVersionRuntime | None:
-    """The default agent's side row, with the facts it runs with in ``job``."""
+def _default_runtime(
+    job: HostedHarnessJob, *, agent_version_id: Any = None
+) -> HarnessAgentVersionRuntime | None:
+    """The target agent's side row (defaulting to the environment's), with the facts it runs with in ``job``."""
     from simulate.services.harness_versioning.backfill import effective_runtime
 
-    if not job.agent_version_id:
+    target_id = agent_version_id or job.agent_version_id
+    if not target_id:
         return None
     return effective_runtime(
         job,
         HarnessAgentVersionRuntime.no_workspace_objects.filter(
-            agent_version_id=job.agent_version_id
+            agent_version_id=target_id
         ).first(),
     )
 
@@ -1664,11 +1698,13 @@ def _cached_sealed(
     job: HostedHarnessJob,
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
+    *,
+    agent_version_id: Any = None,
 ) -> tuple[dict[str, bytes] | None, str]:
-    """The sealed files of a ready bundle the default agent has for this pair."""
+    """The sealed files of a ready bundle the target agent has for this pair."""
     from simulate.services.harness_versioning import assembly
 
-    runtime = _default_runtime(job)
+    runtime = _default_runtime(job, agent_version_id=agent_version_id)
     if runtime is None:
         return None, ""
     bundle = HarnessAssembledBundle._base_manager.filter(
@@ -1686,6 +1722,8 @@ def _kept_pair(
     metadata: Mapping[str, Any],
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
+    *,
+    agent_version_id: Any = None,
 ) -> _Pair | None:
     """The archive kept from when this pair was the default, when it is this agent's to
     replay and is still stored."""
@@ -1698,7 +1736,10 @@ def _kept_pair(
     if not (
         kept_key
         # A bundle sealed for another agent is not this agent's to replay.
-        and (kept.get("sealed") is False or _kept_agent_matches(kept, job))
+        and (
+            kept.get("sealed") is False
+            or _kept_agent_matches(kept, job, agent_version_id=agent_version_id)
+        )
         and archives.archive_exists(kept_key)
     ):
         return None
@@ -1761,14 +1802,24 @@ def sealed_pair(
     metadata: Mapping[str, Any],
     environment_version: HarnessEnvironmentVersion,
     suite_version: HarnessSuiteVersion,
+    *,
+    agent_version_id: Any = None,
 ) -> _Pair | None:
-    """The archive of this pair that holds a sealed bundle the default agent replays, as a
+    """The archive of this pair that holds a sealed bundle the target agent replays, as a
     rollback finds it: the one kept from when it was the default, else composed with a
     cached bundle. ``None`` when the pair has none for this agent."""
-    pair = _kept_pair(job, metadata, environment_version, suite_version)
+    pair = _kept_pair(
+        job,
+        metadata,
+        environment_version,
+        suite_version,
+        agent_version_id=agent_version_id,
+    )
     if pair is not None and pair.sealed:
         return pair
-    sealed, sealed_key = _cached_sealed(job, environment_version, suite_version)
+    sealed, sealed_key = _cached_sealed(
+        job, environment_version, suite_version, agent_version_id=agent_version_id
+    )
     if sealed is None:
         return None
     return _composed_pair(job, environment_version, suite_version, sealed, sealed_key)
@@ -1947,10 +1998,12 @@ def _move_agent_default(
     from simulate.models import AgentVersion
     from simulate.services.harness_agent_versions import (
         _record_activation,
+        _side_row,
         hand_move,
         require_agent_pick,
     )
     from simulate.services.harness_versioning.nudges import schedule_environment_nudge
+    from simulate.services.harness_versioning.read import _activation_outcome
     from simulate.services.harness_versioning.validation import (
         drop_waiting_moves,
         gate_agent_move,
@@ -1983,6 +2036,11 @@ def _move_agent_default(
         _record_activation(version.id, {str(locked.id): "validating"})
         return locked, validation
     move_agent(locked, version, moved=hand_move(user, version.id))
+    report = getattr(_side_row(version.id), "preflight_report", None)
+    if _activation_outcome(report, locked.id) == "validating":
+        # An earlier pick of this version that waited here was replaced by this one:
+        # recorded as moved, as the validation would have recorded it.
+        _record_activation(version.id, {str(locked.id): "activated"})
     schedule_environment_nudge(
         locked.id,
         version.id,
@@ -2062,12 +2120,12 @@ def set_defaults(
     locked.environment_version = environment_version
     locked.suite_version = suite_version
     if "suite" in pieces:
-        # Reads the new default's members off the job: its rows come back.
-        harness_scenarios.index_scenarios(
-            locked,
-            (suite_version.documents or {}).get("scenarios") or [],
-            prune=True,
-        )
+        documents = (suite_version.documents or {}).get("scenarios") or []
+        # Reads the new default's members off the job: its rows come back. A version
+        # that counts scenarios but keeps no documents for them (a backfill that lost
+        # its archive) leaves the rows as they are.
+        if documents or not suite_version.scenario_count:
+            harness_scenarios.index_scenarios(locked, documents, prune=True)
         _bind_added_scenarios(locked)
     _default_outputs(locked, environment_version, suite_version)
     update_fields = [
@@ -2188,8 +2246,20 @@ def move_agent_default(
                 status_code=422,
                 details={"piece": "agent"},
             )
-        require_not_busy(locked, "agent")
-        return _move_agent_default(locked, version_id, expected_default_id, user)
+        from simulate.services.harness_versioning.first_build import (
+            follow_default,
+            never_built_failed,
+        )
+
+        stopped_first_build = never_built_failed(locked)
+        if not stopped_first_build:
+            require_not_busy(locked, "agent")
+        moved, validation = _move_agent_default(
+            locked, version_id, expected_default_id, user
+        )
+        if stopped_first_build and validation is None:
+            follow_default(moved, user=user)
+        return moved, validation
 
 
 def move_default(

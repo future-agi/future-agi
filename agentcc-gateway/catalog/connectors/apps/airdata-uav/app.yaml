@@ -1,0 +1,31 @@
+schema: "connector-manifest/v1#app"
+id: "airdata-uav"
+version: "1.0.0"
+name: "AirData UAV"
+description: "Audit commercial drone flight logs, LiPo battery health, maintenance checklists, and FAA compliance."
+vendor:
+  name: "AirData UAV"
+  domains:
+    - "airdata.com"
+eeCategory: "data"
+group: "other"
+categories:
+  - "drones"
+  - "fleet-compliance"
+  - "aviation"
+tags:
+  - "airdata"
+  - "faa-part107"
+  - "batteries"
+  - "flight-logs"
+docsUrl: "https://app.airdata.com/wiki/Help/API"
+defaultProvider: "futureagi-rest"
+lifecycle:
+  status: "active"
+sources:
+  - fact: "vendor.domains"
+    url: "https://app.airdata.com/wiki/Help/API"
+    fetchedAt: "2026-12-04"
+x-omega:
+  ee: "exclude"
+  oss: "exclude"

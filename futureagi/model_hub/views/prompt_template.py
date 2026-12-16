@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import json  # Add this import at the top of the file
 import re
 import time
@@ -30,7 +31,16 @@ import atexit
 import concurrent.futures
 
 from django.core.cache import cache
-from django.db import close_old_connections, connection, models, transaction
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import (
+    DatabaseError,
+    IntegrityError,
+    OperationalError,
+    close_old_connections,
+    connection,
+    models,
+    transaction,
+)
 from django.db.models import (
     Case,
     IntegerField,
@@ -47,7 +57,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import filters, viewsets
+from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import APIException, PermissionDenied
 from rest_framework.permissions import IsAuthenticated
@@ -59,6 +69,7 @@ from accounts.models import User
 from accounts.models.organization import Organization
 from agentic_eval.core_evals.fi_evals import *  # noqa: F403
 from agentic_eval.core_evals.run_prompt.litellm_models import (
+    LiteLLMModelManager,
     UnavailableModelError,
     unavailable_model_message,
 )
@@ -69,6 +80,7 @@ from analytics.utils import (
     get_mixpanel_properties,
     track_mixpanel_event,
 )
+from evaluations.api_call_log import record_eval_call_error
 from evaluations.constants import FUTUREAGI_EVAL_TYPES
 from evaluations.engine.refusals import (
     INPUT_TOO_LARGE_NOT_SENT,
@@ -149,6 +161,7 @@ from model_hub.utils.function_eval_params import (
     normalize_eval_runtime_config,
     params_with_defaults_for_response,
 )
+from model_hub.utils.run_prompt_errors import RunPromptValidationError
 from model_hub.utils.utils import (
     get_model_mode,
     remove_empty_text_from_messages,
@@ -159,9 +172,11 @@ from model_hub.utils.websocket_manager import (
     get_websocket_manager,
 )
 from model_hub.utils.workspace_scope import (
+    request_organization,
     request_workspace_filter,
     scoped_column_queryset,
     scoped_dataset_queryset,
+    workspace_filter,
 )
 from model_hub.views.eval_runner import EvaluationRunner
 from tfc.constants.api_calls import APICallStatusChoices, APICallTypeChoices
@@ -171,8 +186,10 @@ from tfc.utils.api_contracts import validated_request
 from tfc.utils.base_viewset import (
     BaseModelViewSetMixin,
     BaseModelViewSetMixinWithUserOrg,
+    limit_to_readable_workspace,
     reads_no_workspace_rows,
 )
+from tfc.utils.db_deadlock import DEADLOCK_PARTIAL_RETRY_MESSAGE, is_deadlock
 from tfc.utils.error_codes import get_error_message
 from tfc.utils.general_methods import GeneralMethods
 from tfc.utils.pagination import ExtendedPageNumberPagination
@@ -191,12 +208,151 @@ from tracer.utils.sdk_urls import sdk_api_url
 
 logger = structlog.get_logger(__name__)
 
+_MCP_TRUNCATION_MARKER = "\u2026 [truncated]"
+
+
+def _contains_truncation_marker(value: Any) -> bool:
+    """Return True if any nested string carries the MCP preview truncation marker."""
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if _MCP_TRUNCATION_MARKER in item:
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
+
+
 # Module-level ThreadPoolExecutor for background tasks that use instance methods
 # These can't be migrated to Temporal as they require 'self' context
 _PROMPT_TEMPLATE_EXECUTOR = concurrent.futures.ThreadPoolExecutor(max_workers=10)
 
 # Register cleanup handler for graceful shutdown
 atexit.register(lambda: _PROMPT_TEMPLATE_EXECUTOR.shutdown(wait=False))
+
+_PROMPT_RUN_STATE_KEY = "_run_state"
+_DEFAULT_PROMPT_RUN_STALE_SECONDS = 300
+
+
+def _prompt_run_stale_timeout_seconds() -> int:
+    from django.conf import settings
+
+    try:
+        value = int(
+            getattr(
+                settings,
+                "PROMPT_RUN_STALE_TIMEOUT_SECONDS",
+                _DEFAULT_PROMPT_RUN_STALE_SECONDS,
+            )
+        )
+        return max(1, value)
+    except (TypeError, ValueError):
+        return _DEFAULT_PROMPT_RUN_STALE_SECONDS
+
+
+def _mark_prompt_run_started(execution: PromptVersion) -> None:
+    """Persist durable run-started state on the PromptVersion row."""
+    now = timezone.now()
+    existing = execution.metadata if isinstance(execution.metadata, dict) else {}
+    execution.metadata = {
+        **existing,
+        _PROMPT_RUN_STATE_KEY: {
+            "status": "running",
+            "started_at": now.isoformat(),
+            "error": None,
+        },
+    }
+    execution.output = []
+    execution.is_draft = False
+    execution.updated_at = now
+    execution.save(update_fields=["metadata", "output", "is_draft", "updated_at"])
+
+
+def _mark_prompt_run_failed(execution: PromptVersion, message: str) -> None:
+    """Persist durable terminal failure state on the PromptVersion row."""
+    now = timezone.now()
+    existing = execution.metadata if isinstance(execution.metadata, dict) else {}
+    execution.metadata = {
+        **existing,
+        _PROMPT_RUN_STATE_KEY: {
+            "status": "failed",
+            "error": message,
+            "finished_at": now.isoformat(),
+        },
+    }
+    execution.is_draft = False
+    execution.updated_at = now
+    try:
+        execution.save(update_fields=["metadata", "is_draft", "updated_at"])
+    except (DatabaseError, ValueError, TypeError):
+        logger.warning(
+            "prompt_run_persist_failure_state_error",
+            execution_id=str(getattr(execution, "id", "")),
+        )
+
+
+def _reap_stale_prompt_run_if_needed(
+    execution: PromptVersion,
+    *,
+    still_streaming: bool,
+    has_output: bool,
+) -> dict | None:
+    """Return durable run-state dict, reaping orphaned running entries past TTL."""
+    from datetime import datetime as _dt
+
+    from model_hub.utils.run_prompt_errors import SAFE_PROMPT_RUN_STALE_ERROR
+
+    meta = execution.metadata
+    state = (
+        dict(meta[_PROMPT_RUN_STATE_KEY])
+        if isinstance(meta, dict) and isinstance(meta.get(_PROMPT_RUN_STATE_KEY), dict)
+        else None
+    )
+    if state is None:
+        return None
+    if state.get("status") != "running" or still_streaming or has_output:
+        return state
+
+    started_raw = state.get("started_at")
+    started_at = None
+    if isinstance(started_raw, str) and started_raw:
+        try:
+            started_at = _dt.fromisoformat(started_raw)
+            if timezone.is_naive(started_at):
+                started_at = timezone.make_aware(started_at)
+        except ValueError:
+            started_at = None
+    if started_at is None:
+        started_at = getattr(execution, "updated_at", None)
+    if started_at is None:
+        return state
+
+    elapsed = (timezone.now() - started_at).total_seconds()
+    if elapsed >= _prompt_run_stale_timeout_seconds():
+        reaped_state = {
+            **state,
+            "status": "failed",
+            "error": SAFE_PROMPT_RUN_STALE_ERROR,
+            "finished_at": timezone.now().isoformat(),
+            "reaped": True,
+        }
+        execution.metadata = {
+            **(meta if isinstance(meta, dict) else {}),
+            _PROMPT_RUN_STATE_KEY: reaped_state,
+        }
+        execution.updated_at = timezone.now()
+        try:
+            execution.save(update_fields=["metadata", "updated_at"])
+        except (DatabaseError, ValueError, TypeError):
+            logger.warning(
+                "prompt_run_reap_save_failed",
+                execution_id=str(getattr(execution, "id", "")),
+            )
+        return reaped_state
+    return state
 
 
 def _safe_background_task(func, *args, **kwargs):
@@ -251,13 +407,57 @@ def is_valid_uuid(value):
         return False
 
 
+_MEDIA_CONTENT_TYPES = frozenset({"image_url", "audio_url", "pdf_url"})
+
+
+def _messages_have_media(messages: Any) -> bool:
+    for message in messages or ():
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for item in content:
+            if isinstance(item, dict) and item.get("type") in _MEDIA_CONTENT_TYPES:
+                return True
+    return False
+
+
+def _ensure_prompt_model_available(
+    model_name: Any,
+    organization_id: Any = None,
+    workspace_id: Any = None,
+) -> None:
+    resolved_organization_id = _coerce_organization_id(organization_id)
+    model_manager = LiteLLMModelManager(
+        model_name, organization_id=resolved_organization_id
+    )
+    model_manager.get_provider(
+        model_name=model_name,
+        organization_id=resolved_organization_id,
+        workspace_id=workspace_id,
+    )
+
+
+def _prepare_result_slots(existing: Any, size: int) -> list[Any]:
+    if isinstance(existing, list):
+        slots: list[Any] = list(existing)
+    elif existing:
+        slots = [existing]
+    else:
+        slots = []
+    if len(slots) < size:
+        slots.extend([None] * (size - len(slots)))
+    return slots
+
+
 def handle_media(item: dict, model_name: str):
     """
     Handle media files in messages.
     """
     if item["type"] == "image_url":
         if not litellm.utils.supports_vision(model=model_name):
-            raise ValueError(f"Model {model_name} does not support image input.")
+            raise RunPromptValidationError(
+                f"Model {model_name} does not support image input."
+            )
         if "url" in item["image_url"]:
             if item["image_url"]["url"].startswith("http://") or item["image_url"][
                 "url"
@@ -423,12 +623,14 @@ def replace_variables(
     return processed_messages
 
 
-def replace_ids_with_column_name(prompt: str) -> str:
+def replace_ids_with_column_name(prompt: str, request) -> str:
     """
     Replace column ID placeholders in the prompt with their corresponding column names.
 
     Args:
         prompt: A string containing placeholders in the format {{column_id}}
+        request: The caller's request; only columns of its organization and
+            workspace are resolved, other IDs are left as they are.
 
     Returns:
         The prompt string with column IDs replaced by their names
@@ -450,7 +652,9 @@ def replace_ids_with_column_name(prompt: str) -> str:
         # Fetch all columns in a single query
         columns = {
             str(col.id): col.name
-            for col in Column.objects.filter(id__in=filtered_placeholders)
+            for col in scoped_column_queryset(request).filter(
+                id__in=filtered_placeholders
+            )
         }
         for placeholder in filtered_placeholders:
             try:
@@ -466,7 +670,9 @@ def replace_ids_with_column_name(prompt: str) -> str:
         return prompt
 
 
-async def replace_ids_with_column_name_async(prompt: str) -> str:
+async def replace_ids_with_column_name_async(
+    prompt: str, workspace, organization_id
+) -> str:
     """
     Async version of replace_ids_with_column_name for use in async contexts (e.g., WebSocket consumers).
 
@@ -474,6 +680,9 @@ async def replace_ids_with_column_name_async(prompt: str) -> str:
 
     Args:
         prompt: A string containing placeholders in the format {{column_id}}
+        workspace: The caller's workspace.
+        organization_id: The caller's organization; only its columns, in the
+            workspace, are resolved, other IDs are left as they are.
 
     Returns:
         The prompt string with column IDs replaced by their names
@@ -499,7 +708,12 @@ async def replace_ids_with_column_name_async(prompt: str) -> str:
         def fetch_columns():
             return {
                 str(col.id): col.name
-                for col in Column.objects.filter(id__in=filtered_placeholders)
+                for col in Column.no_workspace_objects.filter(
+                    workspace_filter(workspace, field_name="dataset__workspace"),
+                    id__in=filtered_placeholders,
+                    dataset__organization_id=organization_id,
+                    dataset__deleted=False,
+                )
             }
 
         columns = await fetch_columns()
@@ -561,6 +775,27 @@ def get_next_version_number(template_id, organization_id):
         else:
             # No versions exist, start from 1
             return 1
+
+
+def _create_next_prompt_draft(template, organization_id, *, is_draft=True, **fields):
+    def create():
+        number = get_next_version_number(template.pk, organization_id)
+        return PromptVersion.objects.create(
+            original_template=template,
+            template_version=f"v{number}",
+            is_draft=is_draft,
+            output=None,
+            **fields,
+        )
+
+    try:
+        # A competing insert must not break the enclosing template transaction.
+        with transaction.atomic():
+            return create()
+    except IntegrityError as exc:
+        if "unique" not in str(exc).lower() and "duplicate" not in str(exc).lower():
+            raise
+    return create()
 
 
 class UserResponseSchemaViewSet(
@@ -850,7 +1085,11 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 else:
                     can_draft = False
                 if not can_draft:
-                    raise workspace_write_denied(request)
+                    denied = workspace_write_denied(request)
+                    raise PermissionDenied(
+                        detail=str(denied.detail),
+                        code="no_saved_version",
+                    )
                 dummy_data = {
                     "name": "",
                     "prompt_config": [
@@ -1025,6 +1264,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return Response(response_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error retrieving prompt template: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve template: {str(e)}")
@@ -1300,6 +1541,10 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         try:
             # Get UI data if provided
             prompt_config = request.data.get("prompt_config", [])
+            if not isinstance(prompt_config, list) or not prompt_config:
+                return self._gm.bad_request(
+                    "prompt_config is required and must be a non-empty list."
+                )
             prompt_name = request.data.get("name", "")
             is_draft = request.data.get("is_draft", True)
             variable_names = request.data.get("variable_names", {})
@@ -1311,8 +1556,15 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if prompt_base_template:
                 try:
                     prompt_base_template = PromptBaseTemplate.no_workspace_objects.get(
-                        models.Q(workspace=self.request.workspace)
-                        | models.Q(is_sample=True),
+                        (
+                            models.Q(organization_id=_request_organization_id(request))
+                            & request_workspace_filter(request)
+                        )
+                        | models.Q(
+                            is_sample=True,
+                            organization__isnull=True,
+                            workspace__isnull=True,
+                        ),
                         id=prompt_base_template,
                         deleted=False,
                     )
@@ -1360,6 +1612,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 prompt_name = f"Untitled-{next_number}"
                 if prompt_base_template:
                     prompt_name = f"{prompt_name}-{prompt_base_template.name}"
+            elif PromptTemplate.no_workspace_objects.filter(
+                request_workspace_filter(request),
+                name=prompt_name,
+                organization=request_organization(request),
+                deleted=False,
+            ).exists():
+                return self._gm.custom_error_response(
+                    status.HTTP_400_BAD_REQUEST,
+                    get_error_message("TEMPLATE_ALREADY_EXIST"),
+                    code="TEMPLATE_ALREADY_EXIST",
+                )
 
             # Create the draft template with the next available number
             draft_template = PromptTemplate.objects.create(
@@ -1614,6 +1877,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             if placeholders:
                 all_placeholders.update(placeholders)
 
+            named_draft = None
             if version_to_run:
                 execution = execution_map.get(version_to_run)
                 if not execution:
@@ -1629,33 +1893,79 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                             track_mixpanel_event(
                                 MixpanelEvents.SDK_PROMPT_RUN.value, properties
                             )
-                        if prompt_updates and len(prompt_updates) > 0:
+                        update_fields = ["updated_at"]
+                        if prompt_updates:
+                            if _contains_truncation_marker(prompt_updates):
+                                return self._gm.bad_request(
+                                    "prompt_config contains truncated preview text; "
+                                    "provide the complete prompt configuration."
+                                )
                             execution.prompt_config_snapshot = prompt_updates[0]
-                        if variable_names and len(variable_names) > 0:
+                            update_fields.append("prompt_config_snapshot")
+                        if variable_names:
                             execution.variable_names = variable_names
-                        if placeholders and len(placeholders) > 0:
+                            update_fields.append("variable_names")
+                        if placeholders:
                             execution.placeholders = placeholders
-
-                        if evaluation_configs and len(evaluation_configs) > 0:
+                            update_fields.append("placeholders")
+                        if evaluation_configs:
                             execution.evaluation_configs = evaluation_configs
+                            update_fields.append("evaluation_configs")
+                        pending_run_id = None
+                        if is_run == "prompt" and run_index is None:
+                            execution.output = []
+                            execution.metadata = []
+                            pending_run_id = uuid.uuid4().hex
                         parent_template.variable_names = all_variables
                         parent_template.placeholders = all_placeholders
-                        parent_template.save()
-                        execution.save()
+                        parent_template.save(
+                            update_fields=[
+                                "variable_names",
+                                "placeholders",
+                                "updated_at",
+                            ]
+                        )
+                        execution.save(update_fields=update_fields)
+                        if run_index is None:
+                            _mark_prompt_run_started(execution)
+
+                        pending_key = (
+                            f"prompt_template_{parent_template.id}_{version_to_run}_pending_run"
+                            if pending_run_id is not None
+                            else None
+                        )
+                        if pending_key is not None:
+                            try:
+                                cache.set(pending_key, pending_run_id, timeout=3600)
+                            except Exception:
+                                logger.exception(
+                                    "prompt_template_pending_run_cache_set_failed",
+                                    template_id=str(parent_template.id),
+                                    version=version_to_run,
+                                )
 
                         # Use the retry helper function
-                        submit_with_retry(
-                            _PROMPT_TEMPLATE_EXECUTOR,
-                            self.run,
-                            parent_template,
-                            execution,
-                            _request_organization_id(request),
-                            version_to_run,
-                            is_run,
-                            None,
-                            run_index,
-                            request.workspace,
-                        )
+                        try:
+                            submit_with_retry(
+                                _PROMPT_TEMPLATE_EXECUTOR,
+                                self.run,
+                                parent_template,
+                                execution,
+                                _request_organization_id(request),
+                                version_to_run,
+                                is_run,
+                                None,
+                                run_index,
+                                request.workspace,
+                                None,
+                                pending_run_id,
+                            )
+                        except Exception:
+                            if pending_key is not None:
+                                with contextlib.suppress(Exception):
+                                    if cache.get(pending_key) == pending_run_id:
+                                        cache.delete(pending_key)
+                            raise
 
                         return self._gm.success_response(
                             {
@@ -1673,29 +1983,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                                 parent_template.name
                             )
                         )
-                else:
-                    if execution.is_draft is True:
-                        execution.prompt_config_snapshot = prompt_updates[0]
-                        execution.variable_names = variable_names
-                        execution.evaluation_configs = evaluation_configs
-                        if placeholders and len(placeholders) > 0:
-                            execution.placeholders = placeholders
-                        execution.save()
-                        parent_template.placeholders = all_placeholders
-                        parent_template.variable_names = all_variables
-                        parent_template.collaborators.add(request.user)
-                        parent_template.save()
-                        return self._gm.success_response(
-                            {
-                                "prompt_config": [execution.prompt_config_snapshot],
-                                "variable_names": execution.variable_names,
-                                "evaluation_configs": evaluation_configs,
-                                "template_id": parent_template.id,
-                                "placeholders": execution.placeholders,
-                            }
-                        )
 
-            if source == "dataset":
+                if execution.is_draft:
+                    # Remember the target, not the decision to edit it in place.
+                    named_draft = execution
+
+            if source == "dataset" and named_draft is None:
                 next_version = get_next_version_number(
                     parent_template.id,
                     getattr(request, "organization", None)
@@ -1756,61 +2049,70 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     }
                 )
 
-            latest_execution = executions[-1]
-            if latest_execution.is_draft is True:
-                latest_execution.prompt_config_snapshot = prompt_updates[0]
-                latest_execution.variable_names = variable_names
-                latest_execution.evaluation_configs = evaluation_configs
-                latest_execution.placeholders = placeholders
-                latest_execution.save()
-                version_to_return = latest_execution.template_version
-            else:
-                next_version = get_next_version_number(
-                    parent_template.id,
-                    getattr(request, "organization", None)
-                    or request.user.organization.id,
+            candidate = named_draft or executions[-1]
+            with transaction.atomic():
+                parent_template = PromptTemplate.objects.select_for_update(
+                    of=("self",), no_key=True
+                ).get(pk=parent_template.pk)
+                target = PromptVersion.objects.select_for_update().get(
+                    pk=candidate.pk, original_template=parent_template
                 )
-                try:
-                    PromptVersion.objects.create(
-                        original_template=parent_template,
-                        template_version=f"v{next_version}",
-                        prompt_config_snapshot=prompt_updates[0],
-                        variable_names=variable_names,
-                        evaluation_configs=evaluation_configs,
-                        output=None,
-                        is_draft=True,
-                        placeholders=placeholders,
+                fields = {
+                    "prompt_config_snapshot": prompt_updates[0],
+                    "variable_names": variable_names,
+                    "evaluation_configs": evaluation_configs,
+                }
+                edited_named_draft = named_draft is not None and target.is_draft
+                if not edited_named_draft or placeholders:
+                    fields["placeholders"] = placeholders
+                if target.is_draft:
+                    for field, value in fields.items():
+                        setattr(target, field, value)
+                    target.save(update_fields=[*fields, "updated_at"])
+                else:
+                    target = _create_next_prompt_draft(
+                        parent_template,
+                        _request_organization_id(request),
+                        is_draft=not bool(is_run),
+                        **fields,
                     )
-                    version_to_return = f"v{next_version}"
-                except Exception as e:
-                    # Handle potential duplicate version error
-                    if "unique" in str(e).lower() or "duplicate" in str(e).lower():
-                        time.sleep(0.5)
-                        # Retry with a fresh version number
-                        next_version = get_next_version_number(
-                            parent_template.id,
-                            getattr(request, "organization", None)
-                            or request.user.organization.id,
-                        )
-                        PromptVersion.objects.create(
-                            original_template=parent_template,
-                            template_version=f"v{next_version}",
-                            prompt_config_snapshot=prompt_updates[0],
-                            variable_names=variable_names,
-                            evaluation_configs=evaluation_configs,
-                            output=None,
-                            is_draft=True,
-                            placeholders=placeholders,
-                        )
-                        version_to_return = f"v{next_version}"
-                    else:
-                        raise e
-            parent_template.name = name
-            parent_template.collaborators.add(request.user)
-            parent_template.updated_at = timezone.now()
-            parent_template.variable_names = all_variables
-            parent_template.placeholders = all_placeholders
-            parent_template.save()
+
+                if not edited_named_draft:
+                    parent_template.name = name
+                parent_template.collaborators.add(request.user)
+                parent_template.variable_names = all_variables
+                parent_template.placeholders = all_placeholders
+                parent_template.save()
+
+            if edited_named_draft:
+                return self._gm.success_response(
+                    {
+                        "prompt_config": [target.prompt_config_snapshot],
+                        "variable_names": target.variable_names,
+                        "evaluation_configs": evaluation_configs,
+                        "template_id": parent_template.id,
+                        "placeholders": target.placeholders,
+                    }
+                )
+
+            target_execution = target
+            version_to_return = target.template_version
+
+            if is_run:
+                if run_index is None:
+                    _mark_prompt_run_started(target_execution)
+                submit_with_retry(
+                    _PROMPT_TEMPLATE_EXECUTOR,
+                    self.run,
+                    parent_template,
+                    target_execution,
+                    _request_organization_id(request),
+                    version_to_return,
+                    is_run,
+                    None,
+                    run_index,
+                    request.workspace,
+                )
 
             return self._gm.success_response(
                 {
@@ -1818,10 +2120,12 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "variable_names": all_variables,
                     "evaluation_configs": evaluation_configs,
                     "template_id": parent_template.id,
-                    "version": version_to_return,
+                    "version": target.template_version,
                     "placeholders": all_placeholders,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in running template: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_RUN_TEMPLATE"))
@@ -1836,12 +2140,16 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         Get the current status and results of a template run
         """
         try:
+            organization = getattr(request, "organization", None)
             template = get_object_or_404(
-                PromptTemplate.objects.filter(
-                    id=pk,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=pk,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 )
             )
 
@@ -1854,10 +2162,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             executions = list(
                 PromptVersion.objects.filter(
                     original_template=parent_template,
-                    original_template__organization=getattr(
-                        request, "organization", None
-                    )
-                    or request.user.organization,
+                    original_template__organization=organization,
                     deleted=False,
                 ).order_by("-is_default", "-created_at")
             )
@@ -1895,8 +2200,17 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 or getattr(execution, "templateVersion", None)
             )
 
+            stored_metadata = (
+                execution.metadata if isinstance(execution.metadata, list) else []
+            )
             error_message = None
             still_streaming = False
+            failed_count = 0
+            with contextlib.suppress(Exception):
+                if cache.get(
+                    f"prompt_template_{template.id}_{version_to_use}_pending_run"
+                ):
+                    still_streaming = True
             for i in range(max_len):
                 cache_key = (
                     f"prompt_template_{template.id}_{version_to_use}_run_prompt_{i}"
@@ -1909,24 +2223,50 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
                     data["output"].append(output)
                     data["last_chunk_pos"] = last_chunk_pos
-                    error_message = cached_data.get("error")
+                    if cached_data.get("error"):
+                        error_message = cached_data.get("error")
+                        failed_count += 1
 
                     # Any cache entry means that iteration is still streaming
                     still_streaming = True
 
-                else:
-                    error_message = (
-                        template.error_message
-                        if hasattr(template, "error_message")
-                        else None
-                    )
+                elif i < len(stored_metadata) and isinstance(stored_metadata[i], dict):
+                    stored_err = stored_metadata[i].get("error")
+                    if stored_err:
+                        error_message = stored_err
+                        failed_count += 1
+
+            run_error_key = f"prompt_template_{template.id}_{version_to_use}_run_error"
+            cached_run_error = cache.get(run_error_key)
+            if cached_run_error and not error_message:
+                error_message = cached_run_error
+
+            persisted_state = _reap_stale_prompt_run_if_needed(
+                execution,
+                still_streaming=still_streaming,
+                has_output=bool(data["output"]),
+            )
+            if persisted_state is not None:
+                persisted_status = persisted_state.get("status")
+                persisted_error = persisted_state.get("error")
+                if persisted_error and not error_message:
+                    error_message = persisted_error
+            else:
+                persisted_status = None
 
             run_status = getattr(template, "status", None) or getattr(
                 execution, "status", None
             )
-            if run_status is None:
-                finished = not still_streaming and len(data["output"]) == max_len
-                run_status = "completed" if finished else "running"
+            if not still_streaming and failed_count > 0:
+                run_status = "failed" if failed_count >= max_len else "partial"
+            elif not still_streaming and persisted_status == "failed":
+                run_status = "failed"
+            elif run_status is None:
+                if error_message and not still_streaming:
+                    run_status = "failed"
+                else:
+                    finished = not still_streaming and len(data["output"]) == max_len
+                    run_status = "completed" if finished else "running"
 
             return self._gm.success_response(
                 {
@@ -1935,6 +2275,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     "executions_result": data,
                 }
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in getting run status: {str(e)}")
             return self._gm.bad_request(get_error_message("UNABLE_TO_GET_RUN_STATUS"))
@@ -1950,6 +2292,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
         run_index=None,
         workspace=None,
         ws_manager=None,
+        pending_run_id=None,
     ):
         try:
             close_old_connections()
@@ -1961,6 +2304,9 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         if not ws_manager:
             ws_manager = get_websocket_manager(organization_id)
+
+        if is_run is True:
+            is_run = "prompt"
 
         # Notify UI that process has started and all inputs will be associated with this session UUID
         if not is_sdk:
@@ -1986,10 +2332,19 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             )
 
         def run_error_result(message):
+            effective_ver = (
+                version_to_run if version_to_run else execution.template_version
+            )
+            cache.set(
+                f"prompt_template_{template.id}_{effective_ver}_run_error",
+                message,
+                timeout=3600,
+            )
+            _mark_prompt_run_failed(execution, message)
             if not is_sdk:
                 ws_manager.send_error_message(
                     template_id=str(template.id),
-                    version=version_to_run or execution.template_version,
+                    version=effective_ver,
                     error=message,
                     result_index=run_index if run_index is not None else 0,
                     num_results=1,
@@ -2034,26 +2389,23 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         f"run_index {run_index} is out of bounds. Valid range: 0 to {max_len - 1}"
                     )
 
-            # Initialize responses and value_infos with existing data if run_index is specified
-            if run_index is not None and execution.output:
-                responses = (
-                    list(execution.output)
-                    if isinstance(execution.output, list)
-                    else [execution.output]
-                )
-                value_infos = (
-                    list(execution.metadata)
-                    if isinstance(execution.metadata, list)
-                    else [execution.metadata]
-                )
-                # Ensure lists are long enough
-                while len(responses) < max_len:
-                    responses.append(None)
-                while len(value_infos) < max_len:
-                    value_infos.append(None)
+            # Initialize responses and value_infos for indexed runs (including
+            # first runs with no prior output) so index assignment never fails.
+            if run_index is not None:
+                responses = _prepare_result_slots(execution.output, max_len)
+                value_infos = _prepare_result_slots(execution.metadata, max_len)
             else:
                 responses = []
                 value_infos = []
+
+            effective_version = (
+                version_to_run if version_to_run else execution.template_version
+            )
+            run_error_key = (
+                f"prompt_template_{template.id}_{effective_version}_run_error"
+            )
+            cache.delete(run_error_key)
+
             for i in indices_to_process:
                 # Map the current index to the variable values
                 variable_combination = {
@@ -2066,10 +2418,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     if parsed_placeholder_messages:
                         prompt_messages[:0] = parsed_placeholder_messages
 
+                    model_name = config.get("configuration", {}).get("model")
+                    if is_run == "prompt" and _messages_have_media(prompt_messages):
+                        _ensure_prompt_model_available(
+                            model_name,
+                            organization_id=organization_id,
+                            workspace_id=workspace.id if workspace else None,
+                        )
+
                     messages_with_replacement = replace_variables(
                         prompt_messages,
                         variable_combination,
-                        config.get("configuration", {}).get("model"),
+                        model_name,
                         template_format=config.get("configuration", {}).get(
                             "template_format"
                         ),
@@ -2188,6 +2548,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 except UnavailableModelError as exc:
                     logger.warning("prompt_model_unavailable", result_index=i)
                     message = unavailable_model_message(exc.model_name)
+                    cache.set(run_error_key, message, timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),
@@ -2198,34 +2559,107 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                         )
                     if run_index is not None:
                         responses[i] = message
+                        value_infos[i] = {"error": message}
                     else:
                         responses.append(message)
+                        value_infos.append({"error": message})
                     execution.output = responses
+                    execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
-                except Exception as e:
-                    logger.exception(f"Error for index {i}: {e}")
+                except RunPromptValidationError as exc:
+                    logger.warning("prompt_validation_error", result_index=i)
+                    message = str(exc)
+                    cache.set(run_error_key, message, timeout=3600)
                     if not is_sdk:
                         ws_manager.send_error_message(
                             template_id=str(template.id),
                             version=execution.template_version,
-                            error=str(e),
+                            error=message,
+                            result_index=i,
+                            num_results=max_len,
+                        )
+                    if run_index is not None:
+                        responses[i] = message
+                        value_infos[i] = {"error": message}
+                    else:
+                        responses.append(message)
+                        value_infos.append({"error": message})
+                    execution.output = responses
+                    execution.metadata = value_infos
+                    execution.is_draft = False
+                    execution.updated_at = timezone.now()
+                except Exception as e:
+                    logger.exception(f"Error for index {i}: {e}")
+                    from model_hub.utils.run_prompt_errors import (
+                        safe_prompt_run_error,
+                    )
+
+                    safe_error = safe_prompt_run_error(e)
+                    cache.set(run_error_key, safe_error, timeout=3600)
+                    if not is_sdk:
+                        ws_manager.send_error_message(
+                            template_id=str(template.id),
+                            version=execution.template_version,
+                            error=safe_error,
                             result_index=i,
                             num_results=max_len,
                         )
                     if run_index is not None:
                         # Update specific index with error
-                        responses[i] = str(e)
+                        responses[i] = safe_error
+                        value_infos[i] = {"error": safe_error}
                     else:
                         # Append error for all indices
-                        responses.append(str(e))
+                        responses.append(safe_error)
+                        value_infos.append({"error": safe_error})
                     execution.output = responses
+                    execution.metadata = value_infos
                     execution.is_draft = False
                     execution.updated_at = timezone.now()
 
-                execution.save(
-                    update_fields=["output", "is_draft", "updated_at", "metadata"]
-                )
+                if run_index is not None:
+                    with transaction.atomic():
+                        locked = (
+                            PromptVersion.no_workspace_objects.select_for_update().get(
+                                pk=execution.pk
+                            )
+                        )
+                        locked_output = (
+                            list(locked.output)
+                            if isinstance(locked.output, list)
+                            else ([locked.output] if locked.output else [])
+                        )
+                        locked_metadata = (
+                            list(locked.metadata)
+                            if isinstance(locked.metadata, list)
+                            else ([locked.metadata] if locked.metadata else [])
+                        )
+                        while len(locked_output) < max_len:
+                            locked_output.append(None)
+                        while len(locked_metadata) < max_len:
+                            locked_metadata.append(None)
+                        locked_output[i] = responses[i]
+                        locked_metadata[i] = value_infos[i]
+                        locked.output = locked_output
+                        locked.metadata = locked_metadata
+                        locked.is_draft = False
+                        locked.updated_at = timezone.now()
+                        locked.save(
+                            update_fields=[
+                                "output",
+                                "is_draft",
+                                "updated_at",
+                                "metadata",
+                            ]
+                        )
+                        execution.output = locked_output
+                        execution.metadata = locked_metadata
+                        execution.is_draft = False
+                else:
+                    execution.save(
+                        update_fields=["output", "is_draft", "updated_at", "metadata"]
+                    )
                 # Clean up cache data for all indices using WebSocket manager
                 if run_index is not None:
                     # Clean up only the specific index
@@ -2252,8 +2686,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
         except Exception as e:
             logger.exception(f"Error in run method: {e}")
-            return run_error_result(str(e))
+            from model_hub.utils.run_prompt_errors import safe_prompt_run_error
+
+            return run_error_result(safe_prompt_run_error(e))
         finally:
+            if pending_run_id is not None:
+                pending_key = (
+                    f"prompt_template_{template.id}_"
+                    f"{version_to_run or execution.template_version}_pending_run"
+                )
+                with contextlib.suppress(Exception):
+                    if cache.get(pending_key) == pending_run_id:
+                        cache.delete(pending_key)
             close_old_connections()
 
     @action(detail=True, methods=["get"], url_path="evaluation-configs")
@@ -3031,15 +3475,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return value, response
 
         except Exception as e:
-            if api_call_log_row is not None:
-                try:
-                    api_call_log_row.status = APICallStatusChoices.ERROR.value
-                    config_dict = json.loads(api_call_log_row.config)
-                    config_dict.update({"output": {"output": None, "reason": str(e)}})
-                    api_call_log_row.config = json.dumps(config_dict)
-                    api_call_log_row.save()
-                except Exception:
-                    pass
+            record_eval_call_error(api_call_log_row, e)
             if input_too_large_refusal(e) is not None:
                 logger.warning(
                     "prompt_eval_input_too_large_not_sent",
@@ -3047,7 +3483,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 )
             else:
                 logger.exception(f"{e} error")
-            raise e
+            raise
 
     def _setup_eval_params(
         self,
@@ -3198,25 +3634,40 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 template,
             )
 
+            raw_metadata = eval_responses.get("metadata")
+            parsed_metadata = {}
+            if isinstance(raw_metadata, str):
+                try:
+                    loaded_metadata = json.loads(raw_metadata)
+                    if isinstance(loaded_metadata, dict):
+                        parsed_metadata = loaded_metadata
+                except ValueError:
+                    parsed_metadata = {}
+            elif isinstance(raw_metadata, dict):
+                parsed_metadata = raw_metadata
+
+            usage_meta = parsed_metadata.get("usage")
+            if isinstance(usage_meta, dict) and "total_tokens" in usage_meta:
+                token_count = usage_meta["total_tokens"]
+            else:
+                token_count = parsed_metadata.get("token_count", 0)
+
+            cost_meta = parsed_metadata.get("cost")
+            result_meta = {
+                "response_time_ms": eval_responses.get("runtime", 0),
+                "reason": eval_responses.get("reason", ""),
+                "failure": False,  # Default to False if no error
+                "token_count": token_count,
+            }
+            if cost_meta is not None:
+                result_meta["cost"] = cost_meta
+
             # Prepare result data
             result_data = {
                 "output": eval_responses.get("output", None),
                 "value": value,
                 "status": StatusType.COMPLETED.value,
-                "meta": {
-                    "response_time_ms": eval_responses.get("runtime", 0),
-                    "reason": eval_responses.get("reason", ""),
-                    "failure": False,  # Default to False if no error
-                    "token_count": (
-                        json.loads(eval_responses.get("metadata"))["usage"][
-                            "total_tokens"
-                        ]
-                        if isinstance(eval_responses.get("metadata"), str)
-                        else (eval_responses.get("metadata") or {}).get(
-                            "token_count", 0
-                        )
-                    ),
-                },
+                "meta": result_meta,
             }
 
             # Use atomic update to prevent race conditions
@@ -3481,6 +3932,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 return self.paginator.get_paginated_response(serializer.data)
 
             return self._gm.success_response(serializer.data)
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in versions method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -3538,6 +3991,18 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 self.perform_destroy(template)
 
             return self._gm.success_response("Templates deleted successfully")
+        except OperationalError as e:
+            # Each template is deleted in its own transaction. A deadlock rolls
+            # back the template it hit (and stops the loop); templates deleted
+            # before it stay deleted, so a retry deletes the rest.
+            if not is_deadlock(e):
+                raise
+            logger.warning("prompt_template_bulk_delete_deadlock")
+            return self._gm.custom_error_response(
+                status.HTTP_409_CONFLICT, DEADLOCK_PARTIAL_RETRY_MESSAGE
+            )
+        except (DjangoValidationError, ValueError):
+            return self._gm.bad_request("Invalid template ID.")
         except Exception as e:
             logger.exception(f"Error in bulk_delete method: {e}")
             return self._gm.internal_server_error_response(str(e))
@@ -3566,40 +4031,25 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             version_obj.commit_message = validated_data.get("message")
             version_obj.is_draft = validated_data.get("is_draft", False)
 
-            now = timezone.now()
+            update_fields = ["commit_message", "updated_at", "is_draft"]
             if validated_data.get("set_default"):
                 with transaction.atomic():
-                    # Same template lock as the other default writers.
+                    # Same template lock as set_default and the label writers,
+                    # taken before any version row is written.
                     PromptTemplate.objects.filter(id=template.id).select_for_update(
                         of=("self",)
                     ).first()
                     PromptVersion.objects.filter(
                         original_template=template,
                         deleted=False,
-                    ).exclude(id=version_obj.id).update(
+                    ).exclude(pk=version_obj.pk).update(
                         is_default=False,
-                        updated_at=now,
+                        updated_at=timezone.now(),
                     )
                     version_obj.is_default = True
-                    version_obj.updated_at = now
-                    version_obj.save(
-                        update_fields=[
-                            "is_default",
-                            "commit_message",
-                            "updated_at",
-                            "is_draft",
-                        ]
-                    )
+                    version_obj.save(update_fields=[*update_fields, "is_default"])
             else:
-                version_obj.updated_at = now
-                version_obj.save(
-                    update_fields=[
-                        "is_default",
-                        "commit_message",
-                        "updated_at",
-                        "is_draft",
-                    ]
-                )
+                version_obj.save(update_fields=update_fields)
 
             if request.headers.get("X-Api-Key") is not None:
                 properties = get_mixpanel_properties(
@@ -3612,6 +4062,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             return self._gm.success_response(
                 f"Commit for {template.name} {version_obj.template_version} has been added"
             )
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in commit method: {e}")
             return self._gm.internal_server_error_response(
@@ -3713,16 +4165,32 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                     MixpanelEvents.SDK_PROMPT_GENERATE.value, properties
                 )
 
+            from model_hub.utils.prompt_generate_llm import (
+                PromptGenerateCredentialsError,
+                configure_prompt_generator_llm,
+            )
+
+            org_id = str(
+                (getattr(request, "organization", None) or request.user.organization).id
+            )
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
             prompt_generator = PromptGenerator()
+            try:
+                configure_prompt_generator_llm(
+                    prompt_generator,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
+            except PromptGenerateCredentialsError as exc:
+                return self._gm.bad_request(str(exc))
 
             generation_payload = {
                 "description": statement,
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                "organization_id": org_id,
                 "generation_id": f"generate_{uuid.uuid4()}",
                 "mixpanel_uid": uid,
                 "user_id": str(request.user.id),
@@ -3763,7 +4231,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 Response: A response with the improved prompt.
             """
             existing_prompt = request.data.get("existing_prompt")
-            existing_prompt = replace_ids_with_column_name(existing_prompt)
+            existing_prompt = replace_ids_with_column_name(existing_prompt, request)
             improvement_requirements = request.data.get("improvement_requirements", "")
 
             # Validate the input
@@ -3843,7 +4311,28 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             except Exception:
                 pass  # Metering failure must not break the action
 
+            from model_hub.utils.prompt_generate_llm import (
+                PromptGenerateCredentialsError,
+                configure_prompt_generator_llm,
+            )
+
+            org_id = str(
+                (getattr(request, "organization", None) or request.user.organization).id
+            )
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
             prompt_improvement_agent = PromptGenerator()
+            try:
+                configure_prompt_generator_llm(
+                    prompt_improvement_agent,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
+            except PromptGenerateCredentialsError as exc:
+                return self._gm.bad_request(str(exc))
             uid = None
             if request.headers.get("X-Api-Key") is not None:
                 uid = str(uuid.uuid4())
@@ -3858,12 +4347,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 "original_prompt": existing_prompt,
                 "improvement_suggestions": improvement_requirements,
                 "improve_id": f"improve_{uuid.uuid4()}",
-                "organization_id": str(
-                    (
-                        getattr(request, "organization", None)
-                        or request.user.organization
-                    ).id
-                ),
+                "organization_id": org_id,
                 "user_id": str(request.user.id),
                 "mixpanel_uid": uid,
             }
@@ -4026,7 +4510,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
                 Response: A response with improvement suggestions.
             """
             prompt = request.data.get("prompt")
-            prompt = replace_ids_with_column_name(prompt)
+            prompt = replace_ids_with_column_name(prompt, request)
             explanation = request.data.get("explanation")
             example = request.data.get("example", {})
 
@@ -4039,7 +4523,29 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             payload = {"prompt": prompt, "example": example, "feedback": explanation}
 
+            from model_hub.utils.prompt_generate_llm import (
+                PromptGenerateCredentialsError,
+                configure_prompt_generator_llm,
+            )
+
+            org_obj = getattr(request, "organization", None) or getattr(
+                request.user, "organization", None
+            )
+            org_id = str(org_obj.id) if org_obj is not None else None
+            ws_id = (
+                str(request.workspace.id)
+                if getattr(request, "workspace", None) is not None
+                else None
+            )
             prompt_agent = PromptSuggestionGenerator()
+            try:
+                configure_prompt_generator_llm(
+                    prompt_agent,
+                    organization_id=org_id,
+                    workspace_id=ws_id,
+                )
+            except PromptGenerateCredentialsError as exc:
+                return self._gm.bad_request(str(exc))
             optimized_suggestion = prompt_agent._prompt_suggestion(payload=payload)
 
             # Return the analysis results
@@ -4072,16 +4578,83 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             "generation_type": "prompt"
         }
         """
+        max_variable_count = 10
         try:
             # Validate required fields
             prompt_name = request.data.get("prompt_name")
             variable_names = request.data.get("variable_names")
-            variable_count = request.data.get("variable_count", 1)
+            raw_variable_count = request.data.get("variable_count", 1)
 
-            if not prompt_name or not variable_names:
+            if (
+                not prompt_name
+                or not variable_names
+                or not isinstance(variable_names, list)
+            ):
                 return self._gm.bad_request(
                     get_error_message("MISSING_PROMPT_NAME_AND_VARIABLE_NAME")
                 )
+
+            if (
+                isinstance(raw_variable_count, bool)
+                or not isinstance(raw_variable_count, int)
+                or raw_variable_count < 1
+                or raw_variable_count > max_variable_count
+            ):
+                return self._gm.bad_request(
+                    f"variable_count must be an integer between 1 and {max_variable_count}."
+                )
+            variable_count = raw_variable_count
+
+            organization = (
+                getattr(request, "organization", None) or request.user.organization
+            )
+            _check_usage: Any = None
+            try:
+                from ee.usage.services.metering import check_usage as _check_usage
+            except ImportError:
+                _check_usage = None
+            if callable(_check_usage) and organization is not None:
+                usage_check = _check_usage(
+                    str(organization.id),
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    amount=variable_count,
+                )
+                if not usage_check.allowed:
+                    limited = self._gm.custom_error_response(
+                        status.HTTP_402_PAYMENT_REQUIRED,
+                        {
+                            "message": usage_check.reason or "Usage limit exceeded",
+                            "error_code": "USAGE_LIMIT_EXCEEDED",
+                        },
+                    )
+                    limited.data["error_code"] = "USAGE_LIMIT_EXCEEDED"
+                    return limited
+
+            prompt_instructions = request.data.get("prompt_instructions")
+            token_text = f"{prompt_name} {' '.join(str(v) for v in variable_names)}"
+            if prompt_instructions:
+                token_text = f"{token_text} {prompt_instructions}"
+            billing_config = {
+                "input_tokens": (
+                    count_text_tokens(token_text) if callable(count_text_tokens) else 0
+                ),
+                "variable_count": variable_count,
+            }
+            if log_and_deduct_cost_for_api_request is not None:
+                call_log_row = log_and_deduct_cost_for_api_request(
+                    organization,
+                    APICallTypeChoices.PROMPT_BENCH.value,
+                    config=billing_config,
+                    source="generate_variables",
+                    workspace=getattr(request, "workspace", None),
+                )
+                if (
+                    call_log_row is None
+                    or call_log_row.status != APICallStatusChoices.PROCESSING.value
+                ):
+                    return self._gm.bad_request(
+                        get_error_message("INSUFFICIENT_CREDITS")
+                    )
 
             # Create payload for the agent
             payload = {
@@ -4092,7 +4665,7 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
             }
 
             # Add optional prompt_instructions if provided
-            if prompt_instructions := request.data.get("prompt_instructions"):
+            if prompt_instructions:
                 payload["prompt_instructions"] = str(prompt_instructions)
 
             # Initialize agent and generate data
@@ -4149,6 +4722,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving template name: {str(e)}")
             return self._gm.bad_request(f"Failed to save template name: {str(e)}")
@@ -4177,6 +4752,8 @@ class PromptTemplateViewSet(BaseModelViewSetMixin, viewsets.ModelViewSet):
 
             return self._gm.success_response(PromptTemplateSerializer(template).data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in saving prompt folder: {str(e)}")
             return self._gm.bad_request(f"Failed to save prompt folder: {str(e)}")
@@ -4414,6 +4991,8 @@ class PromptExecutionViewSet(BaseModelViewSetMixin, viewsets.ReadOnlyModelViewSe
 
                 return self._gm.success_response(serialized_data)
 
+        except (Http404, APIException):
+            raise
         except Exception as e:
             logger.exception(f"Error in list view: {str(e)}")
             return self._gm.bad_request(f"Failed to retrieve templates: {str(e)}")
@@ -4521,10 +5100,9 @@ class PromptHistoryExecutionViewSet(
     _gm = GeneralMethods()
 
     def get_queryset(self):
-        organization = (
-            getattr(self.request, "organization", None)
-            or self.request.user.organization
-        )
+        organization = getattr(self.request, "organization", None)
+        if organization is None:
+            return PromptVersion.no_workspace_objects.none()
         queryset = (
             PromptVersion.no_workspace_objects.select_related(
                 "original_template",
@@ -4610,13 +5188,17 @@ class PromptHistoryExecutionViewSet(
             queryset = self.filter_queryset(self.get_queryset())
             template_id = request.query_params.get("template_id")
 
+            organization = getattr(request, "organization", None)
             if (
                 template_id
-                and not PromptTemplate.objects.filter(
-                    id=template_id,
-                    organization=getattr(request, "organization", None)
-                    or request.user.organization,
-                    deleted=False,
+                and not limit_to_readable_workspace(
+                    PromptTemplate.objects.filter(
+                        id=template_id,
+                        organization=organization,
+                        deleted=False,
+                    ),
+                    request,
+                    organization=organization,
                 ).exists()
             ):
                 return self._gm.bad_request(get_error_message("TEMPLATE_NOT_EXISTS"))

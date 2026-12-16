@@ -1,0 +1,761 @@
+{
+  "schema": "connector-manifest/v1#tools-generated",
+  "spec": {
+    "url": "https://developers.boldsign.com/documents/overview/",
+    "sha256": "e10fb53962aeb46ed4d2ae8778642bd69a54e466784fef32f9a93ef645256599"
+  },
+  "tools": [
+    {
+      "name": "list_bsign_documents",
+      "title": "List BoldSign bsign documents",
+      "description": "Retrieve a paginated list of bsign documents from BoldSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Completed/Declined/Revoked"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bsign documents per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bsign_document",
+      "title": "Get BoldSign bsign document",
+      "description": "Fetch full details for one BoldSign bsign document by bsign_document_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/document/{bsign_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Completed/Declined/Revoked"
+          },
+          "bsign_document_id": {
+            "type": "string",
+            "description": "BoldSign bsign document identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "search_bsign_documents",
+      "title": "Search BoldSign bsign documents",
+      "description": "Search and filter BoldSign bsign documents by query criteria.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/document/search"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Completed/Declined/Revoked"
+          },
+          "query": {
+            "type": "string",
+            "description": "Search query for bsign documents"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "query"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bsign_document",
+      "title": "Create BoldSign bsign document",
+      "description": "Create a new bsign document record in BoldSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/document"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Completed/Declined/Revoked"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "signers": {
+            "type": "array",
+            "description": "Signer definitions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "description": "Document file refs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "title",
+          "signers",
+          "files"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "update_bsign_document",
+      "title": "Update BoldSign bsign document",
+      "description": "Update fields on an existing BoldSign bsign document.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "PATCH",
+        "path": "/v1/document/{bsign_document_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "InProgress/Completed/Declined/Revoked"
+          },
+          "bsign_document_id": {
+            "type": "string",
+            "description": "BoldSign bsign document identifier"
+          },
+          "title": {
+            "type": "string",
+            "description": "Document title"
+          },
+          "signers": {
+            "type": "array",
+            "description": "Signer definitions",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "description": "Document file refs",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_document_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bsign_templates",
+      "title": "List BoldSign bsign templates",
+      "description": "Retrieve a paginated list of bsign templates from BoldSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by category"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bsign templates per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bsign_template",
+      "title": "Get BoldSign bsign template",
+      "description": "Fetch full details for one BoldSign bsign template by bsign_template_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/template/{bsign_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by category"
+          },
+          "bsign_template_id": {
+            "type": "string",
+            "description": "BoldSign bsign template identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bsign_template",
+      "title": "Create BoldSign bsign template",
+      "description": "Create a new bsign template record in BoldSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/template"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by category"
+          },
+          "title": {
+            "type": "string",
+            "description": "Template title"
+          },
+          "roles": {
+            "type": "array",
+            "description": "Signer role definitions",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "title",
+          "roles"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bsign_template",
+      "title": "Delete BoldSign bsign template",
+      "description": "Permanently delete a bsign template from BoldSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/template/{bsign_template_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string",
+            "description": "Filter by category"
+          },
+          "bsign_template_id": {
+            "type": "string",
+            "description": "BoldSign bsign template identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_template_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bsign_brands",
+      "title": "List BoldSign bsign brands",
+      "description": "Retrieve a paginated list of bsign brands from BoldSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brand"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default brand"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bsign brands per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bsign_brand",
+      "title": "Get BoldSign bsign brand",
+      "description": "Fetch full details for one BoldSign bsign brand by bsign_brand_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/brand/{bsign_brand_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default brand"
+          },
+          "bsign_brand_id": {
+            "type": "string",
+            "description": "BoldSign bsign brand identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bsign_brand",
+      "title": "Create BoldSign bsign brand",
+      "description": "Create a new bsign brand record in BoldSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/brand"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default brand"
+          },
+          "brand_name": {
+            "type": "string",
+            "description": "Custom email branding name"
+          },
+          "primary_color": {
+            "type": "string",
+            "description": "Hex accent color"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "brand_name"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bsign_brand",
+      "title": "Delete BoldSign bsign brand",
+      "description": "Permanently delete a bsign brand from BoldSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/brand/{bsign_brand_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "is_default": {
+            "type": "boolean",
+            "description": "Filter default brand"
+          },
+          "bsign_brand_id": {
+            "type": "string",
+            "description": "BoldSign bsign brand identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_brand_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "list_bsign_identities",
+      "title": "List BoldSign bsign identities",
+      "description": "Retrieve a paginated list of bsign identities from BoldSign.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/senderIdentities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Verified/Pending"
+          },
+          "limit": {
+            "type": "integer",
+            "description": "Maximum bsign identities per page",
+            "minimum": 1,
+            "maximum": 250
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com"
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "get_bsign_identity",
+      "title": "Get BoldSign bsign identity",
+      "description": "Fetch full details for one BoldSign bsign identity by bsign_identity_id.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/senderIdentities/{bsign_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Verified/Pending"
+          },
+          "bsign_identity_id": {
+            "type": "string",
+            "description": "BoldSign bsign identity identifier"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bsign_identity",
+      "title": "Create BoldSign bsign identity",
+      "description": "Create a new bsign identity record in BoldSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "ask",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/senderIdentities"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Verified/Pending"
+          },
+          "name": {
+            "type": "string",
+            "description": "Sender display name"
+          },
+          "email": {
+            "type": "string",
+            "description": "Verified sender email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "name",
+          "email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "delete_bsign_identity",
+      "title": "Delete BoldSign bsign identity",
+      "description": "Permanently delete a bsign identity from BoldSign.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "DELETE",
+        "path": "/v1/senderIdentities/{bsign_identity_id}"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "description": "Verified/Pending"
+          },
+          "bsign_identity_id": {
+            "type": "string",
+            "description": "BoldSign bsign identity identifier to delete"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "bsign_identity_id"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "revoke_bsign_doc",
+      "title": "Revoke BoldSign Document",
+      "description": "Revoke a pending BoldSign signature envelope with audit reason.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "posture": "deny",
+      "operation": {
+        "method": "POST",
+        "path": "/v1/document/revoke"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "BoldSign document UUID"
+          },
+          "message": {
+            "type": "string",
+            "description": "Revocation message"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "document_id",
+          "message"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    },
+    {
+      "name": "create_bsign_embed_link",
+      "title": "Generate BoldSign Embedded Sign Link",
+      "description": "Create a short-lived iframe URL for in-app document signing.",
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "posture": "auto",
+      "operation": {
+        "method": "GET",
+        "path": "/v1/document/getEmbeddedSignLink"
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "description": "BoldSign document UUID"
+          },
+          "signer_email": {
+            "type": "string",
+            "description": "Signer email"
+          }
+        },
+        "additionalProperties": false,
+        "x-origin": "https://api.boldsign.com",
+        "required": [
+          "document_id",
+          "signer_email"
+        ]
+      },
+      "response": {
+        "maxBytes": 65536
+      }
+    }
+  ]
+}
