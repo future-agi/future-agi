@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tarfile
 import threading
+import uuid
 from datetime import timedelta
 from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
@@ -28,7 +29,10 @@ from simulate.models import (
 from simulate.services import hosted_harness_gateway as gateway_module
 from simulate.services.harness_capacity import SandboxCapacity
 from simulate.services.harness_versioning import archives, assembly
-from simulate.services.harness_versioning.backfill import backfill_environment
+from simulate.services.harness_versioning.backfill import (
+    backfill_environment,
+    effective_runtime,
+)
 from simulate.services.harness_versioning.versions import record_authoring
 from simulate.services.hosted_harness import (
     HostedHarnessError,
@@ -1099,10 +1103,10 @@ class TestCast:
         if not cached:
             _uncache(environment)
 
-        def assembled_for(key, *, default_agent=True):
+        def assembled_for(key, agent_version=None):
             run = _run(environment, key=key)
-            if not default_agent:
-                run.agent_version = None
+            if agent_version is not None:
+                run.agent_version = agent_version
                 run.save(update_fields=["agent_version"])
             assert assembly.prepare_launch(run).outcome == "miss"
             # That certify fails: the launch after it certifies again.
@@ -1118,9 +1122,34 @@ class TestCast:
             )
             assert "runtime-validation.json" not in assembled
             assert "environment-bundle/actors.json" not in assembled
-        # What the environment keeps was sealed for its default agent: another agent's run is given none.
+        pinned = HarnessAgentVersionRuntime.no_workspace_objects.get(
+            agent_version_id=environment.agent_version_id
+        )
+        facts = effective_runtime(environment, pinned)
+
+        def version_reaching(source):
+            version = _agent_version(pinned.agent_definition, description="prompt v2")
+            HarnessAgentVersionRuntime.no_workspace_objects.create(
+                agent_version=version,
+                agent_definition=pinned.agent_definition,
+                organization=pinned.organization,
+                workspace=pinned.workspace,
+                hash="sha256:" + uuid.uuid4().hex * 2,
+                source_kind=facts.source_kind,
+                source=source,
+                agent_payload=facts.agent_payload,
+                preflight_status="passed",
+                trigger="creation",
+            )
+            return version
+
+        # A later version of the same agent (its prompt edited) certifies with the records too.
+        assert "environment-bundle/manifest.json" in assembled_for(
+            "r3", version_reaching(facts.source)
+        )
+        # Another assistant is a different agent: its run is given none of this one's records.
         assert "environment-bundle/manifest.json" not in assembled_for(
-            "r3", default_agent=False
+            "r4", version_reaching({**facts.source, "assistant_id": "another"})
         )
 
 

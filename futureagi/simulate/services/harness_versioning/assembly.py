@@ -875,27 +875,52 @@ def _cached_files(bundle: HarnessAssembledBundle) -> dict[str, bytes] | None:
     return kept
 
 
-_PROVIDER_MANIFEST_METADATA_KEYS = ("provider_import", "provider_lifecycle")
+# What a build records in a sealed manifest's metadata about a provider agent: each is carried over by a certify.
+_PROVIDER_MANIFEST_METADATA_KEYS = (
+    "provider_import",
+    "provider_lifecycle",
+    "provider_connect_only",
+)
+
+
+def _same_provider_agent(job: HostedHarnessJob, environment: HostedHarnessJob) -> bool:
+    """Whether the run's agent is the one the environment's kept bundle was sealed for: its pinned version, or
+    another version of the same agent (the same source, connector and mode, as after a prompt or setting edit).
+    Another assistant or repository is a different agent."""
+    from simulate.services.harness_versioning.backfill import effective_runtime
+
+    if job.agent_version_id == environment.agent_version_id:
+        return True
+    reached = []
+    for version_id in (job.agent_version_id, environment.agent_version_id):
+        runtime = version_id and effective_runtime(
+            environment,
+            HarnessAgentVersionRuntime.no_workspace_objects.filter(
+                agent_version_id=version_id
+            ).first(),
+        )
+        if not runtime:
+            return False
+        identity = runtime_identity(runtime)
+        reached.append((identity.source, identity.connector, identity.mode))
+    return reached[0] == reached[1]
 
 
 def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
-    """The sealed manifest the run's environment keeps, when it records how a provider agent is reached (its
-    import or its lifecycle) and the run is of the environment's default agent: from the sealed bundle the
-    environment's edits carry, else from its default pair's archive.
+    """The sealed manifest the run's environment keeps, when it records how a provider agent is reached and the
+    run is of that agent (`_same_provider_agent`): from the sealed bundle the environment's edits carry, else from
+    its default pair's archive.
 
     A certify seals a new bundle from the pair's own files, and those records are made by a build and kept only
-    in a sealed manifest: every certify is given this one to carry them over. What the environment keeps was
-    sealed for its default agent, so a run of another agent version is given none. Read from storage each time,
-    so a certify that failed or a launch that died loses nothing. A storage outage is raised.
+    in a sealed manifest: every certify is given this one to carry them over. Read from storage each time, so a
+    certify that failed or a launch that died loses nothing. A storage outage is raised.
     """
-    environment = (
-        HostedHarnessJob.no_workspace_objects.filter(id=job.environment_id or job.id)
-        .values_list("payload", "agent_version_id")
-        .first()
-    )
-    if environment is None or environment[1] != job.agent_version_id:
+    environment = HostedHarnessJob.no_workspace_objects.filter(
+        id=job.environment_id or job.id
+    ).first()
+    if environment is None or not _same_provider_agent(job, environment):
         return None
-    metadata = (environment[0] or {}).get("metadata") or {}
+    metadata = (environment.payload or {}).get("metadata") or {}
     for key in (
         archives.own_sealed_key(job, metadata),
         archives.own_key(
