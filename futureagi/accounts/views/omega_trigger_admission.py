@@ -37,6 +37,7 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from accounts.omega_admission import RolloutStoreUnavailable, admitted_products
 from accounts.omega_session import delegation_role
 from tfc.routers import force_primary
+from tfc.utils.api_errors import build_error_envelope
 
 DOMAIN = b"omega-trigger-admission/v1\n"
 MAX_BODY_BYTES = 4096
@@ -56,11 +57,23 @@ _SIGNATURE = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def _refused():
-    return Response({"error": "admission_refused"}, status=401)
+    return Response(
+        build_error_envelope(
+            "Trigger admission refused.", status_code=401, code="admission_refused"
+        ),
+        status=401,
+    )
 
 
 def _unavailable():
-    return Response({"error": "admission_unavailable"}, status=503)
+    return Response(
+        build_error_envelope(
+            "Trigger admission is unavailable.",
+            status_code=503,
+            code="admission_unavailable",
+        ),
+        status=503,
+    )
 
 
 def _parse(body, issuer):

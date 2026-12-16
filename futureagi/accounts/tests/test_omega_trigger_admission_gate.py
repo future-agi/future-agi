@@ -98,7 +98,7 @@ def test_unconfigured_channel_is_503(user, workspace, monkeypatch, channel_secre
         monkeypatch.delenv(name, raising=False)
     response = post(body_for(user, workspace), channel_secret)
     assert response.status_code == 503
-    assert response.json() == {"error": "admission_unavailable"}
+    assert response.json()["code"] == "admission_unavailable"
 
 
 def test_the_channel_reads_a_private_secret_file(monkeypatch, tmp_path, channel_secret):
@@ -138,7 +138,7 @@ def test_unreadable_rollout_store_is_503(user, workspace, channel, rollout):
     rollout.unavailable = True
     response = post(body_for(user, workspace), channel.secret)
     assert response.status_code == 503
-    assert response.json() == {"error": "admission_unavailable"}
+    assert response.json()["code"] == "admission_unavailable"
 
 
 def test_removed_owner_is_refused_with_a_reason(user, workspace, channel, rollout):
@@ -205,5 +205,5 @@ def test_bad_requests_are_refused(user, workspace, channel, rollout, case):
         body = body_for(user, workspace, nonce="x" * 5000)
     response = post(body, secret, key_id)
     assert response.status_code == 401
-    assert response.json() == {"error": "admission_refused"}
+    assert response.json()["code"] == "admission_refused"
     assert rollout.calls == []
