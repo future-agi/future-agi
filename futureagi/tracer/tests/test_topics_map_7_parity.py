@@ -135,6 +135,24 @@ def test_suggestions_are_carved_out_of_the_catch_all_topic(live_project, no_map_
 
 
 @pytest.mark.django_db
+def test_the_mini_map_reads_the_catch_all_topic_as_unsorted(live_project):
+    from tracer.services.topics import map_read
+    from tracer.tests._topics import topic
+
+    refunds = topic(live_project, "Refund status")
+    catch_all = topic(live_project, "Other")
+    made = layout(live_project, "want")
+    group(live_project, "want", refunds, 2, prefix="r")
+    group(live_project, "want", catch_all, 2, prefix="c", centre=(6.0, 6.0))
+
+    rows = map_read.points(live_project, "want", layout=made)
+
+    topics = {row["id"]: row["topic_id"] for row in rows}
+    assert topics["r-000"] == str(refunds.id)
+    assert topics["c-000"] is None and topics["c-001"] is None
+
+
+@pytest.mark.django_db
 def test_only_units_read_after_the_layout_are_hollow(live_project, no_map_lobes):
     from tracer.tests._topics import topic
 

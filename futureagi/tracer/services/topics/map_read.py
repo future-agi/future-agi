@@ -332,6 +332,9 @@ def points(project, lens: str, *, layout, window=None) -> list[dict]:
     point_rows = rows.annotate(topic=Subquery(topic_of)).values(
         "fact_id", "unit_id", "x", "y", "z", "placed", "topic"
     )
+    # The catch-all topic's units fit no topic: they read as unsorted (no
+    # topic), so a suggestion's island is found among them too.
+    catch_all = _catch_all_ids(project, lens)
     return [
         {
             "id": str(row["unit_id"]),
@@ -341,10 +344,24 @@ def points(project, lens: str, *, layout, window=None) -> list[dict]:
             "y": float(row["y"]),
             "z": float(row["z"]),
             "placed": bool(row["placed"]),
-            "topic_id": str(row["topic"]) if row["topic"] else None,
+            "topic_id": (
+                str(row["topic"])
+                if row["topic"] and str(row["topic"]) not in catch_all
+                else None
+            ),
         }
         for row in point_rows
     ]
+
+
+def _catch_all_ids(project, lens: str) -> set[str]:
+    """The lens's catch-all topics (top level, named "Other"): one read."""
+    from tracer.models.topics import Topic
+
+    rows = Topic.no_workspace_objects.filter(
+        project=project, lens=lens, parent__isnull=True, name__iexact=OTHER_NAME
+    ).values_list("id", "name")
+    return {str(pk) for pk, name in rows if name.strip().casefold() == OTHER_NAME}
 
 
 def _positions(project, lens: str, layout_version: str, fact_ids: list) -> dict:

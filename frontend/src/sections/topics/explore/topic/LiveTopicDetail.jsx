@@ -1319,14 +1319,18 @@ function ScopedTopic({ cohort, filters, start, end }) {
       />
     ),
     // The map reads through the query client, as the page's other reads.
-    map: client && (
-      <TopicMap
-        projectId={projectId}
-        lens={lens}
-        topicId={topicId}
-        range={range}
-      />
-    ),
+    // A subtopic and the catch-all topic have no cluster of their own.
+    map: client &&
+      !topic.parent_id &&
+      topic.name?.trim().toLowerCase() !== "other" && (
+        <TopicMap
+          projectId={projectId}
+          lens={lens}
+          topicId={topicId}
+          range={range}
+          sorting={Boolean(topic.sorting)}
+        />
+      ),
   };
   const order = STORY_ORDER[data.story] ?? STORY_ORDER.default;
   const changed = strip.some((item) => item.hint);

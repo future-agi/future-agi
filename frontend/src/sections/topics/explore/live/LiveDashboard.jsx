@@ -660,15 +660,17 @@ function ReadyDashboard({
   );
   const heldSplit = useHeld(breakDown, JSON.stringify([sameScope, split]));
   // The Map tile draws the groups where the map puts them: a light read of
-  // the same map (its clusters; a handful of dots).
+  // the same map (its clusters, a handful of dots), unfiltered and to the
+  // hour, so the 30-second refresh reads it again at most once an hour (the
+  // server keeps the map for five minutes per hour as well).
+  const tileEnd = Math.ceil(Date.parse(date.end) / 3600000) * 3600000;
   const mapTile = useLiveRead(
     "map",
     {
       project_id: projectId,
       lens: lensId,
-      start: new Date(Date.parse(date.end) - 7 * 86400000).toISOString(),
-      end: date.end,
-      filters,
+      start: new Date(tileEnd - 7 * 86400000).toISOString(),
+      end: new Date(tileEnd).toISOString(),
       max_points: 100,
     },
     enabled && !map && fields(config) && !basic,

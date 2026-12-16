@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { MemoryRouter } from "react-router-dom";
 import { palette } from "src/theme/palette";
 import { typography } from "src/theme/typography";
 import { MapView } from "../../ConversationMap";
@@ -275,21 +276,28 @@ describe("live conversation map", () => {
     ).toBeInTheDocument();
   });
 
-  it("says when a topic has no map yet", () => {
+  it("says when a topic still sorting has no map yet", () => {
     reads.map = { meta: { state: "ok" }, clusters: [], points: [] };
-    render(
-      <ThemeProvider theme={theme}>
-        <TopicMap
-          projectId="p1"
-          lens="want"
-          topicId="t1"
-          range={{ end: "2026-12-14T00:00:00Z" }}
-        />
-      </ThemeProvider>,
+    const page = (sorting) => (
+      <MemoryRouter>
+        <ThemeProvider theme={theme}>
+          <TopicMap
+            projectId="p1"
+            lens="want"
+            topicId="t1"
+            range={{ end: "2026-12-14T00:00:00Z" }}
+            sorting={sorting}
+          />
+        </ThemeProvider>
+      </MemoryRouter>
     );
+    const view = render(page(true));
     expect(
       screen.getByText("Map appears when this topic finishes sorting"),
     ).toBeInTheDocument();
+    // A sorted topic the map has no dots for leaves the section out.
+    view.rerender(page(false));
+    expect(screen.queryByText("Map of this topic")).toBeNull();
   });
 
   it("opens a suggestion with the Review queue's decisions", async () => {
