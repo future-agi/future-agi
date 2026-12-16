@@ -2792,15 +2792,17 @@ class RetrieveRunPromptOptionsView(APIView):
                 assert isinstance(model, dict)
                 available_models.append(model.copy())
 
-            # Get provider status across native ApiKeys and AI Gateway BYOK credentials
+            # Get provider status using workspace-first, organization-second precedence
+            # across native ApiKeys and AI Gateway BYOK credentials
             from model_hub.services.gateway_provider_keys import (
                 get_gateway_provider_names,
             )
 
             providers = LiteLlmModelProvider.get_choices()
             existing_keys = set(
-                ApiKey.objects.filter(organization=organization).values_list(
-                    "provider", flat=True
+                LiteLLMModelManager.get_available_providers(
+                    organization_id,
+                    workspace_id=workspace_id,
                 )
             )
             existing_keys.update(
@@ -2995,15 +2997,12 @@ class LiteLLMModelListView(APIView):
         one_time_model_providers_update()
         exclude_providers = query.get("exclude_providers", [])
 
-        # Optimization: Fetch all ApiKeys for the org and build a set of providers with valid keys/configs
-        # Do this early to avoid unnecessary model processing if we need to filter by availability
-        valid_providers = set(
-            ApiKey.objects.filter(organization=organization)
-            .filter(
-                Q(key__regex=r"^(?!\s*$).+")
-                | Q(config_json__regex=r"^(?!(\s*|{}|null)$).+")
-            )
-            .values_list("provider", flat=True)
+        # Use the same workspace-first, organization-second precedence as preview
+        # execution to compute provider availability without reading key material.
+        workspace = getattr(request, "workspace", None)
+        valid_providers = LiteLLMModelManager.get_available_providers(
+            organization.id,
+            workspace_id=getattr(workspace, "id", None),
         )
 
         valid_providers.update(
