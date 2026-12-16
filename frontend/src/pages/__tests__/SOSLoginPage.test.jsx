@@ -140,6 +140,33 @@ describe("SOSLoginPage", () => {
     expect(readAtCall).toEqual(["support-access"]);
   });
 
+  it("opens the app after the session is read, though that mounts the page anew", async () => {
+    // In the app, the signed-in state the read sets mounts the /sos page anew.
+    function Remounting() {
+      const [generation, setGeneration] = React.useState(0);
+      const initialize = React.useCallback(() => {
+        setGeneration((g) => g + 1);
+        return Promise.resolve();
+      }, []);
+      return (
+        <AuthContext.Provider value={{ initialize }}>
+          <SOSLoginPage key={generation} />
+        </AuthContext.Provider>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={[SOS_PATH]}>
+        <Routes>
+          <Route path="/sos" element={<Remounting />} />
+          <Route path="/dashboard/develop" element={<div>develop page</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText("develop page")).toBeTruthy();
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("sends the operator's own sign-in when the tab has one", async () => {
     localStorage.setItem("accessToken", "operator-own-access");
 

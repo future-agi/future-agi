@@ -48,7 +48,6 @@ const SOSLoginPage = () => {
   const startedRef = useRef(false);
   const [error, setError] = useState(codeRef.current ? null : NO_CODE_MESSAGE);
   const navigate = useNavigate();
-  const refreshTimeoutRef = useRef(null);
   const initialize = useContext(AuthContext)?.initialize;
 
   useEffect(() => {
@@ -85,23 +84,13 @@ const SOSLoginPage = () => {
         // Read the support session now. The tab then shows its account and
         // stores its id, and the waiting sockets open with it, also in a tab
         // that was already signed in (the auth guard re-reads only a
-        // signed-out tab).
-        initialize?.();
-
-        refreshTimeoutRef.current = setTimeout(() => {
-          navigate("/dashboard/develop");
-        }, 1000); // Small delay to show the loading message
+        // signed-out tab). Go on once it is read: the new signed-in state
+        // mounts this page anew, so nothing here may wait on this instance.
+        Promise.resolve(initialize?.())
+          .catch(() => {})
+          .then(() => navigate("/dashboard/develop", { replace: true }));
       });
   }, [navigate, initialize]);
-
-  useEffect(
-    () => () => {
-      if (refreshTimeoutRef.current) {
-        clearTimeout(refreshTimeoutRef.current);
-      }
-    },
-    [],
-  );
 
   return (
     <div
