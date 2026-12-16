@@ -107,10 +107,25 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		rc.Metadata[metaQueuedOrgProvider] = rc.Provider
 	}
 
+	queuedReq := rc.Request
+	if rc.Model != "" && rc.Request.Model != rc.Model {
+		// Preserve the requested model so async policy checks key on the same
+		// requested model as the synchronous path and re-resolve overrides and
+		// fallbacks cleanly at execution time.
+		reqCopy := *rc.Request
+		reqCopy.Model = rc.Model
+		queuedReq = &reqCopy
+	}
+
 	now := time.Now()
 	jobMeta := jobMetadata(rc.Metadata)
 	if jobMeta == nil {
 		jobMeta = make(map[string]string, 1)
+	}
+	if rc.FallbackModel != "" {
+		delete(jobMeta, "original_model")
+		delete(jobMeta, "fallback_model")
+		delete(jobMeta, "org_provider_model_match")
 	}
 	// Async jobs always produce full stored responses; never replay HTTP
 	// conditional revalidation headers into the background worker.
@@ -124,7 +139,7 @@ func (h *Handlers) AsyncMiddleware(w http.ResponseWriter, r *http.Request, rc *m
 		SubmitterOrgID:     caller.identity.OrgID,
 		SubmitterHash:      caller.keyHash,
 		EndpointType:       rc.EndpointType,
-		Request:            rc.Request,
+		Request:            queuedReq,
 		Metadata:           jobMeta,
 		CallerMetadataKeys: slices.Clone(rc.CustomMetadataKeys),
 		Exec:               h.asyncExecutor(r.Context(), r.Header, rc, provider, orgCfg),

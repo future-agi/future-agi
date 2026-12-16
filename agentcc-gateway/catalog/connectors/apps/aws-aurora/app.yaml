@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "aws-aurora"
-version: "1.0.0"
+version: "1.0.1"
 name: "Amazon Aurora"
 description: "Orchestrate Amazon Aurora Serverless v2 DB clusters, global databases, custom endpoints, and clones."
 vendor:
@@ -22,7 +22,8 @@ tags:
 docsUrl: "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.aws.amazon.com/AmazonRDS/latest/AuroraUserGuide/"

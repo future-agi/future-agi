@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "nextiva"
-version: "1.0.0"
+version: "1.0.1"
 name: "Nextiva"
 description: "Unified business VoIP phone, SMS, video, and call flow platform for distributed organizations."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.nextiva.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.nextiva.com/"

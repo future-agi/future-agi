@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "sigma-computing"
-version: "1.0.0"
+version: "1.0.1"
 name: "Sigma Computing"
 description: "Cloud spreadsheet BI workbooks, input tables, and embeds running directly on DW."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://help.sigmacomputing.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://help.sigmacomputing.com"

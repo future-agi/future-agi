@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "xray-test"
-version: "1.0.0"
+version: "1.0.1"
 name: "Xray Test Management"
 description: "Import JUnit, Cucumber, and Robot Framework test executions and manage Xray Cloud QA plans."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.getxray.app/display/XRAYCLOUD/REST+API"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.getxray.app/display/XRAYCLOUD/REST+API"
