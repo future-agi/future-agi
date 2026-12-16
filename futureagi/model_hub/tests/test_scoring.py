@@ -509,6 +509,11 @@ class TestScoreEvalOutputRawRunResult:
             == 0.5
         )
 
+    def test_absent_pass_fail_verdict_uses_the_requested_fallback(self):
+        template = _FullTemplate(output="Pass/Fail", output_type_normalized="pass_fail")
+        batch = _EvalRunResult(eval_results=[None])
+        assert score_eval_output(batch, template, default_score=None) is None
+
     def test_nested_list_first_element_unwrapped(self):
         template = _FullTemplate(output="score")
         run_result = _EvalRunResult(

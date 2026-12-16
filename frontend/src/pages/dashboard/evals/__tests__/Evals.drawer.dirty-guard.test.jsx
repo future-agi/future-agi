@@ -60,6 +60,7 @@ vi.mock("src/sections/evals/hooks/useCreateEval", () => ({
 
 vi.mock("src/sections/evals/hooks/useEvalDetail", () => ({
   useUpdateEval: () => ({ mutate: vi.fn(), mutateAsync: vi.fn(), isPending: false }),
+  usePublishEvalById: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 vi.mock("src/sections/evals/hooks/useCompositeEval", () => ({
