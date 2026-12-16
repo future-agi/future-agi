@@ -58,6 +58,7 @@ import {
   rankedHighlights,
   strongChange,
   liveCsv,
+  mapGroupings,
   opensSavedWhy,
 } from "./liveModel";
 import LiveReview from "./LiveReview";
@@ -571,6 +572,12 @@ function ReadyDashboard({
   ];
   const view = selected(options, params.get("view")).id;
   const map = view === "map";
+  // On the map, Group by also offers the map-only "What the AI did"; the
+  // other views keep the grouping chosen before it.
+  const mapDid = map && fields(config) && params.get("map") === "did";
+  const [mapLead, setMapLead] = useState(null);
+  const [mapEnd, setMapEnd] = useState(null);
+  const mapSlots = mapLead && mapEnd ? { lead: mapLead, end: mapEnd } : null;
   const volumeView = view === "time" || view === "matrix";
   const periodsAvailable =
     volumeView || map
@@ -780,6 +787,10 @@ function ReadyDashboard({
             basic={basic}
             days={periods.id}
             query={query}
+            lens={mapDid ? "did" : lensId}
+            slots={mapSlots}
+            canWrite={canWrite}
+            onSettings={canWrite ? onSettings : undefined}
             onOpen={(t) => open(t)}
             onReview={() => setReview(true)}
             onExample={(t, id) => open(t, null, id)}
@@ -920,11 +931,15 @@ function ReadyDashboard({
           {lens && (
             <Choice
               label="Group by"
-              options={lenses}
-              value={lens.id}
+              options={map ? mapGroupings(lenses, config) : lenses}
+              value={mapDid ? "did" : lens.id}
               onSelect={(id) => {
+                if (id === "did") {
+                  change({ map: "did" });
+                  return;
+                }
                 setSplit(null);
-                change({ lens: id, measure: null });
+                change({ lens: id, measure: null, map: null });
               }}
             />
           )}
@@ -934,6 +949,7 @@ function ReadyDashboard({
             value={view}
             onSelect={chooseView}
           />
+          {map && <Box ref={setMapLead} sx={{ display: "contents" }} />}
           {!map &&
             !volumeView &&
             measures.length > 0 &&
@@ -967,6 +983,13 @@ function ReadyDashboard({
                 onSelect={(id) => change({ compare: id })}
               />
             )}
+          {map && (
+            <>
+              <Box sx={{ flex: 1 }} />
+              <StatusItem config={config} view={statusView} />
+              <Box ref={setMapEnd} sx={{ display: "contents" }} />
+            </>
+          )}
           <TopicsActionSlot name="scopeActions">
             <Choice
               label="Time range"
@@ -984,7 +1007,7 @@ function ReadyDashboard({
           </TopicsActionSlot>
         </Stack>
         <Stack {...row} sx={{ minHeight: 28 }}>
-          <StatusItem config={config} view={statusView} />
+          {!map && <StatusItem config={config} view={statusView} />}
           {grid && (
             <SortButton
               sort={sort}
@@ -992,7 +1015,7 @@ function ReadyDashboard({
               onSort={(id) => change({ sort: id })}
             />
           )}
-          {!diagnostic && (
+          {!diagnostic && !map && (
             <FindTopic
               open={finding || Boolean(query)}
               query={query}

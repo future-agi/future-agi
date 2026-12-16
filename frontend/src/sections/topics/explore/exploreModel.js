@@ -13,7 +13,11 @@ export const VIEWS = [
   { id: "bars", label: "Outcome bars" },
   { id: "time", label: "Over time" },
   { id: "matrix", label: "Heatmap" },
-  { id: "map", label: "Map" },
+  {
+    id: "map",
+    label: "Map",
+    description: "Every session as a dot; similar ones sit together",
+  },
   { id: "table", label: "Table" },
 ];
 

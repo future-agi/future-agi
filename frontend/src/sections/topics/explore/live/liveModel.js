@@ -36,6 +36,36 @@ export function reportWindow(days, end) {
     end: new Date(end).toISOString(),
   };
 }
+// What each grouping on the map holds, in the project's unit words.
+const MAP_DETAIL = {
+  want: (one) => `Every ${one}, grouped by what the user came to do`,
+  short: (one, many) => `Only ${many} where something went wrong`,
+  feel: (one) => `Every ${one}, grouped by how the user felt at the end`,
+};
+
+/**
+ * Group by on the map: the groupings with what each holds, and the
+ * map-only "What the AI did" (the agent's own steps) when the map has it.
+ */
+export function mapGroupings(lenses, config) {
+  const label = config.unit_label ?? {};
+  const one = label.one ?? "session";
+  const many = label.many ?? "sessions";
+  const out = lenses.map((l) => ({
+    ...l,
+    detail: MAP_DETAIL[l.id]?.(one, many),
+  }));
+  if (config.lenses?.some((l) => l.map_only))
+    out.push({
+      id: "did",
+      label: "What the AI did",
+      name: "What the AI did",
+      count: "Map only",
+      detail: `Every ${one}, grouped by the agent’s own steps: tools, retries, hand-overs`,
+    });
+  return out;
+}
+
 export function liveLenses(config) {
   return (config.lenses ?? [])
     .filter((l) => l?.id && l.enabled !== false && !l.map_only)

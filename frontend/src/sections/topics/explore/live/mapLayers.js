@@ -1,0 +1,229 @@
+// What the live conversation map draws over its dots, worked out from the
+// server's clusters: the failing parts' rings, each group's count, which
+// groups get a label and where a hover card goes.
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { LABEL_LIMIT, ZOOM_ALL, ZOOM_PARTS, labelWidth } from "./mapLabels";
+
+const DAY = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+export const formatDay = (day) => (day ? DAY.format(new Date(day)) : "");
+export const percent = (x) => `${Math.round(x * 100)}%`;
+
+export function failedShare(mix, size) {
+  if (!mix || !size) return null;
+  return ((mix.unresolved ?? 0) + (mix.escalated ?? 0)) / size;
+}
+
+// A group's failing part that is nearly all of it.
+export const wholeLobe = (topic) => topic.lobes?.find((lobe) => lobe.whole);
+
+// Where a group's failing parts sit on screen: each ring on the median of
+// its dots, as a halo is, wide enough for four in five of them.
+export function lobeRings(group) {
+  const rings = [];
+  for (const lobe of group.topic.lobes ?? []) {
+    if (lobe.whole) continue;
+    const dots = group.points.filter((p) => p.lobeId === lobe.id);
+    if (dots.length < 3) continue;
+    const xs = dots.map((p) => p.x).sort((a, b) => a - b);
+    const ys = dots.map((p) => p.y).sort((a, b) => a - b);
+    const x = xs[Math.floor(xs.length / 2)];
+    const y = ys[Math.floor(ys.length / 2)];
+    const gaps = dots.map((p) => Math.hypot(p.x - x, p.y - y));
+    gaps.sort((a, b) => a - b);
+    const r = Math.max(8, gaps[Math.floor((gaps.length - 1) * 0.8)] + 4);
+    rings.push({ lobe, x, y, r, dots: dots.length });
+  }
+  return rings;
+}
+
+/** A group's count on its label: its exact size, else what is drawn. */
+export function groupCount(group, exact) {
+  if (exact && Number.isFinite(group.topic.size)) return group.topic.size;
+  const sessions = group.points.reduce(
+    (sum, p) => sum + (Number.isFinite(p.sessions) ? p.sessions : 1),
+    0,
+  );
+  return Math.round(sessions);
+}
+
+// What a group's label says after its name, for its width.
+function labelExtra(topic, count, whole) {
+  const since = topic.since ? ` · ${topic.since}` : "";
+  let extra = formatCount(count);
+  if (topic.kind === "emerging") extra = `Suggested · ${extra}${since}`;
+  else if (topic.kind === "added") extra = "Sorting";
+  else if (topic.flags?.new) extra = `${extra} New${since}`;
+  if (whole) extra = `${extra} ● 90% ${whole.name}`;
+  return extra;
+}
+
+function priorityOf(id, kind, rank, { selected, hovered, answerId }) {
+  if (id === selected) return 100;
+  if (id === hovered) return 95;
+  if (kind === "emerging" || kind === "added") return 84;
+  if (id === answerId) return 82;
+  return 60 - rank;
+}
+
+/**
+ * Who gets a label and what it says: the biggest groups (18 on the full
+ * map), every suggested or sorting group, new topics, the "Show me" groups,
+ * the selected and hovered ones; past 2.5× zoom every group in view, past
+ * 4× the failing parts (and always those of the open group).
+ */
+export function labelCandidates({
+  projected,
+  mode = "full",
+  zoom = 1,
+  selected,
+  hovered,
+  highlights = new Set(),
+  answerId,
+  exact,
+  showLobes,
+  focusLobe,
+  width,
+  height,
+}) {
+  const ranked = projected.filter((g) => g.topic.kind !== "other");
+  ranked.sort((a, b) => (b.topic.size ?? 0) - (a.topic.size ?? 0));
+  const rank = new Map(ranked.map((g, i) => [g.topic.id, i]));
+  const out = [];
+  for (const group of projected) {
+    const { topic } = group;
+    const { id, kind } = topic;
+    const order = rank.get(id) ?? 40;
+    const inView =
+      group.x > -20 &&
+      group.x < width + 20 &&
+      group.y > -20 &&
+      group.y < height + 20;
+    const callout = kind === "emerging" || kind === "added";
+    const always =
+      order < LABEL_LIMIT[mode] ||
+      callout ||
+      Boolean(topic.flags?.new) ||
+      highlights.has(id) ||
+      id === answerId ||
+      id === selected ||
+      id === hovered ||
+      kind === "other";
+    const whole = showLobes ? wholeLobe(topic) : null;
+    const count = groupCount(group, exact);
+    const name =
+      kind === "behaviour" && topic.shortName ? topic.shortName : topic.name;
+    const extra = labelExtra(topic, count, whole);
+    const w = labelWidth(name, extra) + (callout ? 12 : 0);
+    if (always || (zoom > ZOOM_ALL && inView)) {
+      out.push({
+        key: id,
+        owner: id,
+        kind: callout ? kind : "group",
+        group,
+        name,
+        count,
+        whole,
+        selected: id === selected,
+        x: group.x,
+        y: group.y,
+        r: group.radius,
+        ring: callout || Boolean(whole) || id === selected,
+        w,
+        h: callout ? 20 : 18,
+        remember: true,
+        priority: priorityOf(id, kind, order, { selected, hovered, answerId }),
+      });
+    }
+    const parts =
+      showLobes && (zoom > ZOOM_PARTS || id === selected || focusLobe);
+    if (!parts) continue;
+    for (const ring of group.rings ?? []) {
+      if (focusLobe && ring.lobe.id !== focusLobe && id !== selected) continue;
+      const size = Number.isFinite(ring.lobe.size) ? ring.lobe.size : ring.dots;
+      out.push({
+        key: `lobe:${ring.lobe.id}`,
+        owner: id,
+        kind: "lobe",
+        group,
+        lobe: ring.lobe,
+        name: ring.lobe.name,
+        count: size,
+        x: ring.x,
+        y: ring.y,
+        r: ring.r,
+        ring: true,
+        w: labelWidth(ring.lobe.name, formatCount(size)) + 12,
+        h: 18,
+        priority: 75,
+      });
+    }
+  }
+  return out;
+}
+
+// A card at least 14px from the pointer, below-right first, never over the
+// hovered group's label (`avoid`) and inside the frame.
+export function cardSpot(at, size, frame, avoid) {
+  const [w, h] = size;
+  const spots = [
+    [at.x + 14, at.y + 14],
+    [at.x - w - 14, at.y + 14],
+    [at.x + 14, at.y - h - 14],
+    [at.x - w - 14, at.y - h - 14],
+  ];
+  const fits = ([x, y]) =>
+    x >= 4 && y >= 4 && x + w <= frame.width - 4 && y + h <= frame.height - 4;
+  const covers = ([x, y]) =>
+    Boolean(avoid) &&
+    x < avoid[2] &&
+    x + w > avoid[0] &&
+    y < avoid[3] &&
+    y + h > avoid[1];
+  let spot = spots.find((s) => fits(s) && !covers(s));
+  if (!spot) spot = spots.find(fits);
+  if (!spot) {
+    spot = [
+      Math.max(4, Math.min(frame.width - w - 4, at.x + 14)),
+      Math.max(4, Math.min(frame.height - h - 4, at.y + 14)),
+    ];
+  }
+  return { left: spot[0], top: spot[1] };
+}
+
+const disc = (p) => `M${p.x.toFixed(1)},${p.y.toFixed(1)}h0.01`;
+const ring = (p, r) => {
+  const x = (p.x - r).toFixed(1);
+  const y = p.y.toFixed(1);
+  return `M${x},${y}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0`;
+};
+
+/**
+ * The dots as a few SVG paths: one per colour and opacity, filled dots as
+ * round caps and hollow ones (placed since the nightly refresh) as rings,
+ * instead of a node per session.
+ */
+export function dotLayers(points, colorOf, size, opacityOf) {
+  const layers = new Map();
+  for (const p of points) {
+    const opacity = opacityOf ? Math.round(opacityOf(p) * 100) / 100 : 0.85;
+    const key = [colorOf(p), p.placed ? 1 : 0, opacity].join("|");
+    if (!layers.has(key)) {
+      layers.set(key, {
+        key,
+        color: colorOf(p),
+        hollow: Boolean(p.placed),
+        opacity,
+        parts: [],
+      });
+    }
+    layers.get(key).parts.push(p.placed ? ring(p, size / 2) : disc(p));
+  }
+  return [...layers.values()].map(({ parts, ...layer }) => ({
+    ...layer,
+    d: parts.join(""),
+  }));
+}

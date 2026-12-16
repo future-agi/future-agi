@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
 import PropTypes from "prop-types";
 import { Alert, Box, Button, Skeleton, Stack, Typography } from "@mui/material";
 import { useLiveRead } from "./liveApi";
@@ -28,10 +28,16 @@ export default function LiveMap({
   onReview,
   onExample,
   onBack,
+  lens: grouping,
+  slots,
+  onSettings,
+  canWrite,
 }) {
   // Map layout is explicitly limited to the most recent two weeks, even
   // when the table is on a longer window. Label the narrower range.
-  const { project_id, lens, end, filters } = scope;
+  const { project_id, end, filters } = scope;
+  // The map's grouping: Group by's, or the map-only "What the AI did".
+  const lens = grouping ?? scope.lens;
   const period = Math.min(14, Number(days));
   const start = new Date(Date.parse(end) - period * 86400000).toISOString();
   const read = useLiveRead("map", {
@@ -47,8 +53,10 @@ export default function LiveMap({
   // Each mapped session already carries its own cross-lens assignments.
   // Read only a small map for the behaviour names. Its independent sample
   // must never add, remove, or supply evidence for any of these sessions.
+  // On the map of what the AI did, its own groups name them.
   const hasLinks = Boolean(
     !basic &&
+      lens !== "did" &&
       !read.isError &&
       meta?.state === "ok" &&
       payload.points?.some(
@@ -60,10 +68,10 @@ export default function LiveMap({
     { project_id, lens: "did", start, end, filters, max_points: 100 },
     hasLinks,
   );
-  const behaviours =
-    hasLinks && !actions.isError && actions.data?.meta?.state === "ok"
-      ? actions.data.clusters
-      : undefined;
+  let behaviours;
+  if (lens === "did" && meta?.state === "ok") behaviours = payload.clusters;
+  else if (hasLinks && !actions.isError && actions.data?.meta?.state === "ok")
+    behaviours = actions.data.clusters;
   const model = useMemo(
     () => semanticCloud(payload, period, basic, behaviours),
     [payload, period, basic, behaviours],
@@ -76,6 +84,13 @@ export default function LiveMap({
       ),
     [model, query],
   );
+  // Another grouping keeps the last map on screen while it loads, so its
+  // dots can fly to their new groups.
+  const drawable = meta?.state === "ok" && model.total > 0;
+  const last = useRef(null);
+  useEffect(() => {
+    if (drawable) last.current = { project_id, model, shown };
+  });
   const back = onBack && (
     <Button size="small" color="inherit" onClick={onBack}>
       Back to topics
@@ -91,7 +106,11 @@ export default function LiveMap({
       {back}
     </Stack>
   );
-  if (read.isLoading)
+  const held =
+    read.isLoading && last.current?.project_id === project_id
+      ? last.current
+      : null;
+  if (read.isLoading && !held)
     return <Skeleton aria-label="Loading map" height={410} variant="rounded" />;
   if (read.isError)
     return (
@@ -99,7 +118,7 @@ export default function LiveMap({
         The map could not load.
       </Alert>
     );
-  if (meta?.state !== "ok" || !model.total) {
+  if (!held && (meta?.state !== "ok" || !model.total)) {
     const preparing = meta?.state === "sorting" || meta?.layout_queued;
     return (
       <Alert severity="info" action={mapActions(preparing)}>
@@ -107,29 +126,33 @@ export default function LiveMap({
       </Alert>
     );
   }
+  const drawn = held ?? { model, shown };
+  const caption = held ? null : meta?.caption;
   return (
     <Stack gap={1.5}>
-      <Stack direction="row" alignItems="center" flexWrap="wrap" gap={2}>
-        <Typography variant="s1" color="text.secondary">
-          Embedding map · Past {period} {period === 1 ? "day" : "days"}
-        </Typography>
-        {meta?.caption && <Typography variant="s1">{meta.caption}</Typography>}
-        {meta?.filter_note && (
-          <Box sx={{ typography: "s1", color: "text.secondary" }}>
-            {meta.filter_note}
-          </Box>
-        )}
-        {back && <Box sx={{ ml: "auto" }}>{back}</Box>}
-      </Stack>
+      {(caption || meta?.filter_note || held) && (
+        <Stack direction="row" alignItems="center" flexWrap="wrap" gap={2}>
+          {caption && <Typography variant="s1">{caption}</Typography>}
+          {held && (
+            <Typography variant="s1" color="text.secondary" role="status">
+              Loading the new grouping…
+            </Typography>
+          )}
+          {meta?.filter_note && (
+            <Box sx={{ typography: "s1", color: "text.secondary" }}>
+              {meta.filter_note}
+            </Box>
+          )}
+        </Stack>
+      )}
       <MapView
-        key={JSON.stringify([
-          project_id,
-          lens,
-          filters,
-          payload.layout_version,
-        ])}
-        model={model}
-        shown={shown}
+        key={JSON.stringify([project_id, filters])}
+        model={drawn.model}
+        shown={drawn.shown}
+        slots={slots}
+        projectId={project_id}
+        canWrite={canWrite}
+        onSettings={onSettings}
         onOpenTopic={(topic) => (topic.emerging ? onReview() : onOpen(topic))}
         onOpenExample={onExample}
       />
@@ -146,4 +169,10 @@ LiveMap.propTypes = {
   onExample: PropTypes.func.isRequired,
   // Leaves the map for the topic list, as every other Explore view can.
   onBack: PropTypes.func,
+  // "did": the map-only What the AI did, picked from Group by on the map.
+  lens: PropTypes.string,
+  // The hub's toolbar row ({lead, end}): the map's controls go there.
+  slots: PropTypes.object,
+  onSettings: PropTypes.func,
+  canWrite: PropTypes.bool,
 };

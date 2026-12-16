@@ -1,5 +1,12 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import PropTypes from "prop-types";
+import { createPortal } from "react-dom";
 import {
   Box,
   Button,
@@ -41,11 +48,75 @@ import {
   selectionCsv,
 } from "./mapEvidence";
 import {
+  blendCamera,
   buildClusters,
+  FLAT,
   HOME,
   summarizePoints,
+  TILT_3D,
+  ZOOM_MAX,
+  ZOOM_MIN,
   zoomCamera,
 } from "./conversationLayout";
+import { usePopover } from "src/components/custom-popover";
+import { isolate, legendMarks, mapScale } from "./live/mapScale";
+import {
+  ColourBy,
+  DotScale,
+  GroupList,
+  HowButton,
+  HowMapIsMade,
+  MapLegend,
+  MapMore,
+  ShowMe,
+} from "./live/MapChrome";
+import SuggestionPanel from "./live/MapSuggestion";
+import MapTranscript from "./live/MapTranscript";
+
+const reducedMotion = () =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+// Camera flights (Fit, the 2D/3D switch, flying to a group) take 450ms,
+// eased; with reduced motion they are cuts.
+function useFlight(camera, setCamera) {
+  const current = useRef(camera);
+  current.current = camera;
+  const frame = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+  return useCallback(
+    (to) => {
+      cancelAnimationFrame(frame.current);
+      if (!window.requestAnimationFrame || reducedMotion()) {
+        setCamera(to);
+        return;
+      }
+      const from = current.current;
+      const start = performance.now();
+      const step = (now) => {
+        const t = Math.min(1, (now - start) / 450);
+        setCamera(blendCamera(from, to, t));
+        if (t < 1) frame.current = requestAnimationFrame(step);
+      };
+      frame.current = requestAnimationFrame(step);
+    },
+    [setCamera],
+  );
+}
+
+// ⋯ › Slow spin turns the 3D map slowly; never with reduced motion.
+function useSpin(on, setCamera) {
+  useEffect(() => {
+    if (!on || reducedMotion() || !window.requestAnimationFrame)
+      return undefined;
+    let frame;
+    const step = () => {
+      setCamera((c) => ({ ...c, yaw: c.yaw + 0.0025 }));
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [on, setCamera]);
+}
 
 const DAY = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -61,9 +132,12 @@ const row = {
   gap: 1,
 };
 
-function MapTimeline({ days, versions, index, onIndex }) {
+function MapTimeline({ days, versions, index, onIndex, markers, range }) {
   const [playing, setPlaying] = useState(false);
   const end = days.length - 1;
+  // The live map marks its releases; the report map its first-seen versions.
+  const marks = markers ?? versions.slice(1);
+  const last = range ?? formatDay(days[end]);
   useEffect(() => {
     if (!playing) return undefined;
     if (index >= end) {
@@ -98,15 +172,16 @@ function MapTimeline({ days, versions, index, onIndex }) {
         {formatDay(days[0])}
       </Typography>
       <Box sx={{ flex: 1, minWidth: 0, position: "relative" }}>
-        {versions.length > 1 && (
+        {marks.length > 0 && (
           <Box sx={{ display: { xs: "none", md: "block" }, height: 16 }}>
-            {versions.slice(1).map((item) => {
+            {marks.map((item) => {
               const i = days.indexOf(item.date);
               if (i < 0) return null;
+              const seen = `${item.label} · first seen ${formatDay(item.date)}`;
               return (
                 <Tooltip
                   key={item.date}
-                  title={`${item.label} · first seen ${formatDay(item.date)}`}
+                  title={item.title ?? seen}
                   describeChild
                 >
                   <ButtonBase
@@ -154,9 +229,7 @@ function MapTimeline({ days, versions, index, onIndex }) {
         />
       </Box>
       <Typography variant="s1" noWrap>
-        {index === end
-          ? formatDay(days[end])
-          : `Through ${formatDay(days[index])}`}
+        {index === end ? last : `Through ${formatDay(days[index])}`}
       </Typography>
     </Stack>
   );
@@ -167,6 +240,9 @@ MapTimeline.propTypes = {
   versions: PropTypes.array.isRequired,
   index: PropTypes.number.isRequired,
   onIndex: PropTypes.func.isRequired,
+  // Release markers ({date, label, title}) and the week's range label.
+  markers: PropTypes.array,
+  range: PropTypes.string,
 };
 
 function ClusterPanel({
@@ -543,20 +619,77 @@ const COLOR_NAMES = {
   },
 };
 
-export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
+// The live map's release markers on its days: a release on the day before
+// the first one sits at the start (it took effect as the week began).
+function releaseMarkers(meta, days) {
+  const all = meta.days ?? [];
+  const before = all.indexOf(days[0]) - 1;
+  return (meta.releases ?? []).flatMap((release) => {
+    const date = all[release.day];
+    let at = null;
+    if (days.includes(date)) at = date;
+    else if (date && release.day === before) at = days[0];
+    if (!at) return [];
+    const title = `${release.name} · ${formatDay(date)}`;
+    return [{ date: at, label: release.name, title }];
+  });
+}
+
+const weightOf = (p) => (Number.isFinite(p.sessions) ? p.sessions : 1);
+
+export function MapView({
+  model,
+  shown,
+  onOpenTopic,
+  onOpenExample,
+  slots = null,
+  onSettings,
+  projectId,
+  canWrite = false,
+}) {
   const { days } = model;
   const theme = useTheme();
   const { status } = theme.palette;
+  const spatial = Boolean(model.spatial);
+  const lens = model.lens ?? "want";
+  const meta = useMemo(
+    () => ({ ...model.meta, refreshed_at: model.refreshedAt ?? null }),
+    [model.meta, model.refreshedAt],
+  );
   const [colorId, setMode] = useState("topic");
   const [fieldId, setFieldId] = useState("");
   const [is3d, setIs3d] = useState(true);
-  const [spread, setSpread] = useState(true);
+  // Dots that land on the same pixel are spread apart, keeping their ids.
+  const spread = true;
   const [camera, setCamera] = useState(HOME);
   const [selection, setSelection] = useState({});
   const [selecting, setSelecting] = useState(false);
   const [chosen, setChosen] = useState(null);
   const [through, setThrough] = useState(null);
+  const [isolated, setIsolated] = useState(null);
+  const [showOther, setShowOther] = useState(true);
+  const [spin, setSpin] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const [focus, setFocus] = useState(null);
+  const [focusLobe, setFocusLobe] = useState(null);
+  const [reading, setReading] = useState(null);
+  const how = usePopover();
+  const fly = useFlight(camera, setCamera);
+  useSpin(spatial && spin && is3d, setCamera);
   const index = Math.min(through ?? days.length - 1, days.length - 1);
+  // Another grouping keeps the map mounted: its dots fly to their new
+  // groups, and the selection, isolation and view start again.
+  const seenLens = useRef(lens);
+  useEffect(() => {
+    if (seenLens.current === lens) return;
+    seenLens.current = lens;
+    setSelection({});
+    setIsolated(null);
+    setFocusLobe(null);
+    setReading(null);
+    setMode((m) => (m === "sentiment" && lens !== "feel" ? "topic" : m));
+    fly(is3d ? HOME : FLAT);
+  }, [lens, fly, is3d]);
   const sources = useMemo(() => {
     const ids = new Set(shown.map((t) => t.id));
     return model.groups.filter((g) => ids.has(g.topic.id));
@@ -587,9 +720,18 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
     return { byPoint, labels };
   }, [sources, theme, colorField]);
   const groups = useMemo(() => regroup(sources, field), [sources, field]);
+  const scale = useMemo(
+    () =>
+      spatial
+        ? mapScale({ colorBy: colorId, lens, groups: sources, theme, meta })
+        : null,
+    [spatial, colorId, lens, sources, theme, meta],
+  );
   const visible = useMemo(() => {
     const result = new Map();
     groups.forEach(({ topic, points }) => {
+      // ⋯ › Show Other hides the loose dots that fit no group.
+      if (!showOther && topic.kind === "other") return;
       const included = points.filter(
         (point) =>
           (!chosen || chosen.has(point.id)) &&
@@ -599,7 +741,7 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
       if (included.length) result.set(topic.id, included);
     });
     return result;
-  }, [groups, index, days, chosen]);
+  }, [groups, index, days, chosen, showOther]);
   const active = groups.filter(({ topic }) => visible.has(topic.id));
   const count = [...visible.values()].reduce(
     (sum, points) => sum + points.length,
@@ -661,6 +803,141 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
       : "Each dot is one sampled session. The report groups sessions by topic and subtopic. Distances between groups have no meaning.";
   const gestures = is3d ? "Drag to rotate · Shift-drag to pan" : "Drag to pan";
 
+  // The live map: the whole week drawn (exact counts) unless the window or a
+  // selection narrows it; the hub's filters narrow it too.
+  const exact = index === days.length - 1 && !chosen;
+  const drawnSessions = Math.round(
+    [...visible.values()].flat().reduce((sum, p) => sum + weightOf(p), 0),
+  );
+  const total = Number.isFinite(meta.total) ? meta.total : drawnSessions;
+  let shownSessions = total;
+  if (Number.isFinite(meta.matched)) shownSessions = meta.matched;
+  if (!exact) shownSessions = drawnSessions;
+  const highlights = useMemo(
+    () => new Set((meta.highlights ?? []).map((h) => h.cluster_id)),
+    [meta.highlights],
+  );
+  const markers = useMemo(
+    () => (spatial ? releaseMarkers(meta, days) : undefined),
+    [spatial, meta, days],
+  );
+  const range =
+    spatial && days.length
+      ? `${formatDay(days[0])} – ${formatDay(days[days.length - 1])}`
+      : undefined;
+  const marks = scale
+    ? legendMarks({ groups: sources, lens, scale, showOther, theme })
+    : [];
+  const home = is3d ? HOME : FLAT;
+  const fit = () => {
+    setFocusLobe(null);
+    fly(home);
+  };
+  const flyTo = (id, lobeId = null) => {
+    setSelection({ id });
+    setFocusLobe(lobeId);
+    setFocus({ id, lobeId, nonce: Date.now() });
+  };
+  const changeDim = (next) => {
+    setIs3d(next);
+    if (!spatial) {
+      setCamera(HOME);
+      return;
+    }
+    if (!next) setSpin(false);
+    fly({ ...camera, tilt: next ? TILT_3D : 0, yaw: next ? camera.yaw : 0 });
+  };
+  const unitMany = meta.unit_label?.many ?? "sessions";
+  const mergeTargets = useMemo(
+    () =>
+      sources
+        .filter((g) => g.topic.topic_id && g.topic.kind === "topic")
+        .map((g) => ({
+          id: g.topic.topic_id,
+          name: g.topic.name,
+          size: g.topic.size,
+        }))
+        .sort((a, b) => (b.size ?? 0) - (a.size ?? 0)),
+    [sources],
+  );
+  const selectButton = chosen ? (
+    <Button size="small" onClick={() => finishSelection(null)}>
+      Clear selection
+    </Button>
+  ) : (
+    <Tooltip
+      title="Drag a box around sessions to inspect them"
+      describeChild
+      arrow
+    >
+      <Button
+        size="small"
+        color="inherit"
+        variant={selecting ? "outlined" : "text"}
+        aria-pressed={selecting}
+        onClick={() => setSelecting(!selecting)}
+      >
+        {selecting ? "Cancel" : "Select"}
+      </Button>
+    </Tooltip>
+  );
+  const dimToggle = (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      aria-label="Map projection"
+      value={is3d ? "3D" : "2D"}
+      onChange={(_, value) => {
+        if (value) changeDim(value === "3D");
+      }}
+    >
+      <ToggleButton value="2D" title="Top-down view · drag to pan">
+        2D
+      </ToggleButton>
+      <ToggleButton value="3D" title="Tilted view · drag to rotate">
+        3D
+      </ToggleButton>
+    </ToggleButtonGroup>
+  );
+  const lead = spatial && (
+    <>
+      <ColourBy
+        lens={lens}
+        value={colorId}
+        attrKeys={meta.attr_keys ?? []}
+        storyKey={meta.story_key}
+        onChange={(next) => {
+          setMode(next);
+          setIsolated(null);
+        }}
+      />
+      {dimToggle}
+      {selectButton}
+      <Tooltip title="Fit the view (F)" arrow>
+        <Button color="inherit" size="small" onClick={fit}>Fit</Button>
+      </Tooltip>
+    </>
+  );
+  const end = spatial && (
+    <>
+      <DotScale
+        meta={meta}
+        shown={shownSessions}
+        total={total}
+        hosted={Boolean(slots)}
+      />
+      <HowButton popover={how} />
+      <MapMore
+        showOther={showOther}
+        onShowOther={setShowOther}
+        spin={reducedMotion() ? null : { on: spin, allowed: is3d }}
+        onSpin={setSpin}
+        list={listOpen}
+        onList={setListOpen}
+      />
+    </>
+  );
+
   return (
     <Box
       component="section"
@@ -668,7 +945,9 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (selecting) setSelecting(false);
+        else if (spatial && chosen) setChosen(null);
         else if (selected) clear();
+        else if (spatial && listOpen) setListOpen(false);
         else setChosen(null);
       }}
       sx={{
@@ -678,184 +957,139 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
         overflow: "hidden",
       }}
     >
-      <Stack {...row} sx={{ px: 1.5, py: 1 }}>
-        {fields.length > 0 && (
+      {spatial && slots?.lead && createPortal(lead, slots.lead)}
+      {spatial && slots?.end && createPortal(end, slots.end)}
+      {spatial && !slots && (
+        <Stack {...row} sx={{ px: 1.5, py: 1 }}>
+          {lead}
+          <Box sx={{ flexGrow: 1 }} />
+          {end}
+        </Stack>
+      )}
+      {!spatial && (
+        <Stack {...row} sx={{ px: 1.5, py: 1 }}>
+          {fields.length > 0 && (
+            <Select
+              size="small"
+              displayEmpty
+              value={field?.id ?? ""}
+              inputProps={{ "aria-label": "Map of" }}
+              sx={{ maxWidth: "100%" }}
+              renderValue={() => (
+                <>
+                  <Box component="span" sx={{ color: "text.secondary" }}>
+                    Map of{" "}
+                  </Box>
+                  {field?.name ?? "Topics"}
+                </>
+              )}
+              onChange={(event) => {
+                setFieldId(event.target.value);
+                setCamera(HOME);
+                setSelecting(false);
+                clear();
+              }}
+            >
+              <MenuItem value="">Topics</MenuItem>
+              {fields.map((f) => (
+                <MenuItem key={f.id} value={f.id}>
+                  {f.name}
+                </MenuItem>
+              ))}
+            </Select>
+          )}
           <Select
             size="small"
             displayEmpty
-            value={field?.id ?? ""}
-            inputProps={{ "aria-label": "Map of" }}
-            sx={{ maxWidth: "100%" }}
-            renderValue={() => (
-              <>
-                <Box component="span" sx={{ color: "text.secondary" }}>
-                  Map of{" "}
-                </Box>
-                {field?.name ?? "Topics"}
-              </>
-            )}
-            onChange={(event) => {
-              setFieldId(event.target.value);
-              setCamera(HOME);
-              setSelecting(false);
-              clear();
-            }}
+            value={selected?.id ?? ""}
+            inputProps={{ "aria-label": "Find cluster" }}
+            onChange={(event) => pick(event.target.value)}
+            sx={{ maxWidth: 210 }}
           >
-            <MenuItem value="">Topics</MenuItem>
-            {fields.map((f) => (
-              <MenuItem key={f.id} value={f.id}>
-                {f.name}
+            <MenuItem value="">All clusters</MenuItem>
+            {active.map(({ topic }) => (
+              <MenuItem key={topic.id} value={topic.id}>
+                {topic.name}
               </MenuItem>
             ))}
           </Select>
-        )}
-        <Select
-          size="small"
-          displayEmpty
-          value={selected?.id ?? ""}
-          inputProps={{ "aria-label": "Find cluster" }}
-          onChange={(event) => pick(event.target.value)}
-          sx={{ maxWidth: 210 }}
-        >
-          <MenuItem value="">All clusters</MenuItem>
-          {active.map(({ topic }) => (
-            <MenuItem key={topic.id} value={topic.id}>
-              {topic.name}
+          <Select
+            size="small"
+            value={mode}
+            onChange={(event) => setMode(event.target.value)}
+            inputProps={{ "aria-label": "Colour by" }}
+            renderValue={(v) => (
+              <>
+                <Box component="span" sx={{ color: "text.secondary" }}>
+                  Colour by{" "}
+                </Box>
+                {colorField?.name ??
+                  {
+                    topic: field ? "Group" : "Topic",
+                    outcome: "Outcome",
+                    sentiment: "Sentiment",
+                  }[v]}
+              </>
+            )}
+          >
+            <MenuItem value="topic">{field ? "Group" : "Topic"}</MenuItem>
+            <MenuItem value="outcome" disabled={!canColor("outcome")}>
+              Outcome
             </MenuItem>
-          ))}
-        </Select>
-        <Select
-          size="small"
-          value={mode}
-          onChange={(event) => setMode(event.target.value)}
-          inputProps={{ "aria-label": "Colour by" }}
-          renderValue={(v) => (
-            <>
-              <Box component="span" sx={{ color: "text.secondary" }}>
-                Colour by{" "}
-              </Box>
-              {colorField?.name ??
-                {
-                  topic: field ? "Group" : "Topic",
-                  outcome: "Outcome",
-                  sentiment: "Sentiment",
-                }[v]}
-            </>
-          )}
-        >
-          <MenuItem value="topic">{field ? "Group" : "Topic"}</MenuItem>
-          <MenuItem value="outcome" disabled={!canColor("outcome")}>
-            Outcome
-          </MenuItem>
-          <MenuItem value="sentiment" disabled={!canColor("sentiment")}>
-            Sentiment
-          </MenuItem>
-          {colorFields.map((dimension) => (
-            <MenuItem key={dimension.id} value={dimension.id}>
-              {dimension.name}
+            <MenuItem value="sentiment" disabled={!canColor("sentiment")}>
+              Sentiment
             </MenuItem>
-          ))}
-        </Select>
-        <ToggleButtonGroup
-          size="small"
-          exclusive
-          aria-label="Map projection"
-          value={is3d ? "3D" : "2D"}
-          onChange={(_, value) => {
-            if (value) {
-              setIs3d(value === "3D");
-              setCamera(HOME);
-            }
-          }}
-        >
-          <ToggleButton value="2D">2D</ToggleButton>
-          <ToggleButton value="3D">3D</ToggleButton>
-        </ToggleButtonGroup>
-        {chosen ? (
-          <Button size="small" onClick={() => finishSelection(null)}>
-            Clear selection
-          </Button>
-        ) : (
-          <Tooltip
-            title="Drag a box around sessions to inspect them"
-            describeChild
-            arrow
+            {colorFields.map((dimension) => (
+              <MenuItem key={dimension.id} value={dimension.id}>
+                {dimension.name}
+              </MenuItem>
+            ))}
+          </Select>
+          {dimToggle}
+          {selectButton}
+          <IconButton
+            size="small"
+            aria-label="Zoom out"
+            disabled={camera.zoom <= ZOOM_MIN}
+            onClick={() => setCamera(zoomCamera(camera, 0.8))}
           >
-            <Button
-              size="small"
-              color="inherit"
-              variant={selecting ? "outlined" : "text"}
-              aria-pressed={selecting}
-              onClick={() => setSelecting(!selecting)}
+            <Box
+              component="span"
+              aria-hidden="true"
+              sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
             >
-              {selecting ? "Cancel" : "Select"}
-            </Button>
-          </Tooltip>
-        )}
-        <IconButton
-          size="small"
-          aria-label="Zoom out"
-          disabled={camera.zoom <= 0.5}
-          onClick={() => setCamera(zoomCamera(camera, 0.8))}
-        >
-          <Box
-            component="span"
-            aria-hidden="true"
-            sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
-          >
-            −
-          </Box>
-        </IconButton>
-        <IconButton
-          size="small"
-          aria-label="Zoom in"
-          disabled={camera.zoom >= 5}
-          onClick={() => setCamera(zoomCamera(camera, 1.25))}
-        >
-          <Box
-            component="span"
-            aria-hidden="true"
-            sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
-          >
-            +
-          </Box>
-        </IconButton>
-        <Button color="inherit" size="small" onClick={() => setCamera(HOME)}>
-          Fit
-        </Button>
-        {model.spatial && !field && (
-          <Tooltip
-            describeChild
-            title="Separate dots that overlap on screen. Turn off to see exact projected positions."
-          >
-            <Button
-              size="small"
-              aria-pressed={spread}
-              variant={spread ? "outlined" : "text"}
-              color="inherit"
-              onClick={() => setSpread((v) => !v)}
-            >
-              Spread overlaps
-            </Button>
-          </Tooltip>
-        )}
-        <Box sx={{ flexGrow: 1 }} />
-        <Typography variant="s1" color="text.secondary" role="status">
-          {model.spatial ? (
-            `${formatCount(count)} ${chosen ? "selected" : "mapped"} examples`
-          ) : (
-            <>
-              {formatCount(count)} {chosen ? "selected" : "mapped"} · 1 dot per
-              session
-            </>
-          )}
-        </Typography>
-        <Tooltip arrow title={method}>
-          <IconButton size="small" aria-label="How the map works">
-            <Iconify icon="solar:info-circle-linear" width={15} />
+              −
+            </Box>
           </IconButton>
-        </Tooltip>
-      </Stack>
+          <IconButton
+            size="small"
+            aria-label="Zoom in"
+            disabled={camera.zoom >= ZOOM_MAX}
+            onClick={() => setCamera(zoomCamera(camera, 1.25))}
+          >
+            <Box
+              component="span"
+              aria-hidden="true"
+              sx={{ fontSize: 16, lineHeight: "18px", width: 18 }}
+            >
+              +
+            </Box>
+          </IconButton>
+          <Button color="inherit" size="small" onClick={() => setCamera(HOME)}>
+            Fit
+          </Button>
+          <Box sx={{ flexGrow: 1 }} />
+          <Typography variant="s1" color="text.secondary" role="status">
+            {formatCount(count)} {chosen ? "selected" : "mapped"} · 1 dot per
+            session
+          </Typography>
+          <Tooltip arrow title={method}>
+            <IconButton size="small" aria-label="How the map works">
+              <Iconify icon="solar:info-circle-linear" width={15} />
+            </IconButton>
+          </Tooltip>
+        </Stack>
+      )}
       {active.length > 0 ? (
         <>
           {chosen && (
@@ -879,37 +1113,47 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
               </Button>
             </Stack>
           )}
+          {spatial ? (
+            <ShowMe
+              highlights={meta.highlights ?? []}
+              onPick={(link) => flyTo(link.cluster_id, link.lobe_id)}
+            />
+          ) : (
+            <Stack
+              {...row}
+              sx={{
+                px: 1.5,
+                pb: 0.5,
+                "& > button": { maxWidth: { xs: "100%", md: "30%" } },
+              }}
+            >
+              <Typography variant="s1" color="text.secondary">
+                Show me
+              </Typography>
+              {actions.map(([label, item]) => (
+                <Button
+                  key={label}
+                  size="small"
+                  color="inherit"
+                  onClick={() => pick(item.topic.id)}
+                  sx={{ minWidth: 0, maxWidth: "100%" }}
+                >
+                  <Typography variant="s1" noWrap>
+                    {label} · {item.topic.name}
+                  </Typography>
+                </Button>
+              ))}
+            </Stack>
+          )}
           <Stack
-            {...row}
-            sx={{
-              px: 1.5,
-              pb: 0.5,
-              "& > button": { maxWidth: { xs: "100%", md: "30%" } },
-            }}
+            direction={{ xs: "column", md: "row" }}
+            sx={{ position: "relative" }}
           >
-            <Typography variant="s1" color="text.secondary">
-              Show me
-            </Typography>
-            {actions.map(([label, item]) => (
-              <Button
-                key={label}
-                size="small"
-                color="inherit"
-                onClick={() => pick(item.topic.id)}
-                sx={{ minWidth: 0, maxWidth: "100%" }}
-              >
-                <Typography variant="s1" noWrap>
-                  {label} · {item.topic.name}
-                </Typography>
-              </Button>
-            ))}
-          </Stack>
-          <Stack direction={{ xs: "column", md: "row" }}>
             <ConversationPlot
               selecting={selecting}
               onSelect={finishSelection}
               spread={spread}
-              grouping={field?.id ?? "topic"}
+              grouping={spatial ? lens : field?.id ?? "topic"}
               groups={groups}
               visible={visible}
               mode={mode}
@@ -921,8 +1165,46 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
               onPick={pick}
               camera={camera}
               setCamera={setCamera}
+              scale={scale}
+              isolated={isolated}
+              exact={exact}
+              meta={meta}
+              highlights={highlights}
+              focus={focus}
+              focusLobe={focusLobe}
+              onFly={fly}
+              onFit={fit}
+              onPickLobe={(id, lobeId) => flyTo(id, lobeId)}
+              onOpenPoint={
+                spatial && projectId
+                  ? (point, group) => setReading({ point, group })
+                  : undefined
+              }
             />
-            {selected && (
+            {spatial && listOpen && (
+              <GroupList
+                groups={active}
+                onClose={() => setListOpen(false)}
+                onPick={(id) => {
+                  setListOpen(false);
+                  flyTo(id);
+                }}
+              />
+            )}
+            {selected && spatial && selected.kind === "emerging" && (
+              <SuggestionPanel
+                topic={selected}
+                points={visible.get(selected.id)}
+                projectId={projectId}
+                topics={mergeTargets}
+                days={meta.days ?? days}
+                meta={meta}
+                canWrite={canWrite}
+                onClose={clear}
+                onOpenTopic={onOpenTopic}
+              />
+            )}
+            {selected && !(spatial && selected.kind === "emerging") && (
               <ClusterPanel
                 topic={selected}
                 points={visible.get(selected.id)}
@@ -937,31 +1219,44 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
               />
             )}
           </Stack>
-          <Stack {...row} sx={{ px: 1.5, py: 1 }}>
-            {legend.map(({ name, color }) => (
-              <Stack
-                key={color}
-                direction="row"
-                alignItems="center"
-                spacing={0.5}
-                sx={{ minWidth: 0, maxWidth: 180 }}
-              >
-                <Swatch color={color} size={8} />
-                <Typography
-                  variant="s1"
-                  color="text.secondary"
-                  noWrap
-                  title={name}
+          {spatial ? (
+            <MapLegend
+              scale={scale}
+              marks={marks}
+              isolated={isolated}
+              onIsolate={(value, add) =>
+                setIsolated((current) => isolate(current, value, add))
+              }
+              unit={unitMany}
+              onHow={how.onOpen}
+            />
+          ) : (
+            <Stack {...row} sx={{ px: 1.5, py: 1 }}>
+              {legend.map(({ name, color }) => (
+                <Stack
+                  key={color}
+                  direction="row"
+                  alignItems="center"
+                  spacing={0.5}
+                  sx={{ minWidth: 0, maxWidth: 180 }}
                 >
-                  {name}
-                </Typography>
-              </Stack>
-            ))}
-            <Box sx={{ flex: 1 }} />
-            <Typography variant="s1" color="text.secondary">
-              {selecting ? "Drag a box around sessions" : gestures}
-            </Typography>
-          </Stack>
+                  <Swatch color={color} size={8} />
+                  <Typography
+                    variant="s1"
+                    color="text.secondary"
+                    noWrap
+                    title={name}
+                  >
+                    {name}
+                  </Typography>
+                </Stack>
+              ))}
+              <Box sx={{ flex: 1 }} />
+              <Typography variant="s1" color="text.secondary">
+                {selecting ? "Drag a box around sessions" : gestures}
+              </Typography>
+            </Stack>
+          )}
         </>
       ) : (
         <EmptyState title="No matching sessions" icon="solar:magnifer-linear" />
@@ -971,7 +1266,23 @@ export function MapView({ model, shown, onOpenTopic, onOpenExample }) {
         versions={versions}
         index={index}
         onIndex={setThrough}
+        markers={markers}
+        range={range}
       />
+      {spatial && (
+        <HowMapIsMade meta={meta} popover={how} onSettings={onSettings} />
+      )}
+      {reading && (
+        <MapTranscript
+          projectId={projectId}
+          lens={lens === "did" ? "want" : lens}
+          point={reading.point}
+          group={reading.group}
+          meta={meta}
+          onClose={() => setReading(null)}
+          onOpenTopic={(topic, id) => onOpenExample?.(topic, id)}
+        />
+      )}
     </Box>
   );
 }
@@ -981,6 +1292,11 @@ MapView.propTypes = {
   shown: PropTypes.array.isRequired,
   onOpenTopic: PropTypes.func.isRequired,
   onOpenExample: PropTypes.func,
+  // The hub's toolbar row: the live map puts its controls there.
+  slots: PropTypes.object,
+  onSettings: PropTypes.func,
+  projectId: PropTypes.string,
+  canWrite: PropTypes.bool,
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

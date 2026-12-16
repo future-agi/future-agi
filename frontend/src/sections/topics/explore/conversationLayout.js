@@ -125,7 +125,12 @@ export function summarizePoints(points) {
   };
 }
 
-export const HOME = { yaw: 0, tilt: 0.4, zoom: 1, left: 0, top: 0 };
+// The full map opens tilted 35°; 2D is the same positions seen from above.
+export const TILT_3D = (35 * Math.PI) / 180;
+export const HOME = { yaw: 0, tilt: TILT_3D, zoom: 1, left: 0, top: 0 };
+export const FLAT = { ...HOME, tilt: 0 };
+export const ZOOM_MIN = 0.6;
+export const ZOOM_MAX = 10;
 
 export function cameraMove(start, dx, dy, orbit) {
   if (orbit) {
@@ -139,7 +144,55 @@ export function cameraMove(start, dx, dy, orbit) {
 }
 
 export function zoomCamera(start, factor) {
-  return { ...start, zoom: Math.min(5, Math.max(0.5, start.zoom * factor)) };
+  return {
+    ...start,
+    zoom: Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, start.zoom * factor)),
+  };
+}
+
+// Zoom by `factor` keeping the screen point `at` (offset from the centre of
+// the view, in pixels) where it is: the wheel zooms toward the cursor.
+export function zoomAround(start, factor, at) {
+  const next = zoomCamera(start, factor);
+  const k = next.zoom / start.zoom;
+  return {
+    ...next,
+    left: at.x - (at.x - start.left) * k,
+    top: at.y - (at.y - start.top) * k,
+  };
+}
+
+// A step of a camera flight: `t` from 0 to 1, eased; the turn takes the
+// short way round.
+export function blendCamera(from, to, t) {
+  const k = t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+  let turn = to.yaw - from.yaw;
+  while (turn > Math.PI) turn -= 2 * Math.PI;
+  while (turn < -Math.PI) turn += 2 * Math.PI;
+  const mix = (key) => from[key] + (to[key] - from[key]) * k;
+  return {
+    yaw: from.yaw + turn * k,
+    tilt: mix("tilt"),
+    zoom: mix("zoom"),
+    left: mix("left"),
+    top: mix("top"),
+  };
+}
+
+// The camera that frames `target` (a projected group: screen x, y and
+// radius) at about `share` of the view, keeping the turn and tilt.
+export function focusCamera(camera, target, width, height, share = 0.42) {
+  const fit = (Math.min(width, height) * share) / Math.max(12, target.radius);
+  const zoom = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, camera.zoom * fit));
+  const k = zoom / camera.zoom;
+  const dx = target.x - width / 2;
+  const dy = target.y - height / 2;
+  return {
+    ...camera,
+    zoom,
+    left: (camera.left - dx) * k,
+    top: (camera.top - dy) * k,
+  };
 }
 
 // Fit a staggered set of cells to the actual viewport. The report's largest
@@ -239,6 +292,31 @@ export function pointsInBox(projected, from, to) {
   );
 }
 
+const count = (n) => (Number.isFinite(n) ? n : null);
+
+// The map's own facts about a cluster, as the server sends them: exact
+// sizes and outcome mixes (the dots are a sample), last week's size, flags
+// (new, sorting, hidden, merged), the day it started, its failing parts,
+// the region of a behaviour, the lobes of a feeling and its links.
+function clusterFacts(cluster) {
+  return {
+    shortName: cluster.short_name || cluster.name || "Other",
+    size: count(cluster.size),
+    prevSize: count(cluster.prev_size),
+    share: count(cluster.share),
+    outcomeMix: cluster.outcome_mix ?? null,
+    flags: cluster.flags ?? {},
+    since: cluster.since ?? null,
+    lobes: cluster.lobes ?? [],
+    parts: cluster.parts ?? [],
+    region: cluster.region ?? null,
+    links: cluster.links ?? [],
+    neighbors: cluster.neighbors ?? [],
+    mergedInto: cluster.merged_into ?? null,
+    subtopics: cluster.subtopics ?? [],
+  };
+}
+
 // Live layouts carry actual server coordinates, unlike report assignments.
 // Translate and uniformly scale the entire cloud once per viewport. No
 // packing, per-cluster normalization, simulated depth or jitter is applied.
@@ -267,10 +345,13 @@ export function semanticCloud(
         sampled: true,
         basic,
         kind: cluster.kind,
+        ...clusterFacts(cluster),
       },
+      // The server names colours data-1…data-8 (1 is violet, kept for new
+      // groups, and 8 grey, for Other); the palette counts from 0.
       index:
-        Number.isInteger(cluster.color_index) && cluster.color_index >= 0
-          ? cluster.color_index
+        Number.isInteger(cluster.color_index) && cluster.color_index >= 1
+          ? cluster.color_index - 1
           : groups.length,
       points: [],
       children: new Map(
@@ -303,6 +384,13 @@ export function semanticCloud(
       y: p.y,
       z: p.z,
       day,
+      // Placed by its neighbours since the nightly layout: drawn hollow.
+      placed: Boolean(p.placed),
+      lobeId: p.lobe_id ?? null,
+      sessions: count(p.sessions),
+      links: p.links ?? {},
+      feeling: p.feeling || null,
+      topicId: p.topic_id ?? null,
       label: p.summary || "",
       outcome:
         !basic &&
@@ -326,6 +414,9 @@ export function semanticCloud(
     groups: groups.filter((g) => g.points.length),
     total: seen.size,
     days: keep,
+    meta: payload?.meta ?? {},
+    lens: payload?.meta?.lens ?? null,
+    refreshedAt: payload?.refreshed_at ?? null,
   };
 }
 
@@ -335,10 +426,19 @@ function layoutCloud(groups, width, height) {
     const values = all.map((p) => p[axis]);
     return (Math.min(...values) + Math.max(...values)) / 2;
   });
-  const dist = (p) =>
-    Math.hypot(p.x - center[0], p.y - center[1], p.z - center[2]);
-  const extent = Math.max(...all.map(dist)) || 1;
-  const factor = Math.max(1, Math.min(width - 40, height - 56) * 0.44) / extent;
+  // One factor for every axis, the largest that fits the cloud's width and
+  // depth into the frame (a wide frame shows a wide map at full width).
+  const reach = (axis, i) => {
+    let most = 0;
+    for (const p of all) most = Math.max(most, Math.abs(p[axis] - center[i]));
+    return most || 1;
+  };
+  const wide = reach("x", 0);
+  const deep = reach("y", 1);
+  const factor = Math.max(
+    1 / wide,
+    Math.min((width * 0.44) / wide, (height * 0.38) / deep),
+  );
   return groups.map((g) => {
     const mean = (axis) =>
       g.points.reduce((s, p) => s + p[axis], 0) / g.points.length;

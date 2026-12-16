@@ -7,34 +7,48 @@ import React, {
 } from "react";
 import PropTypes from "prop-types";
 import { Box, ButtonBase, Tooltip, Typography, useTheme } from "@mui/material";
-import { displayGroup, spatialLabels } from "./live/mapDisplay";
+import { displayGroup } from "./live/mapDisplay";
 import { seriesColor } from "src/theme/data-colors";
 import { formatCount } from "src/sections/projects/Insights/insightsFormat";
 import { OUTCOMES } from "./mapEvidence";
 import {
   HOME,
+  TILT_3D,
   cameraMove,
+  focusCamera,
   layoutClusters,
   makeProjection,
   pointsInBox,
   projectGroup,
+  zoomAround,
   zoomCamera,
 } from "./conversationLayout";
+import { placeLabels } from "./live/mapLabels";
+import { GroupCard, MapDots, MapLabel, PointCard } from "./live/MapMarks";
+import {
+  groupCount,
+  labelCandidates,
+  lobeRings,
+  wholeLobe,
+} from "./live/mapLayers";
+import { mapColors } from "./live/mapScale";
 
 const position = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
+const reducedMotion = () =>
+  window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
 // Keep animation local to the plot, with one clock for the entire sample.
-// Only IDs present before and after regrouping get a trajectory.
+// IDs present before and after regrouping fly to their new place; new ones
+// fade in and the ones that left fade out.
 function useRegrouping(projected, grouping) {
   const previous = useRef({ grouping, projected });
+  const latest = useRef(projected);
+  latest.current = projected;
   const [motion, setMotion] = useState(null);
   useLayoutEffect(() => {
     const before = previous.current;
     if (before.grouping === grouping) return undefined;
-    if (
-      !window.requestAnimationFrame ||
-      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
-    ) {
+    if (!window.requestAnimationFrame || reducedMotion()) {
       setMotion(null);
       return undefined;
     }
@@ -42,6 +56,16 @@ function useRegrouping(projected, grouping) {
     for (const group of before.projected) {
       for (const p of group.points) origins.set(p.id, p);
     }
+    const kept = new Set();
+    for (const group of latest.current) {
+      for (const p of group.points) kept.add(p.id);
+    }
+    const leaving = before.projected
+      .map((g) => ({
+        ...g,
+        points: g.points.filter((p) => !kept.has(p.id)),
+      }))
+      .filter((g) => g.points.length);
     const start = performance.now();
     let frame;
     const step = (now) => {
@@ -50,7 +74,7 @@ function useRegrouping(projected, grouping) {
         setMotion(null);
         return;
       }
-      setMotion({ origins, progress: t * t * (3 - 2 * t) });
+      setMotion({ origins, leaving, progress: t * t * (3 - 2 * t) });
       frame = requestAnimationFrame(step);
     };
     step(start);
@@ -62,7 +86,7 @@ function useRegrouping(projected, grouping) {
       ...g,
       points: g.points.map((p) => {
         const from = motion.origins.get(p.id);
-        if (!from) return p;
+        if (!from) return { ...p, entering: true };
         return {
           ...p,
           x: from.x + motion.progress * (p.x - from.x),
@@ -74,7 +98,7 @@ function useRegrouping(projected, grouping) {
   useLayoutEffect(() => {
     previous.current = { grouping, projected: drawn };
   }, [grouping, drawn]);
-  return drawn;
+  return { drawn, motion };
 }
 
 function floorGrid(project, width, height) {
@@ -122,14 +146,16 @@ const localPoint = (event) => {
   return { x: event.clientX - box.left, y: event.clientY - box.top };
 };
 
+// The dot under the pointer, else the halo it is in. Other has no halo, so
+// only its dots answer.
 function pick(groups, pointer) {
   let best = null;
   let nearest = 8;
   let halo = null;
   groups.forEach((group) => {
     if (
-      Math.hypot(group.x - pointer.x, group.y - pointer.y) <=
-      group.radius + 5
+      group.topic.kind !== "other" &&
+      Math.hypot(group.x - pointer.x, group.y - pointer.y) <= group.radius + 5
     ) {
       halo = { group };
     }
@@ -200,6 +226,10 @@ function labelLocations(groups, width, height, selected) {
   return boxes;
 }
 
+// The groups in size order, for Tab and Shift-Tab.
+const sizeOf = (group) => group.topic.size ?? group.points.length;
+const bySize = (groups) => [...groups].sort((a, b) => sizeOf(b) - sizeOf(a));
+
 export default function ConversationPlot({
   groups,
   grouping,
@@ -216,11 +246,24 @@ export default function ConversationPlot({
   selecting,
   onSelect,
   spread = true,
+  scale = null,
+  isolated = null,
+  exact = true,
+  meta = {},
+  highlights,
+  focus = null,
+  focusLobe = null,
+  onFly,
+  onFit,
+  onPickLobe,
+  onOpenPoint,
 }) {
   const theme = useTheme();
   const surface = useRef(null);
   const gesture = useRef(null);
   const frame = useRef(null);
+  const memo = useRef(new Map());
+  const view = useRef(null);
   const [hover, setHover] = useState(null);
   const [box, setBox] = useState(null);
   const { width, height: availableHeight } = useViewport(surface);
@@ -229,38 +272,124 @@ export default function ConversationPlot({
   const height = compact
     ? Math.max(140, availableHeight - 108)
     : availableHeight;
+  const palette = useMemo(() => mapColors(theme), [theme]);
+  const fly = onFly ?? setCamera;
+  const flight = useRef(fly);
+  flight.current = fly;
   const world = useMemo(
     () => layoutClusters(groups, width, height),
     [groups, width, height],
   );
+  // The live map's 2D is its own camera seen from above, so the switch can
+  // fly between the two; the report map keeps its flat projection.
   const project = useMemo(
-    () => makeProjection(camera, width, height, is3d),
-    [camera, width, height, is3d],
+    () => makeProjection(camera, width, height, spatial || is3d),
+    [camera, width, height, is3d, spatial],
   );
   const target = useMemo(
     () =>
       world.flatMap((group) => {
         const points = visible.get(group.topic.id);
-        return points?.length
-          ? [displayGroup(projectGroup({ ...group, points }, project), spread)]
-          : [];
+        if (!points?.length) return [];
+        const shown = displayGroup(
+          projectGroup({ ...group, points }, project),
+          spread,
+        );
+        return [spatial ? { ...shown, rings: lobeRings(shown) } : shown];
       }),
-    [world, visible, project, spread],
+    [world, visible, project, spread, spatial],
   );
-  const projected = useRegrouping(target, grouping);
-  const labels = useMemo(
-    () =>
-      compact
-        ? projected.slice(0, 24).map((group) => ({ group }))
-        : spatial
-          ? spatialLabels(projected, width, height, selected)
-          : labelLocations(projected, width, height, selected),
-    [compact, spatial, projected, width, height, selected],
-  );
+  const { drawn: projected, motion } = useRegrouping(target, grouping);
+  view.current = { camera, width, height, projected };
+  const showLobes = spatial && scale?.kind !== "ramp" && !isolated;
+  const groupColor = (group) =>
+    scale?.groupColor?.(group) ?? seriesColor(theme, group.index);
+  const hovered = hover?.group?.topic.id;
+  const labels = useMemo(() => {
+    if (compact) return projected.slice(0, 24).map((group) => ({ group }));
+    if (!spatial) return labelLocations(projected, width, height, selected);
+    const obstacles = [];
+    for (const g of projected) {
+      if (g.topic.kind !== "other")
+        obstacles.push({ id: g.topic.id, x: g.x, y: g.y, r: g.radius });
+      for (const ring of g.rings ?? []) {
+        obstacles.push({
+          id: `lobe:${ring.lobe.id}`,
+          owner: g.topic.id,
+          x: ring.x,
+          y: ring.y,
+          r: ring.r,
+          ring: true,
+        });
+      }
+    }
+    const plain = !selected && !isolated;
+    const candidates = labelCandidates({
+      projected,
+      zoom: camera.zoom,
+      selected,
+      hovered,
+      highlights,
+      answerId: meta.answer?.cluster_id,
+      exact,
+      showLobes,
+      focusLobe,
+      width,
+      height,
+    }).map((c) => ({ ...c, remember: plain && c.remember }));
+    return placeLabels(candidates, obstacles, width, height, memo.current);
+  }, [
+    compact,
+    spatial,
+    projected,
+    width,
+    height,
+    selected,
+    hovered,
+    highlights,
+    meta.answer,
+    camera.zoom,
+    exact,
+    showLobes,
+    focusLobe,
+    isolated,
+  ]);
   const crosshair = projected
     .find((g) => g.topic.id === selected)
     ?.points.find((p) => p.id === pinned);
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  // Wheel and pinch zoom toward the pointer (a native listener: React's
+  // wheel handler cannot stop the page from scrolling).
+  useEffect(() => {
+    const node = surface.current;
+    if (!node || !spatial) return undefined;
+    const wheel = (event) => {
+      event.preventDefault();
+      const rect = node.getBoundingClientRect();
+      const at = {
+        x: event.clientX - rect.left - rect.width / 2,
+        y: event.clientY - rect.top - view.current.height / 2,
+      };
+      const step = Math.max(-120, Math.min(120, event.deltaY));
+      setCamera((c) => zoomAround(c, Math.exp(-step * 0.0022), at));
+    };
+    node.addEventListener("wheel", wheel, { passive: false });
+    return () => node.removeEventListener("wheel", wheel);
+  }, [spatial, setCamera]);
+
+  // "Show me", the group list and Tab fly to a group (or its failing part).
+  useEffect(() => {
+    const now = view.current;
+    if (!focus?.id || !now) return;
+    const group = now.projected.find((g) => g.topic.id === focus.id);
+    if (!group) return;
+    const ring = group.rings?.find((r) => r.lobe.id === focus.lobeId);
+    const spot = ring ? { x: ring.x, y: ring.y, radius: ring.r } : group;
+    const share = ring ? 0.3 : 0.42;
+    flight.current(focusCamera(now.camera, spot, now.width, now.height, share));
+  }, [focus]);
+
   const move = (event) => {
     const start = gesture.current;
     const at = localPoint(event);
@@ -294,6 +423,20 @@ export default function ConversationPlot({
     );
   };
 
+  const fit = () => (onFit ? onFit() : setCamera(HOME));
+  // Tab and Shift-Tab step through the groups by size and open each one;
+  // past the last (or the first) the focus moves on out of the map.
+  const stepGroup = (back) => {
+    const order = bySize(projected);
+    const at = order.findIndex((g) => g.topic.id === selected);
+    const next = back ? (at < 0 ? order.length - 1 : at - 1) : at + 1;
+    if (next < 0 || next >= order.length) return false;
+    onPick(order[next].topic.id);
+    const group = order[next];
+    fly(focusCamera(camera, group, width, height));
+    return true;
+  };
+
   const handleKey = (event) => {
     if (event.key === "Escape") {
       cancelAnimationFrame(frame.current);
@@ -308,15 +451,64 @@ export default function ConversationPlot({
       ArrowUp: [0, -24],
       ArrowDown: [0, 24],
     }[event.key];
+    const { key } = event;
     if (offset)
       setCamera(cameraMove(camera, ...offset, is3d && !event.shiftKey));
-    else if (event.key === "+" || event.key === "=")
-      setCamera(zoomCamera(camera, 1.25));
-    else if (event.key === "-") setCamera(zoomCamera(camera, 0.8));
-    else if (event.key.toLowerCase() === "f") setCamera(HOME);
-    else return;
+    else if (key === "+" || key === "=") setCamera(zoomCamera(camera, 1.25));
+    else if (key === "-") setCamera(zoomCamera(camera, 0.8));
+    else if (key.toLowerCase() === "f") fit();
+    else if (key !== "Tab" || !spatial || !stepGroup(event.shiftKey)) return;
     event.preventDefault();
   };
+
+  // Double-click a group to fly to it and open it; empty space fits all.
+  const onDoubleClick = (event) => {
+    if (!spatial || selecting) return;
+    const hit = pick(projected, localPoint(event));
+    if (!hit) {
+      fit();
+      return;
+    }
+    onPick(hit.group.topic.id);
+    fly(focusCamera(camera, hit.group, width, height));
+  };
+
+  const hoverLabel = (label) => {
+    if (!label) {
+      setHover(null);
+      return;
+    }
+    const { left, top, w, h } = label;
+    setHover({
+      group: label.group,
+      lobe: label.lobe,
+      at: { x: left, y: top + h },
+      avoid: [left - 4, top - 4, left + w + 4, top + h + 4],
+      visible,
+    });
+  };
+  const pickLabel = (label) => {
+    if (label.lobe && onPickLobe) onPickLobe(label.owner, label.lobe.id);
+    else onPick(label.owner);
+  };
+
+  const tilted = Math.min(1, Math.max(0, camera.tilt / TILT_3D));
+  const gridOpacity = spatial
+    ? tilted * (theme.palette.mode === "dark" ? 0.3 : 0.55)
+    : 0.5;
+  const fill = theme.palette.mode === "dark" ? 0.62 : 1;
+  const opacityOf = (p) => {
+    if (isolated && !isolated.has(scale?.valueOf(p))) return 0.12;
+    if (p.entering && motion) return 0.85 * motion.progress;
+    return 0.85;
+  };
+  const dotSize = (group) => Math.max(3, Math.min(7, 4 * group.scale));
+  const hoverAvoid = hover?.avoid;
+  const leads = spatial && !compact ? labels.filter((label) => label.lead) : [];
+  const unitMany = meta.unit_label?.many ?? "sessions";
+  const hoverColor = hover?.group ? groupColor(hover.group) : null;
+  const pointColor =
+    hover?.point && scale ? scale.colorOf(hover.point, hover.group) : null;
 
   return (
     <Box
@@ -352,15 +544,21 @@ export default function ConversationPlot({
           cursor: selecting ? "crosshair" : hover ? "pointer" : "grab",
           "&:active": { cursor: selecting ? "crosshair" : "grabbing" },
         }}
+        onContextMenu={(event) => event.preventDefault()}
+        onDoubleClick={onDoubleClick}
         onPointerDown={(event) => {
-          if (event.button !== 0 || !event.isPrimary) return;
+          // Drag rotates in 3D and pans in 2D; right-drag or Ctrl/Cmd-drag
+          // always pans.
+          const pan = event.button === 2 || event.ctrlKey || event.metaKey;
+          if ((event.button !== 0 && !pan) || !event.isPrimary) return;
           cancelAnimationFrame(frame.current);
           event.currentTarget.setPointerCapture(event.pointerId);
           setHover(null);
           gesture.current = {
             ...localPoint(event),
             camera,
-            orbit: is3d && !event.shiftKey,
+            orbit: is3d && !event.shiftKey && !pan,
+            pan: event.button === 2,
           };
         }}
         onPointerMove={move}
@@ -383,59 +581,123 @@ export default function ConversationPlot({
             onSelect(pointsInBox(projected, start, localPoint(event)));
             return;
           }
-          if (start.dragging) return;
+          if (start.dragging || start.pan) return;
           const hit = pick(projected, localPoint(event));
           onPick(hit?.group.topic.id ?? null, hit?.point?.id);
+          if (hit?.point && onOpenPoint) onOpenPoint(hit.point, hit.group);
         }}
       >
-        <path
-          d={floorGrid(project, width, height)}
-          stroke={theme.palette.divider}
-          opacity={0.5}
-        />
+        {gridOpacity > 0.03 && (
+          <path
+            d={floorGrid(project, width, height)}
+            stroke={theme.palette.divider}
+            opacity={gridOpacity}
+          />
+        )}
+        {leads.map(({ key, lead }) => (
+          <line
+            key={key}
+            x1={lead[0]}
+            y1={lead[1]}
+            x2={lead[2]}
+            y2={lead[3]}
+            stroke={theme.palette.text.disabled}
+            strokeWidth={1}
+          />
+        ))}
         {spatial &&
-          !compact &&
-          labels.map(({ group, edge, top, side }) => {
-            const sign = side ? 1 : -1;
-            const finish = top + 14;
-            return (
-              <path
-                key={group.topic.id}
-                d={`M${group.x + sign * group.radius},${group.y} L${edge - sign * 24},${finish} H${edge}`}
-                fill="none"
-                stroke={seriesColor(theme, group.index)}
-                strokeWidth={selected === group.topic.id ? 1.75 : 1}
-                opacity={selected && selected !== group.topic.id ? 0.18 : 0.48}
+          motion?.leaving.map((group) => (
+            <g
+              key={`leaving:${group.topic.id}`}
+              opacity={1 - motion.progress}
+            >
+              <MapDots
+                points={group.points}
+                colorOf={() => palette.other}
+                size={dotSize(group)}
               />
-            );
-          })}
+            </g>
+          ))}
         {projected.map((group) => {
-          const color = seriesColor(theme, group.index);
+          const color = groupColor(group);
           const active = selected === group.topic.id;
-          const focus = hover?.group.topic.id === group.topic.id;
+          const focused = hovered === group.topic.id;
+          if (!spatial)
+            return (
+              <g
+                key={group.topic.id}
+                opacity={selected && !active && !focused ? 0.21 : 1}
+              >
+                <circle
+                  cx={group.x}
+                  cy={group.y}
+                  r={group.radius}
+                  fill={color}
+                  fillOpacity={focused ? 0.13 : 0.065}
+                  stroke={active || focused ? color : "none"}
+                  strokeOpacity={active || focused ? 1 : 0.52}
+                  strokeDasharray={group.topic.emerging ? "4 3" : undefined}
+                  strokeWidth={active || focused ? 1.75 : 1}
+                />
+                {pointPaths(group, color, colors, mode, pointColors)}
+              </g>
+            );
+          const { kind } = group.topic;
+          const faded = Boolean(selected) && !active;
+          const whole = showLobes && wholeLobe(group.topic);
+          let stroke = "none";
+          let dash;
+          let strokeWidth = 1.25;
+          if (active) {
+            stroke = theme.palette.border.selected;
+            strokeWidth = 1.5;
+          } else if (kind === "emerging") {
+            stroke = palette.suggested;
+            dash = "4 3";
+            strokeWidth = 1.5;
+          } else if (kind === "added") {
+            stroke = palette.suggested;
+            strokeWidth = 1.5;
+          } else if (whole) {
+            stroke = palette.failing;
+          }
+          const showRings = showLobes || active;
           return (
             <g
               key={group.topic.id}
-              opacity={selected && !active && !focus ? 0.21 : 1}
+              opacity={faded && !focused ? 0.35 : 1}
+              data-kind={kind}
             >
-              <circle
-                cx={group.x}
-                cy={group.y}
-                r={group.radius}
-                fill={color}
-                fillOpacity={
-                  group.spatial && !active && !focus
-                    ? 0.055
-                    : focus
-                      ? 0.13
-                      : 0.065
-                }
-                stroke={active || focus || group.spatial ? color : "none"}
-                strokeOpacity={active || focus ? 1 : 0.52}
-                strokeDasharray={group.topic.emerging ? "4 3" : undefined}
-                strokeWidth={active || focus ? 1.75 : 1}
+              {kind !== "other" && (
+                <circle
+                  cx={group.x}
+                  cy={group.y}
+                  r={group.radius}
+                  fill={kind === "emerging" ? palette.suggested : color}
+                  fillOpacity={(faded ? 0.03 : focused ? 0.12 : 0.07) * fill}
+                  stroke={stroke}
+                  strokeDasharray={dash}
+                  strokeWidth={strokeWidth}
+                />
+              )}
+              {showRings &&
+                (group.rings ?? []).map((ring) => (
+                  <circle
+                    key={ring.lobe.id}
+                    cx={ring.x}
+                    cy={ring.y}
+                    r={ring.r}
+                    fill="none"
+                    stroke={palette.failing}
+                    strokeWidth={focusLobe === ring.lobe.id ? 1.75 : 1.25}
+                  />
+                ))}
+              <MapDots
+                points={group.points}
+                colorOf={(p) => scale?.colorOf(p, group) ?? color}
+                size={dotSize(group)}
+                opacityOf={opacityOf}
               />
-              {pointPaths(group, color, colors, mode, pointColors)}
             </g>
           );
         })}
@@ -458,87 +720,123 @@ export default function ConversationPlot({
           />
         )}
       </Box>
-      <Box
-        sx={
-          compact
-            ? {
-                position: "absolute",
-                inset: "auto 0 0",
-                display: "grid",
-                gridTemplateColumns: "repeat(2,minmax(0,1fr))",
-                height: 108,
-                overflowY: "auto",
-                p: 1,
-                gap: 0.5,
-                alignContent: "start",
-                borderTop: "1px solid",
-                borderColor: "divider",
-                bgcolor: "background.paper",
-              }
-            : { display: "contents" }
-        }
-      >
-        {labels.map(({ group, w, left, top }) => (
-          <Tooltip
-            arrow
-            key={group.topic.id}
-            title={group.topic.name}
-            describeChild
-          >
-            <ButtonBase
-              aria-pressed={selected === group.topic.id}
-              aria-label={`${group.topic.name}, ${formatCount(group.points.length)} ${group.topic.sampled ? "examples" : group.points.length === 1 ? "session" : "sessions"}`}
-              onClick={() => onPick(group.topic.id)}
-              sx={{
-                pointerEvents: selecting ? "none" : undefined,
-                position: compact ? "relative" : "absolute",
-                minWidth: 0,
-                width: w,
-                left,
-                top,
-                ...(spatial && {
-                  minHeight: 28,
-                  border: "1px solid",
-                  borderColor:
-                    selected === group.topic.id ? "border.focus" : "divider",
-                }),
-                gap: 0.75,
-                py: 0.25,
-                px: spatial ? 1 : 0.5,
-                borderRadius: 0.5,
-                bgcolor: "background.paper",
-                typography: "s1",
-                opacity: selected && selected !== group.topic.id ? 0.8 : 1,
-                "&:hover, &:focus-visible": {
-                  opacity: 1,
-                  bgcolor: "action.hover",
-                },
-                "&:focus-visible": {
-                  outline: (t) => `2px solid ${t.palette.border.focus}`,
-                },
-              }}
-            >
-              <Box
-                component="span"
-                sx={{
-                  width: 6,
-                  height: 6,
-                  borderRadius: "50%",
-                  flexShrink: 0,
-                  bgcolor: seriesColor(theme, group.index),
-                }}
-              />
-              <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
-                {group.topic.name}
-              </Typography>
-              <Typography variant="s1" color="text.secondary">
-                {formatCount(group.points.length)}
-              </Typography>
-            </ButtonBase>
-          </Tooltip>
-        ))}
-      </Box>
-      {hover && hover.visible === visible && (
+      {spatial && !compact ? (
+        labels.map((label) => (
+          <MapLabel
+            key={label.key}
+            label={label}
+            unit={unitMany}
+            dim={Boolean(selected) && label.owner !== selected}
+            selecting={selecting}
+            onHover={hoverLabel}
+            onClick={() => pickLabel(label)}
+          />
+        ))
+      ) : (
+        <Box
+          sx={
+            compact
+              ? {
+                  position: "absolute",
+                  inset: "auto 0 0",
+                  display: "grid",
+                  gridTemplateColumns: "repeat(2,minmax(0,1fr))",
+                  height: 108,
+                  overflowY: "auto",
+                  p: 1,
+                  gap: 0.5,
+                  alignContent: "start",
+                  borderTop: "1px solid",
+                  borderColor: "divider",
+                  bgcolor: "background.paper",
+                }
+              : { display: "contents" }
+          }
+        >
+          {labels.map(({ group, w, left, top }) => {
+            const count = spatial
+              ? groupCount(group, exact)
+              : group.points.length;
+            let unit = count === 1 ? "session" : "sessions";
+            if (spatial) unit = unitMany;
+            else if (group.topic.sampled) unit = "examples";
+            return (
+              <Tooltip
+                arrow
+                key={group.topic.id}
+                title={group.topic.name}
+                describeChild
+              >
+                <ButtonBase
+                  aria-pressed={selected === group.topic.id}
+                  aria-label={`${group.topic.name}, ${formatCount(count)} ${unit}`}
+                  onClick={() => onPick(group.topic.id)}
+                  sx={{
+                    pointerEvents: selecting ? "none" : undefined,
+                    position: compact ? "relative" : "absolute",
+                    minWidth: 0,
+                    width: w,
+                    left,
+                    top,
+                    gap: 0.75,
+                    py: 0.25,
+                    px: 0.5,
+                    borderRadius: 0.5,
+                    bgcolor: "background.paper",
+                    typography: "s1",
+                    opacity: selected && selected !== group.topic.id ? 0.8 : 1,
+                    "&:hover, &:focus-visible": {
+                      opacity: 1,
+                      bgcolor: "action.hover",
+                    },
+                    "&:focus-visible": {
+                      outline: (t) => `2px solid ${t.palette.border.focus}`,
+                    },
+                  }}
+                >
+                  <Box
+                    component="span"
+                    sx={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      flexShrink: 0,
+                      bgcolor: groupColor(group),
+                    }}
+                  />
+                  <Typography variant="s1" noWrap sx={{ fontWeight: 500 }}>
+                    {group.topic.name}
+                  </Typography>
+                  <Typography variant="s1" color="text.secondary">
+                    {formatCount(count)}
+                  </Typography>
+                </ButtonBase>
+              </Tooltip>
+            );
+          })}
+        </Box>
+      )}
+      {hover && hover.visible === visible && spatial && hover.point && (
+        <PointCard
+          hover={hover}
+          frame={{ width, height }}
+          avoid={hoverAvoid}
+          describe={scale?.describe}
+          meta={meta}
+          color={pointColor ?? hoverColor}
+        />
+      )}
+      {hover && hover.visible === visible && spatial && !hover.point && (
+        <GroupCard
+          hover={hover}
+          frame={{ width, height }}
+          avoid={hoverAvoid}
+          meta={meta}
+          color={hoverColor}
+          colors={palette.outcome}
+        />
+      )}
+      {hover && hover.visible === visible && !spatial && (
         <Box
           sx={{
             position: "absolute",
@@ -613,4 +911,16 @@ ConversationPlot.propTypes = {
   onSelect: PropTypes.func.isRequired,
   camera: PropTypes.object.isRequired,
   setCamera: PropTypes.func.isRequired,
+  // The live map's colouring (live/mapScale), legend isolation and facts.
+  scale: PropTypes.object,
+  isolated: PropTypes.instanceOf(Set),
+  exact: PropTypes.bool,
+  meta: PropTypes.object,
+  highlights: PropTypes.instanceOf(Set),
+  focus: PropTypes.object,
+  focusLobe: PropTypes.string,
+  onFly: PropTypes.func,
+  onFit: PropTypes.func,
+  onPickLobe: PropTypes.func,
+  onOpenPoint: PropTypes.func,
 };

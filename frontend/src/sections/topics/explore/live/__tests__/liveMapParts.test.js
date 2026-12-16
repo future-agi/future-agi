@@ -1,0 +1,384 @@
+import { describe, expect, it } from "vitest";
+import { createTheme } from "@mui/material/styles";
+import { palette } from "src/theme/palette";
+import { seriesColor } from "src/theme/data-colors";
+import {
+  FLAT,
+  HOME,
+  TILT_3D,
+  blendCamera,
+  focusCamera,
+  makeProjection,
+  semanticCloud,
+  zoomAround,
+  zoomCamera,
+} from "../../conversationLayout";
+import {
+  colorOptions,
+  groupColor,
+  isolate,
+  legendMarks,
+  mapColors,
+  mapScale,
+  mixColor,
+  storyValue,
+} from "../mapScale";
+import { placeLabels } from "../mapLabels";
+import {
+  cardSpot,
+  dotLayers,
+  groupCount,
+  labelCandidates,
+  lobeRings,
+} from "../mapLayers";
+import { mapGroupings } from "../liveModel";
+
+const theme = createTheme({ palette: palette("light") });
+const colors = mapColors(theme);
+
+const cluster = (id, extra = {}) => ({
+  id,
+  topic_id: id,
+  name: id,
+  kind: "topic",
+  color_index: 2,
+  size: 100,
+  prev_size: 80,
+  outcome_mix: { resolved: 60, partial: 0, escalated: 10, unresolved: 30 },
+  flags: {},
+  lobes: [],
+  ...extra,
+});
+const dot = (id, clusterId, extra = {}) => ({
+  id,
+  cluster_id: clusterId,
+  x: 1,
+  y: 2,
+  z: 0,
+  day: 1,
+  outcome: "resolved",
+  summary: `Summary ${id}`,
+  sessions: 90,
+  ...extra,
+});
+const payload = {
+  layout_version: "v1",
+  refreshed_at: "2026-12-15T02:00:00Z",
+  meta: {
+    lens: "want",
+    days: ["2026-12-14", "2026-12-15"],
+    sessions_per_point: 90,
+    total: 12480,
+    highlights: [{ id: "h", cluster_id: "refunds", label: "Refunds" }],
+  },
+  clusters: [
+    cluster("refunds", {
+      lobes: [{ id: "refunds:fail", name: "Prompt v2.4 part", size: 300 }],
+    }),
+    cluster("sug:1", { kind: "emerging", color_index: 1, since: "Dec 14" }),
+    cluster("other", { kind: "other", color_index: 8, topic_id: null }),
+  ],
+  points: [
+    dot("a", "refunds", { lobe_id: "refunds:fail", outcome: "unresolved" }),
+    dot("b", "refunds", { placed: true }),
+    dot("c", "sug:1"),
+    dot("d", "other", { x: 4 }),
+  ],
+};
+
+describe("live map model", () => {
+  it("keeps the server's cluster facts and counts its colours from one", () => {
+    const model = semanticCloud(payload, 2);
+    const [refunds, suggestion, other] = model.groups;
+    // data-2 on the server is the second palette colour, index 1.
+    expect(refunds.index).toBe(1);
+    expect(suggestion.index).toBe(0);
+    expect(other.index).toBe(7);
+    expect(refunds.topic).toMatchObject({
+      size: 100,
+      prevSize: 80,
+      outcomeMix: { unresolved: 30 },
+      lobes: [{ id: "refunds:fail" }],
+    });
+    expect(suggestion.topic.since).toBe("Dec 14");
+    const [a, b] = refunds.points;
+    expect(a).toMatchObject({ lobeId: "refunds:fail", sessions: 90 });
+    expect(b.placed).toBe(true);
+    expect(model.meta.sessions_per_point).toBe(90);
+    expect(model.lens).toBe("want");
+    expect(model.refreshedAt).toBe("2026-12-15T02:00:00Z");
+  });
+
+  it("colours suggestions violet, Other grey and behaviours by region", () => {
+    const { groups } = semanticCloud(payload, 2);
+    expect(groupColor(groups[1], "want", theme)).toBe(colors.suggested);
+    expect(groupColor(groups[2], "want", theme)).toBe(seriesColor(theme, 7));
+    expect(groupColor(groups[0], "want", theme)).toBe(seriesColor(theme, 1));
+    const did = {
+      ...groups[0],
+      topic: { ...groups[0].topic, region: "loops" },
+    };
+    expect(groupColor(did, "did", theme)).toBe(colors.region.loops);
+    const feel = {
+      ...groups[0],
+      points: groups[0].points.map((p) => ({ ...p, feeling: "frustrated" })),
+    };
+    expect(groupColor(feel, "feel", theme)).toBe(colors.feeling.frustrated);
+  });
+});
+
+describe("colour by", () => {
+  const { groups } = semanticCloud(payload, 2);
+
+  it("offers How they felt only on the feelings map, and Day", () => {
+    expect(colorOptions("want", ["prompt_version"]).map((o) => o.id)).toEqual([
+      "topic",
+      "outcome",
+      "attr",
+      "day",
+    ]);
+    expect(colorOptions("feel").map((o) => o.id)).toContain("sentiment");
+    expect(colorOptions("did")[0].label).toBe("Behaviour");
+  });
+
+  it("names outcomes in the project's words", () => {
+    const meta = { outcome_labels: { unresolved: "Failed" } };
+    const scale = mapScale({
+      colorBy: "outcome",
+      lens: "want",
+      groups,
+      theme,
+      meta,
+    });
+    expect(scale.items.map((i) => i.label)).toContain("Failed");
+    expect(scale.colorOf(groups[0].points[0])).toBe(colors.outcome.unresolved);
+  });
+
+  it("puts the story value first in orange against blue", () => {
+    const points = Array.from({ length: 80 }, (_, i) => ({
+      id: String(i),
+      outcome: i < 40 && i % 2 ? "unresolved" : "resolved",
+      attrs: { prompt_version: i < 40 ? "v2.4" : "v2.3" },
+      sessions: 1,
+    }));
+    expect(storyValue(points, "prompt_version")).toBe("v2.4");
+    const story = [{ ...groups[0], points }];
+    const scale = mapScale({
+      colorBy: "attr:prompt_version",
+      lens: "want",
+      groups: story,
+      theme,
+      meta: { story_key: "prompt_version" },
+    });
+    expect(scale.items[0]).toMatchObject({
+      value: "v2.4",
+      label: "Prompt v2.4",
+      color: seriesColor(theme, 5),
+    });
+    expect(scale.items[1].color).toBe(seriesColor(theme, 1));
+    expect(scale.describe(points[0])).toBe("Prompt v2.4");
+  });
+
+  it("splits numbers into quartiles and days into a ramp", () => {
+    const points = Array.from({ length: 40 }, (_, i) => ({
+      id: String(i),
+      attrs: { cost: i },
+      day: i < 20 ? "2026-12-14" : "2026-12-15",
+    }));
+    const numbers = mapScale({
+      colorBy: "attr:cost",
+      lens: "want",
+      groups: [{ ...groups[0], points }],
+      theme,
+    });
+    expect(numbers.items).toHaveLength(4);
+    expect(numbers.valueOf(points[0])).toBe(0);
+    expect(numbers.valueOf(points[39])).toBe(3);
+    const days = mapScale({
+      colorBy: "day",
+      lens: "want",
+      groups,
+      theme,
+      meta: payload.meta,
+    });
+    expect(days.kind).toBe("ramp");
+    expect(days.ramp.first).toBe("2026-12-14");
+    const { context, ramp } = colors;
+    expect(mixColor(context, ramp, 0)).toBe(context.toLowerCase());
+    expect(mixColor(context, ramp, 1)).toBe(ramp.toLowerCase());
+  });
+
+  it("isolates one legend item, adds with Shift and resets", () => {
+    let shown = isolate(null, "resolved", false);
+    expect([...shown]).toEqual(["resolved"]);
+    shown = isolate(shown, "escalated", true);
+    expect([...shown]).toEqual(["resolved", "escalated"]);
+    shown = isolate(shown, "escalated", true);
+    expect(isolate(shown, "resolved", false)).toBeNull();
+  });
+
+  it("lists Suggested, Other, Recent and Failing only when drawn", () => {
+    const scale = mapScale({ colorBy: "topic", lens: "want", groups, theme });
+    const ids = (showOther) =>
+      legendMarks({ groups, lens: "want", scale, showOther, theme }).map(
+        (m) => m.id,
+      );
+    expect(ids(true)).toEqual(["suggested", "other", "recent", "failing"]);
+    expect(ids(false)).not.toContain("other");
+    const did = groups.map((g) => ({
+      ...g,
+      topic: { ...g.topic, region: "failed_quietly" },
+    }));
+    const regions = legendMarks({ groups: did, lens: "did", scale, theme });
+    expect(regions[0]).toMatchObject({ label: "Failed quietly" });
+  });
+});
+
+describe("labels and marks", () => {
+  const group = (id, x, y, extra = {}) => ({
+    topic: { id, name: `Group ${id}`, kind: "topic", size: 100, ...extra },
+    x,
+    y,
+    radius: 30,
+    points: [{ id: `${id}1`, x, y, sessions: 50 }],
+  });
+
+  it("labels the biggest groups, suggestions always, all past 2.5×", () => {
+    const groups = Array.from({ length: 22 }, (_, i) =>
+      group(String(i), 40 * i, 200, { size: 1000 - i }),
+    );
+    groups.push(group("s", 100, 100, { kind: "emerging", size: 5 }));
+    const base = { projected: groups, width: 900, height: 400, exact: true };
+    const keys = labelCandidates(base).map((c) => c.key);
+    expect(keys).toHaveLength(19);
+    expect(keys).toContain("s");
+    expect(keys).not.toContain("21");
+    expect(labelCandidates({ ...base, zoom: 3 })).toHaveLength(23);
+    expect(labelCandidates(base).find((c) => c.key === "0").count).toBe(1000);
+  });
+
+  it("keeps labels in the frame, apart, and on the side they had", () => {
+    const groups = [group("a", 200, 200), group("b", 260, 200)];
+    const candidates = labelCandidates({
+      projected: groups,
+      width: 600,
+      height: 400,
+      exact: true,
+    });
+    const obstacles = groups.map((g) => ({
+      id: g.topic.id,
+      x: g.x,
+      y: g.y,
+      r: g.radius,
+    }));
+    const memo = new Map();
+    const placed = placeLabels(candidates, obstacles, 600, 400, memo);
+    expect(placed).toHaveLength(2);
+    const [one, two] = placed;
+    const overlap =
+      one.left < two.left + two.w &&
+      one.left + one.w > two.left &&
+      one.top < two.top + two.h &&
+      one.top + one.h > two.top;
+    expect(overlap).toBe(false);
+    for (const label of placed) {
+      expect(label.left).toBeGreaterThanOrEqual(4);
+      expect(label.left + label.w).toBeLessThanOrEqual(596);
+    }
+    const again = placeLabels(candidates, obstacles, 600, 400, memo);
+    expect(again.map((l) => [l.left, l.top])).toEqual(
+      placed.map((l) => [l.left, l.top]),
+    );
+  });
+
+  it("rings a failing part on its dots and counts exact sizes", () => {
+    const points = [0, 1, 2, 3].map((i) => ({
+      id: String(i),
+      x: 100 + i,
+      y: 100,
+      lobeId: "fail",
+      sessions: 2,
+    }));
+    const failing = {
+      topic: { id: "t", lobes: [{ id: "fail", name: "Fail" }], size: 7 },
+      points,
+    };
+    const [ring] = lobeRings(failing);
+    expect(ring).toMatchObject({ x: 102, y: 100, dots: 4 });
+    expect(groupCount(failing, true)).toBe(7);
+    expect(groupCount(failing, false)).toBe(8);
+  });
+
+  it("draws recent dots hollow and keeps cards clear of the label", () => {
+    const layers = dotLayers(
+      [
+        { id: "a", x: 1, y: 1 },
+        { id: "b", x: 2, y: 2, placed: true },
+      ],
+      () => colors.other,
+      4,
+    );
+    expect(layers.map((l) => l.hollow)).toEqual([false, true]);
+    const spot = cardSpot(
+      { x: 300, y: 200 },
+      [200, 100],
+      { width: 800, height: 400 },
+      [300, 200, 520, 260],
+    );
+    expect(spot).toEqual({ left: 86, top: 214 });
+  });
+});
+
+describe("camera", () => {
+  it("opens tilted 35° and flattens to 2D", () => {
+    expect(HOME.tilt).toBeCloseTo(TILT_3D);
+    expect(FLAT.tilt).toBe(0);
+    expect(TILT_3D).toBeCloseTo((35 * Math.PI) / 180);
+  });
+
+  it("zooms toward the cursor between 0.6× and 10×", () => {
+    const project = makeProjection(HOME, 800, 400, true);
+    const at = project(50, 30);
+    const offset = { x: at.x - 400, y: at.y - 200 };
+    const zoomed = zoomAround(HOME, 2, offset);
+    const after = makeProjection(zoomed, 800, 400, true)(50, 30);
+    expect(after.x).toBeCloseTo(at.x);
+    expect(after.y).toBeCloseTo(at.y);
+    expect(zoomCamera(HOME, 100).zoom).toBe(10);
+    expect(zoomCamera(HOME, 0.01).zoom).toBe(0.6);
+  });
+
+  it("flies the short way round and centres a group", () => {
+    const from = { ...HOME, yaw: 3 };
+    const to = { ...HOME, yaw: -3 };
+    expect(blendCamera(from, to, 0).yaw).toBe(3);
+    expect(blendCamera(from, to, 1).yaw).toBeCloseTo(2 * Math.PI - 3);
+    const at = makeProjection(HOME, 800, 400, true)(120, 60);
+    const target = { x: at.x, y: at.y, radius: 20 };
+    const centred = focusCamera(HOME, target, 800, 400);
+    // The group is now in the middle of the view, and larger.
+    const now = makeProjection(centred, 800, 400, true)(120, 60);
+    expect(now.x).toBeCloseTo(400);
+    expect(now.y).toBeCloseTo(200);
+    expect(centred.zoom).toBeGreaterThan(1);
+  });
+});
+
+it("offers What the AI did on the map, with what each grouping holds", () => {
+  const config = {
+    unit_label: { one: "run", many: "runs" },
+    lenses: [{ id: "want" }, { id: "did", map_only: true }],
+  };
+  const groupings = mapGroupings(
+    [{ id: "want", label: "What users want" }],
+    config,
+  );
+  expect(groupings.map((g) => g.id)).toEqual(["want", "did"]);
+  expect(groupings[0].detail).toBe(
+    "Every run, grouped by what the user came to do",
+  );
+  expect(groupings[1]).toMatchObject({
+    label: "What the AI did",
+    count: "Map only",
+  });
+});
