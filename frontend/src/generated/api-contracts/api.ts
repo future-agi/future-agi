@@ -57311,6 +57311,15 @@ export const getModelHubSkillsListUrl = (params?: ModelHubSkillsListParams) => {
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["tag", "label"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? "null" : v.toString());
+      });
+      return;
+    }
+
     if (Array.isArray(value)) {
       value
         .filter((item) => item !== undefined && item !== null)
@@ -58605,6 +58614,15 @@ export const getModelHubSkillsContextsListUrl = (
   const normalizedParams = new URLSearchParams();
 
   Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["tag", "label"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? "null" : v.toString());
+      });
+      return;
+    }
+
     if (Array.isArray(value)) {
       value
         .filter((item) => item !== undefined && item !== null)

@@ -27033,13 +27033,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           tag: {
             required: false,
             schema: {
-              type: "string",
+              type: "array",
+              items: {
+                type: "string",
+              },
+              maxItems: 20,
             },
           },
           label: {
             required: false,
             schema: {
-              type: "string",
+              type: "array",
+              items: {
+                type: "string",
+              },
+              maxItems: 20,
             },
           },
           sort: {
@@ -27858,13 +27866,21 @@ export const OPENAPI_CONTRACT = Object.freeze({
           tag: {
             required: false,
             schema: {
-              type: "string",
+              type: "array",
+              items: {
+                type: "string",
+              },
+              maxItems: 20,
             },
           },
           label: {
             required: false,
             schema: {
-              type: "string",
+              type: "array",
+              items: {
+                type: "string",
+              },
+              maxItems: 20,
             },
           },
           sort: {
