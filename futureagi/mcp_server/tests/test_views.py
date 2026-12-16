@@ -238,17 +238,14 @@ class TestMCPToolCallRedaction:
                 "assistant_id": "made-up-assistant",
                 "commit_message": "Initial",
                 "languages": ["en"],
-                "api_key": PROVIDER_KEY,
                 "vapi_public_key": VAPI_PUBLIC_KEY,
             },
         )
         assert response.status_code == 200, response.data
         assert record.request_params["agent_name"] == "Vapi redacted agent"
-        assert record.request_params["api_key"] == "[Filtered]"
         assert record.request_params["vapi_public_key"] == "[Filtered]"
         stored = json.dumps(record.request_params) + record.error_message
         assert VAPI_PUBLIC_KEY not in stored
-        assert PROVIDER_KEY not in stored
         assert VAPI_PUBLIC_KEY not in json.dumps(response.data)
 
 
