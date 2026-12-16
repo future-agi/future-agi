@@ -267,6 +267,7 @@ function PersonaRow({ persona }: { persona: PersonaPicker }) {
           value={persona.value}
           disabled={persona.disabled}
           onChange={(event) => persona.onChange(event.target.value)}
+          SelectProps={{ displayEmpty: true }}
           inputProps={{
             "aria-label": "Persona",
             "data-testid": "run-persona",
