@@ -18,6 +18,7 @@ vi.mock("src/utils/axios", async (importOriginal) => {
       get: vi.fn(),
       post: vi.fn(),
       patch: vi.fn(),
+      put: vi.fn(),
       delete: vi.fn(),
     },
   };
@@ -106,6 +107,11 @@ describe("ConnectedAccountsPage", () => {
       }
       if (normalized.endsWith("/agentcc/account-pools/models")) {
         return Promise.resolve({ data: { models: [] } });
+      }
+      if (normalized.endsWith("/agentcc/account-pools/policy")) {
+        return Promise.resolve({
+          data: { allow_shared_codex_subscriptions: false },
+        });
       }
       if (normalized.endsWith("/agentcc/account-pools")) {
         return Promise.resolve({
@@ -271,7 +277,7 @@ describe("ConnectedAccountsPage", () => {
       accountsResponse([]);
       axios.post.mockResolvedValue({ data: {} });
       renderPage();
-      const checkbox = await screen.findByRole("checkbox");
+      const checkbox = await screen.findByTestId("byok-fallback-toggle");
       fireEvent.click(checkbox);
       await waitFor(() =>
         expect(axios.post).toHaveBeenCalledWith(
@@ -280,6 +286,91 @@ describe("ConnectedAccountsPage", () => {
           expect.any(Object),
         ),
       );
+    });
+
+    it("saves caps from the limits dialog", async () => {
+      accountsResponse([
+        {
+          id: "acc_1",
+          label: "Mine",
+          provider: "anthropic",
+          auth_type: "oauth",
+          scope: "personal",
+          daily_token_cap: 5000,
+          monthly_usd_cap: 20,
+        },
+      ]);
+      axios.patch.mockResolvedValue({ data: {} });
+      renderPage();
+      expect(await screen.findByText("5,000 tokens/day · $20/month")).toBeTruthy();
+      fireEvent.click(screen.getByTestId("pool-limits-btn-acc_1"));
+      fireEvent.change(await screen.findByLabelText("Daily token limit"), {
+        target: { value: "1000" },
+      });
+      fireEvent.change(screen.getByLabelText("Monthly USD limit"), {
+        target: { value: "0" },
+      });
+      fireEvent.click(screen.getByText("Save limits"));
+      await waitFor(() =>
+        expect(axios.patch).toHaveBeenCalledWith(
+          expect.stringContaining("/agentcc/account-pools/acc_1"),
+          { daily_token_cap: 1000, monthly_usd_cap: 0 },
+          expect.any(Object),
+        ),
+      );
+    });
+
+    it("explains the HTTPS requirement up front on plain http installs", async () => {
+      accountsResponse([]);
+      renderPage();
+      fireEvent.click(await screen.findByTestId("featured-oauth-btn-google"));
+      expect(await screen.findByText(/served over HTTPS/)).toBeTruthy();
+      expect(screen.getByTestId("pool-start-oauth-btn").disabled).toBe(true);
+    });
+
+    it("toggles workspace sharing of Codex subscriptions", async () => {
+      accountsResponse([]);
+      axios.put.mockResolvedValue({ data: {} });
+      renderPage();
+      const toggle = await screen.findByTestId("codex-sharing-toggle");
+      fireEvent.click(toggle);
+      await waitFor(() =>
+        expect(axios.put).toHaveBeenCalledWith(
+          expect.stringContaining("/agentcc/account-pools/policy"),
+          { allow_shared_codex_subscriptions: true },
+        ),
+      );
+    });
+
+    it("displays explicit 'Models unverified' state and dismissible OAuth-only owner notice", async () => {
+      window.localStorage.removeItem("agentcc_oauth_only_notice_dismissed");
+      accountsResponse([
+        {
+          id: "acc_unverified_1",
+          label: "Unverified Codex",
+          provider: "openai-codex",
+          auth_type: "oauth",
+          scope: "personal",
+          paused: false,
+          models: ["custom-model-1"],
+          user_models: ["custom-model-1"],
+          discovered_models: [],
+          models_verified: false,
+          models_status: "unverified",
+        },
+      ]);
+      renderPage();
+
+      expect(await screen.findByText("Unverified Codex")).toBeTruthy();
+      expect(screen.getByTestId("models-unverified-chip")).toBeTruthy();
+      expect(screen.getByText("Models unverified")).toBeTruthy();
+
+      const notice = screen.getByTestId("oauth-only-owner-notice");
+      expect(notice).toBeTruthy();
+      expect(notice.textContent).toMatch(/OAuth-only/i);
+      const closeBtn = notice.querySelector("button");
+      fireEvent.click(closeBtn);
+      expect(screen.queryByTestId("oauth-only-owner-notice")).toBeNull();
     });
   });
 });

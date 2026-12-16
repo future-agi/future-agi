@@ -193,6 +193,12 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
   });
 
   it("uses the same workspace OAuth Client ID subject and next step for both missing-client paths", async () => {
+    const origLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: new URL("https://app.example.test/dashboard/gateway/accounts"),
+    });
+    try {
     const expectedMessage =
       "No workspace OAuth Client ID is configured for Google Gemini yet — add a Custom OAuth Client below or connect via Terminal / CLI.";
 
@@ -215,5 +221,11 @@ describe("AddPoolAccountDialog (Vorflux OAuth-Only 2-Step Modal)", () => {
     renderDialog({ initialProvider: "google" });
     fireEvent.click(screen.getByTestId("pool-start-oauth-btn"));
     expect(await screen.findByText(expectedMessage)).toBeInTheDocument();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: origLocation,
+      });
+    }
   });
 });

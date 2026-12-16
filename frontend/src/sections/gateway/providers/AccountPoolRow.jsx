@@ -119,6 +119,15 @@ function QuotaAndCacheCell({ account }) {
           ? "No limit set"
           : `${utilization}% quota used`);
 
+  const capParts = [];
+  if (Number(account.daily_token_cap) > 0) {
+    capParts.push(`${Number(account.daily_token_cap).toLocaleString()} tokens/day`);
+  }
+  if (Number(account.monthly_usd_cap) > 0) {
+    capParts.push(`$${Number(account.monthly_usd_cap).toLocaleString()}/month`);
+  }
+  const capsSummary = capParts.join(" · ");
+
   return (
     <Box sx={{ minWidth: 168 }}>
       <Stack
@@ -154,6 +163,15 @@ function QuotaAndCacheCell({ account }) {
           bgcolor: alpha(theme.palette.text.primary, 0.08),
         }}
       />
+      {capsSummary && (
+        <Typography
+          variant="s3"
+          color="text.secondary"
+          sx={{ display: "block", mt: 0.5, fontVariantNumeric: "tabular-nums" }}
+        >
+          {capsSummary}
+        </Typography>
+      )}
     </Box>
   );
 }
@@ -168,6 +186,7 @@ export default function AccountPoolRow({
   onTogglePause,
   onRemove,
   onViewUsage,
+  onEditLimits,
   onRefreshOAuth,
   onReconnect,
 }) {
@@ -196,16 +215,28 @@ export default function AccountPoolRow({
     </Tooltip>
   );
 
+  const modelsUnverified =
+    account?.models_status === "unverified" || account?.models_verified === false;
   const healthBadge = (
-    <Tooltip title={health.detail}>
-      <Chip
-        size="small"
-        label={health.label}
-        color={health.color}
-        variant="outlined"
-        data-testid={`pool-health-badge-${account.id}`}
-      />
-    </Tooltip>
+    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap>
+      <Tooltip title={health.detail}>
+        <Chip
+          size="small"
+          label={health.label}
+          color={health.color}
+          variant="outlined"
+          data-testid={`pool-health-badge-${account.id}`}
+        />
+      </Tooltip>
+      {modelsUnverified && (
+        <Chip
+          size="small"
+          variant="outlined"
+          label="Models unverified"
+          data-testid="models-unverified-chip"
+        />
+      )}
+    </Stack>
   );
 
   const usageHref = `${paths.dashboard.gateway.accounts}?tab=usage&account_pool_id=${encodeURIComponent(account.id)}`;
@@ -242,6 +273,17 @@ export default function AccountPoolRow({
           data-testid={`pool-refresh-oauth-btn-${account.id}`}
         >
           {needsReauth ? "Reconnect" : "Refresh"}
+        </Button>
+      )}
+      {onEditLimits && (
+        <Button
+          size="small"
+          variant="outlined"
+          disabled={busy}
+          onClick={() => onEditLimits(account)}
+          data-testid={`pool-limits-btn-${account.id}`}
+        >
+          Limits
         </Button>
       )}
       {onTogglePause && (
@@ -338,6 +380,7 @@ AccountPoolRow.propTypes = {
   onTogglePause: PropTypes.func,
   onRemove: PropTypes.func.isRequired,
   onViewUsage: PropTypes.func,
+  onEditLimits: PropTypes.func,
   onRefreshOAuth: PropTypes.func,
   onReconnect: PropTypes.func,
 };

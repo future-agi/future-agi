@@ -367,7 +367,7 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                   </TableCell>
                   <TableCell>
                     <Typography typography="s1" fontWeight={500} noWrap>
-                      {entry.account_label || entry.account_pool_id || "—"}
+                      {entry.account_label || "Connected account"}
                     </Typography>
                   </TableCell>
                   <TableCell>
@@ -378,8 +378,8 @@ function RecentLogsTable({ logs, selectedAccountId }) {
                   <TableCell>
                     <Typography typography="s3" color="text.secondary" noWrap>
                       {[
-                        entry.user_label || entry.user_email || entry.user_id,
-                        entry.api_key_name || entry.api_key_id,
+                        entry.user_label || entry.user_email || (entry.user_id ? "Workspace member" : null),
+                        entry.api_key_name || (entry.api_key_id ? "API key" : null),
                       ]
                         .filter(Boolean)
                         .join(" · ") || "—"}
@@ -461,7 +461,7 @@ export default function AccountPoolsAnalyticsTab({
       if (acc?.id) {
         map.set(String(acc.id), {
           id: String(acc.id),
-          label: acc.label || acc.provider || String(acc.id),
+          label: acc.label || acc.provider || "Connected account",
         });
       }
     }
@@ -470,14 +470,14 @@ export default function AccountPoolsAnalyticsTab({
       if (id && !map.has(id)) {
         map.set(id, {
           id,
-          label: row.label || row.account_label || id,
+          label: row.label || row.account_label || row.provider || "Connected account",
         });
       }
     }
     if (selectedAccountId && !map.has(selectedAccountId)) {
       map.set(selectedAccountId, {
         id: selectedAccountId,
-        label: selectedAccountId,
+        label: "Connected account",
       });
     }
     return Array.from(map.values());
