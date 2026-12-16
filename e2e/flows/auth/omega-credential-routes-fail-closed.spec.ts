@@ -1,8 +1,8 @@
 import type { APIResponse, Response } from '@playwright/test';
-import { request as pwRequest } from '@playwright/test';
 import { test, expect, signInThroughPage } from '../../lib/page-sign-in';
 import { flowAnnotation } from '../../lib/flow-meta';
 import { E2E } from '../../lib/env';
+import { newBackendRequest } from '../../lib/backend-request';
 
 // accounts/urls.py token_obtain_pair; frontend/src/utils/axios.js endpoints.auth.login.
 const TOKEN = '/accounts/token/';
@@ -111,7 +111,7 @@ test('AUTH-E2E-022: a password sign-in records a fresh credential check and the 
   });
 
   // ---- API lane: no Omega credential without a signer; the Observe target only for a person's key ----
-  const api = await pwRequest.newContext({ baseURL: E2E.apiUrl });
+  const api = await newBackendRequest({ baseURL: E2E.apiUrl });
   try {
     const scope = { 'X-Organization-Id': actor.organizationId, 'X-Workspace-Id': actor.workspaceId };
     const browser = { Authorization: `Bearer ${browserAccess}`, ...scope };
