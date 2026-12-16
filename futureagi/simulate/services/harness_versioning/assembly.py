@@ -928,14 +928,17 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
     if environment is None or not _same_provider_agent(job, environment):
         return None
     metadata = (environment.payload or {}).get("metadata") or {}
-    for key in (
-        archives.own_sealed_key(job, metadata),
-        archives.own_key(
-            job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
-        ),
-    ):
-        if not key:
-            continue
+    sources = [
+        key
+        for key in (
+            archives.own_sealed_key(job, metadata),
+            archives.own_key(
+                job, metadata.get("authoring_object_key"), archives.AUTHORING_KEY_ROOTS
+            ),
+        )
+        if key
+    ]
+    for key in sources:
         try:
             raw = archives.read_archive(archives.get_archive(key)).get(SEALED_MANIFEST)
         except S3Error as exc:
@@ -950,6 +953,13 @@ def _provider_manifest(job: HostedHarnessJob) -> bytes | None:
             for name in _PROVIDER_MANIFEST_METADATA_KEYS
         ):
             return raw
+    # A certify that follows seals without provider records: said, so a lost or unreadable kept bundle is seen.
+    logger.info(
+        "harness_provider_manifest",
+        outcome="no_source",
+        environment_id=str(environment.id),
+        sources=sources,
+    )
     return None
 
 

@@ -192,20 +192,20 @@ def _not_measured_warnings(
         if tools
         else "validation couldn't confirm them before the run"
     )
-    return [
-        _warning(
-            "checks_not_measured",
-            f"{_names(sorted(checks))} will read Not measured in {count}"
-            f" scenario{'s' if count != 1 else ''}: {why}"
-            + (
-                f". A call that captures the agent's tool calls scores {_names(sorted(calls_only))}"
-                if calls_only
-                else ""
-            ),
-            "suite",
-            scenario_keys=affected,
+    # A check that reads the calls alone is scored on a call that captures some, so it is not promised unmeasured.
+    always = sorted(checks - calls_only)
+    message = (
+        f"{_names(always or sorted(calls_only))} {'will' if always else 'may'} read Not measured in {count}"
+        f" scenario{'s' if count != 1 else ''}: {why}."
+    )
+    if always and calls_only:
+        message += (
+            f" {_names(sorted(calls_only))} may read Not measured too, unless the call captures the agent's"
+            " tool calls."
         )
-    ]
+    elif calls_only:
+        message += " A call that captures the agent's tool calls scores them."
+    return [_warning("checks_not_measured", message, "suite", scenario_keys=affected)]
 
 
 def _credential_warnings(runtime: HarnessAgentVersionRuntime) -> list[dict[str, Any]]:

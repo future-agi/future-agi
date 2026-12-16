@@ -264,7 +264,6 @@ def suite_excused_sub_goals(
             if scanned_names:
                 merged.setdefault(key, set()).update(scanned_names)
     else:
-        call_rows: list[tuple[Any, Any]] = []
         for key, unverified, tool_calls in (
             HostedHarnessExecution.no_workspace_objects.filter(job=source_run)
             .annotate(
@@ -281,12 +280,12 @@ def suite_excused_sub_goals(
         ):
             if key:
                 scanned_keys.add(key)
-                call_rows.append((key, {"livekit": {"tool_calls": tool_calls}}))
+                if isinstance(tool_calls, list) and tool_calls:
+                    any_with_calls.add(key)
             if key and isinstance(unverified, list):
                 stored_names = [str(one) for one in unverified if one]
                 if stored_names:
                     merged.setdefault(key, set()).update(stored_names)
-        any_with_calls = _keys_with_any_stored_tool_calls(call_rows)
     keys_to_query: set[str] = set() if scan is not None else set(scanned_keys)
     if source_run.suite_version_id:
         suite_keys = set(
