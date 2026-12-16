@@ -19,8 +19,11 @@ CATALOG = (
     "prompt.label.changed",
     "deployment.run.completed",
     "deployment.run.failed",
+    "epoch.completed",
+    "epoch.ready_for_review",
+    "epoch.failed",
 )
-GROUPS = ("prompt.*", "deployment.run.*")
+GROUPS = ("prompt.*", "deployment.run.*", "epoch.*")
 
 
 def type_matches(subscription_type: str, event_type: str) -> bool:
@@ -43,6 +46,11 @@ def facts_from_data(event_type: str, data: Mapping[str, Any]) -> dict:
             "environment": data["deployment"]["environment"],
             "trigger_kind": data["run"]["trigger"]["kind"],
             "status": data["run"]["status"],
+        }
+    if event_type.startswith("epoch."):
+        return {
+            "environment_id": data["environment"]["id"],
+            "state": data["epoch"]["state"],
         }
     return {}
 
@@ -77,6 +85,13 @@ def filters_pass(
             return False
         if t == "deployment.run.failed" and ev["status"] not in f.get(
             "statuses", DEFAULT_FAILED_STATUSES
+        ):
+            return False
+        return True
+    if t.startswith("epoch."):
+        if (
+            f.get("environment_ids")
+            and ev["environment_id"] not in f["environment_ids"]
         ):
             return False
         return True

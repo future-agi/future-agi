@@ -2,8 +2,9 @@
 
 import json
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
+from operator import itemgetter
 
 import pytest
 from django.utils import timezone
@@ -14,16 +15,22 @@ from accounts.models.workspace import Workspace, WorkspaceMembership
 from ee.usage.models.usage import UsageEventLog
 from simulate.models import (
     CallExecution,
+    HostedHarnessJob,
     RlEvaluation,
     RlEvaluationTrial,
     RlSession,
     RlTrainingRun,
 )
 from simulate.services import rl_credits, rl_sessions
+from simulate.services.harness_versioning import versions
+from simulate.services.harness_versioning.locked_versions import lock_drift
+from simulate.services.harness_versioning.versions import default_pair, move_default
 from simulate.services.hosted_harness import (
     create_selected_harness_run,
     register_attempt,
 )
+from simulate.services.rl_ui_runs import _verdict
+from simulate.tests.test_harness_locked_versions import _scenarios, _suite
 from simulate.tests.test_rl_front_door import _key
 from simulate.tests.test_rl_path_b import KEY, _receipt, _start, chat_agent, started
 from tfc.constants.levels import Level
@@ -96,10 +103,11 @@ def test_rl_ui_auth_tenancy_and_lock_guards(signed_in_client, trainer, lock, use
     assert ok.status_code == 200
     assert ok.json()["results"] == []
 
-    # Unlocked environment gets 409 not_locked.
+    # Unlocked environment: its runs stay readable, held-out needs a lock (409 not_locked).
     lock.unlocked_at = timezone.now()
     lock.save(update_fields=["unlocked_at"])
-    unlocked = signed_in_client.get(_ui_url(env_id, "runs/"))
+    assert signed_in_client.get(_ui_url(env_id, "runs/")).status_code == 200
+    unlocked = signed_in_client.get(_ui_url(env_id, "held-out/"))
     assert unlocked.status_code == 409
     assert unlocked.json()["error"] == "not_locked"
 
@@ -487,6 +495,12 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert no_ho.status_code == 200
     assert no_ho.json()["headline"]["verdict"] == "no_held_out"
+    # Training 1/4 -> 3/3: 75 points with 4 and 3 scored is a call of its own.
+    assert no_ho.json()["headline"]["delta"] == 0.75
+    assert no_ho.json()["headline"]["training"] == {
+        "delta": 0.75,
+        "verdict": "improved",
+    }
     assert no_ho.json()["counts"]["better"] >= 1
     assert no_ho.json()["counts"]["too_few"] >= 1
 
@@ -549,6 +563,9 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     imp_body = improved.json()
     assert imp_body["headline"]["basis"] == "held_out"
     assert imp_body["headline"]["verdict"] == "improved"
+    assert imp_body["headline"]["delta"] == 0.8
+    # The held-out basis no longer hides the training change.
+    assert imp_body["headline"]["training"] == {"delta": 0.75, "verdict": "improved"}
     assert all(
         s["scenario"] != "secret-test-only-scenario" for s in imp_body["scenarios"]
     )
@@ -567,6 +584,11 @@ def test_compare_verdicts_mixed_400_checkpoints_and_leak_isolation(
     )
     assert ckpt_cmp.status_code == 200
     assert [r["run_ref"] for r in ckpt_cmp.json()["runs"]] == ["c1", "c2"]
+    # tr_a never trained on c2, so there is no training change to call.
+    assert ckpt_cmp.json()["headline"]["training"] == {
+        "delta": None,
+        "verdict": "not enough to tell",
+    }
 
 
 def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
@@ -575,8 +597,20 @@ def test_empty_env_shapes_across_all_endpoints(signed_in_client, lock):
     runs = signed_in_client.get(_ui_url(env_id, "runs/"))
     assert runs.status_code == 200
     runs_body = runs.json()
-    assert set(runs_body.keys()) == {"count", "page", "page_size", "results"}
-    assert runs_body == {"count": 0, "page": 1, "page_size": 50, "results": []}
+    assert set(runs_body.keys()) == {
+        "count",
+        "named_count",
+        "page",
+        "page_size",
+        "results",
+    }
+    assert runs_body == {
+        "count": 0,
+        "named_count": 0,
+        "page": 1,
+        "page_size": 50,
+        "results": [],
+    }
 
     assert signed_in_client.get(_ui_url(env_id, "runs/untagged/")).status_code == 404
     missing_run = signed_in_client.get(_ui_url(env_id, "runs/tr_999999/"))
@@ -823,6 +857,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "trains",
         "name",
         "state",
+        "lock",
         "rounds",
         "last_checkpoint",
         "attempts",
@@ -840,6 +875,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     assert "change_vs_previous" not in row
     assert set(row["held_out"].keys()) == {
         "evaluation_id",
+        "lock",
         "state",
         "checkpoint",
         "pass_rate",
@@ -858,6 +894,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "trains",
         "name",
         "state",
+        "lock",
         "tiles",
         "by_round",
         "held_out",
@@ -883,6 +920,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     }
     assert set(detail["held_out"][0].keys()) == {
         "evaluation_id",
+        "lock",
         "checkpoint",
         "state",
         "pass_rate",
@@ -901,6 +939,7 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
     assert ho_body["results"][0]["evaluation_id"] == str(ev2.id)
     expected_ho_keys = {
         "evaluation_id",
+        "lock",
         "checkpoint",
         "trains",
         "run_ref",
@@ -947,7 +986,9 @@ def test_full_response_shapes_runs_detail_held_out_and_compare(
         "baseline",
         "delta",
         "verdict",
+        "training",
     }
+    assert set(cmp_body["headline"]["training"].keys()) == {"delta", "verdict"}
     assert set(cmp_body["counts"].keys()) == {"better", "worse", "same", "too_few"}
     assert len(cmp_body["scenarios"]) >= 1
     assert set(cmp_body["scenarios"][0].keys()) == {"scenario", "title", "by_run"}
@@ -2120,3 +2161,756 @@ def test_workspace_scoped_ready_runs_and_reopen_finished_run(monkeypatch):
     assert reopened.id == run_a.id
     assert reopened.state == RlTrainingRun.State.RUNNING
     assert reopened.finished_at is None
+
+
+# --- workspace runs, the lock a run trained on, and earlier locks ----------------------------
+
+WORKSPACE_RUNS = "/simulate/api/rl-ui/workspace/runs/"
+
+
+def _locked_environment(user, workspace, storage, key):
+    """A second environment of ``workspace`` with an active lock and no run."""
+    from simulate.models import HarnessLockedVersion
+    from simulate.services.harness_versioning.locked_versions import lock_version
+    from simulate.tests.test_harness_locked_versions import (
+        _environment,
+        _scenarios,
+        _suite,
+    )
+
+    environment = _environment(user, workspace, storage, key)
+    _suite(environment, _scenarios(20))
+    lock_version(
+        environment,
+        environment_version_id=environment.environment_version_id,
+        suite_version_id=environment.suite_version_id,
+        user=user,
+    )
+    return HarnessLockedVersion.no_workspace_objects.get(environment=environment)
+
+
+def _relock(lock, user):
+    """Unlock ``lock`` and lock the same versions again, as a relock does."""
+    from simulate.models import HarnessLockedVersion
+
+    HarnessLockedVersion.no_workspace_objects.filter(id=lock.id).update(
+        unlocked_at=timezone.now()
+    )
+    return HarnessLockedVersion.no_workspace_objects.create(
+        environment=lock.environment,
+        environment_version=lock.environment_version,
+        suite_version=lock.suite_version,
+        label="v2",
+        locked_by=user,
+        locked_at=timezone.now(),
+        train_count=lock.train_count,
+        test_count=lock.test_count,
+    )
+
+
+def _training_run(env, key, name):
+    return RlTrainingRun.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        environment=env,
+        target_key=f"env:{env.id}",
+        name=name,
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key,
+    )
+
+
+def _lock_ref(lock):
+    lock.refresh_from_db()
+    return {
+        "id": str(lock.id),
+        "label": lock.label,
+        "locked_at": lock.locked_at.isoformat(),
+        "unlocked_at": lock.unlocked_at.isoformat() if lock.unlocked_at else None,
+    }
+
+
+def _other_workspace(user, organization):
+    other = Workspace.objects.create(
+        organization=organization,
+        name="Other WS",
+        is_default=False,
+        is_active=True,
+        created_by=user,
+    )
+    WorkspaceMembership.objects.create(user=user, workspace=other)
+    return other
+
+
+def _other_organization():
+    """The owner of another organization and its default workspace."""
+    other_org = Organization.objects.create(name="Other Organization")
+    other_user = User.objects.create_user(
+        email=f"other-{uuid.uuid4().hex[:8]}@futureagi.com",
+        password="testpassword123",
+        name="Other",
+        organization=other_org,
+        organization_role=OrganizationRoles.OWNER,
+    )
+    other_mem, _ = OrganizationMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        organization=other_org,
+        defaults={
+            "role": OrganizationRoles.OWNER,
+            "level": Level.OWNER,
+            "is_active": True,
+        },
+    )
+    foreign_ws = Workspace.objects.create(
+        name="Other Workspace",
+        organization=other_org,
+        is_default=True,
+        is_active=True,
+        created_by=other_user,
+    )
+    WorkspaceMembership.no_workspace_objects.get_or_create(
+        user=other_user,
+        workspace=foreign_ws,
+        defaults={
+            "role": "Workspace Owner",
+            "level": Level.OWNER,
+            "is_active": True,
+            "organization_membership": other_mem,
+        },
+    )
+    return other_user, foreign_ws
+
+
+def test_workspace_runs_cover_every_environment_of_the_workspace_only(
+    signed_in_client, user, workspace, lock, storage
+):
+    from simulate.models import HarnessLockedVersion
+    from simulate.services.harness_environment import environment_name
+    from simulate.tests.test_harness_locked_versions import _environment
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    run = _training_run(env, key, "ws-run")
+    _make_session(lock, api_key=key, training_run=run, round_num=1)
+    # Locked with no run yet; locked once, then unlocked, with no run; never locked.
+    waiting = _locked_environment(user, workspace, storage, "waiting")
+    unlocked = _locked_environment(user, workspace, storage, "unlocked")
+    HarnessLockedVersion.no_workspace_objects.filter(id=unlocked.id).update(
+        unlocked_at=timezone.now()
+    )
+    never = _environment(user, workspace, storage, "never-locked")
+    # A benchmark job is hidden from the Environments list, so it gets no row here either.
+    benchmark = _environment(user, workspace, storage, "benchmark")
+    payload = dict(benchmark.payload or {})
+    payload["metadata"] = {**(payload.get("metadata") or {}), "benchmark_job": True}
+    type(benchmark).no_workspace_objects.filter(id=benchmark.id).update(payload=payload)
+    # A locked environment of another workspace of the same organization.
+    other_ws = _other_workspace(user, env.organization)
+    elsewhere = _locked_environment(user, other_ws, storage, "elsewhere")
+
+    resp = signed_in_client.get(WORKSPACE_RUNS)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["count"], body["page"], body["page_size"]) == (4, 1, 50)
+    rows = {row["environment_id"]: row for row in body["results"]}
+    assert set(rows) == {
+        str(env.id),
+        str(waiting.environment_id),
+        str(unlocked.environment_id),
+        str(never.id),
+    }
+
+    with_run = rows[str(env.id)]
+    assert set(with_run) == {"environment_id", "environment_name", "active_lock", "run"}
+    assert with_run["environment_name"] == environment_name(env)
+    assert with_run["active_lock"] == _lock_ref(lock)
+    assert with_run["run"]["run_ref"] == f"tr_{run.id}"
+    assert with_run["run"]["attempts"] == 1
+    assert with_run["run"]["lock"] == _lock_ref(lock)
+    # The same row the environment's own runs list gives.
+    own = signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    assert own == [with_run["run"]]
+
+    no_run = rows[str(waiting.environment_id)]
+    assert no_run["run"] is None
+    assert no_run["active_lock"] == _lock_ref(waiting)
+    was_locked = rows[str(unlocked.environment_id)]
+    assert was_locked["run"] is None and was_locked["active_lock"] is None
+    # Never locked: one row with neither a lock nor a run, so the screen can say "not locked".
+    assert rows[str(never.id)] == {
+        "environment_id": str(never.id),
+        "environment_name": environment_name(never),
+        "active_lock": None,
+        "run": None,
+    }
+
+    paged = signed_in_client.get(f"{WORKSPACE_RUNS}?page=2&page_size=1").json()
+    assert (paged["count"], paged["page"], len(paged["results"])) == (4, 2, 1)
+    assert signed_in_client.get(f"{WORKSPACE_RUNS}?page=0").status_code == 400
+
+    # The other workspace reads its own environment and none of this one's.
+    there = password_sign_in(user, other_ws).get(WORKSPACE_RUNS).json()
+    assert [row["environment_id"] for row in there["results"]] == [
+        str(elsewhere.environment_id)
+    ]
+    # A lock of another environment is not a filter on this one's runs.
+    foreign = signed_in_client.get(_ui_url(env.id, f"runs/?lock={waiting.id}"))
+    assert foreign.status_code == 404
+    assert foreign.json()["error"] == "lock_not_found"
+
+
+def test_workspace_runs_cost_a_fixed_number_of_queries_however_many_environments(
+    signed_in_client, user, workspace, lock, storage
+):
+    """Every environment's runs are read together: one locked environment and
+    five, each with a run that has a finished held-out result and an untagged attempt, cost
+    the same queries plus two per shown held-out result, and a never-locked one adds none. A
+    page reads only its own runs' held-out results. Each environment's rows stay the ones its
+    own runs list shows."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    from simulate.tests.test_harness_locked_versions import _environment
+
+    def with_attempts(locked):
+        env = locked.environment
+        key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+        run = _training_run(env, key, f"run-{env.id.hex[:6]}")
+        _make_session(locked, api_key=key, training_run=run, round_num=1)
+        _make_session(locked, api_key=key, reward=0.0)
+        RlEvaluation.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="ckpt-1",
+            env_name="retail",
+            locked_version=locked,
+            target_key=f"lock:{locked.id}",
+            api_key=key,
+            policy_base_url="https://checkpoint.example.com/v1",
+            trials=1,
+            test_tasks=5,
+            total=5,
+            graded=5,
+            passed=4,
+            failed=1,
+            training_run=run,
+            request_digest=f"held-out-{env.id.hex[:6]}",
+        )
+
+    # A finished policy-only held-out summary reads its trials and its exposure count.
+    per_held_out = 2
+
+    def queries(params=""):
+        """The read's queries less the cost of the held-out results it shows."""
+        # Warm once: the first read after a change fills per-process caches.
+        assert signed_in_client.get(WORKSPACE_RUNS + params).status_code == 200
+        with CaptureQueriesContext(connection) as captured:
+            body = signed_in_client.get(WORKSPACE_RUNS + params)
+        assert body.status_code == 200
+        shown = [
+            row
+            for row in body.json()["results"]
+            if row["run"] and row["run"]["held_out"]
+        ]
+        return len(captured.captured_queries) - per_held_out * len(shown)
+
+    with_attempts(lock)
+    one = queries()
+    for name in ("second", "third", "fourth", "fifth"):
+        with_attempts(_locked_environment(user, workspace, storage, name))
+    assert queries() == one
+    # Two rows of ten, so one held-out result at most: the other environments' cost nothing.
+    assert queries("?page_size=2") == one
+    _environment(user, workspace, storage, "never-locked")
+    assert queries() == one
+
+    # Same rows as each environment's own runs list.
+    rows = signed_in_client.get(f"{WORKSPACE_RUNS}?page_size=200").json()["results"]
+    by_env: dict[str, list] = {}
+    for row in rows:
+        if row["run"] is not None:
+            by_env.setdefault(row["environment_id"], []).append(row["run"])
+    assert len(by_env) == 5
+    # Each environment's run shows its held-out result, so the counts above paid for five.
+    assert sum(1 for row in rows if row["run"] and row["run"]["held_out"]) == 5
+    by_ref = itemgetter("run_ref")
+    for environment_id, runs in by_env.items():
+        own = signed_in_client.get(
+            _ui_url(environment_id, "runs/?page_size=200")
+        ).json()["results"]
+        assert sorted(runs, key=by_ref) == sorted(own, key=by_ref)
+
+
+def test_runs_name_their_lock_filter_by_lock_and_list_earlier_locks(
+    signed_in_client, user, lock
+):
+    from simulate.models import HarnessLockedVersion
+
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    first_run = _training_run(env, key, "on-first-lock")
+    _make_session(lock, api_key=key, training_run=first_run, round_num=1)
+    first_eval = RlEvaluation.no_workspace_objects.create(
+        organization=env.organization,
+        workspace=env.workspace,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="ckpt-1",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=5,
+        total=5,
+        graded=5,
+        passed=4,
+        failed=1,
+        training_run=first_run,
+        request_digest="first-lock",
+    )
+    second = _relock(lock, user)
+    second_run = _training_run(env, key, "on-second-lock")
+    _make_session(second, api_key=key, training_run=second_run, round_num=1)
+    _training_run(env, key, "no-attempts")
+
+    rows = {
+        row["name"]: row
+        for row in signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    }
+    assert rows["on-first-lock"]["lock"] == _lock_ref(lock)
+    assert rows["on-first-lock"]["lock"]["unlocked_at"] is not None
+    assert rows["on-second-lock"]["lock"] == _lock_ref(second)
+    assert rows["no-attempts"]["lock"] is None
+    detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{first_run.id}/")).json()
+    assert detail["lock"] == _lock_ref(lock)
+
+    earlier = signed_in_client.get(_ui_url(env.id, f"runs/?lock={lock.id}")).json()
+    assert [row["name"] for row in earlier["results"]] == ["on-first-lock"]
+    assert earlier["count"] == 1
+    # The earlier lock's own held-out evaluation, on the lock's list and, while a newer lock
+    # is active, on the unfiltered list too.
+    assert earlier["results"][0]["held_out"]["evaluation_id"] == str(first_eval.id)
+    assert rows["on-first-lock"]["held_out"]["evaluation_id"] == str(first_eval.id)
+    assert [
+        one["evaluation_id"]
+        for one in signed_in_client.get(
+            _ui_url(env.id, f"runs/tr_{first_run.id}/")
+        ).json()["held_out"]
+    ] == [str(first_eval.id)]
+    current = signed_in_client.get(_ui_url(env.id, f"runs/?lock={second.id}")).json()
+    assert [row["name"] for row in current["results"]] == ["on-second-lock"]
+
+    missing = signed_in_client.get(_ui_url(env.id, f"runs/?lock={uuid.uuid4()}"))
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "lock_not_found"
+    assert signed_in_client.get(_ui_url(env.id, "runs/?lock=v2")).status_code == 400
+
+    locks = signed_in_client.get(_ui_url(env.id, "locks/"))
+    assert locks.status_code == 200
+    # A relock of the same versions: neither lock is behind the environment.
+    fresh = {"stale": False, "changed_at": None}
+    assert locks.json() == {
+        "results": [{**_lock_ref(second), **fresh}, {**_lock_ref(lock), **fresh}]
+    }
+
+    # Earlier locks stay listed while the environment is unlocked.
+    HarnessLockedVersion.no_workspace_objects.filter(id=second.id).update(
+        unlocked_at=timezone.now()
+    )
+    unlocked = signed_in_client.get(_ui_url(env.id, "locks/")).json()["results"]
+    assert [one["id"] for one in unlocked] == [str(second.id), str(lock.id)]
+    assert all(one["unlocked_at"] for one in unlocked)
+    # ...and each one's runs, and a run's page, still open.
+    past = signed_in_client.get(_ui_url(env.id, f"runs/?lock={lock.id}"))
+    assert past.status_code == 200
+    assert [row["name"] for row in past.json()["results"]] == ["on-first-lock"]
+    past_detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{first_run.id}/"))
+    assert past_detail.status_code == 200
+    assert past_detail.json()["lock"] == _lock_ref(lock)
+    # An unlocked environment's run keeps its held-out result.
+    assert [one["evaluation_id"] for one in past_detail.json()["held_out"]] == [
+        str(first_eval.id)
+    ]
+    unfiltered = signed_in_client.get(_ui_url(env.id, "runs/")).json()["results"]
+    assert {row["name"]: row["held_out"] for row in unfiltered}["on-first-lock"][
+        "evaluation_id"
+    ] == str(first_eval.id)
+    # Held-out pages themselves still need a lock.
+    assert signed_in_client.get(_ui_url(env.id, "held-out/")).status_code == 409
+
+
+def test_a_run_evaluated_on_two_locks_compares_on_the_active_one_and_shows_both(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    run = _training_run(env, key, "evaluated-twice")
+    _make_session(lock, api_key=key, training_run=run, round_num=1)
+    other = _training_run(env, key, "other")
+    _make_session(lock, api_key=key, training_run=other, round_num=1)
+
+    def evaluate(on_lock, passed, digest):
+        return RlEvaluation.no_workspace_objects.create(
+            organization=env.organization,
+            workspace=env.workspace,
+            mode=RlEvaluation.Mode.POLICY_ONLY,
+            state=RlEvaluation.State.COMPLETED,
+            checkpoint_id="ckpt-1",
+            env_name="retail",
+            locked_version=on_lock,
+            target_key=f"lock:{on_lock.id}",
+            api_key=key,
+            policy_base_url="https://checkpoint.example.com/v1",
+            trials=1,
+            test_tasks=5,
+            total=5,
+            graded=5,
+            passed=passed,
+            failed=5 - passed,
+            training_run=run,
+            request_digest=digest,
+        )
+
+    on_old = evaluate(lock, 4, "old-lock")
+    active = _relock(lock, user)
+    on_active = evaluate(active, 1, "active-lock")
+
+    # Compare scores the run on the active lock only.
+    compared = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{run.id},tr_{other.id}")
+    )
+    assert compared.status_code == 200
+    by_ref = {row["run_ref"]: row for row in compared.json()["runs"]}
+    assert by_ref[f"tr_{run.id}"]["held_out"]["pass_rate"] == 0.2
+
+    # The run's page lists both results, each with the lock it was measured on.
+    detail = signed_in_client.get(_ui_url(env.id, f"runs/tr_{run.id}/")).json()
+    assert [(one["evaluation_id"], one["lock"]) for one in detail["held_out"]] == [
+        (str(on_active.id), str(active.id)),
+        (str(on_old.id), str(lock.id)),
+    ]
+    # Held-out pages stay on the active lock and name it too.
+    listed = signed_in_client.get(_ui_url(env.id, "held-out/")).json()["results"]
+    assert [(one["evaluation_id"], one["lock"]) for one in listed] == [
+        (str(on_active.id), str(active.id))
+    ]
+
+
+def test_workspace_runs_and_locks_refuse_trainer_keys_and_other_tenants(
+    signed_in_client, user, workspace, lock
+):
+    from rest_framework.test import APIClient
+
+    env = lock.environment
+    locks_url = _ui_url(env.id, "locks/")
+    trainer_key = _key(workspace.organization, workspace, user, kind="rl_trainer")
+    trainer_client = APIClient()
+    trainer_client.credentials(
+        HTTP_X_API_KEY=trainer_key.api_key, HTTP_X_SECRET_KEY=trainer_key.secret_key
+    )
+    for url in (WORKSPACE_RUNS, locks_url):
+        refused = trainer_client.get(url)
+        assert refused.status_code == 403, url
+        assert refused.json()["code"] == "rl_trainer_route_refused"
+        assert APIClient().get(url).status_code in (401, 403), url
+
+    # Another workspace of the same organization.
+    other_ws = _other_workspace(user, env.organization)
+    neighbour = password_sign_in(user, other_ws)
+    assert neighbour.get(WORKSPACE_RUNS).json()["results"] == []
+    assert neighbour.get(locks_url).status_code == 404
+
+    # Another organization.
+    other_user, foreign_ws = _other_organization()
+    outsider = password_sign_in(other_user, foreign_ws)
+    assert outsider.get(WORKSPACE_RUNS).json()["results"] == []
+    missing = outsider.get(locks_url)
+    assert missing.status_code == 404
+    assert missing.json()["error"] == "environment_not_found"
+    # The owner still reads both.
+    assert signed_in_client.get(WORKSPACE_RUNS).json()["count"] == 1
+    assert len(signed_in_client.get(locks_url).json()["results"]) == 1
+
+
+def test_workspace_runs_never_show_another_org_or_workspace(
+    signed_in_client, user, workspace, lock, storage
+):
+    """The batched list reads every environment's runs together, so it must keep each
+    environment's rows to its own organization: rows another organization holds against
+    this environment's keys never show, and neither do other workspaces' environments."""
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    def read(client):
+        # Warm once: the first read after a change fills per-process caches.
+        assert client.get(WORKSPACE_RUNS).status_code == 200
+        with CaptureQueriesContext(connection) as captured:
+            resp = client.get(f"{WORKSPACE_RUNS}?page_size=200")
+        assert resp.status_code == 200
+        return resp.json(), len(captured.captured_queries)
+
+    # Organization A, workspace W1: E1 with a named run and its attempt.
+    e1 = lock.environment
+    key_a = _key(e1.organization, workspace, user, kind="rl_trainer")
+    run = _training_run(e1, key_a, "w1-run")
+    _make_session(lock, api_key=key_a, training_run=run, round_num=1)
+    _, alone = read(signed_in_client)
+
+    # Organization A, workspace W2: E2 with an attempt.
+    w2 = _other_workspace(user, e1.organization)
+    e2_lock = _locked_environment(user, w2, storage, "w2-env")
+    _make_session(e2_lock, api_key=_key(e1.organization, w2, user), reward=0.0)
+
+    # Organization B: E3 with an attempt.
+    b_user, b_ws = _other_organization()
+    b_org = b_ws.organization
+    key_b = _key(b_org, b_ws, b_user, kind="rl_trainer")
+    e3_lock = _locked_environment(b_user, b_ws, storage, "org-b-env")
+    e3_session = _make_session(e3_lock, api_key=key_b)
+
+    # Organization B rows forced in against E1's keys.
+    now = timezone.now()
+    b_session = RlSession.no_workspace_objects.create(
+        organization=b_org,
+        workspace=b_ws,
+        locked_version=lock,
+        api_key=key_b,
+        sandbox_token="tok",
+        last_seen_at=now,
+        expires_at=now + timedelta(hours=1),
+        task="task-1",
+        split="train",
+        state=RlSession.State.CLOSED,
+        finished_at=now,
+        reward=1.0,
+        grading={"graded": True, "ended": "end_conversation"},
+    )
+    b_run = RlTrainingRun.no_workspace_objects.create(
+        organization=b_org,
+        workspace=b_ws,
+        environment=e1,
+        target_key=f"env:{e1.id}",
+        name="org-b-run",
+        trains=RlTrainingRun.Trains.MODEL,
+        api_key=key_b,
+    )
+    b_eval = RlEvaluation.no_workspace_objects.create(
+        organization=b_org,
+        workspace=b_ws,
+        mode=RlEvaluation.Mode.POLICY_ONLY,
+        state=RlEvaluation.State.COMPLETED,
+        checkpoint_id="org-b",
+        env_name="retail",
+        locked_version=lock,
+        target_key=f"lock:{lock.id}",
+        api_key=key_b,
+        policy_base_url="https://checkpoint.example.com/v1",
+        trials=1,
+        test_tasks=20,
+        total=20,
+        graded=20,
+        passed=20,
+        failed=0,
+        training_run=b_run,
+        request_digest="org-b",
+    )
+
+    body, with_others = read(signed_in_client)
+    # Only E1, and only its own run with its one attempt.
+    assert [row["environment_id"] for row in body["results"]] == [str(e1.id)]
+    assert [row["run"]["run_ref"] for row in body["results"]] == [f"tr_{run.id}"]
+    assert body["results"][0]["run"]["attempts"] == 1
+    shown = json.dumps(body)
+    for foreign in (b_session, b_run, b_eval, e3_session, e2_lock, e3_lock):
+        assert str(foreign.id) not in shown, foreign
+    for environment_id in (e2_lock.environment_id, e3_lock.environment_id):
+        assert str(environment_id) not in shown
+    # The same rows as E1's own runs list.
+    own = signed_in_client.get(_ui_url(e1.id, "runs/?page_size=200")).json()
+    assert [row["run"] for row in body["results"]] == own["results"]
+    # Other tenants' environments and rows cost no extra query.
+    assert with_others == alone
+
+    # W2 reads E2 only.
+    w2_body = password_sign_in(user, w2).get(f"{WORKSPACE_RUNS}?page_size=200").json()
+    assert [row["environment_id"] for row in w2_body["results"]] == [
+        str(e2_lock.environment_id)
+    ]
+    w2_shown = json.dumps(w2_body)
+    for foreign in (run, b_session, b_run, b_eval, e3_session, lock, e3_lock):
+        assert str(foreign.id) not in w2_shown, foreign
+
+
+@pytest.mark.parametrize(
+    "delta, baseline_scored, target_scored, expected",
+    [
+        (0.10, 3, 3, "improved"),
+        (-0.10, 3, 3, "worse"),
+        (0.0999, 50, 50, "not enough to tell"),
+        (0.50, 2, 10, "not enough to tell"),
+        (-0.50, 10, 2, "not enough to tell"),
+        (None, 10, 10, "not enough to tell"),
+    ],
+)
+def test_one_verdict_check_for_held_out_and_training(
+    delta, baseline_scored, target_scored, expected
+):
+
+    assert _verdict(delta, baseline_scored, target_scored) == expected
+
+
+def test_compare_calls_the_training_change_worse_or_too_few(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    base = _training_run(env, key, "base")
+    worse = _training_run(env, key, "worse")
+    thin = _training_run(env, key, "thin")
+    for _ in range(3):
+        _make_session(lock, api_key=key, training_run=base, reward=1.0)
+        _make_session(lock, api_key=key, training_run=worse, reward=0.0)
+    # Two scored only: a 100-point drop is still too few to call.
+    for _ in range(2):
+        _make_session(lock, api_key=key, training_run=thin, reward=0.0)
+
+    went_worse = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{base.id},tr_{worse.id}")
+    ).json()["headline"]
+    assert went_worse["basis"] == "training"
+    assert went_worse["verdict"] == "no_held_out"
+    assert went_worse["delta"] == -1.0
+    assert went_worse["training"] == {"delta": -1.0, "verdict": "worse"}
+
+    too_few = signed_in_client.get(
+        _ui_url(env.id, f"compare/?runs=tr_{base.id},tr_{thin.id}")
+    ).json()["headline"]
+    assert too_few["verdict"] == "no_held_out"
+    assert too_few["training"] == {"delta": -1.0, "verdict": "not enough to tell"}
+
+
+def test_runs_list_puts_the_untagged_bucket_first_and_counts_named_runs(
+    signed_in_client, user, lock
+):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    now = timezone.now()
+    older = _training_run(env, key, "older")
+    newer = _training_run(env, key, "newer")
+    RlTrainingRun.no_workspace_objects.filter(id=older.id).update(
+        created_at=now - timedelta(days=2)
+    )
+    RlTrainingRun.no_workspace_objects.filter(id=newer.id).update(
+        created_at=now - timedelta(days=1)
+    )
+    _make_session(lock, api_key=key, training_run=older, round_num=1)
+    _make_session(lock, api_key=key, training_run=newer, round_num=1)
+    # The untagged bucket's oldest attempt predates both runs: newest-first alone would
+    # put it last, on page 2 at a page size of 2.
+    _make_session(lock, api_key=key, created_at=now - timedelta(days=5))
+
+    first = signed_in_client.get(_ui_url(env.id, "runs/?page_size=2")).json()
+    assert first["count"] == 3
+    assert first["named_count"] == 2
+    assert [row["run_ref"] for row in first["results"]] == [
+        "untagged",
+        f"tr_{newer.id}",
+    ]
+    second = signed_in_client.get(_ui_url(env.id, "runs/?page_size=2&page=2")).json()
+    assert [row["run_ref"] for row in second["results"]] == [f"tr_{older.id}"]
+    assert second["named_count"] == 2
+    # The lock filter keeps the same order and counts.
+    on_lock = signed_in_client.get(
+        _ui_url(env.id, f"runs/?lock={lock.id}&page_size=2")
+    ).json()
+    assert on_lock["count"] == 3 and on_lock["named_count"] == 2
+    assert on_lock["results"][0]["run_ref"] == "untagged"
+
+
+def test_runs_list_named_count_without_untagged_attempts(signed_in_client, user, lock):
+    env = lock.environment
+    key = _key(env.organization, env.workspace, user, kind="rl_trainer")
+    run = _training_run(env, key, "only")
+    _make_session(lock, api_key=key, training_run=run, round_num=1)
+
+    body = signed_in_client.get(_ui_url(env.id, "runs/")).json()
+    assert body["count"] == 1
+    assert body["named_count"] == 1
+    assert [row["run_ref"] for row in body["results"]] == [f"tr_{run.id}"]
+
+
+def _rl_access_lock(client, environment):
+    body = client.get(f"/simulate/api/rl-access/{environment.id}/").json()
+    return body.get("result", body)["lock"]
+
+
+def test_a_lock_goes_stale_when_its_environment_gets_a_new_default_pair(
+    signed_in_client, user, workspace, storage, monkeypatch
+):
+    lock = _locked_environment(user, workspace, storage, "drift")
+    environment = lock.environment
+    locks_url = _ui_url(environment.id, "locks/")
+
+    def listed():
+        [one] = signed_in_client.get(locks_url).json()["results"]
+        return {"stale": one["stale"], "changed_at": one["changed_at"]}
+
+    fresh = {"stale": False, "changed_at": None}
+    assert listed() == fresh
+    access = _rl_access_lock(signed_in_client, environment)
+    assert {"stale": access["stale"], "changed_at": access["changed_at"]} == fresh
+
+    # A rename bumps the content date but leaves the pair alone: not a change.
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        name="Renamed", content_updated_at=timezone.now() + timedelta(seconds=1)
+    )
+    assert listed() == fresh
+
+    # A new scenario version becomes the default after the lock, moved through the
+    # real default move (which writes the pair log): stale, dated by that move. The
+    # pair's runnable archive is taken as ready; building one is not under test here.
+    monkeypatch.setattr(
+        versions,
+        "pair_archive",
+        lambda *_args: versions._Pair(key="pair-key", revision="1", sealed=True),
+    )
+    locked_suite_id = environment.suite_version_id
+    newer = _suite(environment, _scenarios(20, prefix="n"))
+    environment.refresh_from_db()
+    move_default(environment, "suite", locked_suite_id, expected_default_id=newer.id)
+    environment.refresh_from_db()
+    assert listed() == fresh
+    before_move = timezone.now()
+    move_default(environment, "suite", newer.id, expected_default_id=locked_suite_id)
+    after_move = timezone.now()
+    environment.refresh_from_db()
+
+    moved = listed()
+    assert moved["stale"] is True
+    assert before_move <= datetime.fromisoformat(moved["changed_at"]) <= after_move
+    access = _rl_access_lock(signed_in_client, environment)
+    assert {"stale": access["stale"], "changed_at": access["changed_at"]} == moved
+
+    # No pair log entry: the environment's last content change dates it, if after the lock.
+    content_at = timezone.now() + timedelta(minutes=10)
+    HostedHarnessJob.no_workspace_objects.filter(id=environment.id).update(
+        payload={**(environment.payload or {}), "metadata": {}},
+        content_updated_at=content_at,
+    )
+    environment.refresh_from_db()
+    current = default_pair(environment)
+    assert lock_drift(lock, environment, current) == {
+        "stale": True,
+        "changed_at": content_at.isoformat(),
+    }
+    environment.content_updated_at = lock.locked_at - timedelta(days=1)
+    assert lock_drift(lock, environment, current) == {
+        "stale": True,
+        "changed_at": None,
+    }
+    # No default pair to compare with: never stale.
+    assert lock_drift(lock, environment, None) == fresh

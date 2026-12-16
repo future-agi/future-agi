@@ -159,12 +159,14 @@ const isKeylessAgent = (entry) => entry.kind === "agent" && entry.noKeyNeeded;
 // while the next answer loads).
 // Once one is chosen it stays for the visit, so the box never changes or
 // goes away as the list is searched or filtered.
-function useStarterEntry({ starter, picks, listed }) {
+// `waiting` holds the choice while the home list that decides whether the
+// starter is fetched at all is still loading.
+function useStarterEntry({ starter, picks, listed, waiting = false }) {
   const chosen = useRef(null);
   if (!chosen.current) {
     if (starter.data?.ref) {
       chosen.current = starter.data;
-    } else if (!starter.isLoading && !picks.isLoading) {
+    } else if (!waiting && !starter.isLoading && !picks.isLoading) {
       const pick = picks.data?.find((entry) => entry?.ref);
       chosen.current = pick || listed.find(isKeylessAgent) || null;
     }
@@ -439,7 +441,20 @@ export default function HubBrowsePage() {
 
   const entries = useHubEntries({ ...params, page_size: PAGE_SIZE });
   const picks = useHubPicks();
-  const starter = useHubEntry(STARTER.publisher, STARTER.name);
+  // An empty registry cannot hold the starter entry, so do not ask for it
+  // (that request can only 404). On the unfiltered home, wait for the first
+  // list answer before deciding; a search or filter keeps the old behaviour.
+  const homeListLoading = !filtered && entries.isLoading;
+  const homeListEmpty =
+    !filtered &&
+    entries.isSuccess &&
+    !entries.isPlaceholderData &&
+    !entries.data?.results?.length;
+  const starter = useHubEntry(
+    STARTER.publisher,
+    STARTER.name,
+    !homeListLoading && !homeListEmpty,
+  );
   const results = entries.data?.results || [];
   const pages = Math.max(1, Math.ceil((entries.data?.count || 0) / PAGE_SIZE));
   const pageNumber = Number(params.page) || 1;
@@ -450,6 +465,7 @@ export default function HubBrowsePage() {
     starter,
     picks,
     listed: filtered || !settled ? [] : results,
+    waiting: homeListLoading,
   });
   // The entry to try is undecided until the first agent's answer and the
   // picks are in, and on the home the first list too (the last fallback

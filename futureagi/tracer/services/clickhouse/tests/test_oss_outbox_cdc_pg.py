@@ -521,6 +521,35 @@ def test_install_type_mismatch_leaves_peerdb_capture_and_destination_untouched(
     assert ch.writes == writes and not ch.versions and not ch.insert_log
 
 
+def test_call_execution_status_mismatch_leaves_peerdb_capture_and_destination_untouched(
+    pg, ch, config
+):
+    # cdc_004 adds a nullable String; a NOT NULL source column maps to String,
+    # which the packaged ADD would not reproduce.
+    pg.execute(
+        "UPDATE simulate_call_execution SET surface_measurement_status = 'measured'"
+        " WHERE surface_measurement_status IS NULL"
+    )
+    pg.execute(
+        "ALTER TABLE simulate_call_execution ALTER COLUMN surface_measurement_status "
+        "SET NOT NULL"
+    )
+    pg.execute("CREATE PUBLICATION peerflow_pub_fi_cdc FOR TABLE tracer_trace")
+    before = cdc.peerdb_objects(pg, ch)
+    assert before["publications"] == ["peerflow_pub_fi_cdc"]
+    writes = list(ch.writes)
+
+    with pytest.raises(
+        core.BootstrapError,
+        match=r"simulate_call_execution\.surface_measurement_status",
+    ):
+        _install(pg, ch, config, takeover_peerdb=True)
+
+    assert cdc.peerdb_objects(pg, ch) == before
+    assert not cdc._outbox_exists(pg)
+    assert ch.writes == writes and not ch.versions and not ch.insert_log
+
+
 def test_hosted_or_running_peerdb_refuses_before_any_write(pg, ch, config):
     hosted = Config(**{**config.__dict__, "hosted": True})
     with pytest.raises(cdc.OutboxCDCError, match="single-node"):
