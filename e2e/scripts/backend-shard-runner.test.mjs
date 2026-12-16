@@ -175,7 +175,9 @@ test('shard and route jobs hold read-only tokens and no path forwards a secret',
   assert.deepEqual(ci.permissions, { contents: 'read' });
   assert.deepEqual(shard.permissions, { contents: 'read' });
   assert.deepEqual(route.permissions, { actions: 'read', contents: 'read' });
-  assert.equal(ci.on.workflow_call.secrets, undefined);
+  // One optional secret, the EE read token. Only the release gate forwards it
+  // (an approved tag push, an internal run); every other caller forwards none.
+  assert.deepEqual(ci.on.workflow_call.secrets, { EE_REPO_READ_TOKEN: { required: false } });
   const queueText = read('.github/workflows/backend-queue-ci.yml');
   assert.doesNotMatch(queueText, /secrets\s*[:.[]/);
   assert.equal(parse(queueText).jobs.backend.secrets, undefined);
@@ -187,10 +189,13 @@ test('shard and route jobs hold read-only tokens and no path forwards a secret',
     for (const [id, job] of Object.entries(parse(text).jobs ?? {})) {
       if (job.uses !== './.github/workflows/backend-ci.yml') continue;
       callers.push(`${file}:${id}`);
-      assert.equal(job.secrets, undefined, `${file}:${id}`);
+      if (`${file}:${id}` !== 'release-images.yml:backend_tests') assert.equal(job.secrets, undefined, `${file}:${id}`);
+      else assert.deepEqual(job.secrets, { EE_REPO_READ_TOKEN: '${{ secrets.EE_REPO_READ_TOKEN }}' });
     }
   }
-  assert.deepEqual(callers.sort(), ['backend-queue-ci.yml:backend', 'retarget-proof.yml:retarget-backend']);
+  assert.deepEqual(callers.sort(), ['backend-queue-ci.yml:backend', 'release-images.yml:backend_tests', 'retarget-proof.yml:retarget-backend']);
+  // The forwarding caller runs only on a release tag push or a dispatch, never for a pull request.
+  assert.deepEqual(Object.keys(parse(read('.github/workflows/release-images.yml')).on).sort(), ['push', 'workflow_dispatch']);
   // The private package checkout stays internal-only, so it never runs where the guard allows.
   const ee = shard.steps.find(step => step.name === 'Checkout EE package (internal runs only)');
   assert.equal(ee.if, "env.IS_INTERNAL_RUN == 'true'");

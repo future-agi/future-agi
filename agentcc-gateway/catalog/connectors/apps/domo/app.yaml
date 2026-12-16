@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "domo"
-version: "1.0.0"
+version: "1.0.1"
 name: "Domo"
 description: "Cloud BI platform managing warehouse datasets, Magic ETL streams, and pages."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.domo.com"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.domo.com"
