@@ -13,7 +13,13 @@ describe("Connectors navigation destination", () => {
     );
   });
 
-  it("routes Agent Evaluator and Falcon Manage connectors actions to Settings Connectors", () => {
+  it("exposes paths.dashboard.gateway.connectors pointing to Gateway Connectors", () => {
+    expect(paths.dashboard.gateway.connectors).toBe(
+      "/dashboard/gateway/connectors",
+    );
+  });
+
+  it("routes Agent Evaluator and Falcon Manage connectors actions to Gateway Connectors", () => {
     const modelSelectorPath = path.resolve(
       CURRENT_DIR,
       "../../sections/evals/components/ModelSelector.jsx",
@@ -25,7 +31,7 @@ describe("Connectors navigation destination", () => {
       Math.max(0, manageIdx - 550),
       manageIdx + 80,
     );
-    expect(modelSnippet).toContain("paths.dashboard.settings.falconAIConnectors");
+    expect(modelSnippet).toContain("paths.dashboard.gateway.connectors");
 
     const chatInputPath = path.resolve(
       CURRENT_DIR,
@@ -38,7 +44,7 @@ describe("Connectors navigation destination", () => {
       Math.max(0, chatIdx - 550),
       chatIdx + 80,
     );
-    expect(chatSnippet).toContain("paths.dashboard.settings.falconAIConnectors");
+    expect(chatSnippet).toContain("paths.dashboard.gateway.connectors");
   });
 
   it("mounts FalconAIConnectorsPage at /dashboard/settings/connectors and redirects legacy falcon-ai-connectors", () => {
