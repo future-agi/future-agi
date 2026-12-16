@@ -73,7 +73,12 @@ import {
 import KeepAnswering from "../results/KeepAnswering";
 import { AgreementChip, HubRunMenu, SplitCard } from "./AskOriginParts";
 import { originBack } from "./askOrigin";
-import { agreement, useAskSplit, useTopicsResolution } from "./useAskOrigin";
+import {
+  agreement,
+  useAskSplit,
+  useRowTopic,
+  useTopicsResolution,
+} from "./useAskOrigin";
 import { AskCrossTab, AskHeatmap, AskPatterns, AskTimeline } from "./viz";
 import { formatShares } from "./viz/askAnswers";
 import { InfoTip } from "./viz/vizParts";
@@ -1237,6 +1242,12 @@ export default function AskRunView({
     }
     setOpened(record);
   };
+  // Inside the hub a session opened from its answer shows its topic.
+  const openedTopic = useRowTopic({
+    projectId,
+    rowId: opened?.id,
+    enabled: inHub && unit === "sessions",
+  });
   // Next / Previous in the drawer walk the table's rows in their order.
   const openedAt = opened
     ? tableRows.findIndex((item) => item.id === opened.id)
@@ -2227,6 +2238,18 @@ export default function AskRunView({
             open
             onClose={() => setOpened(null)}
             rowData={{ session_id: opened.id }}
+            topic={
+              openedTopic
+                ? {
+                    name: openedTopic.name,
+                    href: paths.dashboard.insightsHub.topic(
+                      projectId,
+                      openedTopic.lens,
+                      openedTopic.topic_id,
+                    ),
+                  }
+                : undefined
+            }
           />
         </Suspense>
       )}

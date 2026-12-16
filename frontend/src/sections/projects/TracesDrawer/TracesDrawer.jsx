@@ -25,6 +25,7 @@ import SvgColor from "src/components/svg-color";
 import Header from "./Header";
 import Filters from "./Filters";
 import { useParams } from "react-router";
+import { Link as RouterLink } from "react-router-dom";
 import { useTraceDrawerStore } from "./useTraceDrawerStore";
 import { formatMs } from "src/utils/utils";
 import InlineAnnotator from "src/components/InlineAnnotator";
@@ -52,6 +53,7 @@ const TracesDrawer = ({
   rowData,
   userIdForUserMode,
   navigationContext,
+  topic,
 }) => {
   const theme = useTheme();
   const { projectId, observeId } = useParams();
@@ -340,6 +342,19 @@ const TracesDrawer = ({
               </>
             ) : (
               <>
+                {topic?.name && (
+                  // The conversation's topic, when the opener knows it (an
+                  // Ask answer's row in the Insights hub), leading to it.
+                  <Chip
+                    component={topic.href ? RouterLink : "div"}
+                    to={topic.href || undefined}
+                    clickable={Boolean(topic.href)}
+                    variant="outlined"
+                    size="small"
+                    icon={<Iconify icon="solar:widget-4-linear" width={14} />}
+                    label={`Topic: ${topic.name}`}
+                  />
+                )}
                 <Chip
                   label={
                     <Typography
@@ -569,6 +584,8 @@ TracesDrawer.propTypes = {
   rowData: PropTypes.object,
   userIdForUserMode: PropTypes.string,
   navigationContext: PropTypes.object,
+  // The conversation's topic, shown as a chip leading to it: {name, href}.
+  topic: PropTypes.shape({ name: PropTypes.string, href: PropTypes.string }),
 };
 
 export default TracesDrawer;

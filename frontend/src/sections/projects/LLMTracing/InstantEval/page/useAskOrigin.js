@@ -88,6 +88,31 @@ export function useTopicsResolution({
 }
 
 /**
+ * The topic Topics put a session (or trace) in, in its "What users want"
+ * lens: `{lens, topic_id, name}`, or null for one Topics hasn't read, one in
+ * Other, or a project without Topics (the lookup answers 404 or 409).
+ */
+export function useRowTopic({ projectId, rowId, enabled }) {
+  const query = useQuery({
+    queryKey: ["ask-row-topic", projectId, rowId],
+    enabled: Boolean(projectId && rowId) && enabled,
+    queryFn: async ({ signal }) => {
+      const response = await axios.post(
+        apiPath("/tracer/topics/assignments/lookup/"),
+        { project_id: projectId, unit_ids: [rowId], lenses: ["want"] },
+        { signal },
+      );
+      const entries = result(response)?.topics?.[rowId] || [];
+      return entries.find((entry) => entry?.topic_id) || null;
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
+    meta: { errorHandled: true },
+  });
+  return query.data || null;
+}
+
+/**
  * How a sample's Yes share stands against Topics' rate: the gap counts only
  * beyond the sample's own 95% margin. `{differs, yes, topics, margin}` (as
  * fractions, the margin in points), or null without both numbers.

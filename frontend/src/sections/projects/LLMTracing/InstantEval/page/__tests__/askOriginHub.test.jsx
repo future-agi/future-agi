@@ -32,6 +32,15 @@ vi.mock("src/hooks/useCapabilities", async (importOriginal) => ({
   useFeatureDenied: () => false,
 }));
 vi.mock("../../results/KeepAnswering", () => ({ default: () => null }));
+// The session drawer says which topic it was handed.
+vi.mock("../../../../TracesDrawer/TracesDrawer", () => ({
+  // eslint-disable-next-line react/prop-types
+  default: ({ topic }) => (
+    <div role="dialog" aria-label="Session">
+      {topic ? `Topic: ${topic.name} at ${topic.href}` : "No topic"}
+    </div>
+  ),
+}));
 // Topics off, as on a deployment without it: no Track as topic to read.
 vi.mock("src/sections/topics/topicsTabFlag", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -233,6 +242,54 @@ describe("a sample of a resolution question, against Topics", () => {
     expect(
       http.get.mock.calls.some(([url]) => url.includes("topics/rate")),
     ).toBe(false);
+  });
+});
+
+describe("a session opened from its answer, in the hub", () => {
+  it("shows the topic Topics put it in, leading to it", async () => {
+    http.get.mockImplementation((url) =>
+      url.includes("instant-eval/rows")
+        ? ok({
+            rows: [
+              {
+                id: "s1",
+                time: "2026-11-30T10:00:00Z",
+                excerpt: "Where is my refund?",
+                user_id: "user-1",
+                answers: {
+                  [CONFIG]: { answer: "No", confidence: 0.9, status: "done" },
+                },
+              },
+            ],
+            total: 1,
+            next_cursor: null,
+          })
+        : ok({}),
+    );
+    http.post.mockImplementation((url, body) =>
+      url.includes("assignments/lookup")
+        ? ok({
+            topics: {
+              [body.unit_ids[0]]: [
+                { lens: "want", topic_id: "t-1", name: "Refund status" },
+              ],
+            },
+          })
+        : ok({}),
+    );
+    renderRun(runOf());
+    fireEvent.click(await screen.findByText("Where is my refund?"));
+    const drawer = await screen.findByRole("dialog", { name: "Session" });
+    await waitFor(() =>
+      expect(drawer).toHaveTextContent(
+        "Topic: Refund status at /dashboard/insights/project-1/topics/want/t-1",
+      ),
+    );
+    expect(http.post).toHaveBeenCalledWith(
+      expect.stringContaining("assignments/lookup"),
+      { project_id: "project-1", unit_ids: ["s1"], lenses: ["want"] },
+      expect.anything(),
+    );
   });
 });
 

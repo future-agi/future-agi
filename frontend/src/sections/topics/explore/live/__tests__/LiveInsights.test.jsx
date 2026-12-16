@@ -729,6 +729,51 @@ describe("Struggles with no error", () => {
     expect(follows(divider, cancel)).toBe(true);
   });
 
+  it("asks about a quiet topic's sessions from its row", () => {
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: { signal: "reasked", avg_signal_rate: 0.12 },
+    });
+    setup("silent", { filters: [] });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Ask these sessions: Promo code not working",
+      }),
+    );
+    const where = new URL(
+      screen.getByTestId("where").textContent,
+      "http://app.test",
+    );
+    expect(where.pathname).toBe("/dashboard/insights/p1/ask");
+    const seed = readHandoff(where.searchParams.get("seed"));
+    expect(seed).toMatchObject({
+      unit: "sessions",
+      topic: {
+        lens: "want",
+        topicId: "promo",
+        name: "Promo code not working",
+      },
+      window: [scope.start, scope.end],
+      writtenFrom: "resolution",
+      back: { from: "From Explore: Silent failures" },
+    });
+    expect(seed.questions[0]).toEqual({
+      question: "Was the request for “Promo code not working” resolved?",
+      answerType: "yes_no",
+    });
+  });
+
+  it("offers no topic Ask with filters applied", () => {
+    reads.views.silent = envelope("silent", {
+      items: silentItems,
+      extra: { signal: "reasked" },
+    });
+    setup("silent");
+    expect(
+      screen.queryByRole("button", { name: /^Ask these sessions/ }),
+    ).toBeNull();
+  });
+
   it("draws no divider when no topic is quiet", () => {
     reads.views.silent = envelope("silent", {
       items: silentItems.map((item) => ({ ...item, silent: false })),
@@ -785,6 +830,33 @@ describe("Evals vs users", () => {
       back: { href: "/dashboard/insights/p1/topics" },
     });
     expect(seed.questions[0].answerType).toBe("yes_no");
+  });
+
+  it("asks about the topic the eval misses most", () => {
+    reads.views.evals = envelope("evals", {
+      title: "Evals vs users",
+      items: [
+        {
+          topic_id: "refund",
+          name: "Refund status",
+          gap: 0.3,
+          eval_rate: 0.9,
+          outcome_rate: 0.6,
+        },
+      ],
+      extra: { evals: [] },
+    });
+    setup("evals", { filters: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Ask these sessions" }));
+    const where = new URL(
+      screen.getByTestId("where").textContent,
+      "http://app.test",
+    );
+    const seed = readHandoff(where.searchParams.get("seed"));
+    expect(seed).toMatchObject({
+      topic: { topicId: "refund", name: "Refund status" },
+      back: { from: "From Explore: Evals vs users" },
+    });
   });
 
   it("keeps a cohort's filter values out of storage by not offering Ask", () => {
