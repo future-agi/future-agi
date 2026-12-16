@@ -73,6 +73,12 @@ import {
 } from "./live/MapChrome";
 import SuggestionPanel from "./live/MapSuggestion";
 import MapTranscript from "./live/MapTranscript";
+import MapGroupPanel from "./live/MapGroupPanel";
+import MapSelectionBar from "./live/MapSelectionBar";
+import { PanelFooter } from "./live/MapPanelActions";
+import { useMapHandoffs } from "./live/useMapHandoffs";
+import { joinSelection } from "./live/mapPanelModel";
+import { metric } from "./exploreModel";
 
 const reducedMotion = () =>
   window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
@@ -680,6 +686,11 @@ export function MapView({
   canWrite = false,
   size = "full",
   topicId = null,
+  onNavigate,
+  onLens,
+  onWhy,
+  readings = null,
+  range = null,
 }) {
   const { days } = model;
   const theme = useTheme();
@@ -724,6 +735,14 @@ export function MapView({
   const [focusLobe, setFocusLobe] = useState(null);
   const [reading, setReading] = useState(null);
   const [moves, setMoves] = useState([]);
+  // The live map's lasso selection (ids), the failing part being read in
+  // the panel, the dot a panel row points at and map-only names.
+  const [picked, setPicked] = useState(null);
+  const [panelLobe, setPanelLobe] = useState(null);
+  const [pin, setPin] = useState(null);
+  const [names, setNames] = useState(() => new Map());
+  // A group of another grouping to open once that grouping is drawn.
+  const pending = useRef(null);
   const how = usePopover();
   const fly = useFlight(camera, setCamera);
   useSpin(spatial && spin && is3d, setCamera);
@@ -735,6 +754,9 @@ export function MapView({
     if (seenLens.current === lens) return;
     seenLens.current = lens;
     setSelection({});
+    setPicked(null);
+    setPanelLobe(null);
+    setPin(null);
     setIsolated(null);
     setFocusLobe(null);
     setReading(null);
@@ -747,12 +769,19 @@ export function MapView({
   const focusId = pageGroup?.topic.id ?? null;
   const sources = useMemo(() => {
     const ids = new Set(shown.map((t) => t.id));
-    const all = model.groups.filter((g) => ids.has(g.topic.id));
+    // A group renamed on this map only (it has no topic) shows its new name.
+    const all = model.groups
+      .filter((g) => ids.has(g.topic.id))
+      .map((g) => {
+        const name = names.get(g.topic.id);
+        if (!name) return g;
+        return { ...g, topic: { ...g.topic, name, localName: name } };
+      });
     if (!focusId) return all;
     const near = all.find((g) => g.topic.id === focusId)?.topic.neighbors;
     const keep = new Set([focusId, ...(near ?? []).slice(0, 3)]);
     return all.filter((g) => keep.has(g.topic.id));
-  }, [model.groups, shown, focusId]);
+  }, [model.groups, shown, focusId, names]);
   const fields = useMemo(() => mapFields(sources), [sources]);
   const versions = useMemo(
     () =>
@@ -813,9 +842,17 @@ export function MapView({
     (sum, points) => sum + points.length,
     0,
   );
-  const selected = active.find((g) => g.topic.id === selection.id)?.topic;
-  const pick = (id, pinned) => setSelection({ id, pinned });
-  const clear = () => setSelection({});
+  const selectedGroup = active.find((g) => g.topic.id === selection.id);
+  const selected = selectedGroup?.topic;
+  const pick = (id, pinned) => {
+    setSelection({ id, pinned });
+    setPanelLobe(null);
+    if (id) setPicked(null);
+  };
+  const clear = () => {
+    setSelection({});
+    setPanelLobe(null);
+  };
   const finishSelection = (ids) => {
     setChosen(ids);
     setSelecting(false);
@@ -823,6 +860,23 @@ export function MapView({
   };
   const selectPoints = (points) =>
     finishSelection(new Set(points.map((point) => point.id)));
+  // The live map keeps every dot drawn: a lasso or "Select it" brightens
+  // the chosen ones, and Shift adds to them.
+  const selectDots = (ids, add = false) => {
+    const next = joinSelection(picked, ids, add);
+    setPicked(next?.size ? next : null);
+    setSelection({});
+    setPanelLobe(null);
+  };
+  const selectLive = (points) => selectDots(new Set(points.map((p) => p.id)));
+  const pickedPoints = useMemo(
+    () =>
+      picked
+        ? [...visible.values()].flat().filter((p) => picked.has(p.id))
+        : [],
+    [picked, visible],
+  );
+  const mapPoints = useMemo(() => sources.flatMap((g) => g.points), [sources]);
   const follow = (next, points) => {
     setFieldId(next?.id ?? "");
     selectPoints(points);
@@ -917,11 +971,30 @@ export function MapView({
   };
   // Opening a group from its label, Show me, the list or Tab flies to it;
   // a topic page's map keeps its view.
-  const flyTo = (id, lobeId = null) => {
+  const flyTo = (id, lobeId = null, explainPart = false) => {
     setSelection({ id });
     setFocusLobe(lobeId);
+    setPanelLobe(explainPart ? lobeId : null);
+    setPicked(null);
     if (size !== "topic") setFocus({ id, lobeId, nonce: Date.now() });
   };
+  // A link to the paired grouping switches Group by, then opens the group
+  // once that grouping is drawn.
+  const switchLens = (next, id) => {
+    if (next === lens) {
+      flyTo(id);
+      return;
+    }
+    pending.current = { lens: next, id };
+    onLens(next);
+  };
+  useEffect(() => {
+    const want = pending.current;
+    if (!want || want.lens !== lens) return;
+    if (!model.groups.some((g) => g.topic.id === want.id)) return;
+    pending.current = null;
+    flyTo(want.id);
+  });
   const changeDim = (next) => {
     setIs3d(next);
     if (!spatial) {
@@ -932,13 +1005,6 @@ export function MapView({
     fly({ ...camera, tilt: next ? TILT_3D : 0, yaw: next ? camera.yaw : 0 });
   };
   const unitMany = meta.unit_label?.many ?? "sessions";
-  // A group's exact numbers, while the whole week is drawn unselected.
-  const groupFacts = (topic) => {
-    if (!Number.isFinite(topic.size)) return null;
-    let share = Number.isFinite(topic.share) ? topic.share : null;
-    if (share == null && meta.total > 0) share = topic.size / meta.total;
-    return { size: topic.size, mix: topic.outcomeMix, share, unit: unitMany };
-  };
   // The map's name for a screen reader: the server's answer line, else
   // which grouping it draws.
   let plotLabel = "Conversation map";
@@ -956,7 +1022,77 @@ export function MapView({
         .sort((a, b) => (b.size ?? 0) - (a.size ?? 0)),
     [sources],
   );
-  const selectButton = chosen ? (
+  const handoffs = useMapHandoffs({
+    projectId,
+    lens,
+    meta,
+    range,
+    canWrite,
+    onNavigate,
+    onOpenTopic,
+    onRenamed: (id, name) =>
+      setNames((now) => {
+        const next = new Map(now);
+        if (name) next.set(id, name);
+        else next.delete(id);
+        return next;
+      }),
+    onMoved: (move, on) =>
+      setMoves((now) => {
+        const rest = now.filter((m) => m.key !== move.key);
+        return on ? [...rest, move] : rest;
+      }),
+    onSelect: selectLive,
+  });
+  const colorOfGroup = (group) =>
+    scale?.groupColor?.(group) ?? seriesColor(theme, group.index);
+  // A topic's main measure this week against last, from the Topics list.
+  const readingOf = (topic) => {
+    const found = topic?.topic_id ? readings?.get(topic.topic_id) : null;
+    if (!Number.isFinite(found?.reading?.value)) return null;
+    const value = metric(found.reading.value, found.measure.unit);
+    return { ...found, text: `${found.measure.label} ${value}` };
+  };
+  const readDot = (id) => {
+    for (const [groupId, points] of visible) {
+      const point = points.find((p) => p.id === id);
+      const group = active.find((g) => g.topic.id === groupId);
+      if (point && group) {
+        setReading({ point, group });
+        return;
+      }
+    }
+  };
+  // The failing part read in the panel: only its dots stay bright.
+  const lobeDots =
+    spatial && panelLobe && selected
+      ? (visible.get(selected.id) ?? []).filter((p) => p.lobeId === panelLobe)
+      : null;
+  let bright = null;
+  if (spatial && picked) bright = picked;
+  else if (lobeDots) bright = new Set(lobeDots.map((p) => p.id));
+  const groupPanel =
+    spatial && !picked && selected && selected.kind !== "emerging";
+  const words = {
+    unresolved: "Unresolved",
+    escalated: "Escalated",
+    ...meta.outcome_labels,
+  };
+  const lassoTip =
+    "Drag to lasso dots (or Shift-drag any time; Alt-Shift for a box). Selects through depth; switch to 2D for precise selections";
+  const selectButton = spatial ? (
+    <Tooltip title={lassoTip} describeChild arrow>
+      <Button
+        size="small"
+        color="inherit"
+        variant={selecting ? "outlined" : "text"}
+        aria-pressed={selecting}
+        onClick={() => setSelecting(!selecting)}
+      >
+        Select
+      </Button>
+    </Tooltip>
+  ) : chosen ? (
     <Button size="small" onClick={() => finishSelection(null)}>
       Clear selection
     </Button>
@@ -1044,6 +1180,7 @@ export function MapView({
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
         if (selecting) setSelecting(false);
+        else if (spatial && picked) setPicked(null);
         else if (spatial && chosen) setChosen(null);
         else if (selected) clear();
         else if (spatial && listOpen) setListOpen(false);
@@ -1253,7 +1390,7 @@ export function MapView({
           >
             <ConversationPlot
               selecting={selecting}
-              onSelect={finishSelection}
+              onSelect={spatial ? selectDots : finishSelection}
               spread={spread}
               grouping={spatial ? lens : field?.id ?? "topic"}
               groups={groups}
@@ -1263,7 +1400,8 @@ export function MapView({
               pointColors={bins?.byPoint}
               is3d={is3d}
               selected={selected?.id}
-              pinned={selection.pinned}
+              pinned={pin ?? selection.pinned}
+              bright={bright}
               onPick={pick}
               camera={camera}
               setCamera={setCamera}
@@ -1287,7 +1425,21 @@ export function MapView({
                   ? (point, group) => setReading({ point, group })
                   : undefined
               }
-            />
+            >
+              {spatial && pickedPoints.length > 0 && (
+                <MapSelectionBar
+                  points={pickedPoints}
+                  mapPoints={mapPoints}
+                  groups={active}
+                  handoffs={handoffs}
+                  words={words}
+                  projectId={projectId}
+                  lens={lens}
+                  layoutVersion={model.layoutVersion}
+                  onClear={() => setPicked(null)}
+                />
+              )}
+            </ConversationPlot>
             {spatial && listOpen && (
               <GroupList
                 groups={active}
@@ -1312,12 +1464,72 @@ export function MapView({
                 onMerged={(points, into) =>
                   setMoves((now) => [
                     ...now,
-                    { ids: new Set(points.map((p) => p.id)), into },
+                    {
+                      key: `move:${selected.id}:${into.id}`,
+                      ids: new Set(points.map((p) => p.id)),
+                      into,
+                    },
                   ])
                 }
               />
             )}
-            {selected && !(spatial && selected.kind === "emerging") && (
+            {groupPanel && (
+              <MapGroupPanel
+                kind={lobeDots ? "lobe" : "cluster"}
+                group={selectedGroup}
+                lobeId={panelLobe}
+                points={lobeDots ?? visible.get(selected.id)}
+                mapPoints={mapPoints}
+                groups={active}
+                colorOf={colorOfGroup}
+                meta={meta}
+                lens={lens}
+                projectId={projectId}
+                layoutVersion={model.layoutVersion}
+                week={exact ? "this" : null}
+                reading={readingOf(selected)}
+                onClose={clear}
+                onOpen={(id) => flyTo(id)}
+                onExplainLobe={(lobeId) => flyTo(selected.id, lobeId, true)}
+                onSelect={selectLive}
+                onPin={setPin}
+                onRead={readDot}
+                onLens={onLens ? switchLens : null}
+                footer={(explain) => (
+                  <PanelFooter
+                    kind={lobeDots ? "lobe" : "cluster"}
+                    topic={selected}
+                    explain={explain}
+                    points={lobeDots ?? visible.get(selected.id)}
+                    groups={active}
+                    handoffs={handoffs}
+                    onWhy={onWhy}
+                    onOpenTopic={onOpenTopic}
+                    onSelect={selectLive}
+                  />
+                )}
+              />
+            )}
+            {spatial && pickedPoints.length > 0 && (
+              <MapGroupPanel
+                kind="selection"
+                points={pickedPoints}
+                mapPoints={mapPoints}
+                groups={active}
+                colorOf={colorOfGroup}
+                meta={meta}
+                lens={lens}
+                projectId={projectId}
+                layoutVersion={model.layoutVersion}
+                week={exact ? "this" : "both"}
+                onClose={() => setPicked(null)}
+                onOpen={(id) => flyTo(id)}
+                onSelect={selectLive}
+                onPin={setPin}
+                onRead={readDot}
+              />
+            )}
+            {selected && !spatial && (
               <ClusterPanel
                 topic={selected}
                 points={visible.get(selected.id)}
@@ -1329,8 +1541,6 @@ export function MapView({
                 onClose={clear}
                 onOpenTopic={onOpenTopic}
                 onOpenExample={onOpenExample}
-                canFollow={!spatial}
-                facts={spatial && exact ? groupFacts(selected) : null}
               />
             )}
           </Stack>
@@ -1415,6 +1625,16 @@ MapView.propTypes = {
   // "topic" on a topic page, with the topic (`topicId`) drawn by subtopic.
   size: PropTypes.oneOf(["full", "card", "topic"]),
   topicId: PropTypes.string,
+  // Opens a page (Ask, Reports, Observe): the panel's hand-offs.
+  onNavigate: PropTypes.func,
+  // Switches the hub's Group by (a link to the paired grouping).
+  onLens: PropTypes.func,
+  // Why a topic is different: the explainer for its main measure.
+  onWhy: PropTypes.func,
+  // topic id → {reading, measure, comparison}: each topic's main measure.
+  readings: PropTypes.instanceOf(Map),
+  // The map's window and filters ({start, end, filters}) for hand-offs.
+  range: PropTypes.object,
 };
 
 // The existing Explore hook fetches the bounded report sample, 200 rows per

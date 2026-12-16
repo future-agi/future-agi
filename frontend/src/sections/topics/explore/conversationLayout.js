@@ -421,6 +421,8 @@ export function semanticCloud(
     meta: payload?.meta ?? {},
     lens: payload?.meta?.lens ?? null,
     refreshedAt: payload?.refreshed_at ?? null,
+    // The layout drawn: a group's explain read is kept per layout.
+    layoutVersion: payload?.layout_version ?? null,
   };
 }
 

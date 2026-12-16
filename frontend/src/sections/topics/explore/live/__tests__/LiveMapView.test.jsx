@@ -45,6 +45,23 @@ const reads = vi.hoisted(() => ({ map: null }));
 vi.mock("../liveApi", () => ({
   useLiveRead: () => ({ data: reads.map, isLoading: false, isError: false }),
 }));
+// The map's explain read: each test says what the server answers.
+const explained = vi.hoisted(() => ({ data: null, asked: [] }));
+vi.mock("../mapExplainApi", async (importOriginal) => {
+  const actual = await importOriginal();
+  return {
+    ...actual,
+    useMapExplain: (args) => {
+      if (args.target) explained.asked.push(args);
+      return { data: args.target ? explained.data : null, isLoading: false };
+    },
+  };
+});
+const edits = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock("../../api/editsApi", async (importOriginal) => ({
+  ...(await importOriginal()),
+  postTopicEdit: edits.post,
+}));
 
 const theme = createTheme({ palette: palette("light"), typography });
 const day = (i) => `2026-12-${String(i + 1).padStart(2, "0")}`;
@@ -236,7 +253,7 @@ describe("live conversation map", () => {
     ).toBeNull();
   });
 
-  it("gives a group's panel its exact size, share and outcomes", () => {
+  it("gives a group's panel its exact size, change and outcomes", () => {
     view();
     fireEvent.click(
       screen.getByRole("button", { name: "Promo code, 9,000 sessions" }),
@@ -244,9 +261,17 @@ describe("live conversation map", () => {
     const panel = screen.getByRole("complementary", {
       name: "Cluster details",
     });
-    // 9,000 of the map's 12,480; 60% of the server's mix resolved.
-    expect(panel).toHaveTextContent("9,000 sessions · 72% of all");
-    expect(panel).toHaveTextContent("60% resolved");
+    // The design keeps the share in the count's tooltip, so the change
+    // against last week stays on the first line: 9,000 against 50.
+    expect(panel).toHaveTextContent("9,000 sessions");
+    expect(
+      within(panel).getByText("sessions", { exact: false }),
+    ).toHaveAttribute("title", "72% of all sessions this week");
+    expect(panel).toHaveTextContent("+17900% vs last week");
+    // The server's mix: 30% unresolved and 10% escalated failed.
+    expect(
+      within(panel).getByRole("img", { name: /Resolved 60%/ }),
+    ).toBeInTheDocument();
     expect(within(panel).queryByText("Map only")).toBeNull();
   });
 
@@ -576,6 +601,311 @@ describe("live conversation map", () => {
     ).toBeInTheDocument();
     const after = [count("Dec 1"), count("Dec 14")];
     expect(after).toEqual([before[0] + 1, before[1] + 1]);
+  });
+});
+
+// What the map's explain read says about Refunds.
+const refunds = {
+  kind: "cluster",
+  cluster_id: "Refunds",
+  name: "Refunds",
+  definition: "Asks where a refund is",
+  keywords: [
+    { term: "send the refund", here: 0.4, rest: 0.05, lift: 8 },
+    { term: "tool said pending", here: 0.3, rest: 0.02, lift: 15 },
+    { term: "third phrase", here: 0.2, rest: 0.02, lift: 10 },
+  ],
+  stands_out: [
+    {
+      key: "prompt_version",
+      label: "Prompt version",
+      v: "v2.4",
+      v_label: "Prompt v2.4",
+      share: 0.9,
+      rest: 0.3,
+      lift: 3,
+      bad_here: 0.4,
+      bad_rest: 0.125,
+      kind: "fails",
+    },
+  ],
+  typical: [
+    {
+      unit_id: "Refunds-1",
+      summary: "Asked when the refund arrives",
+      outcome: "resolved",
+      day: 12,
+      day_label: "Dec 13",
+    },
+  ],
+  edge_cases: [
+    {
+      unit_id: "Refunds-2",
+      summary: "Asked to change the address",
+      outcome: "unresolved",
+      day: 12,
+      day_label: "Dec 13",
+      closer_to: { cluster_id: "Promo code", name: "Promo code" },
+      reason: "Sits nearer Promo code",
+    },
+  ],
+  neighbors: [
+    {
+      cluster_id: "Promo code",
+      name: "Promo code",
+      sessions: 9000,
+      diff: [{ label: "Unresolved", here: "33%", there: "30%" }],
+      keywords: ["coupon"],
+    },
+  ],
+  links: [
+    {
+      lens: "did",
+      cluster_id: "looked-up",
+      name: "Looked up and answered",
+      share: 0.58,
+    },
+  ],
+  actions: {
+    topic_route: { lens: "want", topic_id: "Refunds" },
+    why_query: {
+      metric: "resolution_rate",
+      topic_id: "Refunds",
+      lens: "want",
+    },
+    can_rename: true,
+    can_split: true,
+    can_merge: true,
+    split: [
+      { name: "Prompt v2.4 part", unit_ids: ["Refunds-0"], sessions: 300 },
+      { name: "Rest of Refunds", unit_ids: ["Refunds-1"], sessions: 12180 },
+    ],
+    merge_targets: [
+      {
+        cluster_id: "Promo code",
+        topic_id: "Promo code",
+        name: "Promo code",
+        sessions: 9000,
+        suggested: true,
+      },
+    ],
+  },
+};
+
+describe("a group's panel and a selection", () => {
+  const openRefunds = (extra = {}) => {
+    explained.data = refunds;
+    const shown = view(extra);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    return {
+      shown,
+      panel: screen.getByRole("complementary", { name: "Cluster details" }),
+    };
+  };
+
+  it("explains a group: words, values, members, neighbours and links", () => {
+    const onLens = vi.fn();
+    const { panel } = openRefunds({ onLens });
+    expect(explained.asked.at(-1)).toMatchObject({
+      lens: "want",
+      target: { cluster_id: "Refunds" },
+      week: "this",
+    });
+    // Two phrases set it apart, each with its shares in a tooltip.
+    expect(within(panel).getByText("Sets it apart")).toBeInTheDocument();
+    expect(within(panel).getByText("send the refund")).toBeInTheDocument();
+    expect(within(panel).queryByText("third phrase")).toBeNull();
+    // A value that fails more: here against the whole map, and how often.
+    expect(within(panel).getByText("What stands out")).toBeInTheDocument();
+    expect(within(panel).getByText("Prompt v2.4")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Fails 3.2× · 40% vs 13%");
+    // The failing part the map found, with Explain and Select it.
+    expect(within(panel).getByText("Failing part")).toBeInTheDocument();
+    expect(within(panel).getByText("Prompt v2.4 part")).toBeInTheDocument();
+    expect(
+      within(panel).getByRole("button", { name: "Explain" }),
+    ).toBeVisible();
+    // Typical members and edge cases, each edge case with its reason.
+    expect(panel).toHaveTextContent("Asked when the refund arrives");
+    expect(panel).toHaveTextContent("Sits nearer Promo code");
+    // The nearest group, a word common there and how they differ.
+    expect(within(panel).getByText("Nearest groups")).toBeInTheDocument();
+    expect(within(panel).getByText("coupon")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("33% vs 30%");
+    // What the AI did in these sessions switches grouping.
+    fireEvent.click(
+      within(panel).getByRole("button", { name: /Looked up and answered/ }),
+    );
+    expect(onLens).toHaveBeenCalledWith("did");
+  });
+
+  it("opens a nearest group's panel from the row", () => {
+    const { panel } = openRefunds();
+    fireEvent.click(within(panel).getByRole("button", { name: /coupon/ }));
+    expect(
+      screen.getByRole("complementary", { name: "Cluster details" }),
+    ).toHaveTextContent("Promo code");
+  });
+
+  it("reads a failing part and selects its dots", () => {
+    const { panel } = openRefunds();
+    fireEvent.click(within(panel).getByRole("button", { name: "Explain" }));
+    expect(explained.asked.at(-1).target).toEqual({ lobe_id: "Refunds:fail" });
+    // The part's panel offers Select it under ⋯.
+    const part = screen.getByRole("complementary", { name: "Cluster details" });
+    expect(part).toHaveTextContent("Prompt v2.4 part");
+    const more = within(part).getByRole("button", { name: "More actions" });
+    fireEvent.click(more);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Select it" }));
+    // The six dots of the part: the bar and the selection's panel.
+    const bar = screen.getByRole("toolbar", { name: "Selection" });
+    expect(bar).toHaveTextContent("540 sessions · 33% failed");
+    expect(
+      screen.getByRole("complementary", { name: "Cluster details" }),
+    ).toHaveTextContent("Selection");
+    expect(explained.asked.at(-1).target.unit_ids).toHaveLength(6);
+    // Esc clears the selection.
+    const map = screen.getByRole("group", { name: "Conversation map" });
+    fireEvent.keyDown(map, { key: "Escape" });
+    expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
+  });
+
+  it("offers Open topic, Why different? and the ⋯ actions", () => {
+    const onWhy = vi.fn();
+    const onNavigate = vi.fn();
+    const { panel } = openRefunds({ onWhy, onNavigate });
+    expect(
+      within(panel).getByRole("button", { name: "Open topic" }),
+    ).toBeVisible();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "Why different?" }),
+    );
+    expect(onWhy).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "Refunds" }),
+    );
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "More actions" }),
+    );
+    const menu = screen.getByRole("menu", { name: "More actions" });
+    const items = within(menu)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(items).toEqual([
+      "Rename",
+      "Split",
+      "Merge into",
+      "Ask about these",
+      "Explain in Reports",
+      "Open in Sessions",
+    ]);
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: "Explain in Reports" }),
+    );
+    expect(onNavigate).toHaveBeenCalledWith(
+      expect.stringContaining("/insights/"),
+    );
+    expect(onNavigate.mock.calls[0][0]).toContain("/reports?new=1");
+  });
+
+  it("renames a topic from its panel, with Undo", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({ undo: { op: "undo", edit_id: "e1" } });
+    enqueueSnackbar.mockClear();
+    const { panel } = openRefunds();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+    const popup = screen.getByRole("dialog", { name: "Rename group" });
+    fireEvent.change(within(popup).getByLabelText("Topic name"), {
+      target: { value: "Refund status" },
+    });
+    fireEvent.click(within(popup).getByRole("button", { name: "Save" }));
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "rename",
+          topic_ids: ["Refunds"],
+          name: "Refund status",
+        }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Renamed to “Refund status”. Past and new sessions show the new name.",
+        expect.objectContaining({ variant: "success" }),
+      ),
+    );
+  });
+
+  it("merges a topic into a suggested group from a searchable menu", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({});
+    const { panel } = openRefunds();
+    fireEvent.click(
+      within(panel).getByRole("button", { name: "More actions" }),
+    );
+    fireEvent.click(screen.getByRole("menuitem", { name: "Merge into" }));
+    const menu = screen.getByRole("menu", { name: "Merge into" });
+    expect(within(menu).getByText("Suggested")).toBeInTheDocument();
+    expect(within(menu).getByLabelText("Find a group")).toBeInTheDocument();
+    fireEvent.click(within(menu).getAllByRole("menuitem")[0]);
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          op: "merge",
+          topic_ids: ["Refunds"],
+          into: "Promo code",
+        }),
+      ),
+    );
+  });
+
+  it("names a selection as a new topic seeded by its units", async () => {
+    edits.post.mockReset();
+    edits.post.mockResolvedValue({ topic_ids: ["t-new"] });
+    enqueueSnackbar.mockClear();
+    explained.data = { ...refunds, kind: "selection", suggested_name: "Late" };
+    view();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Name as a new topic" }),
+    );
+    const popup = screen.getByRole("dialog", { name: "Name as a new topic" });
+    expect(within(popup).getByLabelText("Topic name")).toHaveValue("Late");
+    fireEvent.click(within(popup).getByRole("button", { name: "Create" }));
+    await vi.waitFor(() =>
+      expect(edits.post).toHaveBeenCalledWith(
+        expect.objectContaining({ op: "add", name: "Late", lens: "want" }),
+      ),
+    );
+    expect(edits.post.mock.calls[0][0].unit_ids).toHaveLength(6);
+    await vi.waitFor(() =>
+      expect(enqueueSnackbar).toHaveBeenCalledWith(
+        "Added “Late” to What users want · sorting 30 days",
+        expect.anything(),
+      ),
+    );
+  });
+
+  it("asks about a selection, scoped to the units handed over", () => {
+    const onNavigate = vi.fn();
+    explained.data = null;
+    view({ onNavigate });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Refunds, 12,480 sessions" }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Select it" }));
+    const bar = screen.getByRole("toolbar", { name: "Selection" });
+    fireEvent.click(
+      within(bar).getByRole("button", { name: "Ask about these" }),
+    );
+    expect(onNavigate.mock.calls[0][0]).toContain("/ask?new=1");
   });
 });
 

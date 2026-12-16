@@ -92,6 +92,8 @@ export default function TopicMap({
           size="topic"
           topicId={topicId}
           onOpenTopic={openTopic}
+          onNavigate={navigate}
+          range={{ start, end, filters: range.filters }}
         />
       ) : (
         <Box sx={{ ...panel, px: 2, py: 6, textAlign: "center" }}>

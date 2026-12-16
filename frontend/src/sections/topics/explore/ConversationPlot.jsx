@@ -34,6 +34,7 @@ import {
   wholeLobe,
 } from "./live/mapLayers";
 import { mapColors, pointValue } from "./live/mapScale";
+import { pointsInLasso } from "./live/mapPanelModel";
 
 const position = (p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`;
 const reducedMotion = () =>
@@ -259,6 +260,8 @@ export default function ConversationPlot({
   size = "full",
   focusTopic = null,
   moves = null,
+  bright = null,
+  children = null,
 }) {
   const theme = useTheme();
   const surface = useRef(null);
@@ -269,6 +272,7 @@ export default function ConversationPlot({
   const view = useRef(null);
   const [hover, setHover] = useState(null);
   const [box, setBox] = useState(null);
+  const [lasso, setLasso] = useState(null);
   const { width, height: availableHeight } = useViewport(surface);
   const spatial = Boolean(groups[0]?.spatial);
   const compact = spatial && width < 700;
@@ -314,7 +318,10 @@ export default function ConversationPlot({
   const movedTo = useMemo(() => {
     const out = new Map();
     for (const move of moves ?? []) {
-      const target = projected.find((g) => g.topic.topic_id === move.into.id);
+      const into = move.into.id;
+      const target = projected.find(
+        (g) => g.topic.topic_id === into || g.topic.id === into,
+      );
       for (const id of move.ids) out.set(id, target);
     }
     return out;
@@ -391,9 +398,10 @@ export default function ConversationPlot({
     focusTopic,
     moving,
   ]);
-  const crosshair = projected
-    .find((g) => g.topic.id === selected)
-    ?.points.find((p) => p.id === pinned);
+  // The pinned dot: the one a panel row points at, in any group.
+  const crosshair = pinned
+    ? projected.flatMap((g) => g.points).find((p) => p.id === pinned)
+    : null;
   useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   // Wheel and pinch zoom toward the pointer (a native listener: React's
@@ -449,7 +457,15 @@ export default function ConversationPlot({
     if (!start.dragging && Math.hypot(dx, dy) < 4) return;
     start.dragging = true;
     cancelAnimationFrame(frame.current);
-    if (selecting) {
+    // The live map's lasso: a freehand outline, a point every few pixels.
+    if (start.select === "lasso") {
+      const last = start.path[start.path.length - 1];
+      if (Math.hypot(at.x - last.x, at.y - last.y) >= 3) start.path.push(at);
+      const path = [...start.path];
+      frame.current = requestAnimationFrame(() => setLasso(path));
+      return;
+    }
+    if (selecting || start.select === "box") {
       frame.current = requestAnimationFrame(() =>
         setBox({
           x: Math.min(start.x, at.x),
@@ -486,6 +502,7 @@ export default function ConversationPlot({
     if (event.key === "Escape") {
       cancelAnimationFrame(frame.current);
       setBox(null);
+      setLasso(null);
       gesture.current = null;
     }
     if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey)
@@ -545,6 +562,10 @@ export default function ConversationPlot({
   const fill = theme.palette.mode === "dark" ? 0.62 : 1;
   const opacityOf = (p) => {
     if (isolated && !isolated.has(scale?.valueOf(p))) return 0.12;
+    // Selected dots, or the failing part being read, stay bright; the hub's
+    // filters fade the dots they leave out, in place.
+    if (bright && !bright.has(p.id)) return 0.12;
+    if (p.matches === false) return 0.12;
     // A topic page fades the nearby topics around its own.
     if (focusTopic && p.source?.id !== focusTopic) return 0.3;
     if (p.entering && motion) return 0.85 * motion.progress;
@@ -612,11 +633,20 @@ export default function ConversationPlot({
           cancelAnimationFrame(frame.current);
           event.currentTarget.setPointerCapture(event.pointerId);
           setHover(null);
+          const at = localPoint(event);
+          // On the live map the Select tool or Shift-drag lassoes dots and
+          // Alt-Shift-drag draws a box; Shift adds to the selection.
+          let select = null;
+          if (spatial && !pan && (selecting || event.shiftKey))
+            select = event.shiftKey && event.altKey ? "box" : "lasso";
           gesture.current = {
-            ...localPoint(event),
+            ...at,
             camera,
             orbit: is3d && !event.shiftKey && !pan,
             pan: event.button === 2,
+            select,
+            add: event.shiftKey,
+            path: [at],
           };
         }}
         onPointerMove={move}
@@ -628,11 +658,24 @@ export default function ConversationPlot({
           cancelAnimationFrame(frame.current);
           gesture.current = null;
           setBox(null);
+          setLasso(null);
         }}
         onPointerUp={(event) => {
           const start = gesture.current;
           gesture.current = null;
           if (!start) return;
+          if (start.select && start.dragging) {
+            cancelAnimationFrame(frame.current);
+            setBox(null);
+            setLasso(null);
+            const end = localPoint(event);
+            const ids =
+              start.select === "lasso"
+                ? pointsInLasso(projected, [...start.path, end])
+                : pointsInBox(projected, start, end);
+            onSelect(ids, start.add);
+            return;
+          }
           if (selecting && start.dragging) {
             cancelAnimationFrame(frame.current);
             setBox(null);
@@ -769,9 +812,18 @@ export default function ConversationPlot({
             strokeLinecap="round"
           />
         ))}
-        {box && selecting && (
+        {box && (
           <rect
             {...box}
+            fill={theme.palette.primary.main}
+            fillOpacity={0.08}
+            stroke={theme.palette.primary.main}
+            strokeDasharray="4 3"
+          />
+        )}
+        {lasso?.length > 1 && (
+          <path
+            d={`M${lasso.map(position).join("L")}Z`}
             fill={theme.palette.primary.main}
             fillOpacity={0.08}
             stroke={theme.palette.primary.main}
@@ -959,6 +1011,7 @@ export default function ConversationPlot({
           )}
         </Box>
       )}
+      {children}
     </Box>
   );
 }
@@ -1000,4 +1053,8 @@ ConversationPlot.propTypes = {
   focusTopic: PropTypes.string,
   // Suggestions merged here: {ids, into: {id, name}}.
   moves: PropTypes.array,
+  // The dots that stay bright (a selection, a failing part); the rest fade.
+  bright: PropTypes.instanceOf(Set),
+  // Drawn over the map: the selection bar.
+  children: PropTypes.node,
 };

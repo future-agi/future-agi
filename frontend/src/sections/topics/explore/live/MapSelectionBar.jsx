@@ -1,0 +1,237 @@
+import React, { useMemo, useState } from "react";
+import PropTypes from "prop-types";
+import {
+  Box,
+  Button,
+  Chip,
+  IconButton,
+  ListItemIcon,
+  Menu,
+  MenuItem,
+  Stack,
+  Tooltip,
+  Typography,
+} from "@mui/material";
+import Iconify from "src/components/iconify";
+import { formatCount } from "src/sections/projects/Insights/insightsFormat";
+import { NamePopover, PickMenu } from "./MapPanelActions";
+import { explainTarget, useMapExplain } from "./mapExplainApi";
+import {
+  attrValueName,
+  factText,
+  overallShare,
+  pct,
+  summarizeDots,
+} from "./mapPanelModel";
+
+/**
+ * The bar over the map while dots are selected: how many units they stand
+ * for and how many failed, the value that stands out most, Name as topic,
+ * Ask about these, and ⋯ with Add to topic, Explain in Reports and Open in
+ * Sessions. × (or Esc) clears the selection.
+ */
+export default function MapSelectionBar({
+  points,
+  mapPoints,
+  groups,
+  handoffs,
+  words,
+  projectId,
+  lens,
+  layoutVersion = null,
+  onClear,
+}) {
+  const [more, setMore] = useState(null);
+  const [naming, setNaming] = useState(null);
+  const [adding, setAdding] = useState(null);
+  const sum = useMemo(() => summarizeDots(points), [points]);
+  // The same read as the selection's panel (one request for both): its
+  // suggested name and the value that stands out most.
+  const target = useMemo(
+    () => explainTarget({ ids: points.map((p) => p.id) }),
+    [points],
+  );
+  const read = useMapExplain({ projectId, lens, layoutVersion, target });
+  const explain = read.data ?? null;
+  const top = explain?.stands_out?.[0] ?? null;
+  const overall = top ? overallShare(mapPoints, top.key, top.v) : 0;
+  const unit = handoffs.unit;
+  const failedTip = `Failed = ${String(words.unresolved).toLowerCase()} or ${String(words.escalated).toLowerCase()}`;
+  // Add to topic: every topic on the map, largest first.
+  const topics = groups
+    .map((g) => g.topic)
+    .filter((t) => !["other", "emerging"].includes(t.kind))
+    .sort((a, b) => (b.size ?? 0) - (a.size ?? 0))
+    .map((t) => ({
+      id: t.id,
+      topic_id: t.topic_id,
+      name: t.name,
+      size: t.size,
+    }));
+  const guess = explain?.suggested_name ?? "";
+  const write = handoffs.canWrite;
+  const go = handoffs.canNavigate;
+  const menu = [
+    write && ["solar:add-circle-linear", "Add to topic", setAdding],
+    go && [
+      "solar:stars-minimalistic-linear",
+      "Explain in Reports",
+      () => handoffs.report(points),
+    ],
+    go && [
+      "solar:arrow-right-linear",
+      handoffs.sessionsLabel,
+      () => handoffs.sessions(points, null, true),
+    ],
+  ].filter(Boolean);
+  return (
+    <Stack
+      role="toolbar"
+      aria-label="Selection"
+      direction="row"
+      alignItems="center"
+      gap={1}
+      sx={{
+        position: "absolute",
+        left: "50%",
+        bottom: 12,
+        transform: "translateX(-50%)",
+        zIndex: 5,
+        maxWidth: "calc(100% - 24px)",
+        minHeight: 40,
+        pl: 1.5,
+        pr: 0.5,
+        flexWrap: "wrap",
+        border: "1px solid",
+        borderColor: "divider",
+        borderRadius: 1,
+        bgcolor: "background.paper",
+        boxShadow: (theme) => theme.customShadows?.dropdown,
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <Tooltip title={failedTip} describeChild>
+        <Typography variant="s1" noWrap role="status">
+          <Box component="span" sx={{ fontWeight: 600 }}>
+            {formatCount(sum.sessions)}
+          </Box>{" "}
+          {sum.sessions === 1 ? unit.one : unit.many} · {pct(sum.bad)} failed
+        </Typography>
+      </Tooltip>
+      {top && (
+        <Tooltip title={factText(top, overall)} describeChild>
+          <Chip
+            size="small"
+            variant="outlined"
+            label={`${attrValueName(top)} · ${pct(top.share)} vs ${pct(overall)} overall`}
+            sx={{ maxWidth: 260 }}
+          />
+        </Tooltip>
+      )}
+      <Stack direction="row" alignItems="center" gap={0.5}>
+        {write && (
+          <Tooltip title="Name as a new topic" arrow>
+            <Button
+              size="small"
+              variant="outlined"
+              onClick={(event) => setNaming(event.currentTarget)}
+            >
+              Name as topic
+            </Button>
+          </Tooltip>
+        )}
+        {go && (
+          <Button
+            size="small"
+            color="inherit"
+            onClick={() => handoffs.ask(points, null)}
+          >
+            Ask about these
+          </Button>
+        )}
+        {menu.length > 0 && (
+          <Tooltip title="More actions" arrow>
+            <IconButton
+              size="small"
+              aria-label="More selection actions"
+              aria-haspopup="menu"
+              onClick={(event) => setMore(event.currentTarget)}
+            >
+              <Iconify icon="solar:menu-dots-bold" width={16} />
+            </IconButton>
+          </Tooltip>
+        )}
+        <Tooltip title="Clear (Esc)" arrow>
+          <IconButton
+            size="small"
+            aria-label="Clear selection"
+            onClick={onClear}
+          >
+            <Iconify icon="solar:close-linear" width={16} />
+          </IconButton>
+        </Tooltip>
+      </Stack>
+      <Menu
+        anchorEl={more}
+        open={Boolean(more)}
+        onClose={() => setMore(null)}
+        MenuListProps={{ "aria-label": "More selection actions" }}
+      >
+        {menu.map(([icon, label, run]) => (
+          <MenuItem
+            key={label}
+            onClick={() => {
+              const at = more;
+              setMore(null);
+              run(at);
+            }}
+          >
+            <ListItemIcon>
+              <Iconify icon={icon} width={16} />
+            </ListItemIcon>
+            {label}
+          </MenuItem>
+        ))}
+      </Menu>
+      {naming && (
+        <NamePopover
+          anchor={naming}
+          title="Name as a new topic"
+          initial={guess === "Selection" ? "" : guess}
+          action="Create"
+          onClose={() => setNaming(null)}
+          onSave={async (name) => {
+            setNaming(null);
+            await handoffs.nameAs(name, points);
+          }}
+        />
+      )}
+      <PickMenu
+        anchor={adding}
+        label="Add to topic"
+        search="Find a group…"
+        sections={[{ title: null, items: topics }]}
+        unit={unit.many}
+        onClose={() => setAdding(null)}
+        onPick={(target) => {
+          setAdding(null);
+          handoffs.addTo(points, target);
+          onClear();
+        }}
+      />
+    </Stack>
+  );
+}
+
+MapSelectionBar.propTypes = {
+  points: PropTypes.array.isRequired,
+  mapPoints: PropTypes.array.isRequired,
+  groups: PropTypes.array.isRequired,
+  handoffs: PropTypes.object.isRequired,
+  // The outcomes in the project's words.
+  words: PropTypes.object.isRequired,
+  projectId: PropTypes.string,
+  lens: PropTypes.string.isRequired,
+  layoutVersion: PropTypes.string,
+  onClear: PropTypes.func.isRequired,
+};

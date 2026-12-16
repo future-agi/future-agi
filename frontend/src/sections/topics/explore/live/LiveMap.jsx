@@ -32,6 +32,9 @@ export default function LiveMap({
   slots,
   onSettings,
   canWrite,
+  onNavigate,
+  onLens,
+  onWhy,
 }) {
   // Map layout is explicitly limited to the most recent two weeks, even
   // when the table is on a longer window. Label the narrower range.
@@ -76,6 +79,25 @@ export default function LiveMap({
     () => semanticCloud(payload, period, basic, behaviours),
     [payload, period, basic, behaviours],
   );
+  // Each topic's main measure this week against the last, as the Topics
+  // list reads it, for a group panel's header. What the AI did has no
+  // topics of its own.
+  const overview = useLiveRead(
+    "overview",
+    { ...scope, lens, sort: "sessions", with_why: 0 },
+    !basic && lens !== "did" && Boolean(scope.measure),
+  );
+  const readings = useMemo(() => {
+    const read = overview.data;
+    if (!read?.measure) return null;
+    const comparison = read.compare?.label ?? null;
+    return new Map(
+      (read.topics ?? []).map((t) => [
+        t.id,
+        { reading: t.measure, measure: read.measure, comparison },
+      ]),
+    );
+  }, [overview.data]);
   const shown = useMemo(
     () =>
       findTopics(
@@ -155,6 +177,11 @@ export default function LiveMap({
         onSettings={onSettings}
         onOpenTopic={(topic) => (topic.emerging ? onReview() : onOpen(topic))}
         onOpenExample={onExample}
+        onNavigate={onNavigate}
+        onLens={onLens}
+        onWhy={onWhy}
+        readings={readings}
+        range={{ start: scope.start, end, filters }}
       />
     </Stack>
   );
@@ -175,4 +202,10 @@ LiveMap.propTypes = {
   slots: PropTypes.object,
   onSettings: PropTypes.func,
   canWrite: PropTypes.bool,
+  // Opens a page: Ask, Reports and Observe from a group or a selection.
+  onNavigate: PropTypes.func,
+  // Switches Group by ("did" for What the AI did).
+  onLens: PropTypes.func,
+  // Why a topic is different (shown only where it can answer).
+  onWhy: PropTypes.func,
 };

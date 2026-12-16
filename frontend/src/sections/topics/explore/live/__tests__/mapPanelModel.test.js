@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+import {
+  factText,
+  failText,
+  groupChip,
+  insidePolygon,
+  joinSelection,
+  mapAskSeed,
+  mapReportSeed,
+  overallShare,
+  pointsInLasso,
+  selectionTop,
+  sizeChange,
+  standingRows,
+  summarizeDots,
+  topicAskSeed,
+} from "../mapPanelModel";
+
+const unit = { key: "sessions", one: "session", many: "sessions" };
+const dot = (id, extra = {}) => ({ id, sessions: 10, ...extra });
+
+describe("the group panel's words", () => {
+  it("compares a value here with the whole map, weighted by units", () => {
+    const points = [
+      dot("a", { attrs: { prompt_version: "v2.4" } }),
+      dot("b", { attrs: { prompt_version: "v2.4" }, sessions: 30 }),
+      dot("c", { attrs: { prompt_version: "v2.3" } }),
+    ];
+    expect(overallShare(points, "prompt_version", "v2.4")).toBe(0.8);
+    const row = { v: "v2.4", v_label: "Prompt v2.4", share: 1 };
+    expect(factText(row, 0.86)).toBe("Prompt v2.4 · 100% here vs 86% overall");
+  });
+
+  it("says how much more a value fails", () => {
+    expect(failText({ bad_here: 0.4, bad_rest: 0.125 })).toBe(
+      "Fails 3.2× · 40% vs 13%",
+    );
+    // A rest that never fails counts as 2%, and ten times or more is whole.
+    expect(failText({ bad_here: 0.5, bad_rest: 0 })).toBe(
+      "Fails 25× · 50% vs 0%",
+    );
+  });
+
+  it("keeps real differences, failures first, without the part's value", () => {
+    const rows = [
+      { key: "a", v: "x", share: 0.5, kind: "more" },
+      { key: "b", v: "y", share: 0.31, kind: "more" },
+      { key: "c", v: "z", share: 0.2, kind: "fails" },
+      { key: "d", v: "w", share: 0.9, kind: "more" },
+    ];
+    const overall = { a: 0.2, b: 0.3, c: 0.2, d: 0.1 };
+    const shown = standingRows(rows, (row) => overall[row.key], {
+      key: "d",
+      v: "w",
+    });
+    expect(shown.map((row) => row.key)).toEqual(["c", "a"]);
+  });
+
+  it("names a group's chip and its change against last week", () => {
+    expect(groupChip({ kind: "topic", flags: { no_tool: true } })).toBe(
+      "No tool",
+    );
+    expect(groupChip({ kind: "topic", lens: "did", flags: {} })).toBe(
+      "Map only",
+    );
+    expect(groupChip({ kind: "added", flags: {} })).toBe("Sorting");
+    expect(groupChip({ kind: "topic", flags: { hidden: true } })).toBe(
+      "Hidden",
+    );
+    expect(groupChip({ kind: "topic", flags: {} })).toBeNull();
+    expect(sizeChange({ size: 150, prevSize: 100, flags: {} })).toEqual({
+      label: "+50%",
+      dir: "up",
+    });
+    expect(sizeChange({ size: 50, prevSize: 100, flags: {} }).label).toBe(
+      "−50%",
+    );
+    const fresh = sizeChange({ size: 9, prevSize: 0, flags: { new: true } });
+    expect(fresh).toEqual({ label: "New", dir: "new" });
+  });
+});
+
+describe("a selection on the map", () => {
+  const groups = [
+    {
+      points: [
+        { id: "a", x: 1, y: 1 },
+        { id: "b", x: 9, y: 9 },
+        { id: "c", x: 4, y: 6 },
+      ],
+    },
+  ];
+
+  it("takes the dots inside a freehand lasso", () => {
+    const square = [
+      { x: 0, y: 0 },
+      { x: 5, y: 0 },
+      { x: 5, y: 7 },
+      { x: 0, y: 7 },
+    ];
+    expect(insidePolygon({ x: 2, y: 2 }, square)).toBe(true);
+    expect(insidePolygon({ x: 6, y: 2 }, square)).toBe(false);
+    expect([...pointsInLasso(groups, square)]).toEqual(["a", "c"]);
+    // A stroke too short to close takes nothing.
+    expect(pointsInLasso(groups, square.slice(0, 2)).size).toBe(0);
+  });
+
+  it("adds to the dots already chosen only with Shift", () => {
+    const now = new Set(["a"]);
+    expect([...joinSelection(now, new Set(["b"]), true)]).toEqual(["a", "b"]);
+    expect([...joinSelection(now, new Set(["b"]), false)]).toEqual(["b"]);
+  });
+
+  it("sums the units the dots stand for, the groups and the failures", () => {
+    const refunds = { id: "r", name: "Refunds" };
+    const promo = { id: "p", name: "Promo" };
+    const points = [
+      dot("a", { source: refunds, outcome: "unresolved" }),
+      dot("b", { source: refunds, outcome: "resolved" }),
+      dot("c", { source: refunds, outcome: "escalated" }),
+      dot("d", { source: promo, outcome: "resolved" }),
+    ];
+    const sum = summarizeDots(points, (id) => (id === "r" ? "Refunds" : "P"));
+    expect(sum.sessions).toBe(40);
+    expect(sum.bad).toBe(0.5);
+    expect(sum.top).toMatchObject({ id: "r", name: "Refunds", share: 0.75 });
+    expect(selectionTop(points)).toMatchObject({
+      id: "r",
+      inTop: 30,
+      sessions: 40,
+      groups: 2,
+    });
+  });
+
+  it("hands Ask and Reports the units it holds, counted as handed", () => {
+    const points = [dot("a"), dot("b")];
+    const back = { label: "Back to map", href: "/x", from: "From the map" };
+    const ask = mapAskSeed({ points, unit, question: "Q?", back });
+    expect(ask).toMatchObject({
+      unit: "sessions",
+      label: "Map selection · 2 sessions",
+      questions: [{ question: "Q?", answerType: "yes_no" }],
+      back,
+    });
+    expect(ask.population.map((row) => row.id)).toEqual(["a", "b"]);
+    const report = mapReportSeed({ points, unit, back });
+    expect(report.question).toBe("What do these 2 sessions have in common?");
+    const many = Array.from({ length: 400 }, (_, i) => dot(`d${i}`));
+    expect(mapReportSeed({ points: many, unit }).population).toHaveLength(300);
+  });
+
+  it("asks about a whole topic by its id, not its dots", () => {
+    const seed = topicAskSeed({
+      topic: { topic_id: "t1", name: "Refunds", size: 12480 },
+      lens: "want",
+      unit,
+      window: ["2026-12-01", "2026-12-08"],
+      question: "Was it resolved?",
+    });
+    expect(seed.topic).toEqual({
+      lens: "want",
+      topicId: "t1",
+      name: "Refunds",
+      total: 12480,
+    });
+    expect(seed.population).toBeUndefined();
+  });
+});

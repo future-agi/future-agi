@@ -716,6 +716,16 @@ function ReadyDashboard({
       }
       return next;
     });
+  // Group by, and a map panel's link to the paired grouping: "did" is the
+  // map-only What the AI did.
+  const chooseGrouping = (id) => {
+    if (id === "did") {
+      change({ map: "did" });
+      return;
+    }
+    setSplit(null);
+    change({ lens: id, measure: null, map: null });
+  };
   const chooseView = (id) => {
     change({ view: id === "bars" ? null : id });
     setSplit(null);
@@ -814,6 +824,9 @@ function ReadyDashboard({
             onReview={() => setReview(true)}
             onExample={(t, id) => open(t, null, id)}
             onBack={() => chooseView("bars")}
+            onNavigate={navigate}
+            onLens={chooseGrouping}
+            onWhy={whyOn ? (t) => open(t, "why") : undefined}
           />
         </Suspense>
         {explore}
@@ -952,14 +965,7 @@ function ReadyDashboard({
               label="Group by"
               options={map ? mapGroupings(lenses, config) : lenses}
               value={mapDid ? "did" : lens.id}
-              onSelect={(id) => {
-                if (id === "did") {
-                  change({ map: "did" });
-                  return;
-                }
-                setSplit(null);
-                change({ lens: id, measure: null, map: null });
-              }}
+              onSelect={chooseGrouping}
             />
           )}
           <Choice
