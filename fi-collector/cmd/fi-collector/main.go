@@ -673,24 +673,6 @@ func writeFullHealthz(rw http.ResponseWriter, w *chwriter.Writer, router routing
 	_ = json.NewEncoder(rw).Encode(body)
 }
 
-// adminHandler serves /healthz: writer statistics and insert policy, the
-// simulation routing counters, the build the binary identifies as, its CPU and
-// memory limits, the admission limits in force and the current backlog
-// (buffered rows), which a benchmark samples over time. It also serves
-// /metrics, the span writer's dead-letter loss counters, the auth refusal
-// counters and the usage event counters in Prometheus text format
-// (metrics.go). The auth counters come from router when it is also an
-// authReporter, as the authenticator is.
-func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
-	authStats, _ := router.(authReporter)
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
-		writeFullHealthz(rw, w, router, admission, usage)
-	})
-	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage, admission))
-	return mux
-}
-
 // newAdminMux enforces Bearer token authentication on /metrics and detailed
 // /healthz output, returning minimal probe status for unauthenticated /healthz
 // checks so container and Kubernetes probes keep working without credentials.

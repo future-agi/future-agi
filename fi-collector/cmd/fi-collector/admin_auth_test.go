@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,7 +9,21 @@ import (
 	"testing"
 
 	"github.com/future-agi/future-agi/fi-collector/pkg/chwriter"
+	"github.com/future-agi/future-agi/fi-collector/pkg/ingestbench"
+	"github.com/future-agi/future-agi/fi-collector/pkg/server"
 )
+
+// adminHandler serves unauthenticated full /healthz and /metrics for handler
+// unit tests; production uses newAdminMux.
+func adminHandler(w *chwriter.Writer, router routingReporter, admission admissionReporter, usage usageReporter) http.Handler {
+	authStats, _ := router.(authReporter)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(rw http.ResponseWriter, r *http.Request) {
+		writeFullHealthz(rw, w, router, admission, usage)
+	})
+	mux.HandleFunc("/metrics", metricsHandler(w, authStats, usage, admission))
+	return mux
+}
 
 func TestWithAdminAuthFailsClosedWhenUnset(t *testing.T) {
 	for _, token := range []string{"", "   "} {
@@ -130,5 +145,42 @@ func TestNewAdminMuxAuthPolicy(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestNewAdminMuxFeedsBenchmarkWithAdminToken(t *testing.T) {
+	const token = "collector-admin-secret-token"
+	writer, err := chwriter.New(chwriter.Config{URL: "http://127.0.0.1:1", AsyncInsert: true, DeadLetterFile: t.TempDir() + "/dl.jsonl"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+
+	srv := server.New(server.Config{IngestBudgetMiB: 77}, writer, nil, nil, nil)
+	admin := httptest.NewServer(newAdminMux(writer, nil, srv, nil, token))
+	defer admin.Close()
+
+	t.Setenv(adminTokenEnv, token)
+	info := ingestbench.FetchCollectorHealth(t.Context(), admin.Client(), admin.URL+"/healthz")
+	if info.Error != "" || info.Limits == nil || info.Limits.AdmissionModel != "byte-leases-v1" || info.Limits.IngestBudgetBytes != 77<<20 || len(info.Ingest) == 0 || info.Writer == nil {
+		t.Fatalf("benchmark could not read authenticated /healthz limits/writer: %+v %+v", info, info.Writer)
+	}
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, admin.URL+"/healthz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := admin.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	_, _ = buf.ReadFrom(resp.Body)
+	resp.Body.Close()
+
+	sample := ingestbench.ParseCollectorHealth(resp.StatusCode, buf.Bytes())
+	if !sample.OK || sample.Error != "" || sample.BufferedRows != 0 || sample.MaxPendingRows != 0 {
+		t.Fatalf("benchmark could not parse authenticated /healthz sample: %+v\n%s", sample, buf.String())
 	}
 }
