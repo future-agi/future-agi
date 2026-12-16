@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "leandata"
-version: "1.0.0"
+version: "1.0.1"
 name: "LeanData"
 description: "Revenue orchestration platform for lead-to-account matching, routing graphs, and SLA tracking."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://docs.leandata.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://docs.leandata.com/"

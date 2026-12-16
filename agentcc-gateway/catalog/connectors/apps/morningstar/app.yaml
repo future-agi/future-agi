@@ -1,6 +1,6 @@
 schema: "connector-manifest/v1#app"
 id: "morningstar"
-version: "1.0.0"
+version: "1.0.1"
 name: "Morningstar Data"
 description: "Investment research API covering mutual funds, ETFs, Morningstar Star Ratings, and ESG risk."
 vendor:
@@ -21,7 +21,8 @@ tags:
 docsUrl: "https://developer.morningstar.com/"
 defaultProvider: "futureagi-rest"
 lifecycle:
-  status: "active"
+  status: "sunset"
+  sunsetAt: "2026-12-14"
 sources:
   - fact: "vendor.domains"
     url: "https://developer.morningstar.com/"
